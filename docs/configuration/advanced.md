@@ -30,6 +30,9 @@ Inspect `sudo vppctl show mpls interface` for the mapped port. This enables MPLS
 
 ## EVPN / VXLAN
 
+For experimental FRR-to-VPP synchronization instead of the static example
+below, see the [dynamic L2 and symmetric IRB lab](../vxlan-lab.md).
+
 > This example creates a VPP tunnel. FRR requires kernel VXLAN devices to discover VNIs, so the example cannot exchange EVPN routes end to end.
 
 First verify underlay reachability between `192.0.2.1` and `192.0.2.2`. Set the local address on `ge-0/0/0` before referencing it.

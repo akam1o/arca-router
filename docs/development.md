@@ -130,6 +130,8 @@ go test -coverprofile=coverage.out ./...
 go tool cover -html=coverage.out
 ```
 
+For the opt-in multi-host integration test, see the [VXLAN and EVPN lab](vxlan-lab.md).
+
 ---
 
 ## Building from Source

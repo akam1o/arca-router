@@ -700,9 +700,9 @@ func TestValidateChangesRejectsInvalidEVPNDataplane(t *testing.T) {
 		want string
 	}{
 		{
-			name: "missing multicast",
+			name: "dynamic VNI missing source address",
 			vni:  &model.EVPNVNI{VNI: 10010, Type: "l2", BridgeDomain: "BD-10", SourceInterface: "ge-0/0/0"},
-			want: "multicast-group or remote-vtep is required",
+			want: "dynamic l2 requires an IPv4 source-address",
 		},
 		{
 			name: "unknown l3 routing instance",

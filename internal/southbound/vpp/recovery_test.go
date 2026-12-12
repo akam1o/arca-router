@@ -1,0 +1,208 @@
+package vpp
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"strings"
+	"testing"
+
+	"github.com/akam1o/arca-router/internal/engine"
+	"github.com/akam1o/arca-router/internal/model"
+	"github.com/akam1o/arca-router/pkg/device"
+	"github.com/akam1o/arca-router/pkg/frr"
+	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
+)
+
+func TestEVPNResumeChecksLinuxOwnership(t *testing.T) {
+	const links = `[
+		{"ifname":"arb10020","ifalias":"owned","linkinfo":{"info_kind":"bridge"}},
+		{"ifname":"ara10020","ifalias":"owned","master":"arb10020","linkinfo":{"info_kind":"dummy"}},
+		{"ifname":"arv10020","ifalias":"owned","master":"arb10020","linkinfo":{"info_kind":"vxlan",
+		 "info_data":{"id":10020,"local":"192.0.2.1","port":4789,"learning":false}}}
+	]`
+	p := NewVPPPlugin(pkgvpp.NewMockClient(), nil, testLogger())
+	v := &dynamicVNI{plan: evpnVXLANPlan{vni: 10020}, local: netip.MustParseAddr("192.0.2.1"), tag: "owned"}
+	input := links
+	p.evpnCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		if args[0] != "-j" {
+			t.Fatalf("unexpected mutation: %s %v", name, args)
+		}
+		if name == "ip" {
+			return []byte(input), nil
+		}
+		return []byte(`[
+			{"mac":"02:00:00:00:00:01","master":"arb10020","state":"static","flags":["extern_learn"]},
+			{"mac":"02:00:00:00:00:02","master":"arb10020","state":"permanent"}
+		]`), nil
+	}
+	for _, change := range [][2]string{
+		{"owned", "foreign"},
+		{"192.0.2.1", "192.0.2.2"},
+		{"4789", "9999"},
+		{"false", "true"},
+		{"dummy", "veth"},
+		{`"master":"arb10020"`, `"master":"other"`},
+		{"[", `[{"ifname":"extra","master":"arb10020"},`},
+	} {
+		input = strings.Replace(links, change[0], change[1], 1)
+		if err := p.resumeAccess(t.Context(), v); err == nil || v.access != nil {
+			t.Fatalf("adopted conflicting Linux VNI: %v", change)
+		}
+	}
+	input = links
+	if err := p.resumeAccess(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+	if len(v.access.advertised) != 1 || !v.access.advertised[[6]byte{2, 0, 0, 0, 0, 1}] {
+		t.Fatal("did not recover exactly the managed advertisement")
+	}
+}
+
+type inventoryClient struct {
+	*pkgvpp.MockClient
+	inventory *pkgvpp.EVPNInventory
+}
+
+func (c *inventoryClient) InspectEVPN(context.Context, pkgvpp.BridgeDomain, netip.Addr, uint32) (*pkgvpp.EVPNInventory, error) {
+	return c.inventory, nil
+}
+
+func TestEVPNResumeRequiresPersistedStartup(t *testing.T) {
+	ctx := t.Context()
+	client := &inventoryClient{MockClient: pkgvpp.NewMockClient()}
+	p := NewVPPPlugin(client, nil, testLogger())
+	if err := p.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	plan := evpnVXLANPlan{vni: 10020, bridgeID: 10020, dynamic: true,
+		request: pkgvpp.VXLANRequest{VNI: 10020, SourceAddress: net.ParseIP("192.0.2.1")}}
+	if err := p.addDynamicVNI(ctx, plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	peer := netip.MustParseAddr("192.0.2.2")
+	mac := [6]byte{2, 0, 0, 0, 0, 2}
+	want := frr.EVPNState{Peers: map[netip.Addr]bool{peer: true}, MACs: map[[6]byte]netip.Addr{mac: peer}}
+	if err := p.reconcileEVPN(ctx, p.evpnSync[10020], want); err != nil {
+		t.Fatal(err)
+	}
+	idx := p.evpnSync[10020].tunnels[peer].index
+	client.inventory = &pkgvpp.EVPNInventory{Tunnels: map[netip.Addr]uint32{peer: idx}, MACs: want.MACs}
+	next := NewVPPPlugin(client, nil, testLogger())
+	if err := next.addDynamicVNI(ctx, plan, nil); err == nil || len(next.evpnSync) != 0 {
+		t.Fatal("ordinary commit adopted pre-existing VNI")
+	}
+	next.SetEVPNStartupRecovery(true)
+	if err := next.addDynamicVNI(ctx, plan, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := next.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := client.EVPNMAC(10020, mac); !ok || got != idx {
+		t.Fatal("failed startup tore down inherited forwarding state")
+	}
+	if err := p.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+type restartClient struct {
+	*pkgvpp.MockClient
+	pid uint32
+}
+
+func (c *restartClient) ProcessID(ctx context.Context) (uint32, error) {
+	return c.pid, ctx.Err()
+}
+
+func TestStaticToDynamicVXLAN(t *testing.T) {
+	ctx := t.Context()
+	client := &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}
+	p := NewVPPPlugin(client, nil, testLogger())
+	if err := p.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	const port = "ge-0/0/0"
+	p.ifaceIndex[port] = 42
+	before := model.NewRouterConfig()
+	before.Interfaces[port] = &model.InterfaceConfig{}
+	static := before.Clone()
+	static.Protocols = &model.ProtocolsConfig{EVPN: &model.EVPNConfig{VNIs: map[int]*model.EVPNVNI{
+		10020: {VNI: 10020, Type: "l2", BridgeDomain: "lab", SourceInterface: port, SourceAddress: "192.0.2.1", RemoteVTEP: "192.0.2.2"},
+	}}}
+	if err := p.ApplyChanges(ctx, engine.ComputeDiff(before, static)); err != nil {
+		t.Fatal(err)
+	}
+	if p.vppPID != client.pid || len(p.evpnSync) != 0 {
+		t.Fatal("static VXLAN requires VPP monitoring only")
+	}
+	dynamic := static.Clone()
+	dynamic.Protocols.EVPN.VNIs[10020].RemoteVTEP = ""
+	if err := p.ApplyChanges(ctx, engine.ComputeDiff(static, dynamic)); err != nil {
+		t.Fatal(err)
+	}
+	if p.vppPID != client.pid || p.evpnSync[10020] == nil {
+		t.Fatal("dynamic VNI did not start monitoring")
+	}
+}
+
+func TestEVPNRecoveryRetriesIncompleteReplay(t *testing.T) {
+	ctx := t.Context()
+	client := &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}
+	const port = "ge-0/0/0"
+	p := NewVPPPlugin(client, &device.HardwareConfig{Interfaces: []device.PhysicalInterface{
+		{Name: port, PCI: "0000:03:00.0", Driver: "avf"},
+	}}, testLogger())
+	if err := p.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	eng := engine.NewEngine([]engine.Plugin{p}, testLogger())
+	cfg := model.NewRouterConfig()
+	cfg.Interfaces[port] = &model.InterfaceConfig{}
+	cfg.Protocols = &model.ProtocolsConfig{EVPN: &model.EVPNConfig{VNIs: map[int]*model.EVPNVNI{
+		10020: {VNI: 10020, Type: "l2", BridgeDomain: "lab", SourceInterface: port, SourceAddress: "192.0.2.1"},
+	}}}
+	if err := eng.ApplyInitial(ctx, cfg, 17); err != nil {
+		t.Fatal(err)
+	}
+	peer := netip.MustParseAddr("192.0.2.2")
+	mac := [6]byte{2, 0, 0, 0, 0, 2}
+	read := func(context.Context, int, netip.Addr) (frr.EVPNState, error) {
+		return frr.EVPNState{Peers: map[netip.Addr]bool{peer: true}, MACs: map[[6]byte]netip.Addr{mac: peer}}, nil
+	}
+	p.syncEVPN(ctx, read)
+	previous := p.evpnSync[10020]
+	if _, ok := client.EVPNMAC(10020, mac); !ok {
+		t.Fatal("initial MAC not programmed")
+	}
+	client.Reset()
+	client.pid++
+	if err := client.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.Apply(ctx, model.NewRouterConfig(), "test", "delete during restart"); err == nil {
+		t.Fatal("commit allowed before VPP recovery")
+	}
+	client.AddBridgeDomainError = errors.New("bridge API not ready")
+	if err := p.ensureProcess(ctx, eng); err == nil || p.evpnSync[10020] != previous || p.HealthCheck(ctx) == nil {
+		t.Fatalf("published incomplete replay: %v", err)
+	}
+	client.AddBridgeDomainError = nil
+	if err := p.ensureProcess(ctx, eng); err != nil {
+		t.Fatal(err)
+	}
+	p.syncEVPN(ctx, read)
+	if _, ok := client.EVPNMAC(10020, mac); !ok || p.evpnSync[10020] == previous {
+		t.Fatal("unchanged FRR snapshot failed to repopulate new VPP")
+	}
+	if eng.RunningSnapshot().Version != 17 {
+		t.Fatal("recovery changed the committed configuration version")
+	}
+}

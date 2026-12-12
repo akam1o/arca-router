@@ -2,7 +2,7 @@
 
 [English](feature-matrix.md) | 日本語
 
-v0.12.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。v0.12 の検証結果とは区別してください。
+v0.13.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。v0.13 の検証結果とは区別してください。
 
 | 機能 | 設定 | 実行時の処理 | v0.11 検証範囲 |
 | --- | --- | --- | --- |
@@ -13,7 +13,7 @@ v0.12.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時�
 | VRRP | `protocols vrrp` | FRR vrrpd + macvlan | 切り替え・切り戻し |
 | VRF | `routing-instances` | 経路表の分離 | VRF |
 | MPLS | `protocols mpls` | VPP ポートでの有効化 | 有効化のみ |
-| EVPN/VXLAN | `protocols evpn` | VPP の VXLAN トンネル管理 | — |
+| EVPN/VXLAN | `protocols evpn` | 静的 VXLAN、[動的 EVPN と Symmetric IRB](../vxlan-lab.ja.md)（実験機能） | — |
 | QoS | `class-of-service` | 設定の保持と対応機能の表示のみ。帯域制限は未適用 | — |
 | 管理 | `security`, `system services`, 起動オプション | NETCONF, gRPC, Web API | ncclient, mTLS, RBAC |
 | 監視 | `system services` | SNMP, Prometheus | SNMP, Prometheus |

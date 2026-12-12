@@ -1,0 +1,133 @@
+package vpp
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/akam1o/arca-router/internal/engine"
+	"github.com/akam1o/arca-router/internal/model"
+	"github.com/akam1o/arca-router/pkg/frr"
+)
+
+type processProbe interface {
+	ProcessID(context.Context) (uint32, error)
+}
+
+// StartReconciliation monitors VPP independently of dynamic EVPN configuration.
+func (p *VPPPlugin) StartReconciliation(parent context.Context, eng *engine.Engine) {
+	p.startReconciliation(parent, eng, frr.ReadEVPNState)
+}
+
+func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engine, read evpnReader) {
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	p.stopReconciliation = func() {
+		cancel()
+		<-done
+	}
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(3 * time.Second)
+		defer ticker.Stop()
+		for {
+			if err := p.ensureProcess(ctx, eng); err != nil {
+				if ctx.Err() == nil {
+					p.log.Warn("VPP unavailable; retrying recovery", "error", err)
+				}
+			} else {
+				p.syncEVPN(ctx, read)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+}
+
+// Caller holds p.mu. Never use cached sw_if_index values on a new process.
+func (p *VPPPlugin) checkProcess(ctx context.Context) error {
+	if p.vppPID == 0 {
+		return nil
+	}
+	pid, err := p.client.(processProbe).ProcessID(ctx)
+	if err != nil {
+		return err
+	}
+	if pid != p.vppPID {
+		return fmt.Errorf("VPP process changed from %d to %d", p.vppPID, pid)
+	}
+	return nil
+}
+
+func (p *VPPPlugin) ensureProcess(ctx context.Context, eng *engine.Engine) error {
+	p.mu.RLock()
+	err := p.checkProcess(ctx)
+	p.mu.RUnlock()
+	if err == nil || ctx.Err() != nil || eng == nil {
+		return err
+	}
+	// Use the same lock order as commits. A failed FRR apply may still
+	// roll back the last VPP changes before we get the running snapshot.
+	return eng.WithRunningConfig(func(cfg *model.RouterConfig) error {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := p.client.Close(); err != nil {
+			return err
+		}
+		connect, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		if err := p.client.Connect(connect); err != nil {
+			return fmt.Errorf("reconnect VPP: %w", err)
+		}
+		pid, err := p.client.(processProbe).ProcessID(ctx)
+		if err != nil {
+			return err
+		}
+		if pid == p.vppPID {
+			p.log.Info("VPP API connection restored", "pid", pid)
+			return nil
+		}
+		return p.replayVPP(ctx, cfg, pid)
+	})
+}
+
+// replayVPP stages a fresh plugin against the replacement process. Only
+// publish its caches after the entire VPP apply succeeds. A failed replay
+// leaves the old PID in place so the worker retries rather than syncing
+// against a partially initialized dataplane.
+func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid uint32) error {
+	next := NewVPPPlugin(p.client, p.hwConfig, nil)
+	next.log = p.log
+	next.vppPID = pid
+	next.evpnCommand = p.evpnCommand
+	next.replayAccess = make(map[int]*evpnAccess)
+	for id, v := range p.evpnSync {
+		if v.access != nil {
+			next.replayAccess[id] = v.access
+		}
+	}
+	if err := next.discoverInterfaces(ctx); err != nil {
+		return fmt.Errorf("rediscover VPP interfaces: %w", err)
+	}
+	if err := next.ApplyChanges(ctx, engine.ComputeDiff(nil, cfg)); err != nil {
+		return fmt.Errorf("replay running configuration on VPP %d: %w", pid, err)
+	}
+	p.lcpManager = next.lcpManager
+	p.lcpReconciliation = next.lcpReconciliation
+	p.qosCapabilities = next.qosCapabilities
+	p.ifaceIndex = next.ifaceIndex
+	p.vxlanIfIndex = next.vxlanIfIndex
+	p.appliedAddrs = next.appliedAddrs
+	p.removedInterfaces = next.removedInterfaces
+	p.applyFailureRolledBack = false
+	p.evpnSync = next.evpnSync
+	p.log.Info("VPP configuration restored", "old_pid", p.vppPID, "pid", pid, "vnis", len(p.evpnSync))
+	p.vppPID = pid
+	return nil
+}

@@ -469,10 +469,15 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 
 	// Apply initial configuration through the engine and keep the legacy
 	// datastore in sync for NETCONF running/candidate operations.
+	if initialSource == "datastore" {
+		vppPlugin.SetEVPNStartupRecovery(true)
+	}
 	if err := applyInitialConfig(ctx, eng, configStore, initialSnap, initialSource); err != nil {
 		return nil, fmt.Errorf("apply initial config: %w", err)
 	}
+	vppPlugin.SetEVPNStartupRecovery(false)
 	log.Info("Initial configuration applied", slog.String("source", initialSource))
+	vppPlugin.StartReconciliation(ctx, eng)
 
 	if datastoreConfig.Backend == datastore.BackendEtcd {
 		etcdStatus, ok := configStore.Legacy().(datastore.EtcdStatusProvider)

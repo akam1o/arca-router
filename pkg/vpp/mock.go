@@ -22,6 +22,7 @@ type MockClient struct {
 	bridgeDomains   map[uint32]BridgeDomain
 	vxlanTunnels    map[vxlanTunnelKey]*Interface
 	l2Bridge        map[uint32]uint32
+	evpnMACs        map[uint32]map[[6]byte]uint32
 	counters        map[uint32]InterfaceCounters
 	queuePlacement  map[uint32]InterfaceQueuePlacements
 	qosCapabilities QoSCapabilities
@@ -74,6 +75,7 @@ func NewMockClient() *MockClient {
 		bridgeDomains:  make(map[uint32]BridgeDomain),
 		vxlanTunnels:   make(map[vxlanTunnelKey]*Interface),
 		l2Bridge:       make(map[uint32]uint32),
+		evpnMACs:       make(map[uint32]map[[6]byte]uint32),
 		counters:       make(map[uint32]InterfaceCounters),
 		queuePlacement: make(map[uint32]InterfaceQueuePlacements),
 		qosCapabilities: QoSCapabilities{
@@ -832,6 +834,7 @@ func (m *MockClient) DeleteBridgeDomain(ctx context.Context, bridgeID uint32) er
 		)
 	}
 	delete(m.bridgeDomains, bridgeID)
+	delete(m.evpnMACs, bridgeID)
 	for ifIndex, bdID := range m.l2Bridge {
 		if bdID == bridgeID {
 			delete(m.l2Bridge, ifIndex)
@@ -925,6 +928,46 @@ func (m *MockClient) DeleteVXLAN(ctx context.Context, req VXLANRequest) error {
 	delete(m.interfaceTable, interfaceTableKey{ifIndex: iface.SwIfIndex, isIPv6: true})
 	delete(m.interfaces, iface.SwIfIndex)
 	return nil
+}
+
+func (m *MockClient) AttachEVPNTunnel(ctx context.Context, ifIndex, bridgeID uint32) error {
+	return m.SetInterfaceL2Bridge(ctx, ifIndex, bridgeID, true)
+}
+
+func (m *MockClient) LearnedMACs(ctx context.Context, ifIndex, bridgeID uint32) (map[[6]byte]bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	if bridgeID == 0 || m.l2Bridge[ifIndex] != bridgeID {
+		return nil, fmt.Errorf("interface %d is not in bridge %d", ifIndex, bridgeID)
+	}
+	return map[[6]byte]bool{}, ctx.Err()
+}
+
+func (m *MockClient) SetEVPNMAC(ctx context.Context, ifIndex, bridgeID uint32, mac [6]byte, add, movable bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if bridgeID == 0 || m.l2Bridge[ifIndex] != bridgeID {
+		return fmt.Errorf("interface %d is not in bridge %d", ifIndex, bridgeID)
+	}
+	if !add {
+		delete(m.evpnMACs[bridgeID], mac)
+		return nil
+	}
+	if m.evpnMACs[bridgeID] == nil {
+		m.evpnMACs[bridgeID] = make(map[[6]byte]uint32)
+	}
+	m.evpnMACs[bridgeID][mac] = ifIndex
+	return nil
+}
+
+func (m *MockClient) EVPNMAC(bridgeID uint32, mac [6]byte) (uint32, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	idx, ok := m.evpnMACs[bridgeID][mac]
+	return idx, ok
 }
 
 // SetInterfaceL2Bridge attaches or detaches an interface to a mock bridge domain.
@@ -1187,6 +1230,7 @@ func (m *MockClient) Reset() {
 	m.bridgeDomains = make(map[uint32]BridgeDomain)
 	m.vxlanTunnels = make(map[vxlanTunnelKey]*Interface)
 	m.l2Bridge = make(map[uint32]uint32)
+	m.evpnMACs = make(map[uint32]map[[6]byte]uint32)
 	m.counters = make(map[uint32]InterfaceCounters)
 	m.queuePlacement = make(map[uint32]InterfaceQueuePlacements)
 	m.qosCapabilities = QoSCapabilities{MetadataBinding: true}

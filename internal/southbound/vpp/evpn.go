@@ -12,6 +12,10 @@ import (
 )
 
 type evpnVXLANPlan struct {
+	gateway         string
+	gateway6        string
+	dual            bool
+	managedL3       bool
 	vni             int
 	bridgeID        uint32
 	bridgeDomain    string
@@ -19,22 +23,53 @@ type evpnVXLANPlan struct {
 	routingTableID  uint32
 	sourceInterface string
 	request         pkgvpp.VXLANRequest
+	dynamic         bool
+	access          string
+	accessIndex     uint32
 }
 
-func validateEVPNChanges(diff *engine.ConfigDiff) error {
-	if diff == nil || !diff.EVPNChanged {
+// A route distinguisher change can move the BVI to another table without
+// changing the VNI configuration itself. Compare plans before table teardown.
+func evpnPlansChanged(diff *engine.ConfigDiff) bool {
+	return diff != nil && (diff.EVPNChanged || diff.RoutingInstancesChanged &&
+		diff.NewConfig != nil && diff.NewConfig.Protocols != nil && diff.NewConfig.Protocols.EVPN != nil)
+}
+
+func (p *VPPPlugin) validateEVPNChanges(diff *engine.ConfigDiff) error {
+	if !evpnPlansChanged(diff) {
 		return nil
 	}
-	_, err := evpnVXLANPlanMap(diff.NewConfig, nil, false)
+	_, err := p.evpnVXLANPlanMap(diff.NewConfig, nil, false)
 	return err
 }
 
+// FRR 10.3 can lose its L3 VNI during EVPN route deletion if the Linux
+// bridge disappears first. Check before touching the VRF or access VNIs.
+func (p *VPPPlugin) checkIRBDrain(diff *engine.ConfigDiff) error {
+	if !evpnPlansChanged(diff) || len(p.evpnSync) == 0 {
+		return nil
+	}
+	for id, v := range p.evpnSync {
+		if !v.plan.managedL3 || len(v.irb.routes) == 0 {
+			continue
+		}
+		plans, err := p.evpnVXLANPlanMap(diff.NewConfig, p.ifaceIndex, false)
+		if err != nil {
+			return err
+		}
+		if !evpnPlansEqual(v.plan, plans[id]) {
+			return fmt.Errorf("EVPN VNI %d: withdraw imported routes for %s before changing or removing the managed L3 VNI", id, v.plan.routingInstance)
+		}
+	}
+	return nil
+}
+
 func (p *VPPPlugin) applyEVPNChanges(ctx context.Context, diff *engine.ConfigDiff, rollback *[]func(context.Context) error) error {
-	oldPlans, err := evpnVXLANPlanMap(diff.OldConfig, p.ifaceIndex, true)
+	oldPlans, err := p.evpnVXLANPlanMap(diff.OldConfig, p.ifaceIndex, true)
 	if err != nil {
 		return err
 	}
-	newPlans, err := evpnVXLANPlanMap(diff.NewConfig, p.ifaceIndex, true)
+	newPlans, err := p.evpnVXLANPlanMap(diff.NewConfig, p.ifaceIndex, true)
 	if err != nil {
 		return err
 	}
@@ -52,7 +87,7 @@ func (p *VPPPlugin) applyEVPNChanges(ctx context.Context, diff *engine.ConfigDif
 	return nil
 }
 
-func evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[string]uint32, requireIfIndex bool) (map[int]evpnVXLANPlan, error) {
+func (p *VPPPlugin) evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[string]uint32, requireIfIndex bool) (map[int]evpnVXLANPlan, error) {
 	if cfg == nil || cfg.Protocols == nil || cfg.Protocols.EVPN == nil || len(cfg.Protocols.EVPN.VNIs) == 0 {
 		return nil, nil
 	}
@@ -68,6 +103,30 @@ func evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[string]uint32, req
 	sort.Ints(ids)
 
 	plans := make(map[int]evpnVXLANPlan, len(ids))
+	accessPorts := make(map[string]int)
+	managed := make(map[string]bool)
+	dual := make(map[string]bool)
+	for _, id := range ids {
+		v := cfg.Protocols.EVPN.VNIs[id]
+		if v != nil && v.GatewayAddress != "" {
+			managed[v.RoutingInstance] = true
+			if v.GatewayAddressV6 != "" {
+				dual[v.RoutingInstance] = true
+			}
+		}
+		if v == nil || v.AccessInterface == "" {
+			continue
+		}
+		name := v.AccessInterface
+		if v.Type != "l2" || v.RemoteVTEP != "" || v.MulticastGroup != "" || v.VLANID != 0 ||
+			cfg.Interfaces[name] == nil || len(cfg.Interfaces[name].Units) != 0 || accessPorts[name] != 0 {
+			return nil, fmt.Errorf("EVPN VNI %d: access-interface %s requires a dedicated untagged port without units on a dynamic L2 VNI", id, name)
+		}
+		if _, ok := ifaceIndex[name]; requireIfIndex && !ok {
+			return nil, fmt.Errorf("EVPN VNI %d: access-interface %s missing in VPP", id, name)
+		}
+		accessPorts[name] = id
+	}
 	for _, id := range ids {
 		vni := cfg.Protocols.EVPN.VNIs[id]
 		if vni == nil {
@@ -83,24 +142,49 @@ func evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[string]uint32, req
 			return nil, fmt.Errorf("EVPN VNI %d: bridge-domain is required for VPP VXLAN L2 dataplane", id)
 		}
 		var routingTableID uint32
-		if vni.Type == "l3" {
+		if vni.Type == "l3" || vni.GatewayAddress != "" {
 			plan, ok := routingPlans[vni.RoutingInstance]
 			if !ok {
 				return nil, fmt.Errorf("EVPN VNI %d: routing-instance %s is not configured for VPP VXLAN L3 dataplane", id, vni.RoutingInstance)
 			}
 			routingTableID = plan.tableID
 		}
-		if vni.MulticastGroup == "" && vni.RemoteVTEP == "" {
-			return nil, fmt.Errorf("EVPN VNI %d: multicast-group or remote-vtep is required for VPP VXLAN dataplane", id)
-		}
+		dynamic := vni.MulticastGroup == "" && vni.RemoteVTEP == ""
 		if vni.MulticastGroup != "" && vni.RemoteVTEP != "" {
 			return nil, fmt.Errorf("EVPN VNI %d: multicast-group and remote-vtep are mutually exclusive for VPP VXLAN dataplane", id)
 		}
 		if vni.SourceInterface == "" {
 			return nil, fmt.Errorf("EVPN VNI %d: source-interface is required for VPP VXLAN dataplane", id)
 		}
+		if accessPorts[vni.SourceInterface] != 0 {
+			return nil, fmt.Errorf("EVPN VNI %d: source-interface cannot be an access-interface", id)
+		}
 		if cfg.Interfaces == nil || cfg.Interfaces[vni.SourceInterface] == nil {
 			return nil, fmt.Errorf("EVPN VNI %d: source-interface %s is not configured", id, vni.SourceInterface)
+		}
+		if dynamic {
+			src := net.ParseIP(vni.SourceAddress).To4()
+			if src == nil || !src.IsGlobalUnicast() {
+				return nil, fmt.Errorf("EVPN VNI %d: dynamic %s requires an IPv4 source-address", id, vni.Type)
+			}
+			if _, ok := ifaceIndex[vni.SourceInterface]; requireIfIndex && !ok {
+				return nil, fmt.Errorf("EVPN VNI %d: source-interface %s is not present in VPP", id, vni.SourceInterface)
+			}
+			if vni.Type == "l3" || vni.GatewayAddress != "" {
+				if _, ok := p.client.(pkgvpp.IRBClient); !ok || routingTableID == 0 {
+					return nil, fmt.Errorf("EVPN VNI %d: missing IRB client or tenant table", id)
+				}
+			}
+			plans[id] = evpnVXLANPlan{
+				vni: id, bridgeID: uint32(id), bridgeDomain: vni.BridgeDomain,
+				routingInstance: vni.RoutingInstance, routingTableID: routingTableID,
+				gateway: vni.GatewayAddress, managedL3: vni.Type == "l3" && managed[vni.RoutingInstance],
+				gateway6: vni.GatewayAddressV6, dual: vni.GatewayAddressV6 != "" || (vni.Type == "l3" && dual[vni.RoutingInstance]),
+				dynamic: true, sourceInterface: vni.SourceInterface,
+				access: vni.AccessInterface, accessIndex: ifaceIndex[vni.AccessInterface],
+				request: pkgvpp.VXLANRequest{VNI: uint32(id), SourceAddress: src},
+			}
+			continue
 		}
 
 		dstValue := vni.MulticastGroup
@@ -213,6 +297,10 @@ func evpnPlansToCreate(oldPlans, newPlans map[int]evpnVXLANPlan) []evpnVXLANPlan
 
 func evpnPlansEqual(a, b evpnVXLANPlan) bool {
 	return a.vni == b.vni &&
+		a.dynamic == b.dynamic &&
+		a.gateway == b.gateway && a.managedL3 == b.managedL3 &&
+		a.gateway6 == b.gateway6 && a.dual == b.dual &&
+		a.access == b.access && a.accessIndex == b.accessIndex &&
 		a.bridgeID == b.bridgeID &&
 		a.bridgeDomain == b.bridgeDomain &&
 		a.routingInstance == b.routingInstance &&
@@ -238,6 +326,9 @@ func evpnBridgeDomain(plan evpnVXLANPlan) pkgvpp.BridgeDomain {
 }
 
 func (p *VPPPlugin) createEVPNVXLAN(ctx context.Context, plan evpnVXLANPlan, rollback *[]func(context.Context) error) error {
+	if plan.dynamic {
+		return p.addDynamicVNI(ctx, plan, rollback)
+	}
 	if !plan.request.L3 {
 		bridge := evpnBridgeDomain(plan)
 		if err := p.client.AddBridgeDomain(ctx, bridge); err != nil {
@@ -314,6 +405,21 @@ func (p *VPPPlugin) setEVPNVXLANL3Tables(ctx context.Context, ifIndex uint32, ta
 }
 
 func (p *VPPPlugin) deleteEVPNVXLAN(ctx context.Context, plan evpnVXLANPlan, rollback *[]func(context.Context) error) error {
+	if plan.dynamic {
+		v := p.evpnSync[plan.vni]
+		if v == nil {
+			return fmt.Errorf("dynamic VNI %d is not managed", plan.vni)
+		}
+		if err := p.removeDynamicVNI(ctx, v); err != nil {
+			return err
+		}
+		if rollback != nil {
+			*rollback = append(*rollback, func(ctx context.Context) error {
+				return p.addDynamicVNI(ctx, plan, nil)
+			})
+		}
+		return nil
+	}
 	var (
 		ifIndex       uint32
 		hadIfIndex    bool

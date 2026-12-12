@@ -2,6 +2,7 @@ package frr
 
 import (
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
 
@@ -248,6 +249,20 @@ func writeVRFEVPNConfig(b *strings.Builder, vrf VRFConfig) error {
 	}
 
 	fmt.Fprintf(b, "router bgp %d vrf %s\n", vrf.ASN, vrf.Name)
+	for i, networks := range [][]string{vrf.EVPN.IPv4Networks, vrf.EVPN.IPv6Networks} {
+		if len(networks) == 0 {
+			continue
+		}
+		fmt.Fprintf(b, " address-family %s unicast\n", []string{"ipv4", "ipv6"}[i])
+		for _, network := range networks {
+			prefix, err := netip.ParsePrefix(network)
+			if err != nil || prefix.Addr().Is6() != (i == 1) || prefix != prefix.Masked() {
+				return NewInvalidConfigError(fmt.Sprintf("VRF %s: invalid EVPN network %q", vrf.Name, network))
+			}
+			fmt.Fprintf(b, "  network %s\n", prefix)
+		}
+		b.WriteString(" exit-address-family\n")
+	}
 	b.WriteString(" !\n")
 	b.WriteString(" address-family l2vpn evpn\n")
 	if vrf.EVPN.AdvertiseIPv4Unicast {

@@ -698,6 +698,7 @@ func TestV08EVPNConfigXMLRoundTrip(t *testing.T) {
 					SourceAddress:      "192.0.2.1",
 					MulticastGroup:     "239.0.0.10",
 				},
+				10020: {VNI: 10020, Type: "l2", BridgeDomain: "BD-20", AccessInterface: "ge-0/0/1", GatewayAddress: "172.23.1.1/24", RoutingInstance: "BLUE"},
 				20010: {
 					VNI:             20010,
 					Type:            "l3",
@@ -719,6 +720,8 @@ func TestV08EVPNConfigXMLRoundTrip(t *testing.T) {
 		"<bridge-domain>BD-10</bridge-domain>",
 		"<routing-instance>BLUE</routing-instance>",
 		"<remote-vtep>198.51.100.20</remote-vtep>",
+		"<access-interface>ge-0/0/1</access-interface>",
+		"<gateway-address>172.23.1.1/24</gateway-address>",
 	} {
 		if !strings.Contains(xmlStr, want) {
 			t.Fatalf("ConfigToXML() missing %q:\n%s", want, xmlStr)
@@ -736,6 +739,8 @@ func TestV08EVPNConfigXMLRoundTrip(t *testing.T) {
 		"set protocols evpn vni 10010 vrf-target import target:65000:10011",
 		"set protocols evpn vni 20010 routing-instance BLUE",
 		"set protocols evpn vni 20010 remote-vtep 198.51.100.20",
+		"set protocols evpn vni 10020 access-interface ge-0/0/1",
+		"set protocols evpn vni 10020 gateway-address 172.23.1.1/24",
 	} {
 		if !strings.Contains(setCommands, want) {
 			t.Fatalf("ToSetCommands() missing %q:\n%s", want, setCommands)

@@ -55,6 +55,7 @@
 ## 開発とリリース
 
 - [ビルドとテスト](development.md)
+- [2〜3 台の VM で VXLAN と EVPN を検証する](vxlan-lab.ja.md)
 - [govpp と VPP の互換性](govpp-compatibility.md)
 - [JSON Schema の規約](json-schema-convention.md)
 - [リリース手順](release-process.md)
@@ -63,7 +64,7 @@
 
 ## 旧版のリリース記録
 
-以下は当時の記録です。v0.12.x には上記の導入・更新手順を使用してください。
+以下は当時の記録です。v0.13.x には上記の導入・更新手順を使用してください。
 
 - [v0.11 未完了の検証項目](v0.11-deferred-gates.ja.md)
 - [v0.10 運用手順](v0.10-operational-runbook.ja.md)

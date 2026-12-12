@@ -295,6 +295,9 @@ type EVPNVNI struct {
 	SourceAddress      string   `json:"source-address,omitempty"`
 	MulticastGroup     string   `json:"multicast-group,omitempty"`
 	RemoteVTEP         string   `json:"remote-vtep,omitempty"`
+	AccessInterface    string   `json:"access-interface,omitempty"`
+	GatewayAddress     string   `json:"gateway-address,omitempty"`
+	GatewayAddressV6   string   `json:"gateway-address-v6,omitempty"`
 }
 
 // MPLSConfig represents MPLS forwarding configuration.

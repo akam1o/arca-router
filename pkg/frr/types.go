@@ -83,11 +83,14 @@ type BGPRedistribution struct {
 
 // EVPNConfig represents FRR EVPN/VXLAN BGP configuration.
 type EVPNConfig struct {
-	VNIs []EVPNVNI
+	VNIs             []EVPNVNI
+	FreezeDuplicates bool
 }
 
 // EVPNVNI represents one EVPN VNI in FRR format.
 type EVPNVNI struct {
+	GatewayAddress     string
+	GatewayAddressV6   string
 	VNI                int
 	Type               string
 	BridgeDomain       string
@@ -241,6 +244,8 @@ type VRFConfig struct {
 
 // VRFEVPNConfig represents per-VRF EVPN address-family configuration.
 type VRFEVPNConfig struct {
+	IPv4Networks         []string
+	IPv6Networks         []string
 	ImportTargets        []string
 	ExportTargets        []string
 	AdvertiseIPv4Unicast bool

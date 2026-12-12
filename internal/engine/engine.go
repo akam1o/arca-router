@@ -105,6 +105,14 @@ func (e *Engine) Running() *model.RouterConfig {
 	return model.NewRouterConfig()
 }
 
+// WithRunningConfig serializes dataplane recovery with the entire apply
+// transaction, including rollback. The callback must not call Apply.
+func (e *Engine) WithRunningConfig(fn func(*model.RouterConfig) error) error {
+	e.applyMu.Lock()
+	defer e.applyMu.Unlock()
+	return fn(e.Running())
+}
+
 // RunningSnapshot returns the current running snapshot (version, hash, etc.).
 func (e *Engine) RunningSnapshot() *model.ConfigSnapshot {
 	e.mu.RLock()

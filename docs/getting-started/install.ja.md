@@ -4,7 +4,7 @@
 
 新規の検証用ホスト（x86_64、systemd、メモリ 4 GB 以上）に管理用と転送専用 2 本の NIC を用意します。既存ルータは[バックアップと更新](../operations/maintenance.ja.md)から始めてください。
 
-[Releases](https://github.com/akam1o/arca-router/releases) から対象 OS 用の v0.12.x パッケージを空のディレクトリにダウンロードし、そこでパッケージの操作を行います。
+[Releases](https://github.com/akam1o/arca-router/releases) から対象 OS 用の v0.13.x パッケージを空のディレクトリにダウンロードし、そこでパッケージの操作を行います。
 
 ## Debian 12 / 13
 

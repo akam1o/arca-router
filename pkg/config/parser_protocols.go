@@ -130,6 +130,27 @@ func (p *Parser) parseEVPN(pc *ProtocolConfig) error {
 		evpnVNI.VRFTarget = p.current.Value
 		p.nextToken()
 		return nil
+	case "gateway-address-v6":
+		if p.current.Type != TokenWord {
+			return p.error("expected IPv6 gateway CIDR")
+		}
+		evpnVNI.GatewayAddressV6 = p.current.Value
+		p.nextToken()
+		return nil
+	case "gateway-address":
+		if p.current.Type != TokenWord {
+			return p.error("expected EVPN gateway address with prefix length")
+		}
+		evpnVNI.GatewayAddress = p.current.Value
+		p.nextToken()
+		return nil
+	case "access-interface":
+		if p.current.Type != TokenWord {
+			return p.error("expected EVPN access interface")
+		}
+		evpnVNI.AccessInterface = p.current.Value
+		p.nextToken()
+		return nil
 	case "source-interface":
 		if p.current.Type != TokenWord {
 			return p.error("expected EVPN source interface")

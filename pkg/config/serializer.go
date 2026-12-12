@@ -460,6 +460,15 @@ func writeEVPN(b *strings.Builder, evpn *EVPNConfig) {
 		if entry.RemoteVTEP != "" {
 			writeLine(b, "%s remote-vtep %s", base, entry.RemoteVTEP)
 		}
+		if entry.AccessInterface != "" {
+			writeLine(b, "%s access-interface %s", base, entry.AccessInterface)
+		}
+		if entry.GatewayAddress != "" {
+			writeLine(b, "%s gateway-address %s", base, entry.GatewayAddress)
+		}
+		if entry.GatewayAddressV6 != "" {
+			writeLine(b, "%s gateway-address-v6 %s", base, entry.GatewayAddressV6)
+		}
 	}
 }
 
