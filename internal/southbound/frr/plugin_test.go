@@ -1128,10 +1128,10 @@ func (r fakeBFDStatusReader) ReadBFDStatus(ctx context.Context) (*pkgfrr.BFDStat
 	return r.status, nil
 }
 
-func TestSelectBackendForFRRVersionUsesFileBackendOnFRR10(t *testing.T) {
+func TestSelectBackendForFRRVersionUsesFileBackendWithoutMgmtd(t *testing.T) {
 	p := NewFRRPlugin(testLogger())
 	p.detectVersion = func(context.Context) (pkgfrr.FRRVersion, error) {
-		return pkgfrr.FRRVersion{Major: 10, Minor: 3}, nil
+		return pkgfrr.FRRVersion{Major: 8, Minor: 4}, nil
 	}
 
 	p.selectBackendForFRRVersion(context.Background())
@@ -1149,8 +1149,8 @@ func TestSelectBackendForFRRVersionUsesFileBackendOnFRR10(t *testing.T) {
 
 func TestSelectBackendForFRRVersionKeepsTransactionalBackend(t *testing.T) {
 	for name, detect := range map[string]func(context.Context) (pkgfrr.FRRVersion, error){
-		"frr9": func(context.Context) (pkgfrr.FRRVersion, error) {
-			return pkgfrr.FRRVersion{Major: 9, Minor: 1}, nil
+		"frr10": func(context.Context) (pkgfrr.FRRVersion, error) {
+			return pkgfrr.FRRVersion{Major: 10, Minor: 3}, nil
 		},
 		"detection failure": func(context.Context) (pkgfrr.FRRVersion, error) {
 			return pkgfrr.FRRVersion{}, errors.New("vtysh not found")

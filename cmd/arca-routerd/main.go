@@ -205,8 +205,8 @@ func parseFlags() *daemonFlags {
 		"SNMPv2c UDP listen address (disabled when empty)")
 	flag.StringVar(&f.snmpCommunity, "snmp-community", "",
 		"SNMPv2c read-only community (overrides system services snmp config; required when SNMP is enabled)")
-	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", string(pkgfrr.BackendModeTransactional),
-		"FRR apply backend: transactional or file (transactional falls back to file outside FRR 9.x)")
+	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", string(pkgfrr.BackendModeFile),
+		"FRR apply backend: file, or experimental transactional (FRR 9+ mgmtd; cannot apply BGP, OSPF, BFD, or VRRP)")
 
 	flag.Parse()
 	return f

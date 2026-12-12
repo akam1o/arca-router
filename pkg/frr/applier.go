@@ -12,10 +12,12 @@ type BackendMode string
 
 const (
 	// BackendModeTransactional applies FRR changes through FRR's management
-	// transaction commands. This is the preferred v0.5 path.
+	// transaction commands. Experimental: FRR mgmtd does not manage bgpd,
+	// ospfd, bfdd, or vrrpd.
 	BackendModeTransactional BackendMode = "transactional"
 
-	// BackendModeFile keeps the legacy full-file generation plus reload path.
+	// BackendModeFile writes frr.conf and applies it with frr-reload.py. This is
+	// the default backend.
 	BackendModeFile BackendMode = "file"
 )
 
@@ -31,18 +33,12 @@ func ParseBackendMode(mode string) (BackendMode, error) {
 	}
 }
 
-const (
-	// firstFRRVersionWithTransactionalSupport is the first FRR major release
-	// with mgmtd and `configure terminal file-lock`. Debian 12 ships FRR 8.4,
-	// which has no mgmtd at all.
-	firstFRRVersionWithTransactionalSupport = 9
-
-	// firstFRRVersionWithoutTransactionalSupport is the first FRR major release
-	// whose mgmtd no longer accepts the protocol YANG paths generated for the
-	// transactional backend (bgpd, ospfd, bfdd, and vrrpd are not mgmtd clients,
-	// and the staticd path-list schema changed). Debian 13 ships FRR 10.3.
-	firstFRRVersionWithoutTransactionalSupport = 10
-)
+// firstFRRVersionWithTransactionalSupport is the first FRR major release with
+// mgmtd and `configure terminal file-lock`. Debian 12 ships FRR 8.4, which has
+// no mgmtd. Even on FRR 9+, mgmtd only manages staticd, zebra, and RIP, so the
+// transactional backend cannot apply BGP, OSPF, BFD, or VRRP and is
+// experimental; the file backend is the default.
+const firstFRRVersionWithTransactionalSupport = 9
 
 var frrVersionPattern = regexp.MustCompile(`FRRouting (\d+)\.(\d+)`)
 
@@ -56,11 +52,10 @@ func (v FRRVersion) String() string {
 	return fmt.Sprintf("%d.%d", v.Major, v.Minor)
 }
 
-// SupportsTransactionalBackend reports whether the transactional backend can
-// apply arca-router's generated management operations on this FRR release.
+// SupportsTransactionalBackend reports whether this FRR release has the mgmtd
+// candidate datastore the experimental transactional backend needs.
 func (v FRRVersion) SupportsTransactionalBackend() bool {
-	return v.Major >= firstFRRVersionWithTransactionalSupport &&
-		v.Major < firstFRRVersionWithoutTransactionalSupport
+	return v.Major >= firstFRRVersionWithTransactionalSupport
 }
 
 // ParseFRRVersion extracts the FRR version from `vtysh -c "show version"` output.
@@ -87,6 +82,41 @@ func DetectFRRVersion(ctx context.Context) (FRRVersion, error) {
 		return FRRVersion{}, fmt.Errorf("query FRR version: %w", err)
 	}
 	return ParseFRRVersion(string(output))
+}
+
+// SoftRefreshBGP asks every BGP peer to resend its routes and re-advertises
+// ours, so import and export policy changes take effect immediately as they do
+// on Junos. FRR does not re-evaluate updates it already discarded, for example
+// while `bgp ebgp-requires-policy` was in effect.
+func SoftRefreshBGP(ctx context.Context, cfg *Config) error {
+	commands := bgpSoftRefreshCommands(cfg)
+	if len(commands) == 0 {
+		return nil
+	}
+	if _, err := runVtyshMgmtSession(ctx, commands); err != nil {
+		return fmt.Errorf("soft refresh BGP peers: %w", err)
+	}
+	return nil
+}
+
+func bgpSoftRefreshCommands(cfg *Config) []string {
+	if cfg == nil || cfg.BGP == nil {
+		return nil
+	}
+	instances := []string{""}
+	for _, vrf := range cfg.VRFs {
+		if vrf.ASN != 0 {
+			instances = append(instances, "vrf "+vrf.Name+" ")
+		}
+	}
+	var commands []string
+	for _, instance := range instances {
+		commands = append(commands, "clear bgp "+instance+"ipv4 unicast * soft")
+		if cfg.BGP.IPv6Unicast {
+			commands = append(commands, "clear bgp "+instance+"ipv6 unicast * soft")
+		}
+	}
+	return commands
 }
 
 // Applier applies a generated FRR config through a concrete backend.

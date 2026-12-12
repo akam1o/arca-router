@@ -121,6 +121,10 @@ func GenerateFRRConfig(cfg *config.Config) (*Config, error) {
 		frrConfig.VRFs = vrfs
 	}
 
+	if frrConfig.BGP != nil {
+		frrConfig.BGP.Redistributions = bgpExportRedistributions(frrConfig.BGP, frrConfig.RouteMaps)
+	}
+
 	if frrConfig.BGP != nil && frrConfig.BGP.EVPN != nil {
 		vrfs, err := applyEVPNToVRFs(frrConfig.BGP.EVPN, frrConfig.VRFs)
 		if err != nil {

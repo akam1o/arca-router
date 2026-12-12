@@ -27,6 +27,9 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 	if cfg.RouterID != "" {
 		fmt.Fprintf(&b, " bgp router-id %s\n", cfg.RouterID)
 	}
+	// Junos accepts all BGP routes without an import policy. FRR otherwise
+	// discards eBGP updates (RFC 8212) until a policy is attached.
+	b.WriteString(" no bgp ebgp-requires-policy\n")
 
 	// Sort neighbors for deterministic output (test stability)
 	neighbors := make([]BGPNeighbor, len(cfg.Neighbors))
@@ -72,6 +75,7 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 				}
 			}
 		}
+		writeBGPRedistributions(&b, cfg.Redistributions, false)
 
 		b.WriteString(" exit-address-family\n")
 	}
@@ -93,6 +97,7 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 				}
 			}
 		}
+		writeBGPRedistributions(&b, cfg.Redistributions, true)
 
 		b.WriteString(" exit-address-family\n")
 	}
@@ -108,6 +113,77 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 	b.WriteString("!\n")
 
 	return b.String(), nil
+}
+
+func writeBGPRedistributions(b *strings.Builder, redistributions []BGPRedistribution, ipv6 bool) {
+	for _, r := range redistributions {
+		if r.IPv6 != ipv6 {
+			continue
+		}
+		if r.RouteMap != "" {
+			fmt.Fprintf(b, "  redistribute %s route-map %s\n", r.Protocol, r.RouteMap)
+		} else {
+			fmt.Fprintf(b, "  redistribute %s\n", r.Protocol)
+		}
+	}
+}
+
+// bgpExportRedistributions derives `redistribute` statements from the
+// `from protocol` conditions of BGP export policies. Junos export policies see
+// every active route, while FRR outbound route-maps only see the BGP table, so
+// matched non-BGP protocols must be redistributed first. When neighbors use
+// different export policies for one protocol, the routes are redistributed
+// unfiltered and each neighbor's outbound route-map still applies.
+func bgpExportRedistributions(cfg *BGPConfig, routeMaps []RouteMap) []BGPRedistribution {
+	if cfg == nil {
+		return nil
+	}
+	maps := make(map[string]RouteMap, len(routeMaps))
+	for _, rm := range routeMaps {
+		maps[rm.Name] = rm
+	}
+	type key struct {
+		protocol string
+		ipv6     bool
+	}
+	selected := make(map[key]string)
+	var order []key
+	for _, n := range cfg.Neighbors {
+		rm, ok := maps[n.RouteMapOut]
+		if n.RouteMapOut == "" || !ok {
+			continue
+		}
+		for _, entry := range rm.Entries {
+			protocol := entry.MatchProtocol
+			if n.IsIPv6 && protocol == "ospf" || !n.IsIPv6 && protocol == "ospf6" {
+				continue
+			}
+			switch protocol {
+			case "static", "connected", "ospf", "ospf6":
+			default:
+				continue
+			}
+			k := key{protocol: protocol, ipv6: n.IsIPv6}
+			current, seen := selected[k]
+			if !seen {
+				selected[k] = n.RouteMapOut
+				order = append(order, k)
+			} else if current != n.RouteMapOut {
+				selected[k] = ""
+			}
+		}
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		if order[i].ipv6 != order[j].ipv6 {
+			return !order[i].ipv6
+		}
+		return order[i].protocol < order[j].protocol
+	})
+	redistributions := make([]BGPRedistribution, 0, len(order))
+	for _, k := range order {
+		redistributions = append(redistributions, BGPRedistribution{Protocol: k.protocol, RouteMap: selected[k], IPv6: k.ipv6})
+	}
+	return redistributions
 }
 
 func validateBGPConfig(cfg *BGPConfig) error {

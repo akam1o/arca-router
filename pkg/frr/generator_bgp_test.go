@@ -536,3 +536,53 @@ func TestGenerateBGPConfigWithRouteMaps(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateBGPConfigDisablesEBGPRequiresPolicy(t *testing.T) {
+	got, err := GenerateBGPConfig(&BGPConfig{
+		ASN:         65001,
+		IPv4Unicast: true,
+		Neighbors:   []BGPNeighbor{{IP: "10.0.12.2", RemoteAS: 65002}},
+	})
+	if err != nil {
+		t.Fatalf("GenerateBGPConfig() error = %v", err)
+	}
+	if !strings.Contains(got, " no bgp ebgp-requires-policy\n") {
+		t.Fatalf("GenerateBGPConfig() missing no bgp ebgp-requires-policy:\n%s", got)
+	}
+}
+
+func TestBGPExportRedistributions(t *testing.T) {
+	routeMaps := []RouteMap{
+		{Name: "EXPORT-STATIC", Entries: []RouteMapEntry{{Seq: 10, MatchProtocol: "static"}, {Seq: 20, MatchProtocol: "ospf"}}},
+		{Name: "EXPORT-OTHER", Entries: []RouteMapEntry{{Seq: 10, MatchProtocol: "static"}, {Seq: 20, MatchProtocol: "bgp"}}},
+		{Name: "EXPORT-V6", Entries: []RouteMapEntry{{Seq: 10, MatchProtocol: "connected"}, {Seq: 20, MatchProtocol: "ospf"}}},
+	}
+	cfg := &BGPConfig{
+		ASN:         65001,
+		IPv4Unicast: true,
+		IPv6Unicast: true,
+		Neighbors: []BGPNeighbor{
+			{IP: "10.0.12.2", RemoteAS: 65002, RouteMapOut: "EXPORT-STATIC"},
+			{IP: "10.0.13.2", RemoteAS: 65003, RouteMapOut: "EXPORT-OTHER"},
+			{IP: "2001:db8::2", RemoteAS: 65002, RouteMapOut: "EXPORT-V6", IsIPv6: true},
+		},
+	}
+	cfg.Redistributions = bgpExportRedistributions(cfg, routeMaps)
+
+	got, err := GenerateBGPConfig(cfg)
+	if err != nil {
+		t.Fatalf("GenerateBGPConfig() error = %v", err)
+	}
+	for _, want := range []string{
+		// Two export policies match static, so it is redistributed unfiltered.
+		"  redistribute ospf route-map EXPORT-STATIC\n  redistribute static\n exit-address-family",
+		"  redistribute connected route-map EXPORT-V6\n exit-address-family",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("GenerateBGPConfig() missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "redistribute bgp") {
+		t.Fatalf("GenerateBGPConfig() redistributes bgp:\n%s", got)
+	}
+}

@@ -59,7 +59,7 @@ check_systemd_unit() {
 
   local groups
   groups="$(systemd_value SupplementaryGroups || true)"
-  for group in vpp frrvty; do
+  for group in vpp frrvty frr; do
     if [[ " $groups " == *" $group "* ]]; then
       pass "$UNIT has supplementary group $group"
     else
@@ -82,15 +82,12 @@ check_systemd_unit() {
     fail "$UNIT grants CAP_SYS_ADMIN"
   fi
 
-  local rw_paths fragment
+  local rw_paths
   rw_paths="$(systemd_value ReadWritePaths || true)"
-  fragment="$(systemd_value FragmentPath || true)"
-  if [[ -n "$fragment" && -r "$fragment" ]] && grep -Eq '^[[:space:]]*ReadWritePaths=.*/etc/frr' "$fragment"; then
-    fail "$UNIT grants default /etc/frr writes; use a local drop-in only for file backend"
-  elif [[ "$rw_paths" == *"/etc/frr"* ]]; then
-    pass "$UNIT grants /etc/frr writes through a local drop-in for the file backend"
+  if [[ "$rw_paths" == *"/etc/frr"* ]]; then
+    pass "$UNIT can write /etc/frr for the FRR file backend"
   else
-    pass "$UNIT does not grant default /etc/frr writes"
+    fail "$UNIT cannot write /etc/frr; the FRR file backend will fail"
   fi
 }
 
@@ -174,7 +171,7 @@ check_frr_runtime() {
     if id "$DAEMON_USER" >/dev/null 2>&1; then
       local groups
       groups="$(id -nG "$DAEMON_USER" 2>/dev/null || true)"
-      for group in vpp frrvty; do
+      for group in vpp frrvty frr; do
         if [[ " $groups " == *" $group "* ]]; then
           pass "$DAEMON_USER is in group $group"
         else
@@ -191,7 +188,7 @@ check_frr_runtime() {
     group="$(stat_field /etc/frr/frr.conf '%G')"
     mode="$(stat_field /etc/frr/frr.conf '%a')"
     if [[ "$group" != "frr" ]]; then
-      warn "/etc/frr/frr.conf group is $group, want frr for file backend"
+      fail "/etc/frr/frr.conf group is $group, want frr for file backend"
     fi
     # The file backend replaces frr.conf through a temp file and rename, so it
     # needs group write and search access on /etc/frr itself.
@@ -199,7 +196,7 @@ check_frr_runtime() {
     dir_group="$(stat_field /etc/frr '%G')"
     dir_mode="$(stat_field /etc/frr '%a')"
     if [[ "$dir_group" != "frr" ]] || (( (8#$dir_mode & 0030) != 0030 )); then
-      warn "/etc/frr is $dir_group mode $dir_mode; file backend needs group frr with group write/search access"
+      fail "/etc/frr is $dir_group mode $dir_mode; file backend needs group frr with group write/search access"
     else
       pass "/etc/frr is group-writable for file backend"
     fi

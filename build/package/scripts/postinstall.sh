@@ -16,6 +16,7 @@ fi
 # Add arca-router to groups needed by the default v0.5 backends.
 usermod -aG vpp arca-router 2>/dev/null || echo "Warning: vpp group not found. Ensure VPP is installed."
 usermod -aG frrvty arca-router 2>/dev/null || echo "Warning: frrvty group not found. Ensure FRR is installed."
+usermod -aG frr arca-router 2>/dev/null || echo "Warning: frr group not found. Ensure FRR is installed."
 
 # Reload systemd to recognize new service
 systemctl daemon-reload >/dev/null 2>&1 || true
@@ -29,8 +30,19 @@ chmod 0750 /var/log/arca-router || true
 
 # The default FRR apply backend is transactional and uses vtysh/mgmtd.
 # arca-router treats vrrpd and bfdd as part of the standard appliance router daemon set.
-# Do not grant /etc/frr write access by default. The legacy file backend can be
-# enabled with --frr-apply-mode=file plus a local systemd/group permission override.
+# The default FRR file backend replaces /etc/frr/frr.conf through a temporary
+# file, so the frr group needs write and search access on /etc/frr. Debian's frr
+# package keeps it at 0750 (Debian 12) or 0700 via dpkg-statoverride (Debian 13).
+if [ -d /etc/frr ] && getent group frr >/dev/null 2>&1; then
+    if command -v dpkg-statoverride >/dev/null 2>&1; then
+        dpkg-statoverride --update --add --force-statoverride-add frr frr 0770 /etc/frr 2>/dev/null || true
+    else
+        chgrp frr /etc/frr && chmod 0770 /etc/frr || true
+    fi
+    if [ -f /etc/frr/frr.conf ]; then
+        chgrp frr /etc/frr/frr.conf && chmod 0660 /etc/frr/frr.conf || true
+    fi
+fi
 
 # SELinux context for log directory (RHEL 9)
 if command -v semanage >/dev/null 2>&1 && command -v restorecon >/dev/null 2>&1; then
@@ -54,17 +66,11 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 # Check required FRR daemon enablement.
-# FRR 9.0+ (e.g. Debian 13) always starts mgmtd and omits it from /etc/frr/daemons.
-# FRR 8.x (e.g. Debian 12) has no mgmtd; arca-routerd then uses the file backend.
-FRR_MGMTD_ALWAYS_ON=0
-if [ -f /usr/lib/frr/frrcommon.sh ] && grep -Fq '"$daemon" = mgmtd' /usr/lib/frr/frrcommon.sh; then
-    FRR_MGMTD_ALWAYS_ON=1
-fi
-if [ -f /etc/frr/daemons ] && [ ! -x /usr/lib/frr/mgmtd ] && [ ! -x /usr/libexec/frr/mgmtd ]; then
-    echo "NOTE: FRR mgmtd is not installed; arca-routerd will use the FRR file backend (see docs/frr-setup-debian.md)."
-elif [ -f /etc/frr/daemons ] && [ "$FRR_MGMTD_ALWAYS_ON" != "1" ] && ! grep -q '^mgmtd=yes' /etc/frr/daemons; then
-    echo "WARNING: FRR mgmtd is not enabled. Set mgmtd=yes in /etc/frr/daemons for the default transactional apply backend."
-fi
+for daemon in bgpd ospfd ospf6d; do
+    if [ -f /etc/frr/daemons ] && ! grep -q "^${daemon}=yes" /etc/frr/daemons; then
+        echo "WARNING: FRR ${daemon} is not enabled. Set ${daemon}=yes in /etc/frr/daemons."
+    fi
+done
 if [ -f /etc/frr/daemons ] && ! grep -q '^vrrpd=yes' /etc/frr/daemons; then
     echo "WARNING: FRR vrrpd is not enabled. Set vrrpd=yes in /etc/frr/daemons for standard HA/VRRP support."
 fi
@@ -101,11 +107,11 @@ if [ "$INSTALL_MODE" = "install" ]; then
     # Initial installation
     echo ""
     echo "=========================================="
-    echo "ARCA Router v0.6 unified daemon has been installed."
+    echo "ARCA Router has been installed."
     echo ""
     echo "Prerequisites:"
     echo "- VPP 24.10 release series with linux-cp plugin enabled"
-    echo "- FRR 8.0+ (bgpd, ospfd, zebra, staticd, mgmtd, vrrpd, bfdd)"
+    echo "- FRR 8.4+ with frr-pythontools (bgpd, ospfd, ospf6d, vrrpd, bfdd enabled)"
     echo ""
     echo "Next steps:"
     echo "1. Copy example configs:"
@@ -119,9 +125,7 @@ if [ "$INSTALL_MODE" = "install" ]; then
     echo "   # log out and back in before running arca as that user"
     echo ""
     echo "4. Ensure VPP/FRR are running and required FRR daemons are enabled:"
-    echo "   grep '^mgmtd=yes' /etc/frr/daemons"
-    echo "   grep '^vrrpd=yes' /etc/frr/daemons"
-    echo "   grep '^bfdd=yes' /etc/frr/daemons"
+    echo "   grep -E '^(bgpd|ospfd|ospf6d|vrrpd|bfdd)=yes' /etc/frr/daemons"
     echo "   systemctl start vpp frr"
     echo ""
     echo "5. Enable and start arca-router:"

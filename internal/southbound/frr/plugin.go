@@ -23,7 +23,8 @@ type FRRPlugin struct {
 	healthCheck func(context.Context) error
 	// detectVersion selects the file backend on FRR releases that cannot
 	// apply transactional management operations.
-	detectVersion func(context.Context) (pkgfrr.FRRVersion, error)
+	detectVersion  func(context.Context) (pkgfrr.FRRVersion, error)
+	softRefreshBGP func(context.Context, *pkgfrr.Config) error
 
 	statusReader    pkgfrr.VRRPStatusReader
 	bfdStatusReader pkgfrr.BFDStatusReader
@@ -54,6 +55,7 @@ func NewFRRPluginWithApplyMode(log *slog.Logger, mode pkgfrr.BackendMode) *FRRPl
 		log:             log.With("plugin", "frr", "apply_mode", string(mode)),
 		healthCheck:     defaultFRRHealthCheck,
 		detectVersion:   pkgfrr.DetectFRRVersion,
+		softRefreshBGP:  pkgfrr.SoftRefreshBGP,
 		statusReader:    pkgfrr.NewVtyshVRRPStatusReader(),
 		bfdStatusReader: pkgfrr.NewVtyshBFDStatusReader(),
 	}
@@ -89,9 +91,8 @@ func (p *FRRPlugin) selectBackendForFRRVersion(ctx context.Context) {
 	}
 	p.applier = p.fileBackendApplier()
 	p.mode = pkgfrr.BackendModeFile
-	p.log.Warn("FRR release does not support the transactional apply backend; using the file backend",
-		slog.String("frr_version", version.String()),
-		slog.String("requirement", "arca-router needs the frr group and ReadWritePaths=/etc/frr; see docs/frr-setup-debian.md"))
+	p.log.Warn("FRR release has no mgmtd for the transactional apply backend; using the file backend",
+		slog.String("frr_version", version.String()))
 }
 
 func (p *FRRPlugin) Close() error {
@@ -229,6 +230,13 @@ func (p *FRRPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	if !applied {
 		if err := applier.ApplyConfig(ctx, configContent, frrConfig); err != nil {
 			return fmt.Errorf("apply FRR config: %w", err)
+		}
+	}
+
+	if applyMode == pkgfrr.BackendModeFile && p.softRefreshBGP != nil && (diff.BGPChanged || diff.PolicyChanged || diff.RoutingInstancesChanged) {
+		if err := p.softRefreshBGP(ctx, frrConfig); err != nil {
+			// The configuration is applied; peers converge on their next update.
+			p.log.Warn("BGP soft refresh after FRR apply failed", slog.Any("error", err))
 		}
 	}
 

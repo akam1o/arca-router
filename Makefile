@@ -262,11 +262,8 @@ security-audit: ## Audit installed service users, capabilities, and file/socket 
 
 package-lint: ## Validate package metadata and current service expectations
 	@echo "Linting package metadata..."
-	@grep -q 'SupplementaryGroups=vpp frrvty' build/systemd/arca-routerd.service
-	@if grep -Eq '^[[:space:]]*ReadWritePaths=.*\/etc\/frr' build/systemd/arca-routerd.service; then \
-		echo "Error: default service must not grant direct /etc/frr writes"; \
-		exit 1; \
-	fi
+	@grep -q 'SupplementaryGroups=vpp frrvty frr' build/systemd/arca-routerd.service
+	@grep -Eq '^ReadWritePaths=.* /etc/frr( |$$)' build/systemd/arca-routerd.service
 	@grep -q 'observability/grafana/arca-routerd-dashboard.json' $(NFPM_CONFIG)
 	@grep -q '/usr/share/arca-router/grafana/arca-routerd-dashboard.json' $(NFPM_CONFIG)
 	@grep -Fq 'vpp < 25.0' $(NFPM_CONFIG)
@@ -286,7 +283,7 @@ package-lint: ## Validate package metadata and current service expectations
 		echo "Error: only the unified arca-routerd systemd service should be packaged"; \
 		exit 1; \
 	fi
-	@grep -q 'mgmtd=yes' build/package/scripts/postinstall.sh
+	@grep -q 'usermod -aG frr arca-router' build/package/scripts/postinstall.sh
 	@grep -q 'vrrpd=yes' build/package/scripts/postinstall.sh
 	@echo "Package metadata OK"
 
