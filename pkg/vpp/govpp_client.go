@@ -14,22 +14,22 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/af_packet"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/dev"
 	vppif "github.com/akam1o/arca-router/pkg/vpp/binapi/interface"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/interface_types"
 	vppip "github.com/akam1o/arca-router/pkg/vpp/binapi/ip"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip_types"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/l2"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/lcp"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/mpls"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/rdma"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vpe"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/vrrp"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/vxlan"
 	"go.fd.io/govpp/adapter/socketclient"
 	"go.fd.io/govpp/adapter/statsclient"
 	"go.fd.io/govpp/api"
-	"github.com/akam1o/arca-router/pkg/vpp/binapi/af_packet"
-	"github.com/akam1o/arca-router/pkg/vpp/binapi/l2"
-	"github.com/akam1o/arca-router/pkg/vpp/binapi/vrrp"
-	"github.com/akam1o/arca-router/pkg/vpp/binapi/vxlan"
 	"go.fd.io/govpp/core"
 )
 
@@ -62,7 +62,7 @@ type vppVersion struct {
 }
 
 var supportedVPPVersions = []vppVersion{
-	{Major: 24, Minor: 10},
+	{Major: 26, Minor: 10},
 }
 
 // govppClient is the production VPP client using govpp
@@ -260,7 +260,7 @@ func (c *govppClient) checkVersionCompatibility() error {
 		return fmt.Errorf("VPP ShowVersion API returned error code: %d", reply.Retval)
 	}
 
-	// Parse version string (expected format: "24.10.x", "v24.10.x", "24.10-rc0", "24.10-rc0~...")
+	// Parse version string (expected format: "26.10.x", "v26.10.x", "26.10-rc0", "26.10-rc0~...")
 	version := strings.TrimSpace(reply.Version)
 	if version == "" {
 		return fmt.Errorf("VPP returned empty version string")
@@ -270,7 +270,7 @@ func (c *govppClient) checkVersionCompatibility() error {
 	version = strings.TrimPrefix(version, "v")
 
 	// Extract major.minor from version string (handle -rc, ~, and other suffixes)
-	// Examples: "24.10.0" -> "24.10", "24.10-rc0" -> "24.10", "24.10-rc0~123-abc" -> "24.10"
+	// Examples: "26.10.0" -> "26.10", "26.10-rc0" -> "26.10", "26.10-rc0~123-abc" -> "26.10"
 	versionCore := version
 	if idx := strings.IndexAny(version, "-~"); idx != -1 {
 		versionCore = version[:idx]
