@@ -4,7 +4,7 @@
 
 ### Breaking changes
 
-- **VPP 26.10 required**: arca-router moves from the VPP 24.10 to the 26.10 release series. arca-routerd refuses other series at connect, and the packages depend on `vpp`/`vpp-plugin-core` (DEB) or `vpp`/`vpp-plugins` (RPM) `>= 26.10, < 27.0`. Upgrade VPP and arca-router together; see the README
+- **VPP 26.10 required**: arca-router moves from the VPP 24.10 to the 26.10 release series. arca-routerd refuses other series at connect, and the packages depend on `vpp`/`vpp-plugin-core` (DEB) or `vpp`/`vpp-plugins` (RPM) `>= 26.10, < 27.0`. [Upgrade VPP and arca-router together](docs/operations/maintenance.md).
 - **Debian VPP repository**: install VPP from FD.io's `fdio/2610` repository (pinned build `26.10.0-27~g69027bb09`). Debian 13's apt rejects the `fdio/release` signing key
 
 ### Dataplane (VPP)

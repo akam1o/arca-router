@@ -7,6 +7,28 @@ Thanks for your interest in contributing to arca-router!
 - Search existing issues before opening a new one
 - For non-trivial changes, please open an issue or discussion first to align on approach
 
+## Documentation
+
+Keep the English (`page.md`) and Japanese (`page.ja.md`) manuals together.
+Use relative links so contributors can also read the Markdown on GitHub.
+For a new page, update both `docs/README` indexes and `mkdocs.yml`.
+Keep lab results tied to the versions actually tested.
+
+From the repository root with Python 3.12:
+
+```bash
+python3 -m venv .venv-docs
+. .venv-docs/bin/activate
+python -m pip install -r requirements-docs.txt
+mkdocs build --strict
+mkdocs serve
+```
+
+Check both languages in the preview. Pages without translations fall back
+to the original document. For publication, select **GitHub Actions** as the
+Pages source and set the repository variable `PUBLISH_DOCS` to `true`.
+The Documentation workflow publishes successful builds from `main` only.
+
 ## Developer Certificate of Origin (DCO)
 
 To keep contributions easy for individuals and companies, we use a lightweight sign-off process.

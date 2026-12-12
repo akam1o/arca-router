@@ -185,14 +185,8 @@ sudo semodule -i /usr/share/arca-router/selinux/arca-router-vpp.cil
 sudo semodule -l | grep arca-router
 ```
 
-Then configure `/etc/arca-router/hardware.yaml` and
-`/etc/arca-router/arca-router.conf` as described in the README, and start the
-daemon:
-
-```bash
-sudo systemctl enable --now arca-routerd
-sudo usermod -aG arca-router <admin-user>
-```
+Continue with [service checks and CLI access](getting-started/install.md),
+then [map the ports and bootstrap the router](getting-started/quick-start.md).
 
 ---
 

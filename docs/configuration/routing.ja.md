@@ -1,0 +1,54 @@
+# ルーティング設定ラボ
+
+[English](routing.md) | 日本語
+
+各例は独立しています。動的ルーティングではホスト A を `192.0.2.2` のルータに置き換えます。
+
+- [2 ポート構成](../getting-started/quick-start.ja.md)のアドレスを使います。
+- 設定の反映には [CLI コミット手順](../operations/maintenance.ja.md)を使います。
+- BGP は別の[ルータ 2 台の構成例](bgp.ja.md)を参照してください。
+
+## 静的経路
+
+```text
+set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2
+```
+
+`arca show routes` で `203.0.113.0/24` のネクストホップが `.2` であることを確認します。対向には宛先への転送設定と送信元への戻り経路が必要です。
+
+## OSPFv2 / OSPFv3
+
+```text
+set routing-options router-id 192.0.2.1
+set protocols ospf area 0.0.0.0 interface ge-0/0/0
+set protocols ospf area 0.0.0.0 interface ge-0/0/1 passive
+set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8::1/64
+set protocols ospf3 area 0.0.0.0 interface ge-0/0/0
+```
+
+対向は異なるルータ ID と `2001:db8::2/64` を使い、エリアを合わせます。`arca show ospf neighbor` と `arca show ospf3 neighbor` で 2 台間の Full 状態を確認します。passive の LAN 側に隣接はできません。ExStart で止まる場合は MTU を照合します。
+
+## BFD
+
+```text
+set protocols bfd profile fast receive-interval 300
+set protocols bfd profile fast transmit-interval 300
+set protocols bfd profile fast detect-multiplier 3
+set protocols bfd peer 192.0.2.2 local-address 192.0.2.1
+set protocols bfd peer 192.0.2.2 profile fast
+```
+
+対向ではアドレスを逆に指定します。`arca show bfd status` と `arca show bfd counters` で Up 状態とカウンタの増加を確認します。この例ではルーティングプロトコルとの連動とは別に BFD 単体を確認します。
+
+## VRRP
+
+別の共有 LAN に R1 `192.0.2.2/24`、R2 `192.0.2.3/24`、仮想ゲートウェイ `192.0.2.1` を用意します。先の /30 構成とは併用しません。
+
+```text
+set protocols vrrp group 10 interface ge-0/0/0
+set protocols vrrp group 10 virtual-address 192.0.2.1
+set protocols vrrp group 10 priority 110
+set protocols vrrp group 10 preempt
+```
+
+R2 は優先度 100 にします。`arca show vrrp` で Master と Backup が 1 台ずつであることを確認します。両方が Master の場合はマルチキャストの到達性と VPP 側 VRRP プラグインの無効化を確認します。

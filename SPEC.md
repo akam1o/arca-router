@@ -1,4 +1,4 @@
-# arca-router Configuration Specification (v0.6.x)
+# arca-router Configuration Specification (v0.12.x)
 
 This document specifies the configuration syntax and semantics for arca-router.
 
@@ -8,14 +8,17 @@ This document specifies the configuration syntax and semantics for arca-router.
 
 arca-router uses Junos-like configuration syntax via `set` commands. Configuration is managed through:
 
-1. **Unified daemon (`arca-routerd`)**: Single process handling VPP, FRR, NETCONF, gRPC, Prometheus, Web UI, and SNMP.
+1. **Unified daemon (`arca-routerd`)**: Manages the separate VPP and FRR services and hosts NETCONF, gRPC, Prometheus, Web UI, and SNMP.
 2. **Interactive CLI (`arca`)**: Thin gRPC client for operational commands and candidate/running configuration workflow.
 3. **NETCONF/SSH**: Remote configuration via NETCONF protocol (RFC 6241), built into the daemon and backed by the same datastore/engine.
 4. **File bootstrap**: `/etc/arca-router/arca-router.conf` is used at startup only when the configured datastore has no running configuration.
 
-### v0.6.x Architecture
+### Configuration examples
 
-The v0.6.x line extends the unified daemon path:
+- [Routing labs](docs/configuration/routing.md)
+- [BGP lab](docs/configuration/bgp.md)
+
+### Architecture
 
 - **Struct-first config model**: Configuration is represented as Go structs (`internal/model.RouterConfig`), not text. Text format is just one serialization.
 - **SQLite or etcd candidate/running datastore**: SQLite remains the single-node default; etcd can be selected for clustered deployments.
@@ -31,7 +34,10 @@ The v0.6.x line extends the unified daemon path:
 
 Only the current command names are part of this specification: `arca-routerd` and `arca`. Obsolete command entrypoints are not maintained.
 
-> **Compatibility note**: The `set` command syntax and NETCONF configuration model remain stable. Automatic migration tooling is intentionally not part of v0.6.x.
+> v0.12.x requires VPP 26.10. Before upgrading:
+>
+> 1. [Check compatibility](docs/compatibility.md)
+> 2. [Back up the configuration](docs/operations/maintenance.md)
 
 ---
 
@@ -1029,7 +1035,7 @@ Common options:
 
 ### FRR Apply Backend
 
-arca-routerd writes the generated FRR configuration to `/etc/frr/frr.conf`, validates it with `vtysh --dryrun --inputfile`, and applies it with `frr-reload.py --stdout --rundir <tmp> --reload`. If `frr-reload.py` is not installed, it falls back to `vtysh -f /etc/frr/frr.conf`. FRR 8.4 or later with `frr-pythontools` is required.
+arca-routerd writes the generated FRR configuration to `/etc/frr/frr.conf`, validates it with `vtysh --dryrun --inputfile`, and applies it with `frr-reload.py --stdout --rundir <tmp> --reload`. If `frr-reload.py` is not installed, it falls back to `vtysh -f /etc/frr/frr.conf`. Use FRR 8.4 or later. Debian provides `frr-reload.py` in `frr-pythontools`; EL10 includes it in `frr`.
 
 The packaged systemd unit runs the service with `SupplementaryGroups=vpp frrvty frr` and `/etc/frr` in `ReadWritePaths`. The package post-install script adds `arca-router` to these groups, sets `/etc/frr` to `0770 frr:frr` with `dpkg-statoverride`, and sets `/etc/frr/frr.conf` to group `frr`, mode `0660`.
 

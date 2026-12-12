@@ -272,12 +272,8 @@ VPP was restarted afterwards (see [vpp-setup-debian.md](vpp-setup-debian.md)).
 
 ## Next Steps
 
-After FRR is running:
-
-1. **Start arca-router**: `sudo systemctl start arca-routerd`
-2. **Check arca-router status**: `sudo systemctl status arca-routerd`
-3. **View running configuration**: `arca show configuration`
-4. **View FRR routing state**: `sudo vtysh -c 'show ip route'`
+After FRR is running, [install the arca-router DEB](getting-started/install.md)
+and [configure the dataplane ports](getting-started/quick-start.md) before starting arca-routerd.
 
 ---
 

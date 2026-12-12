@@ -1,0 +1,79 @@
+site_name: arca-router
+site_url: https://akam1o.github.io/arca-router/
+repo_url: https://github.com/akam1o/arca-router
+validation:
+  links:
+    anchors: warn
+theme:
+  name: material
+  features:
+    - navigation.top
+    - content.code.copy
+hooks:
+  - scripts/docs_links.py
+plugins:
+  - search
+  - i18n:
+      docs_structure: suffix
+      languages:
+        - locale: en
+          default: true
+          name: English
+        - locale: ja
+          name: 日本語
+          nav_translations:
+            Manuals: マニュアル
+            Getting started: 導入
+            Configuration: 設定
+            Operations: 運用
+            Automation and security: 自動化とセキュリティ
+            Architecture: 設計
+            Development: 開発
+            Release archive: 旧版の記録
+markdown_extensions:
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+nav:
+  - Manuals: README.md
+  - Getting started:
+      - reference/feature-matrix.md
+      - getting-started/install.md
+      - getting-started/quick-start.md
+      - vpp-setup-debian.md
+      - frr-setup-debian.md
+      - setup-rhel10.md
+  - Configuration:
+      - configuration/routing.md
+      - configuration/bgp.md
+      - configuration/advanced.md
+      - policy-options-guide.md
+      - config-precedence.md
+  - Operations:
+      - operations/maintenance.md
+      - operations/troubleshooting.md
+      - compatibility.md
+      - observability.md
+  - Automation and security:
+      - automation/access.md
+      - netconf-xpath-interop.md
+      - ansible-integration.md
+      - security-model.md
+      - rbac-guide.md
+      - key-management.md
+  - Architecture:
+      - datastore-design.md
+      - lcp-design.md
+      - frr-vpp-route-sync.md
+  - Development:
+      - development.md
+      - govpp-compatibility.md
+      - json-schema-convention.md
+      - release-process.md
+  - Release archive:
+      - v0.11-deferred-gates.md
+      - v0.10-operational-runbook.md
+      - v0.10-release-readiness.md
+      - v0.10-release-signoff.md
