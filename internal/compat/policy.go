@@ -3,7 +3,7 @@
 package compat
 
 const (
-	PolicyPhase               = "v0.11.x Debian and RHEL 10 support"
+	PolicyPhase               = "v0.12.x VPP 26.10"
 	CurrentSQLiteSchema       = 2
 	TelemetryEventSchema      = "arca.telemetry.v1"
 	NMSOperationalSchema      = "arca.nms.operational.v1"
@@ -38,8 +38,8 @@ type ComponentSupport struct {
 func CurrentPolicy() Policy {
 	return Policy{
 		Phase:                         PolicyPhase,
-		SupportedDirectUpgradeSources: []string{"v0.9.x", "v0.10.x"},
-		UnsupportedDirectUpgradeNote:  "v0.8.x and older require an intermediate upgrade to v0.10.x before entering v0.11.x",
+		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x"},
+		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v0.12.x",
 		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v0.x unless a release note explicitly calls out a change",
 		CLICompatibility:              "documented operational commands remain scriptable; automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available",
 		APIVersioning:                 "gRPC uses arca.router.v1; telemetry and NMS JSON schemas are additive within their v1 schema IDs",
@@ -58,9 +58,9 @@ func ComponentMatrix() []ComponentSupport {
 		},
 		{
 			Component: "VPP",
-			Supported: "24.10 release series",
-			Required:  "vpp, vpp-plugin-core (DEB) or vpp-plugins (RPM), linux-cp plugin",
-			Notes:     "certified against the 24.10 binapi surface; newer VPP release series require regenerated binapi and compatibility evidence before support",
+			Supported: "26.10 release series",
+			Required:  "vpp, vpp-plugin-core (DEB) or vpp-plugins (RPM), linux-cp plugin; vpp-drivers for avf",
+			Notes:     "binapi is generated from VPP 26.10; other release series need regenerated binapi",
 		},
 		{
 			Component: "FRR",

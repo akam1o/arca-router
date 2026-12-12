@@ -2,7 +2,7 @@
 // versions:
 //  binapi-generator: v0.13.0
 //  VPP:              unknown
-// source: fib_types.api.json
+// source: core/fib_types.api.json
 
 // Package fib_types contains generated bindings for API file fib_types.api.
 //

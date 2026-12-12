@@ -9,7 +9,7 @@ This guide covers FRR 8.4+ installation and configuration for arca-router.
 ## Prerequisites
 
 - Debian 12 (Bookworm) or Debian 13 (Trixie) x86_64
-- VPP 24.10 already installed and running (see [vpp-setup-debian.md](vpp-setup-debian.md))
+- VPP 26.10 already installed and running (see [vpp-setup-debian.md](vpp-setup-debian.md))
 - Root or sudo access
 
 arca-router supports the distribution FRR packages: FRR 8.4 on Debian 12 and

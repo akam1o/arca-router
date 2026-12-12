@@ -14,25 +14,22 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/akam1o/arca-router/pkg/vpp/binapi/avf"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/af_packet"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/dev"
 	vppif "github.com/akam1o/arca-router/pkg/vpp/binapi/interface"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/interface_types"
 	vppip "github.com/akam1o/arca-router/pkg/vpp/binapi/ip"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip_types"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/l2"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/lcp"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/mpls"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/rdma"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vpe"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/vrrp"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/vxlan"
 	"go.fd.io/govpp/adapter/socketclient"
 	"go.fd.io/govpp/adapter/statsclient"
 	"go.fd.io/govpp/api"
-	govppafpacket "go.fd.io/govpp/binapi/af_packet"
-	govppiftypes "go.fd.io/govpp/binapi/interface_types"
-	govppiptypes "go.fd.io/govpp/binapi/ip_types"
-	govppl2 "go.fd.io/govpp/binapi/l2"
-	govppmpls "go.fd.io/govpp/binapi/mpls"
-	govppvrrp "go.fd.io/govpp/binapi/vrrp"
-	govppvxlan "go.fd.io/govpp/binapi/vxlan"
 	"go.fd.io/govpp/core"
 )
 
@@ -65,7 +62,7 @@ type vppVersion struct {
 }
 
 var supportedVPPVersions = []vppVersion{
-	{Major: 24, Minor: 10},
+	{Major: 26, Minor: 10},
 }
 
 // govppClient is the production VPP client using govpp
@@ -263,7 +260,7 @@ func (c *govppClient) checkVersionCompatibility() error {
 		return fmt.Errorf("VPP ShowVersion API returned error code: %d", reply.Retval)
 	}
 
-	// Parse version string (expected format: "24.10.x", "v24.10.x", "24.10-rc0", "24.10-rc0~...")
+	// Parse version string (expected format: "26.10.x", "v26.10.x", "26.10-rc0", "26.10-rc0~...")
 	version := strings.TrimSpace(reply.Version)
 	if version == "" {
 		return fmt.Errorf("VPP returned empty version string")
@@ -273,7 +270,7 @@ func (c *govppClient) checkVersionCompatibility() error {
 	version = strings.TrimPrefix(version, "v")
 
 	// Extract major.minor from version string (handle -rc, ~, and other suffixes)
-	// Examples: "24.10.0" -> "24.10", "24.10-rc0" -> "24.10", "24.10-rc0~123-abc" -> "24.10"
+	// Examples: "26.10.0" -> "26.10", "26.10-rc0" -> "26.10", "26.10-rc0~123-abc" -> "26.10"
 	versionCore := version
 	if idx := strings.IndexAny(version, "-~"); idx != -1 {
 		versionCore = version[:idx]
@@ -370,30 +367,42 @@ func (c *govppClient) CreateInterface(ctx context.Context, req *CreateInterfaceR
 	}
 }
 
-// createAVFInterface creates an AVF interface
+// createAVFInterface creates an Intel AVF interface. VPP 26.10 drives AVF
+// with the iavf driver of the device infrastructure (vpp-drivers), so the
+// virtual function is attached as a device and a port interface is created
+// on it.
 func (c *govppClient) createAVFInterface(ctx context.Context, req *CreateInterfaceRequest) (*Interface, error) {
-	// Parse PCI address to u32 format
-	pciAddr, err := parsePCIAddress(req.DeviceInstance)
-	if err != nil {
+	if _, err := parsePCIAddress(req.DeviceInstance); err != nil {
 		return nil, fmt.Errorf("invalid PCI address %s: %w", req.DeviceInstance, err)
 	}
 
-	// Create AVF interface
-	createReq := &avf.AvfCreate{
-		PciAddr:    pciAddr,
-		EnableElog: 0,
-		RxqNum:     req.NumRxQueues,
-		RxqSize:    req.RxqSize,
-		TxqSize:    req.TxqSize,
+	attachReq := &dev.DevAttach{
+		DeviceID:   "pci/" + strings.ToLower(req.DeviceInstance),
+		DriverName: "iavf",
+	}
+	attachReply := &dev.DevAttachReply{}
+	if err := c.ch.SendRequest(attachReq).ReceiveReply(attachReply); err != nil {
+		return nil, fmt.Errorf("AVF attach %s failed: %w%s", attachReq.DeviceID, err, devErrorDetail(attachReply.ErrorString))
+	}
+	if attachReply.Retval != 0 {
+		return nil, fmt.Errorf("AVF attach returned error code %d: %s", attachReply.Retval, attachReply.ErrorString)
 	}
 
-	reply := &avf.AvfCreateReply{}
+	createReq := &dev.DevCreatePortIf{
+		DevIndex:    attachReply.DevIndex,
+		NumRxQueues: req.NumRxQueues,
+		NumTxQueues: req.NumTxQueues,
+		RxQueueSize: req.RxqSize,
+		TxQueueSize: req.TxqSize,
+	}
+	reply := &dev.DevCreatePortIfReply{}
 	if err := c.ch.SendRequest(createReq).ReceiveReply(reply); err != nil {
-		return nil, fmt.Errorf("AVF create failed: %w", err)
+		c.detachDevice(attachReply.DevIndex)
+		return nil, fmt.Errorf("AVF create failed: %w%s", err, devErrorDetail(reply.ErrorString))
 	}
-
 	if reply.Retval != 0 {
-		return nil, fmt.Errorf("AVF create returned error code: %d", reply.Retval)
+		c.detachDevice(attachReply.DevIndex)
+		return nil, fmt.Errorf("AVF create returned error code %d: %s", reply.Retval, reply.ErrorString)
 	}
 
 	// Get interface details
@@ -504,10 +513,10 @@ func getPCIAddressFromSysfs(ifName string) (string, error) {
 
 // createAFPacketInterface attaches VPP to a Linux netdev through AF_PACKET
 func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateInterfaceRequest) (*Interface, error) {
-	createReq := &govppafpacket.AfPacketCreateV3{
-		Mode:        govppafpacket.AF_PACKET_API_MODE_ETHERNET,
+	createReq := &af_packet.AfPacketCreateV3{
+		Mode:        af_packet.AF_PACKET_API_MODE_ETHERNET,
 		HostIfName:  req.DeviceInstance,
-		Flags:       govppafpacket.AF_PACKET_API_FLAG_QDISC_BYPASS,
+		Flags:       af_packet.AF_PACKET_API_FLAG_QDISC_BYPASS,
 		NumRxQueues: max(req.NumRxQueues, 1),
 		NumTxQueues: max(req.NumTxQueues, 1),
 	}
@@ -523,7 +532,7 @@ func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateIn
 	}
 
 	var swIfIndex uint32
-	reply := &govppafpacket.AfPacketCreateV3Reply{}
+	reply := &af_packet.AfPacketCreateV3Reply{}
 	err := c.ch.SendRequest(createReq).ReceiveReply(reply)
 	switch {
 	case errors.Is(err, api.IF_ALREADY_EXISTS):
@@ -666,6 +675,21 @@ func GetLinuxIfNameFromPCI(pciAddr string) (string, error) {
 
 	// Return the first interface name (usually there's only one)
 	return entries[0].Name(), nil
+}
+
+// devErrorDetail formats the error_string of a failed dev API call; govpp
+// returns the retval as the error but leaves the reply decoded.
+func devErrorDetail(errorString string) string {
+	if errorString == "" {
+		return ""
+	}
+	return " (" + errorString + ")"
+}
+
+// detachDevice releases a device attached with dev_attach after a failed
+// port creation.
+func (c *govppClient) detachDevice(devIndex uint32) {
+	_ = c.ch.SendRequest(&dev.DevDetach{DevIndex: devIndex}).ReceiveReply(&dev.DevDetachReply{})
 }
 
 // parsePCIAddress converts PCI address string (e.g., "0000:00:06.0") to u32 format
@@ -868,8 +892,8 @@ func (c *govppClient) SetMPLSInterface(ctx context.Context, ifIndex uint32, enab
 	if enabled {
 		// VPP refuses to enable MPLS on an interface ("No such FIB / VRF")
 		// until the default MPLS table exists. Adding it again is harmless.
-		tableReq := &govppmpls.MplsTableAddDel{MtIsAdd: true, MtTable: govppmpls.MplsTable{MtTableID: 0}}
-		tableReply := &govppmpls.MplsTableAddDelReply{}
+		tableReq := &mpls.MplsTableAddDel{MtIsAdd: true, MtTable: mpls.MplsTable{MtTableID: 0}}
+		tableReply := &mpls.MplsTableAddDelReply{}
 		if err := c.ch.SendRequest(tableReq).ReceiveReply(tableReply); err != nil {
 			return fmt.Errorf("failed to create MPLS table 0: %w", err)
 		}
@@ -1061,7 +1085,7 @@ func (c *govppClient) AddBridgeDomain(ctx context.Context, bridge BridgeDomain) 
 	default:
 	}
 
-	_, err := govppl2.NewServiceClient(c.conn).BridgeDomainAddDelV2(ctx, &govppl2.BridgeDomainAddDelV2{
+	_, err := l2.NewServiceClient(c.conn).BridgeDomainAddDelV2(ctx, &l2.BridgeDomainAddDelV2{
 		BdID:    bridge.ID,
 		Flood:   bridge.Flood,
 		UuFlood: bridge.UUFlood,
@@ -1090,7 +1114,7 @@ func (c *govppClient) DeleteBridgeDomain(ctx context.Context, bridgeID uint32) e
 	default:
 	}
 
-	_, err := govppl2.NewServiceClient(c.conn).BridgeDomainAddDelV2(ctx, &govppl2.BridgeDomainAddDelV2{
+	_, err := l2.NewServiceClient(c.conn).BridgeDomainAddDelV2(ctx, &l2.BridgeDomainAddDelV2{
 		BdID:  bridgeID,
 		IsAdd: false,
 	})
@@ -1114,13 +1138,13 @@ func (c *govppClient) CreateVXLAN(ctx context.Context, req VXLANRequest) (*Inter
 	default:
 	}
 
-	reply, err := govppvxlan.NewServiceClient(c.conn).VxlanAddDelTunnelV3(ctx, &govppvxlan.VxlanAddDelTunnelV3{
+	reply, err := vxlan.NewServiceClient(c.conn).VxlanAddDelTunnelV3(ctx, &vxlan.VxlanAddDelTunnelV3{
 		IsAdd:          true,
 		Instance:       ^uint32(0),
-		SrcAddress:     govppiptypes.NewAddress(req.SourceAddress),
-		DstAddress:     govppiptypes.NewAddress(req.DestinationAddress),
+		SrcAddress:     ip_types.NewAddress(req.SourceAddress),
+		DstAddress:     ip_types.NewAddress(req.DestinationAddress),
 		DstPort:        4789,
-		McastSwIfIndex: govppiftypes.InterfaceIndex(vxlanMulticastInterfaceIndex(req)),
+		McastSwIfIndex: interface_types.InterfaceIndex(vxlanMulticastInterfaceIndex(req)),
 		EncapVrfID:     req.EncapsulationTable,
 		DecapNextIndex: ^uint32(0),
 		Vni:            req.VNI,
@@ -1146,13 +1170,13 @@ func (c *govppClient) DeleteVXLAN(ctx context.Context, req VXLANRequest) error {
 	default:
 	}
 
-	_, err := govppvxlan.NewServiceClient(c.conn).VxlanAddDelTunnelV3(ctx, &govppvxlan.VxlanAddDelTunnelV3{
+	_, err := vxlan.NewServiceClient(c.conn).VxlanAddDelTunnelV3(ctx, &vxlan.VxlanAddDelTunnelV3{
 		IsAdd:          false,
 		Instance:       ^uint32(0),
-		SrcAddress:     govppiptypes.NewAddress(req.SourceAddress),
-		DstAddress:     govppiptypes.NewAddress(req.DestinationAddress),
+		SrcAddress:     ip_types.NewAddress(req.SourceAddress),
+		DstAddress:     ip_types.NewAddress(req.DestinationAddress),
 		DstPort:        4789,
-		McastSwIfIndex: govppiftypes.InterfaceIndex(vxlanMulticastInterfaceIndex(req)),
+		McastSwIfIndex: interface_types.InterfaceIndex(vxlanMulticastInterfaceIndex(req)),
 		EncapVrfID:     req.EncapsulationTable,
 		DecapNextIndex: ^uint32(0),
 		Vni:            req.VNI,
@@ -1185,10 +1209,10 @@ func (c *govppClient) SetInterfaceL2Bridge(ctx context.Context, ifIndex uint32, 
 	default:
 	}
 
-	_, err := govppl2.NewServiceClient(c.conn).SwInterfaceSetL2Bridge(ctx, &govppl2.SwInterfaceSetL2Bridge{
-		RxSwIfIndex: govppiftypes.InterfaceIndex(ifIndex),
+	_, err := l2.NewServiceClient(c.conn).SwInterfaceSetL2Bridge(ctx, &l2.SwInterfaceSetL2Bridge{
+		RxSwIfIndex: interface_types.InterfaceIndex(ifIndex),
 		BdID:        bridgeID,
-		PortType:    govppl2.L2_API_PORT_TYPE_NORMAL,
+		PortType:    l2.L2_API_PORT_TYPE_NORMAL,
 		Enable:      enable,
 	})
 	if err != nil {
@@ -1997,7 +2021,7 @@ func (c *govppClient) VRRPPluginLoaded(ctx context.Context) (bool, error) {
 	if c.ch == nil {
 		return false, fmt.Errorf("not connected to VPP")
 	}
-	return c.ch.CheckCompatiblity(&govppvrrp.VrrpVrDump{}) == nil, nil
+	return c.ch.CheckCompatiblity(&vrrp.VrrpVrDump{}) == nil, nil
 }
 
 // GetVersion retrieves VPP version information

@@ -1,6 +1,23 @@
 # Changelog
 
-## v0.11.1 - RHEL 10 Support (current)
+## v0.12.0 - VPP 26.10 (current)
+
+### Breaking changes
+
+- **VPP 26.10 required**: arca-router moves from the VPP 24.10 to the 26.10 release series. arca-routerd refuses other series at connect, and the packages depend on `vpp`/`vpp-plugin-core` (DEB) or `vpp`/`vpp-plugins` (RPM) `>= 26.10, < 27.0`. Upgrade VPP and arca-router together; see the README
+- **Debian VPP repository**: install VPP from FD.io's `fdio/2610` repository (pinned build `26.10.0-27~g69027bb09`). Debian 13's apt rejects the `fdio/release` signing key
+
+### Dataplane (VPP)
+
+- **Generated binapi**: all VPP bindings are generated from the VPP 26.10 API files, including the modules previously taken from govpp's bundled bindings (`af_packet`, `l2`, `mpls`, `vrrp`, `vxlan`), so message CRCs match the running VPP
+- **AVF**: VPP 26.10 removed the `avf` plugin. The `avf` driver now attaches the VF through VPP's device infrastructure with the `iavf` driver (`dev_attach` + `dev_create_port_if`). The DEB recommends `vpp-drivers`, which ships `iavf`
+- **RHEL 10 family**: [docs/setup-rhel10.md](docs/setup-rhel10.md) builds VPP 26.10 RPMs with `build/vpp/vpp-26.10-el10.patch`, which also packages the device drivers in `vpp-plugins`
+
+### CI
+
+- `softprops/action-gh-release` moved to v3 (Node.js 24)
+
+## v0.11.1 - RHEL 10 Support
 
 - **RHEL 10 family**: AlmaLinux 10, Rocky Linux 10, and RHEL 10 (x86_64) are supported. [docs/setup-rhel10.md](docs/setup-rhel10.md) covers building the VPP 24.10 RPMs from source for EL10, FRR from AppStream, NetworkManager, SELinux, and installing arca-router
 - **RPM dependencies**: the RPM depends on `vpp-plugins`, the plugin package of VPP's RPM spec, instead of the Debian name `vpp-plugin-core`, which made it uninstallable

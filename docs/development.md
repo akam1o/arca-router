@@ -466,9 +466,13 @@ in a Linux amd64 environment before running `make deb-package` or
 `make rpm-package`; the package targets reject missing or non-Linux-amd64
 binaries before invoking NFPM.
 
-The RPM depends on `vpp` and `vpp-plugins` (`>= 24.10, < 25.0`) and
+The DEB depends on `vpp` and `vpp-plugin-core` (`>= 26.10, < 27.0`) and
+Recommends `vpp-drivers (>= 26.10)`, which provides the `iavf` driver used by
+the `avf` interface driver.
+
+The RPM depends on `vpp` and `vpp-plugins` (`>= 26.10, < 27.0`) and
 `frr >= 8.4`. It does not depend on `frr-pythontools` because RHEL's `frr`
-package ships `frr-reload.py` itself. VPP 24.10 is not packaged for EL10 by
+package ships `frr-reload.py` itself. VPP 26.10 is not packaged for EL10 by
 FD.io, AlmaLinux, or EPEL, so the VPP RPMs are built from source; see
 [setup-rhel10.md](setup-rhel10.md). The RPM also loads the SELinux modules
 `arca-router-vpp` and `arca-router-frr` and installs
@@ -543,7 +547,7 @@ dpkg -i /packages/arca-router_*.deb || apt-get install -f -y
 **Rocky Linux 9:**
 ```bash
 docker run --rm -it -v $(pwd)/dist:/packages rockylinux:9 bash
-# Inspect package metadata and contents; a full install also needs VPP 24.10 RPMs built from source
+# Inspect package metadata and contents; a full install also needs VPP 26.10 RPMs built from source
 rpm -qip /packages/arca-router-*.rpm
 rpm -qpl /packages/arca-router-*.rpm
 ```

@@ -1,136 +1,118 @@
 # govpp / VPP Compatibility
 
-**Version**: 0.2.2
-**Updated**: 2024-12-24
-**Status**: Phase 2 - Task 1.0 Implementation Complete (Execution pending VPP environment)
+**Version**: 0.3.0
+**Updated**: 2026-12-12
 
 ---
 
 ## Overview
 
-This document describes the compatibility verification between govpp (Go bindings for VPP) and the certified VPP 24.10 release series for the arca-router project.
+This document describes the compatibility between govpp (Go bindings for VPP) and the VPP 26.10 release series for the arca-router project.
 
 ## Target Versions
 
 | Component | Version | Repository |
 |-----------|---------|------------|
-| **VPP** | 24.10 release series | https://github.com/FDio/vpp |
+| **VPP** | 26.10 release series | https://github.com/FDio/vpp |
 | **govpp** | v0.13.0 | https://github.com/FDio/govpp |
+| **binapi-generator** | v0.13.0 (`go.fd.io/govpp/cmd/binapi-generator`) | https://github.com/FDio/govpp |
 | **Go** | 1.25.5+ | - |
 
 **Important**: The govpp module path is `go.fd.io/govpp`, NOT `github.com/FDio/govpp`.
 
 ---
 
-## govpp Version Selection Criteria
+## Compatibility Model
 
-### Selection Process
+arca-router uses govpp for the API socket connection, channels, and message
+encoding, but not govpp's bundled binapi. All Go binapi used by arca-router is
+generated from the VPP 26.10 `.api.json` files and committed under
+`pkg/vpp/binapi/`. The code does not import `go.fd.io/govpp/binapi/...`, so the
+message names and CRCs match the API that VPP 26.10 exposes.
 
-1. **Obtain VPP 24.10 binapi definitions** (`.api.json` files)
-   - From installed VPP package: `/usr/share/vpp/api/*.api.json`
-   - From VPP source build: `build-root/install-vpp-native/vpp/share/vpp/api/`
+At connect, arca-routerd calls `ShowVersion` and checks the VPP release series
+against `supportedVPPVersions` in `pkg/vpp/govpp_client.go`. Only 26.10.x
+(including 26.10 release candidates and stable-branch builds) is accepted;
+other release series, including 24.10, are refused.
 
-2. **Test binapi generation** with candidate govpp versions
-   - Use `govpp` binapi generator to generate Go bindings
-   - Verify generation succeeds without errors
+The packages express the same range:
 
-3. **Verify API compatibility** in a VPP-enabled environment
-   - Connect to VPP via `/run/vpp/api.sock`
-   - Execute `ShowVersion` API call
-   - Confirm VPP responds with version information
-   - Verify version compatibility (major.minor must match 24.10)
+- DEB: `vpp` and `vpp-plugin-core` `>= 26.10, < 27.0`; Recommends `vpp-drivers (>= 26.10)`
+- RPM: `vpp` and `vpp-plugins` `>= 26.10, < 27.0`
 
-4. **Fix version in go.mod**
-   - Once PoC succeeds, pin the govpp version explicitly
-   - Document the version and rationale in this file
-
-### Selected govpp Version: v0.13.0
-
-**Rationale**:
-- govpp v0.13.0 is the latest stable release (November 13, 2025)
-- Provides compatibility with VPP 24.10
-- Includes all improvements and bug fixes from v0.9.0 through v0.13.0
-- Actively maintained and tested against multiple VPP versions
-- Automatic version check on connection ensures API compatibility
-
-**Release Timeline**:
-- v0.13.0 (Nov 2025) - Latest stable
-- v0.12.0 (May 2025)
-- v0.11.0 (Sep 2024)
-- v0.10.0 (Apr 2024)
-- v0.9.0 (Jan 2024) - Added VPP 24.10 CI support
-
-**Source**: [govpp Tags](https://github.com/FDio/govpp/tags)
+Support for another VPP release series requires regenerating binapi from that
+release, adapting any changed APIs, updating `supportedVPPVersions`, and
+widening the package metadata.
 
 ---
 
-## binapi Management Strategy
+## binapi Management
 
-### Approach: Include Generated binapi in Repository (Recommended)
+### Approach: Include Generated binapi in Repository
 
 **Rationale**:
 - Reproducibility: All developers use identical binapi
 - CI stability: No dynamic generation failures
 - Offline builds: No VPP installation required
 
-**Implementation**:
-1. Generate binapi from VPP 24.10 `.api.json` files
-2. Commit generated Go files to `pkg/vpp/binapi/`
-3. Provide regeneration script for updates (`scripts/generate-binapi.sh`)
+### Generated binapi Modules
 
-### Required binapi Modules
+`scripts/generate-binapi.sh` generates these APIs, plus the type modules they
+import (`ethernet_types`, `fib_types`, `interface_types`, `ip_types`,
+`mfib_types`, `vpe_types`):
 
-For Phase 2, we need:
 - `vpe` - VPP control plane (version, CLI)
+- `memclnt` - API client/session messages
 - `interface` - Interface management
-- `ip` - IP address management
-- `avf` - Intel AVF driver
+- `ip` - IP address and route management
+- `mpls` - MPLS
+- `l2` - L2 bridging
+- `af_packet` - Host netdev (`af_packet`) interfaces
+- `dev` - VPP device infrastructure (`dev_attach`, `dev_create_port_if`), used for the `avf` driver through VPP's `iavf` driver
 - `rdma` - Mellanox RDMA driver
 - `tapv2` - TAP interface (v2 API)
 - `lcp` - Linux Control Plane
+- `vrrp` - VRRP
+- `vxlan` - VXLAN
 
-### binapi Generation
+VPP 26.10 removed the `avf` plugin and its API. arca-router's `avf` hardware
+driver now attaches the VF with the `dev` API and the `iavf` driver, which
+ships in the `vpp-drivers` package on Debian and in `vpp-plugins` on the RHEL 10
+family.
 
-Generated binapi files are stored in `pkg/vpp/binapi/` and committed to the repository for:
-1. Build reproducibility across development environments
-2. CI/CD stability without runtime VPP dependency
-3. Offline development support
+### Regenerating binapi
 
-To regenerate binapi (after VPP version update):
+On a host with VPP 26.10 installed:
+
 ```bash
-./scripts/generate-binapi.sh
+./scripts/generate-binapi.sh --api-dir /usr/share/vpp/api
 ```
 
-The script uses VPP 24.10 `.api.json` files stored in `vpp-api-json/` directory.
-
-arca-router treats VPP support as a certified release-series matrix. The packaged dependency range is pinned to `>= 24.10` and `< 25.0`; support for VPP 25.x or later requires regenerating binapi from that release, updating `supportedVPPVersions`, and recording compatibility evidence before widening package metadata.
+The script installs `binapi-generator` v0.13.0 if it is missing, writes the
+generated files to `pkg/vpp/binapi/`, and runs `go build ./...`. Commit the
+regenerated files.
 
 ---
 
 ## Runtime Verification
 
-govpp compatibility should be verified in an environment where the VPP 24.10 release series is installed and `/run/vpp/api.sock` is accessible by the test user.
+Verify compatibility on a host where the VPP 26.10 release series is installed
+and `/run/vpp/api.sock` is accessible by the test user:
 
-**Verification Goals**:
 - Connect to VPP via socket (`/run/vpp/api.sock`)
 - Execute VPP control-plane API calls such as `ShowVersion`
-- Retrieve and display VPP version information
-- Confirm the returned major.minor version matches 24.10
-- Disconnect cleanly without API compatibility warnings
+- Confirm the returned major.minor version is 26.10
+- Confirm the connection reports no incompatible messages (CRC mismatches)
+- Disconnect cleanly
 
-The standalone connection PoC has been removed from the repository. Use the VPP client and integration test paths that exercise `pkg/vpp` and the daemon when a VPP-enabled environment is available.
+Use the VPP client and integration test paths that exercise `pkg/vpp` and the
+daemon.
 
 ---
 
-## API Compatibility Notes
+## API Differences from Mock
 
-### Known Issues
-
-- None yet (to be updated after PoC)
-
-### API Differences from Mock
-
-The real VPP client will differ from Mock in:
+The real VPP client differs from Mock in:
 1. **Error handling**: Real VPP returns API-specific error codes
 2. **Timing**: Real VPP operations have network/IPC latency
 3. **State persistence**: Real VPP state persists across reconnections
@@ -144,33 +126,13 @@ govpp v0.13.0 is pinned in `go.mod`:
 ```go
 require (
     go.fd.io/govpp v0.13.0
-    gopkg.in/yaml.v3 v3.0.1
 )
 ```
 
 **Rationale for pinning**:
 - Prevent unexpected API breakage from govpp updates
 - Ensure reproducible builds across environments
-- Explicit upgrade path for future VPP versions
-- v0.13.0 is the latest stable release with VPP 24.10 support
-
----
-
-## Verification Checklist
-
-Phase 2 Task 1.0 requirements:
-
-- [x] govpp dependency path confirmed (`go.fd.io/govpp`)
-- [x] VPP 24.10 compatible govpp version identified (v0.13.0)
-- [x] Version explicitly pinned in `go.mod`
-- [x] binapi source determined (VPP 24.10 `.api.json` files from `/usr/share/vpp/api`)
-- [x] binapi generation reproducibility established (`scripts/generate-binapi.sh`)
-- [ ] Binapi included in repository (requires VPP 24.10 environment to generate)
-- [ ] Runtime VPP compatibility verified in a VPP 24.10 release-series environment
-- [ ] VPP API compatibility verified (requires VPP 24.10 release-series environment to execute)
-- [x] Connection/disconnection logic covered by VPP client implementation review
-
-**Note**: Items marked as requiring VPP 24.10 environment will be completed during Task 1.3 implementation or in a VPP-enabled CI/CD environment.
+- Keep the runtime library in step with the `binapi-generator` version used for `pkg/vpp/binapi/`
 
 ---
 
@@ -178,8 +140,7 @@ Phase 2 Task 1.0 requirements:
 
 - [VPP Project](https://fd.io/)
 - [govpp Repository](https://github.com/FDio/govpp)
-- [VPP API Documentation](https://docs.fd.io/vpp/24.10/)
-- [PHASE2.md Task 1.0](../PHASE2.md#10-govppvpp互換性pocnew)
+- [VPP Documentation](https://fd.io/docs/vpp/)
 
 ---
 
@@ -187,6 +148,7 @@ Phase 2 Task 1.0 requirements:
 
 | Date | Version | Changes |
 |------|---------|---------|
+| 2026-12-12 | 0.3.0 | VPP 26.10: binapi generated from VPP 26.10 for all modules, govpp bundled binapi no longer used, version guard accepts 26.10.x only, `avf` via `dev` API and `iavf` |
 | 2024-12-24 | 0.2.2 | Updated to govpp v0.13.0 (latest stable) |
 | 2024-12-24 | 0.2.1 | Updated with govpp v0.9.0 selection and rationale |
 | 2024-12-24 | 0.2.0 | Initial version for Phase 2 Task 1.0 |

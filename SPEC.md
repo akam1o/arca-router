@@ -202,7 +202,7 @@ interfaces:
 ```
 
 **Supported Drivers**:
-- `avf`: Intel Adaptive Virtual Function (recommended for Intel NICs)
+- `avf`: Intel Adaptive Virtual Function (recommended for Intel NICs). The VF must be bound to `vfio-pci`; arca-routerd attaches it with VPP's device infrastructure and the `iavf` driver (`dev_attach` + `dev_create_port_if`), which ships in the `vpp-drivers` package on Debian and in `vpp-plugins` on the RHEL 10 family. VPP 26.10 removed the former `avf` plugin.
 - `rdma`: Mellanox RDMA-capable NICs
 - `af_packet`: Attaches VPP to the kernel netdev of the NIC at the given PCI address (for example virtio NICs in VMs). arca-routerd sets the VPP L3 MTU to the host netdev MTU, uses the stable MAC `02:fe:<last 4 bytes of the host MAC>` for the VPP interface and its LCP tap, and disables ARP and IPv6 address generation on the host netdev. The host netdev must be dedicated to VPP; do not use the management NIC.
 
@@ -594,7 +594,7 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 
 Forwarding class queues must be between `0` and `7`. Interface bindings must reference an existing traffic-control profile and a configured interface.
 
-`arca show class-of-service` exposes the running forwarding classes, traffic-control profiles, interface bindings, and current enforcement status. VPP scheduler and policer enforcement remains `intent-only` until the supported VPP binapi surface is available. The VPP southbound detects class-of-service dataplane capabilities during initialization and records whether metadata binding, queue scheduler enforcement, policer enforcement, and operational QoS counters are supported; the current bundled VPP 24.10 binapi path supports metadata binding and reports scheduler, policer, and QoS counters as unsupported diagnostics.
+`arca show class-of-service` exposes the running forwarding classes, traffic-control profiles, interface bindings, and current enforcement status. VPP scheduler and policer enforcement remains `intent-only` until the supported VPP binapi surface is available. The VPP southbound detects class-of-service dataplane capabilities during initialization and records whether metadata binding, queue scheduler enforcement, policer enforcement, and operational QoS counters are supported; the current VPP 26.10 binapi path supports metadata binding and reports scheduler, policer, and QoS counters as unsupported diagnostics.
 
 ---
 
@@ -1354,6 +1354,14 @@ sudo vppctl show interface addr
 ---
 
 ## Version History
+
+- **v0.12.x**: VPP 26.10
+  - v0.12.0: requires the VPP 26.10 release series; arca-routerd checks the VPP version at connect and refuses other release series (24.10 is no longer supported)
+  - Packages depend on `vpp` and `vpp-plugin-core` (DEB) or `vpp-plugins` (RPM) `>= 26.10, < 27.0`; the DEB also Recommends `vpp-drivers`
+  - All Go binapi in `pkg/vpp/binapi` generated from the VPP 26.10 API files; govpp's bundled binapi is no longer used
+  - `avf` interface driver uses VPP's `iavf` driver (`vpp-drivers`) through the device infrastructure, since VPP 26.10 removed the `avf` plugin
+  - RHEL 10 family setup guide builds VPP 26.10 RPMs from source
+  - Direct upgrades from v0.10.x and v0.11.x; v0.9.x and older upgrade to v0.11.x first
 
 - **v0.11.x**: Debian lab validation
   - Validated on Debian 12 (FRR 8.4.4) and Debian 13 (FRR 10.3) with VPP 24.10

@@ -3,7 +3,7 @@
 **Version**: 1.0
 **Date**: 2025-12-25
 **Status**: Design Phase
-**VPP Version**: 24.10 (Debian Bookworm)
+**VPP Version**: 26.10 release series
 **govpp Version**: v0.13.0
 
 ---
@@ -36,7 +36,7 @@ This document describes the design and implementation strategy for integrating V
 **Advantages**:
 - Single source of truth: VPP interface lifecycle managed by VPP
 - TAP creation is automatic (no explicit TAP API calls needed)
-- Aligns with VPP 24.10 recommended usage
+- Aligns with VPP 26.10 recommended usage
 - Simpler error handling and state management
 
 **Implementation**:
@@ -61,6 +61,11 @@ Routes → Linux FIB → LCP sync → VPP FIB
 - Only needed for Linux-only interfaces (not our use case)
 
 **Decision**: **Use Method A** for all AVF/RDMA interfaces.
+
+With VPP 26.10, AVF interfaces are created through VPP's device
+infrastructure and the `iavf` driver from the `vpp-drivers` package
+(`dev_attach` + `dev_create_port_if`); VPP 26.10 no longer has the `avf`
+plugin. The resulting `sw_if_index` is used for the LCP pair the same way.
 
 ---
 
@@ -161,7 +166,7 @@ plugins {
   }
 }
 
-# Optional: Configure LCP route sync (if available in VPP 24.10)
+# Optional: Configure LCP route sync
 linux-cp {
   # Enable automatic route sync from Linux kernel to VPP
   # Exact syntax may vary; verify with VPP documentation
@@ -194,12 +199,12 @@ AmbientCapabilities=CAP_NET_ADMIN
 
 ### LCP API Versions
 
-VPP 24.10 provides three versions of the LCP pair API:
-- `lcp_itf_pair_add_del` (deprecated, but available)
-- `lcp_itf_pair_add_del_v2` (in-progress)
-- `lcp_itf_pair_add_del_v3` (latest)
+VPP 26.10 provides three versions of the LCP pair API:
+- `lcp_itf_pair_add_del`
+- `lcp_itf_pair_add_del_v2`
+- `lcp_itf_pair_add_del_v3`
 
-**Decision**: Use **`lcp_itf_pair_add_del_v2`** for VPP 24.10 (most stable in current release).
+**Decision**: Use **`lcp_itf_pair_add_del_v2`**, generated from the VPP 26.10 `lcp` API in `pkg/vpp/binapi/lcp`.
 
 ### API Structure
 
@@ -606,7 +611,7 @@ if len(linuxName) > 15 {
 
 ## References
 
-- VPP Linux-CP plugin documentation: https://fd.io/docs/vpp/v24.10/
+- VPP Linux-CP plugin documentation: https://fd.io/docs/vpp/
 - govpp v0.13.0 documentation: https://pkg.go.dev/go.fd.io/govpp@v0.13.0
 - [security-model.md](security-model.md) - Permissions and capabilities
 - [govpp-compatibility.md](govpp-compatibility.md) - VPP/govpp version compatibility
@@ -614,6 +619,10 @@ if len(linuxName) > 15 {
 ---
 
 ## Changelog
+
+- **2026-12-12**: VPP 26.10
+  - Target VPP release series changed from 24.10 to 26.10
+  - AVF interfaces created through the `dev` API and the `iavf` driver
 
 - **2025-12-25**: Initial design
   - Method A (LCP pair on existing interface) selected

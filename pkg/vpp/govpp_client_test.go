@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/akam1o/arca-router/pkg/vpp/binapi/avf"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/dev"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ethernet_types"
 	vppif "github.com/akam1o/arca-router/pkg/vpp/binapi/interface"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/interface_types"
@@ -369,11 +369,21 @@ func (f *fakeRequestCtx) ReceiveReply(msg api.Message) error {
 	}
 	// Copy reply to msg with type validation
 	switch r := f.reply.(type) {
-	case *avf.AvfCreateReply:
-		if _, ok := msg.(*avf.AvfCreateReply); !ok {
-			return fmt.Errorf("unexpected message type: expected *avf.AvfCreateReply, got %T", msg)
+	case *dev.DevAttachReply:
+		if _, ok := msg.(*dev.DevAttachReply); !ok {
+			return fmt.Errorf("unexpected message type: expected *dev.DevAttachReply, got %T", msg)
 		}
-		*msg.(*avf.AvfCreateReply) = *r
+		*msg.(*dev.DevAttachReply) = *r
+	case *dev.DevCreatePortIfReply:
+		if _, ok := msg.(*dev.DevCreatePortIfReply); !ok {
+			return fmt.Errorf("unexpected message type: expected *dev.DevCreatePortIfReply, got %T", msg)
+		}
+		*msg.(*dev.DevCreatePortIfReply) = *r
+	case *dev.DevDetachReply:
+		if _, ok := msg.(*dev.DevDetachReply); !ok {
+			return fmt.Errorf("unexpected message type: expected *dev.DevDetachReply, got %T", msg)
+		}
+		*msg.(*dev.DevDetachReply) = *r
 	case *rdma.RdmaCreateV4Reply:
 		if _, ok := msg.(*rdma.RdmaCreateV4Reply); !ok {
 			return fmt.Errorf("unexpected message type: expected *rdma.RdmaCreateV4Reply, got %T", msg)
@@ -533,11 +543,19 @@ func TestGovppClient_CreateInterface_AVF(t *testing.T) {
 
 	fakeChannel := &fakeChannel{
 		sendRequestFunc: func(msg api.Message) api.RequestCtx {
-			switch msg.(type) {
-			case *avf.AvfCreate:
+			switch m := msg.(type) {
+			case *dev.DevAttach:
+				if m.DeviceID != "pci/0000:00:06.0" || m.DriverName != "iavf" {
+					t.Errorf("DevAttach = %+v, want pci/0000:00:06.0 with iavf", m)
+				}
+				return &fakeRequestCtx{reply: &dev.DevAttachReply{DevIndex: 7}}
+			case *dev.DevCreatePortIf:
+				if m.DevIndex != 7 {
+					t.Errorf("DevCreatePortIf.DevIndex = %d, want 7", m.DevIndex)
+				}
 				return &fakeRequestCtx{
-					reply: &avf.AvfCreateReply{
-						SwIfIndex: expectedSwIfIndex,
+					reply: &dev.DevCreatePortIfReply{
+						SwIfIndex: uint32(expectedSwIfIndex),
 						Retval:    0,
 					},
 				}
@@ -949,10 +967,7 @@ func TestGovppClient_ContextCancellation(t *testing.T) {
 			requestSent = true
 			t.Error("SendRequest should not be called when context is cancelled")
 			return &fakeRequestCtx{
-				reply: &avf.AvfCreateReply{
-					SwIfIndex: 1,
-					Retval:    0,
-				},
+				reply: &dev.DevAttachReply{DevIndex: 1},
 			}
 		},
 	}
@@ -1024,9 +1039,9 @@ func TestGovppClient_APIReturnError(t *testing.T) {
 			fakeChannel := &fakeChannel{
 				sendRequestFunc: func(msg api.Message) api.RequestCtx {
 					switch msg.(type) {
-					case *avf.AvfCreate:
+					case *dev.DevAttach:
 						return &fakeRequestCtx{
-							reply: &avf.AvfCreateReply{
+							reply: &dev.DevAttachReply{
 								Retval: tt.retval,
 							},
 						}
@@ -1123,51 +1138,58 @@ func TestCheckVersionCompatibility(t *testing.T) {
 		errContains string
 	}{
 		{
-			name:    "valid version 24.10.0",
-			version: "24.10.0",
+			name:    "valid version 26.10.0",
+			version: "26.10.0",
 			retval:  0,
 			wantErr: false,
 		},
 		{
-			name:    "valid version 24.10.1",
-			version: "24.10.1",
+			name:    "valid version 26.10.1",
+			version: "26.10.1",
 			retval:  0,
 			wantErr: false,
 		},
 		{
 			name:    "valid version with v prefix",
-			version: "v24.10.0",
+			version: "v26.10.0",
 			retval:  0,
 			wantErr: false,
 		},
 		{
 			name:    "valid version with -rc suffix",
-			version: "24.10-rc0",
+			version: "26.10-rc0",
 			retval:  0,
 			wantErr: false,
 		},
 		{
 			name:    "valid version with -rc and build meta",
-			version: "24.10-rc0~123-gabc",
+			version: "26.10-rc0~123-gabc",
 			retval:  0,
 			wantErr: false,
 		},
 		{
 			name:    "valid version with ~ build meta",
-			version: "24.10.0~456-gdef",
+			version: "26.10.0~456-gdef",
 			retval:  0,
 			wantErr: false,
 		},
 		{
 			name:        "version mismatch - newer release series",
-			version:     "25.02.0",
+			version:     "27.02.0",
 			retval:      0,
 			wantErr:     true,
-			errContains: "certified VPP versions: 24.10.x",
+			errContains: "certified VPP versions: 26.10.x",
 		},
 		{
 			name:        "version mismatch - minor",
-			version:     "24.06.0",
+			version:     "26.06.0",
+			retval:      0,
+			wantErr:     true,
+			errContains: "incompatible",
+		},
+		{
+			name:        "version mismatch - previous release series",
+			version:     "24.10.0",
 			retval:      0,
 			wantErr:     true,
 			errContains: "incompatible",
@@ -1195,14 +1217,14 @@ func TestCheckVersionCompatibility(t *testing.T) {
 		},
 		{
 			name:        "invalid minor version",
-			version:     "24.XX.0",
+			version:     "26.XX.0",
 			retval:      0,
 			wantErr:     true,
 			errContains: "invalid VPP minor version",
 		},
 		{
 			name:        "API error code",
-			version:     "24.10.0",
+			version:     "26.10.0",
 			retval:      -1,
 			wantErr:     true,
 			errContains: "error code",
@@ -1253,9 +1275,10 @@ func TestVPPVersionCompatibilityMatrix(t *testing.T) {
 		minor int
 		want  bool
 	}{
-		{name: "supported generated API version", major: 24, minor: 10, want: true},
-		{name: "unsupported newer major", major: 25, minor: 10, want: false},
-		{name: "unsupported older minor", major: 24, minor: 6, want: false},
+		{name: "supported generated API version", major: 26, minor: 10, want: true},
+		{name: "unsupported newer major", major: 27, minor: 10, want: false},
+		{name: "unsupported older minor", major: 26, minor: 6, want: false},
+		{name: "unsupported previous release series", major: 24, minor: 10, want: false},
 	}
 
 	for _, tt := range tests {
@@ -1266,8 +1289,8 @@ func TestVPPVersionCompatibilityMatrix(t *testing.T) {
 		})
 	}
 
-	if got := supportedVPPVersionList(); !strings.Contains(got, "24.10.x") {
-		t.Fatalf("supportedVPPVersionList() = %q, want 24.10.x", got)
+	if got := supportedVPPVersionList(); !strings.Contains(got, "26.10.x") {
+		t.Fatalf("supportedVPPVersionList() = %q, want 26.10.x", got)
 	}
 }
 

@@ -1,0 +1,2 @@
+# Upstream VPP patches keep the whitespace of the files they patch.
+build/vpp/*.patch -whitespace

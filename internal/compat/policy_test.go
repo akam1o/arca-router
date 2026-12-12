@@ -11,7 +11,7 @@ func TestCurrentPolicyAdvertisesV010Compatibility(t *testing.T) {
 		t.Fatalf("CurrentPolicy().Phase = %q, want %q", policy.Phase, PolicyPhase)
 	}
 	gotSources := strings.Join(policy.SupportedDirectUpgradeSources, ",")
-	for _, want := range []string{"v0.9.x", "v0.10.x"} {
+	for _, want := range []string{"v0.10.x", "v0.11.x"} {
 		if !strings.Contains(gotSources, want) {
 			t.Fatalf("supported direct upgrade sources = %q, want %s", gotSources, want)
 		}
@@ -46,8 +46,8 @@ func TestComponentMatrixIncludesDataplaneAndSchemaGuards(t *testing.T) {
 		t.Fatalf("NETCONF notes = %q/%q, want standard :xpath default and startup non-support policy",
 			byComponent["NETCONF"].Required, byComponent["NETCONF"].Notes)
 	}
-	if byComponent["VPP"].Supported != "24.10 release series" || byComponent["FRR"].Supported != "8.4+" {
-		t.Fatalf("support matrix VPP/FRR = %q/%q, want 24.10 release series/8.4+",
+	if byComponent["VPP"].Supported != "26.10 release series" || byComponent["FRR"].Supported != "8.4+" {
+		t.Fatalf("support matrix VPP/FRR = %q/%q, want 26.10 release series/8.4+",
 			byComponent["VPP"].Supported, byComponent["FRR"].Supported)
 	}
 }

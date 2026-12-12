@@ -1,15 +1,15 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.11.x Debian lab validation policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.12.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.11 supports direct, preflighted upgrades from:
+v0.12 supports direct, preflighted upgrades from:
 
-- v0.9.x
 - v0.10.x
+- v0.11.x
 
-Deployments on v0.8.x or older should first move through an intermediate upgrade to v0.10.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.12.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -17,6 +17,23 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 ```
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
+
+v0.12 requires VPP 26.10, so upgrade VPP and arca-router in one step. On
+Debian, switch the apt source from `fdio/2410` to `fdio/2610` (see
+`docs/vpp-setup-debian.md`), then keep the existing `/etc/vpp/startup.conf`:
+
+```bash
+VPP_VERSION=26.10.0-27~g69027bb09
+sudo apt-get update
+sudo apt-get install -o Dpkg::Options::=--force-confold \
+  vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
+  libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
+  ./arca-router_0.12.0-*.deb
+sudo systemctl restart vpp arca-routerd
+```
+
+On the RHEL 10 family, build and install the VPP 26.10 RPMs as described in
+`docs/setup-rhel10.md` together with the arca-router RPM.
 
 If an upgrade fails after package replacement, reinstall the previous package artifact or restore the previous repository pin, then use `arca show configuration rollback <N>` or `arca backup configuration rollback <N> <path>` output to recover a known-good configuration.
 
@@ -40,7 +57,7 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | Component | Supported | Required | Notes |
 | --- | --- | --- | --- |
 | Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL 10 family (AlmaLinux 10, Rocky Linux 10, RHEL 10), x86_64 | systemd, dpkg or rpm | Packages are also published for Ubuntu 24.04 and the RHEL 9 family (el9). |
-| VPP | 24.10 release series | `vpp`, `vpp-plugin-core` (DEB) or `vpp-plugins` (RPM), linux-cp plugin | Certified against the 24.10 binapi surface. On the RHEL 10 family, the VPP 24.10 RPMs are built from source (see `docs/setup-rhel10.md`). Newer VPP release series require regenerated binapi and compatibility evidence before support. |
+| VPP | 26.10 release series | `vpp`, `vpp-plugin-core` (DEB) or `vpp-plugins` (RPM), linux-cp plugin; `vpp-drivers` for `avf` | binapi is generated from VPP 26.10; other release series need regenerated binapi. arca-routerd refuses other release series at connect. On Debian, install from the FD.io `fdio/2610` repository (see `docs/vpp-setup-debian.md`); on the RHEL 10 family, the VPP 26.10 RPMs are built from source (see `docs/setup-rhel10.md`). The `avf` driver uses VPP's `iavf` driver, which ships in `vpp-drivers` (DEB) or `vpp-plugins` (RPM). |
 | FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. `mgmtd` is not used. `frr-pythontools` is required on Debian; on RHEL `frr-reload.py` ships with the `frr` package. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |

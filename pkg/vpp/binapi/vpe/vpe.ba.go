@@ -2,7 +2,7 @@
 // versions:
 //  binapi-generator: v0.13.0
 //  VPP:              unknown
-// source: vpe.api.json
+// source: core/vpe.api.json
 
 // Package vpe contains generated bindings for API file vpe.api.
 //

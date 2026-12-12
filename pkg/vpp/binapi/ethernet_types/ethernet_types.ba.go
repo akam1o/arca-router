@@ -2,7 +2,7 @@
 // versions:
 //  binapi-generator: v0.13.0
 //  VPP:              unknown
-// source: ethernet_types.api.json
+// source: core/ethernet_types.api.json
 
 // Package ethernet_types contains generated bindings for API file ethernet_types.api.
 //

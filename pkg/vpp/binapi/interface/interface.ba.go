@@ -2,12 +2,12 @@
 // versions:
 //  binapi-generator: v0.13.0
 //  VPP:              unknown
-// source: interface.api.json
+// source: core/interface.api.json
 
 // Package interfaces contains generated bindings for API file interface.api.
 //
 // Contents:
-// - 72 messages
+// - 80 messages
 package interfaces
 
 import (
@@ -26,8 +26,8 @@ const _ = api.GoVppAPIPackageIsVersion2
 
 const (
 	APIFile    = "interface"
-	APIVersion = "3.2.3"
-	VersionCrc = 0x14dfbf43
+	APIVersion = "3.2.5"
+	VersionCrc = 0x98d849f6
 )
 
 // Enable or disable detailed interface stats
@@ -1633,6 +1633,79 @@ func (m *SwInterfaceEvent) Unmarshal(b []byte) error {
 	return nil
 }
 
+// Get the global default rx-mode for newly created interfaces
+// SwInterfaceGetDefaultRxMode defines message 'sw_interface_get_default_rx_mode'.
+type SwInterfaceGetDefaultRxMode struct{}
+
+func (m *SwInterfaceGetDefaultRxMode) Reset() { *m = SwInterfaceGetDefaultRxMode{} }
+func (*SwInterfaceGetDefaultRxMode) GetMessageName() string {
+	return "sw_interface_get_default_rx_mode"
+}
+func (*SwInterfaceGetDefaultRxMode) GetCrcString() string { return "51077d14" }
+func (*SwInterfaceGetDefaultRxMode) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *SwInterfaceGetDefaultRxMode) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	return size
+}
+func (m *SwInterfaceGetDefaultRxMode) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceGetDefaultRxMode) Unmarshal(b []byte) error {
+	return nil
+}
+
+// Reply for sw_interface_get_default_rx_mode
+//   - retval - return value
+//   - mode - polling=1, interrupt=2, adaptive=3
+//
+// SwInterfaceGetDefaultRxModeReply defines message 'sw_interface_get_default_rx_mode_reply'.
+type SwInterfaceGetDefaultRxModeReply struct {
+	Retval int32                  `binapi:"i32,name=retval" json:"retval,omitempty"`
+	Mode   interface_types.RxMode `binapi:"rx_mode,name=mode" json:"mode,omitempty"`
+}
+
+func (m *SwInterfaceGetDefaultRxModeReply) Reset() { *m = SwInterfaceGetDefaultRxModeReply{} }
+func (*SwInterfaceGetDefaultRxModeReply) GetMessageName() string {
+	return "sw_interface_get_default_rx_mode_reply"
+}
+func (*SwInterfaceGetDefaultRxModeReply) GetCrcString() string { return "2339da5a" }
+func (*SwInterfaceGetDefaultRxModeReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *SwInterfaceGetDefaultRxModeReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	size += 4 // m.Mode
+	return size
+}
+func (m *SwInterfaceGetDefaultRxModeReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	buf.EncodeUint32(uint32(m.Mode))
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceGetDefaultRxModeReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	m.Mode = interface_types.RxMode(buf.DecodeUint32())
+	return nil
+}
+
 // Get interface's MAC address
 //   - sw_if_index - the interface whose MAC will be returned
 //
@@ -1709,6 +1782,99 @@ func (m *SwInterfaceGetMacAddressReply) Unmarshal(b []byte) error {
 	buf := codec.NewBuffer(b)
 	m.Retval = buf.DecodeInt32()
 	copy(m.MacAddress[:], buf.DecodeBytes(6))
+	return nil
+}
+
+// Get interface speed capabilities
+//   - sw_if_index - index of the interface
+//
+// SwInterfaceGetSpeedCapa defines message 'sw_interface_get_speed_capa'.
+type SwInterfaceGetSpeedCapa struct {
+	SwIfIndex interface_types.InterfaceIndex `binapi:"interface_index,name=sw_if_index" json:"sw_if_index,omitempty"`
+}
+
+func (m *SwInterfaceGetSpeedCapa) Reset()               { *m = SwInterfaceGetSpeedCapa{} }
+func (*SwInterfaceGetSpeedCapa) GetMessageName() string { return "sw_interface_get_speed_capa" }
+func (*SwInterfaceGetSpeedCapa) GetCrcString() string   { return "f9e6675e" }
+func (*SwInterfaceGetSpeedCapa) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *SwInterfaceGetSpeedCapa) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.SwIfIndex
+	return size
+}
+func (m *SwInterfaceGetSpeedCapa) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint32(uint32(m.SwIfIndex))
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceGetSpeedCapa) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.SwIfIndex = interface_types.InterfaceIndex(buf.DecodeUint32())
+	return nil
+}
+
+// Reply for sw_interface_get_speed_capa
+//   - retval - return value
+//   - count - number of supported speeds
+//   - speeds - supported speeds in Kbps
+//
+// SwInterfaceGetSpeedCapaReply defines message 'sw_interface_get_speed_capa_reply'.
+type SwInterfaceGetSpeedCapaReply struct {
+	Retval int32    `binapi:"i32,name=retval" json:"retval,omitempty"`
+	Count  uint32   `binapi:"u32,name=count" json:"-"`
+	Speeds []uint32 `binapi:"u32[count],name=speeds" json:"speeds,omitempty"`
+}
+
+func (m *SwInterfaceGetSpeedCapaReply) Reset() { *m = SwInterfaceGetSpeedCapaReply{} }
+func (*SwInterfaceGetSpeedCapaReply) GetMessageName() string {
+	return "sw_interface_get_speed_capa_reply"
+}
+func (*SwInterfaceGetSpeedCapaReply) GetCrcString() string { return "20b21417" }
+func (*SwInterfaceGetSpeedCapaReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *SwInterfaceGetSpeedCapaReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4                 // m.Retval
+	size += 4                 // m.Count
+	size += 4 * len(m.Speeds) // m.Speeds
+	return size
+}
+func (m *SwInterfaceGetSpeedCapaReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	buf.EncodeUint32(uint32(len(m.Speeds)))
+	for i := 0; i < len(m.Speeds); i++ {
+		var x uint32
+		if i < len(m.Speeds) {
+			x = uint32(m.Speeds[i])
+		}
+		buf.EncodeUint32(x)
+	}
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceGetSpeedCapaReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	m.Count = buf.DecodeUint32()
+	m.Speeds = make([]uint32, m.Count)
+	for i := 0; i < len(m.Speeds); i++ {
+		m.Speeds[i] = buf.DecodeUint32()
+	}
 	return nil
 }
 
@@ -1889,6 +2055,79 @@ func (m *SwInterfaceRxPlacementDump) Marshal(b []byte) ([]byte, error) {
 func (m *SwInterfaceRxPlacementDump) Unmarshal(b []byte) error {
 	buf := codec.NewBuffer(b)
 	m.SwIfIndex = interface_types.InterfaceIndex(buf.DecodeUint32())
+	return nil
+}
+
+// Set the global default rx-mode for newly created interfaces
+//   - mode - polling=1, interrupt=2, adaptive=3
+//
+// SwInterfaceSetDefaultRxMode defines message 'sw_interface_set_default_rx_mode'.
+type SwInterfaceSetDefaultRxMode struct {
+	Mode interface_types.RxMode `binapi:"rx_mode,name=mode" json:"mode,omitempty"`
+}
+
+func (m *SwInterfaceSetDefaultRxMode) Reset() { *m = SwInterfaceSetDefaultRxMode{} }
+func (*SwInterfaceSetDefaultRxMode) GetMessageName() string {
+	return "sw_interface_set_default_rx_mode"
+}
+func (*SwInterfaceSetDefaultRxMode) GetCrcString() string { return "776b4837" }
+func (*SwInterfaceSetDefaultRxMode) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *SwInterfaceSetDefaultRxMode) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Mode
+	return size
+}
+func (m *SwInterfaceSetDefaultRxMode) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint32(uint32(m.Mode))
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceSetDefaultRxMode) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Mode = interface_types.RxMode(buf.DecodeUint32())
+	return nil
+}
+
+// SwInterfaceSetDefaultRxModeReply defines message 'sw_interface_set_default_rx_mode_reply'.
+type SwInterfaceSetDefaultRxModeReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *SwInterfaceSetDefaultRxModeReply) Reset() { *m = SwInterfaceSetDefaultRxModeReply{} }
+func (*SwInterfaceSetDefaultRxModeReply) GetMessageName() string {
+	return "sw_interface_set_default_rx_mode_reply"
+}
+func (*SwInterfaceSetDefaultRxModeReply) GetCrcString() string { return "e8d4e804" }
+func (*SwInterfaceSetDefaultRxModeReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *SwInterfaceSetDefaultRxModeReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *SwInterfaceSetDefaultRxModeReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceSetDefaultRxModeReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
 	return nil
 }
 
@@ -2124,6 +2363,82 @@ func (m *SwInterfaceSetIPDirectedBroadcastReply) Marshal(b []byte) ([]byte, erro
 	return buf.Bytes(), nil
 }
 func (m *SwInterfaceSetIPDirectedBroadcastReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
+// Set interface link speed (override)
+//   - sw_if_index - index of the interface
+//   - link_speed - link speed in Kbps (0 means unknown / auto)
+//
+// SwInterfaceSetLinkSpeed defines message 'sw_interface_set_link_speed'.
+type SwInterfaceSetLinkSpeed struct {
+	SwIfIndex interface_types.InterfaceIndex `binapi:"interface_index,name=sw_if_index" json:"sw_if_index,omitempty"`
+	LinkSpeed uint32                         `binapi:"u32,name=link_speed" json:"link_speed,omitempty"`
+}
+
+func (m *SwInterfaceSetLinkSpeed) Reset()               { *m = SwInterfaceSetLinkSpeed{} }
+func (*SwInterfaceSetLinkSpeed) GetMessageName() string { return "sw_interface_set_link_speed" }
+func (*SwInterfaceSetLinkSpeed) GetCrcString() string   { return "2f0867fa" }
+func (*SwInterfaceSetLinkSpeed) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *SwInterfaceSetLinkSpeed) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.SwIfIndex
+	size += 4 // m.LinkSpeed
+	return size
+}
+func (m *SwInterfaceSetLinkSpeed) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint32(uint32(m.SwIfIndex))
+	buf.EncodeUint32(m.LinkSpeed)
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceSetLinkSpeed) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.SwIfIndex = interface_types.InterfaceIndex(buf.DecodeUint32())
+	m.LinkSpeed = buf.DecodeUint32()
+	return nil
+}
+
+// SwInterfaceSetLinkSpeedReply defines message 'sw_interface_set_link_speed_reply'.
+type SwInterfaceSetLinkSpeedReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *SwInterfaceSetLinkSpeedReply) Reset() { *m = SwInterfaceSetLinkSpeedReply{} }
+func (*SwInterfaceSetLinkSpeedReply) GetMessageName() string {
+	return "sw_interface_set_link_speed_reply"
+}
+func (*SwInterfaceSetLinkSpeedReply) GetCrcString() string { return "e8d4e804" }
+func (*SwInterfaceSetLinkSpeedReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *SwInterfaceSetLinkSpeedReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *SwInterfaceSetLinkSpeedReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceSetLinkSpeedReply) Unmarshal(b []byte) error {
 	buf := codec.NewBuffer(b)
 	m.Retval = buf.DecodeInt32()
 	return nil
@@ -3144,18 +3459,26 @@ func file_interfaces_binapi_init() {
 	api.RegisterMessage((*SwInterfaceDetails)(nil), "sw_interface_details_6c221fc7")
 	api.RegisterMessage((*SwInterfaceDump)(nil), "sw_interface_dump_aa610c27")
 	api.RegisterMessage((*SwInterfaceEvent)(nil), "sw_interface_event_2d3d95a7")
+	api.RegisterMessage((*SwInterfaceGetDefaultRxMode)(nil), "sw_interface_get_default_rx_mode_51077d14")
+	api.RegisterMessage((*SwInterfaceGetDefaultRxModeReply)(nil), "sw_interface_get_default_rx_mode_reply_2339da5a")
 	api.RegisterMessage((*SwInterfaceGetMacAddress)(nil), "sw_interface_get_mac_address_f9e6675e")
 	api.RegisterMessage((*SwInterfaceGetMacAddressReply)(nil), "sw_interface_get_mac_address_reply_40ef2c08")
+	api.RegisterMessage((*SwInterfaceGetSpeedCapa)(nil), "sw_interface_get_speed_capa_f9e6675e")
+	api.RegisterMessage((*SwInterfaceGetSpeedCapaReply)(nil), "sw_interface_get_speed_capa_reply_20b21417")
 	api.RegisterMessage((*SwInterfaceGetTable)(nil), "sw_interface_get_table_2d033de4")
 	api.RegisterMessage((*SwInterfaceGetTableReply)(nil), "sw_interface_get_table_reply_a6eb0109")
 	api.RegisterMessage((*SwInterfaceRxPlacementDetails)(nil), "sw_interface_rx_placement_details_9e44a7ce")
 	api.RegisterMessage((*SwInterfaceRxPlacementDump)(nil), "sw_interface_rx_placement_dump_f9e6675e")
+	api.RegisterMessage((*SwInterfaceSetDefaultRxMode)(nil), "sw_interface_set_default_rx_mode_776b4837")
+	api.RegisterMessage((*SwInterfaceSetDefaultRxModeReply)(nil), "sw_interface_set_default_rx_mode_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceSetFlags)(nil), "sw_interface_set_flags_f5aec1b8")
 	api.RegisterMessage((*SwInterfaceSetFlagsReply)(nil), "sw_interface_set_flags_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceSetInterfaceName)(nil), "sw_interface_set_interface_name_45a1d548")
 	api.RegisterMessage((*SwInterfaceSetInterfaceNameReply)(nil), "sw_interface_set_interface_name_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceSetIPDirectedBroadcast)(nil), "sw_interface_set_ip_directed_broadcast_ae6cfcfb")
 	api.RegisterMessage((*SwInterfaceSetIPDirectedBroadcastReply)(nil), "sw_interface_set_ip_directed_broadcast_reply_e8d4e804")
+	api.RegisterMessage((*SwInterfaceSetLinkSpeed)(nil), "sw_interface_set_link_speed_2f0867fa")
+	api.RegisterMessage((*SwInterfaceSetLinkSpeedReply)(nil), "sw_interface_set_link_speed_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceSetMacAddress)(nil), "sw_interface_set_mac_address_c536e7eb")
 	api.RegisterMessage((*SwInterfaceSetMacAddressReply)(nil), "sw_interface_set_mac_address_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceSetMtu)(nil), "sw_interface_set_mtu_5cbe85e5")
@@ -3221,18 +3544,26 @@ func AllMessages() []api.Message {
 		(*SwInterfaceDetails)(nil),
 		(*SwInterfaceDump)(nil),
 		(*SwInterfaceEvent)(nil),
+		(*SwInterfaceGetDefaultRxMode)(nil),
+		(*SwInterfaceGetDefaultRxModeReply)(nil),
 		(*SwInterfaceGetMacAddress)(nil),
 		(*SwInterfaceGetMacAddressReply)(nil),
+		(*SwInterfaceGetSpeedCapa)(nil),
+		(*SwInterfaceGetSpeedCapaReply)(nil),
 		(*SwInterfaceGetTable)(nil),
 		(*SwInterfaceGetTableReply)(nil),
 		(*SwInterfaceRxPlacementDetails)(nil),
 		(*SwInterfaceRxPlacementDump)(nil),
+		(*SwInterfaceSetDefaultRxMode)(nil),
+		(*SwInterfaceSetDefaultRxModeReply)(nil),
 		(*SwInterfaceSetFlags)(nil),
 		(*SwInterfaceSetFlagsReply)(nil),
 		(*SwInterfaceSetInterfaceName)(nil),
 		(*SwInterfaceSetInterfaceNameReply)(nil),
 		(*SwInterfaceSetIPDirectedBroadcast)(nil),
 		(*SwInterfaceSetIPDirectedBroadcastReply)(nil),
+		(*SwInterfaceSetLinkSpeed)(nil),
+		(*SwInterfaceSetLinkSpeedReply)(nil),
 		(*SwInterfaceSetMacAddress)(nil),
 		(*SwInterfaceSetMacAddressReply)(nil),
 		(*SwInterfaceSetMtu)(nil),

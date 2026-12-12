@@ -1,6 +1,6 @@
 # Setup Guide for RHEL 10 Family (AlmaLinux 10 / Rocky Linux 10 / RHEL 10)
 
-This guide covers building and installing VPP 24.10, FRR, and arca-router on
+This guide covers building and installing VPP 26.10, FRR, and arca-router on
 RHEL 10 family hosts (x86_64) with SELinux enforcing.
 
 ---
@@ -15,9 +15,9 @@ RHEL 10 family hosts (x86_64) with SELinux enforcing.
 
 ---
 
-## 1. Build VPP 24.10 RPMs
+## 1. Build VPP 26.10 RPMs
 
-FD.io publishes VPP 24.10 packages for Debian and Ubuntu only, and VPP is not
+FD.io publishes VPP 26.10 packages for Debian and Ubuntu only, and VPP is not
 packaged in the RHEL 10 family repositories or EPEL, so build the RPMs from
 source.
 
@@ -38,57 +38,45 @@ sudo dnf install -y git rpm-build dnf-plugins-core nasm ninja-build clang llvm \
 `make install-dep` in the VPP tree knows this package list for AlmaLinux but
 does not install it, so install it explicitly as shown.
 
-### Fetch the source
+### Fetch the source and apply the EL10 patch
 
-arca-router is verified against the same commit FD.io built its Debian
-packages from (`24.10.0-1~gb3a21b9b0`):
+arca-router uses the same commit FD.io built its Debian packages from
+(`26.10.0-27~g69027bb09`):
 
 ```bash
 git clone https://gerrit.fd.io/r/vpp
 cd vpp
-git checkout b3a21b9b0
-```
-
-### Adapt the build for EL10
-
-Four changes are needed for RHEL 10. None of them affects the plugins
-arca-router uses (`linux_cp`, `linux_nl`, `af_packet`, `avf`, `rdma`).
-
-```bash
-# 1. Skip DPDK and xdp-tools. DPDK 24.07 does not build against the EL10
-#    kernel headers and xdp-tools does not build with clang 22; the dpdk and
-#    af_xdp plugins are then left out automatically.
-sed -i \
-  -e 's/^install: \$(if \$(ARCH_X86_64), ipsec-mb-install) dpdk-install rdma-core-install quicly-install xdp-tools-install/install: $(if $(ARCH_X86_64), ipsec-mb-install) rdma-core-install quicly-install/' \
-  -e 's/^config: \$(if \$(ARCH_X86_64), ipsec-mb-config) dpdk-config rdma-core-config/config: $(if $(ARCH_X86_64), ipsec-mb-config) rdma-core-config/' \
-  build/external/Makefile
-
-# 2. Leave out the tlsopenssl plugin: EL10's OpenSSL is built without the
-#    ENGINE API it uses.
-sed -i '/^vpp_cmake_args += -DCMAKE_PREFIX_PATH/a vpp_cmake_args += -DVPP_EXCLUDED_PLUGINS=tlsopenssl' \
-  build-data/packages/vpp.mk
-
-# 3. Do not treat warnings as errors; GCC 14 with the RPM hardening flags
-#    reports new maybe-uninitialized warnings.
-sed -i 's/add_compile_options(-g -Werror -Wall)/add_compile_options(-g -Wall)/' \
-  src/CMakeLists.txt
-
-# 4. Do not package the rdma-core shared libraries built for the rdma plugin
-#    (it links them statically). In vpp-lib they conflict with the system's
-#    libibverbs, librdmacm, and libibumad.
-sed -i "s|find %{_mu_build_dir}/%{_vpp_install_dir}/\*/lib\* -type f|find %{_mu_build_dir}/%{_vpp_install_dir}/*/lib* -path '*/external/*' -prune -o -type f|" \
-  extras/rpm/vpp.spec
-
+git checkout 69027bb09
+curl -fsSL https://raw.githubusercontent.com/akam1o/arca-router/v0.12.0/build/vpp/vpp-26.10-el10.patch \
+  | git apply
 # The RPM build packages the committed tree (git archive HEAD).
 git -c user.name=build -c user.email=build@localhost commit -am "Build for EL10"
 ```
+
+The patch ([build/vpp/vpp-26.10-el10.patch](../build/vpp/vpp-26.10-el10.patch))
+adapts the build to the RHEL 10 toolchain. None of the changes affects the
+plugins and drivers arca-router uses (`linux_cp`, `linux_nl`, `af_packet`,
+`rdma`, and the `iavf` driver).
+
+- DPDK, xdp-tools, and libdaq are not built; the `dpdk`, `af_xdp`, and `snort`
+  plugins are left out. They do not build with the EL10 toolchain and
+  arca-router does not use them.
+- The `tlsopenssl` plugin is left out: EL10's OpenSSL is built without the
+  ENGINE API it uses.
+- Warnings are not treated as errors; GCC 14 with the RPM hardening flags
+  reports new ones.
+- The rdma-core shared libraries built for the `rdma` plugin, which links them
+  statically, are not packaged. In `vpp-lib` they conflict with the system's
+  `libibverbs`, `librdmacm`, and `libibumad`.
+- The device drivers (`vpp_drivers`, including `iavf` for the `avf` interface
+  driver) are packaged in `vpp-plugins`, and the tools new in 26.10 in `vpp`.
 
 ### Build
 
 ```bash
 make pkg-rpm
-ls build-root/rpmbuild/RPMS/x86_64/
-# vpp-24.10.0-2~g<hash>.x86_64.rpm, vpp-lib-..., vpp-plugins-...,
+ls build-root/*.rpm
+# vpp-26.10.0-28~g<hash>.x86_64.rpm, vpp-lib-..., vpp-plugins-...,
 # vpp-selinux-policy-..., and debug/devel packages
 ```
 
@@ -99,9 +87,9 @@ The build takes about 30-40 minutes on 4 cores.
 ## 2. Install and Configure VPP
 
 ```bash
-cd build-root/rpmbuild/RPMS/x86_64
-sudo dnf install -y ./vpp-24.10.0-*.rpm ./vpp-lib-24.10.0-*.rpm \
-  ./vpp-plugins-24.10.0-*.rpm ./vpp-selinux-policy-24.10.0-*.rpm
+cd build-root
+sudo dnf install -y ./vpp-26.10.0-*.rpm ./vpp-lib-26.10.0-*.rpm \
+  ./vpp-plugins-26.10.0-*.rpm ./vpp-selinux-policy-26.10.0-*.rpm
 ```
 
 Enable the Linux Control Plane plugins in `/etc/vpp/startup.conf`:
@@ -220,6 +208,8 @@ VPP is blocked by SELinux. Check that the `arca-router-vpp` module is loaded
 - `bfdd` `name_bind` on `traceroute_port_t`: bfdd picks BFD source ports from
   49152-65535 and moves on to the next port when one is denied.
 - `zebra` `write` on `netlink_generic_socket`, once at startup.
+- `vpp` `write` on `/dev/kmsg` (`kmsg_device_t`), once at startup: the line
+  VPP tries to copy to the kernel log is dropped.
 
 ### Interfaces lose their addresses
 

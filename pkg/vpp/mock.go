@@ -1406,7 +1406,7 @@ func (m *MockClient) GetVersion(ctx context.Context) (string, error) {
 	}
 
 	// Return mock VPP version
-	return "24.10-mock (build: 2024-01-01T00:00:00)", nil
+	return "26.10-mock (build: 2026-10-01T00:00:00)", nil
 }
 
 // EnsureLinuxVRF records a Linux VRF device.
