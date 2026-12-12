@@ -518,6 +518,10 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 	if hw == nil {
 		return fmt.Errorf("no hardware config for %s", name)
 	}
+	if swIfIndex, ok := p.ifaceIndex[name]; ok {
+		// The interface survived a daemon restart; Init matched it by PCI tag.
+		return p.adoptExistingInterface(ctx, name, swIfIndex)
+	}
 
 	// Determine interface type
 	var ifaceType pkgvpp.InterfaceType
@@ -585,6 +589,24 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 		}
 	}
 
+	return nil
+}
+
+func (p *VPPPlugin) adoptExistingInterface(ctx context.Context, name string, swIfIndex uint32) error {
+	if err := p.client.SetInterfaceUp(ctx, swIfIndex); err != nil {
+		return fmt.Errorf("set up: %w", err)
+	}
+	if _, err := p.lcpManager.Get(ctx, swIfIndex); err == nil {
+		return nil
+	}
+	linuxName, err := pkgvpp.ConvertJunosToLinuxName(name)
+	if err != nil {
+		p.log.Warn("LCP name conversion failed", slog.String("interface", name), slog.Any("error", err))
+		return nil
+	}
+	if err := p.lcpManager.Create(ctx, swIfIndex, linuxName, name); err != nil {
+		p.log.Warn("LCP creation failed", slog.String("interface", name), slog.Any("error", err))
+	}
 	return nil
 }
 
@@ -1214,12 +1236,16 @@ func isLCPNotFound(err error) bool {
 }
 
 func (p *VPPPlugin) applyAddresses(ctx context.Context, swIfIndex uint32, ifaceCfg *model.InterfaceConfig, rollback *[]func(context.Context) error) error {
+	existing := p.existingInterfaceAddresses(ctx, swIfIndex)
 	for _, unit := range ifaceCfg.Units {
 		for _, family := range unit.Family {
 			for _, addrStr := range family.Addresses {
 				ipNet, err := pkgvpp.ParseCIDRAddress(addrStr)
 				if err != nil {
 					return fmt.Errorf("parse CIDR %s: %w", addrStr, err)
+				}
+				if existing[ipNet.String()] {
+					continue
 				}
 				if err := p.client.SetInterfaceAddress(ctx, swIfIndex, ipNet); err != nil {
 					return fmt.Errorf("set address %s: %w", addrStr, err)
@@ -1232,6 +1258,25 @@ func (p *VPPPlugin) applyAddresses(ctx context.Context, swIfIndex uint32, ifaceC
 		}
 	}
 	return nil
+}
+
+// existingInterfaceAddresses returns the addresses VPP already has on an
+// interface, keyed by CIDR, so a startup reconcile does not add them twice.
+func (p *VPPPlugin) existingInterfaceAddresses(ctx context.Context, swIfIndex uint32) map[string]bool {
+	existing := make(map[string]bool)
+	ifaces, err := p.client.ListInterfaces(ctx)
+	if err != nil {
+		return existing
+	}
+	for _, iface := range ifaces {
+		if iface.SwIfIndex != swIfIndex {
+			continue
+		}
+		for _, addr := range iface.Addresses {
+			existing[addr.String()] = true
+		}
+	}
+	return existing
 }
 
 func (p *VPPPlugin) deleteConfiguredAddresses(ctx context.Context, swIfIndex uint32, ifaceCfg *model.InterfaceConfig) error {

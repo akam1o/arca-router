@@ -1028,8 +1028,9 @@ func applyInitialConfig(ctx context.Context, eng *engine.Engine, st internalstor
 		if err := snap.Config.Validate(); err != nil {
 			return fmt.Errorf("validate datastore initial config: %w", err)
 		}
-		eng.InitializeRunning(snap.Config, initialSnapshotVersion(snap))
-		return nil
+		// The datastore already holds this version, so do not commit it again,
+		// but VPP and FRR may have restarted without it.
+		return eng.ApplyInitial(ctx, snap.Config, initialSnapshotVersion(snap))
 	}
 
 	var prepared internalstore.PreparedCommit

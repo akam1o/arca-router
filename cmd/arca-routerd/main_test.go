@@ -321,7 +321,9 @@ func TestApplyInitialConfigPersistsEmptyStartupConfigAndCreatesSnapshot(t *testi
 	}
 }
 
-func TestApplyInitialConfigDoesNotPersistDatastoreStartupConfig(t *testing.T) {
+// Datastore startup config is pushed to plugins again (VPP/FRR may have
+// restarted) but must not be persisted as a new version.
+func TestApplyInitialConfigReappliesDatastoreStartupConfigWithoutPersisting(t *testing.T) {
 	recorder := &initialApplyRecorderPlugin{}
 	eng := engine.NewEngine([]engine.Plugin{recorder}, slog.Default())
 	st := &initialConfigStore{}
@@ -342,8 +344,11 @@ func TestApplyInitialConfigDoesNotPersistDatastoreStartupConfig(t *testing.T) {
 	if got := eng.Running().System.HostName; got != "stored-router" {
 		t.Fatalf("engine hostname = %q, want stored-router", got)
 	}
-	if recorder.applyCount != 0 {
-		t.Fatalf("plugin apply count = %d, want 0", recorder.applyCount)
+	if recorder.applyCount != 1 {
+		t.Fatalf("plugin apply count = %d, want 1", recorder.applyCount)
+	}
+	if recorder.lastDiff == nil || !recorder.lastDiff.SystemChanged {
+		t.Fatalf("plugin diff = %#v, want system change", recorder.lastDiff)
 	}
 }
 
