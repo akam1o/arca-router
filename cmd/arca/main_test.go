@@ -1195,7 +1195,7 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	got := strings.Join(upgradeCompatibilityPreflightLines(), "\n")
 	for _, want := range []string{
-		"compatibility phase: v0.11.x Debian lab validation",
+		"compatibility phase: v0.11.x Debian and RHEL 10 support",
 		"supported direct upgrade sources: v0.9.x, v0.10.x",
 		"unsupported direct upgrades: v0.8.x and older",
 		"API compatibility: arca.router.v1, arca.telemetry.v1",
