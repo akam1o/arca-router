@@ -1,0 +1,98 @@
+diff --git a/build-data/packages/vpp.mk b/build-data/packages/vpp.mk
+index 62d35f1..cfc6ead 100644
+--- a/build-data/packages/vpp.mk
++++ b/build-data/packages/vpp.mk
+@@ -27,6 +27,7 @@ vpp_cmake_args ?=
+ vpp_cmake_args += -DCMAKE_INSTALL_PREFIX:PATH=$(PACKAGE_INSTALL_DIR)
+ vpp_cmake_args += -DCMAKE_BUILD_TYPE="$($(TAG)_TAG_BUILD_TYPE)"
+ vpp_cmake_args += -DCMAKE_PREFIX_PATH:PATH="$(vpp_cmake_prefix_path)"
++vpp_cmake_args += -DVPP_EXCLUDED_PLUGINS=tlsopenssl
+ ifeq ("$(V)","1")
+ vpp_cmake_args += -DCMAKE_VERBOSE_MAKEFILE:BOOL=ON
+ endif
+diff --git a/build/external/Makefile b/build/external/Makefile
+index 94b8f71..f91cf28 100644
+--- a/build/external/Makefile
++++ b/build/external/Makefile
+@@ -35,14 +35,14 @@ clean:
+ ifeq ($(shell uname), FreeBSD)
+ install: $(if $(ARCH_X86_64), ipsec-mb-install) daq-install dpdk-install quicly-install libcbor-install
+ else
+-install: $(if $(ARCH_X86_64), ipsec-mb-install) daq-install dpdk-install rdma-core-install quicly-install xdp-tools-install libcbor-install $(if $(AARCH64), octeon-roc-install)
++install: $(if $(ARCH_X86_64), ipsec-mb-install) rdma-core-install quicly-install libcbor-install $(if $(AARCH64), octeon-roc-install)
+ endif	# FreeBSD
+ 
+ .PHONY: config
+ ifeq ($(shell uname), FreeBSD)
+ config: daq-config $(if $(ARCH_X86_64), ipsec-mb-config) dpdk-config quicly-build libcbor-build
+ else
+-config: daq-config $(if $(ARCH_X86_64), ipsec-mb-config) dpdk-config rdma-core-config quicly-build libcbor-build
++config: $(if $(ARCH_X86_64), ipsec-mb-config) rdma-core-config quicly-build libcbor-build
+ endif	# FreeBSD
+ 
+ ##############################################################################
+diff --git a/extras/rpm/vpp.spec b/extras/rpm/vpp.spec
+index 78318fc..7bb2726 100644
+--- a/extras/rpm/vpp.spec
++++ b/extras/rpm/vpp.spec
+@@ -204,7 +204,7 @@ mkdir -p -m755 %{buildroot}%{_libdir}
+ mkdir -p -m755 %{buildroot}/etc/bash_completion.d
+ mkdir -p -m755 %{buildroot}/usr/share/vpp
+ mkdir -p -m755 %{buildroot}/usr/%{_lib}/vpp_crypto_engines
+-for file in $(find %{_mu_build_dir}/%{_vpp_install_dir}/*/lib* -type f -name '*.so.*.*' -print )
++for file in $(find %{_mu_build_dir}/%{_vpp_install_dir}/*/lib* -path '*/external/*' -prune -o -type f -name '*.so.*.*' -print )
+ do
+ 	install -p -m 755 $file %{buildroot}%{_libdir}
+ done
+@@ -290,6 +290,12 @@ mkdir -p -m755 %{buildroot}%{_localstatedir}/log/vpp
+ mkdir -p -m755 %{buildroot}/usr/%{_lib}/vpp_plugins
+ mkdir -p -m755 %{buildroot}/usr/%{_lib}/vpp_api_test_plugins
+ mkdir -p -m755 %{buildroot}/usr/%{_lib}/vat2_plugins
++mkdir -p -m755 %{buildroot}/usr/%{_lib}/vpp_drivers
++for file in $(cd %{_mu_build_dir}/%{_vpp_install_dir}/vpp/%{_lib}/vpp_drivers && find -type f -print)
++do
++        install -p -m 755 %{_mu_build_dir}/%{_vpp_install_dir}/vpp/%{_lib}/vpp_drivers/$file \
++           %{buildroot}/usr/%{_lib}/vpp_drivers/$file
++done
+ for file in $(cd %{_mu_build_dir}/%{_vpp_install_dir}/vpp/%{_lib}/vpp_plugins && find -type f -print)
+ do
+         install -p -m 755 %{_mu_build_dir}/%{_vpp_install_dir}/vpp/%{_lib}/vpp_plugins/$file \
+@@ -378,6 +384,10 @@ fi
+ /usr/bin/svm*
+ /usr/bin/vperf_client
+ /usr/bin/vperf_server
++/usr/bin/elog_dump
++/usr/bin/evt_collector_sink
++/usr/bin/selog_client_example
++/usr/bin/test_dump_metrics
+ %config(noreplace) /etc/sysctl.d/80-vpp.conf
+ %config(noreplace) /etc/vpp/startup.conf
+ /usr/share/vpp/api/*
+@@ -394,6 +404,7 @@ fi
+ %exclude %{_libdir}/vpp_plugins
+ %exclude %{_libdir}/vpp_api_test_plugins
+ %exclude %{_libdir}/vat2_plugins
++%exclude %{_libdir}/vpp_drivers
+ %exclude %{_libdir}/libefa.so*
+ %exclude %{_libdir}/libibverbs.so*
+ %exclude %{_libdir}/libmana.so*
+@@ -431,4 +442,5 @@ fi
+ /usr/%{_lib}/vpp_plugins/*
+ /usr/%{_lib}/vpp_api_test_plugins/*
+ /usr/%{_lib}/vat2_plugins/*
++/usr/%{_lib}/vpp_drivers/*
+ /usr/share/vpp/api/*
+\ No newline at end of file
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index 74521dd..7d66e58 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -178,7 +178,7 @@ install(
+ )
+ 
+ if (CMAKE_BUILD_TYPE)
+-  add_compile_options(-g -Werror -Wall)
++  add_compile_options(-g -Wall)
+   # Embed source paths relative to the build dir instead of absolute ones, so
+   # debug info still resolves when the build tree is reached through a
+   # different mount path (e.g. an NFS automount prefix on a remote target).
