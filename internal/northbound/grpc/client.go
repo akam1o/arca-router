@@ -98,7 +98,7 @@ func probeTLS(address string, cfg *tls.Config) error {
 	if err != nil {
 		return fmt.Errorf("TLS: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
 	if _, err := conn.Read(make([]byte, 1)); err != nil {
 		var netErr net.Error

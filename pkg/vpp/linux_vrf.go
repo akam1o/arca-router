@@ -83,7 +83,7 @@ func linuxVRFTable(ctx context.Context, name string) (uint32, bool, error) {
 		return 0, false, fmt.Errorf("parse Linux interface %s: %v", name, err)
 	}
 	if links[0].LinkInfo.InfoKind != "vrf" {
-		return 0, false, fmt.Errorf("Linux interface %s exists and is not a VRF device", name)
+		return 0, false, fmt.Errorf("interface %s exists in Linux and is not a VRF device", name)
 	}
 	return links[0].LinkInfo.InfoData.Table, true, nil
 }

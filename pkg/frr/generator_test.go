@@ -735,7 +735,7 @@ func TestGenerateFRRConfigFileDefinesVRFsBeforeBGP(t *testing.T) {
 	vrf := strings.Index(got, "vrf BLUE\n")
 	bgp := strings.Index(got, "router bgp 65001\n")
 	bgpVRF := strings.Index(got, "router bgp 65001 vrf BLUE\n")
-	if vrf < 0 || bgp < 0 || bgpVRF < 0 || !(vrf < bgp && bgp < bgpVRF) {
+	if vrf < 0 || bgp < 0 || bgpVRF < 0 || vrf >= bgp || bgp >= bgpVRF {
 		t.Fatalf("want vrf definition, then default BGP, then BGP VRF:\n%s", got)
 	}
 }
