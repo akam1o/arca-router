@@ -8,9 +8,9 @@
 
 ## Junos ライクな設定構文を備えた高性能ソフトウェアルータ
 
-arca-router は、VPP と FRR を Junos ライクな共通の設定構文で扱えるようにし、高性能な Linux ルータの導入と運用を容易にします。
+arca-router は、高速パケット転送を担う VPP（Vector Packet Processing）と動的ルーティングプロトコルを担う FRR（Free Range Routing）を基盤とする Linux ソフトウェアルータです。
 
-`arca` CLI では、VPP による高速パケット転送と FRR のルーティングプロトコルを同じ `set` 構文で設定し、両方の変更をまとめて確認・コミットできます。NETCONF や gRPC による自動化にも対応しています。
+`arca` CLI では、VPP と FRR を Junos ライクな共通の `set` 構文で設定できるため、高性能な Linux ルータの導入と運用が容易になります。両方の変更をまとめて確認・コミットでき、NETCONF や gRPC による自動化にも対応しています。
 
 - [パッケージをダウンロードする](https://github.com/akam1o/arca-router/releases)
 - [初めての疎通確認](docs/getting-started/quick-start.ja.md)

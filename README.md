@@ -8,9 +8,9 @@ English | [日本語](README.ja.md)
 
 ## High-Performance Software Router with Junos-like Configuration
 
-arca-router makes it easier to deploy and operate a high-performance Linux router by bringing VPP and FRR together under a single Junos-like configuration interface.
+arca-router is a Linux software router powered by VPP (Vector Packet Processing) for high-speed packet forwarding and FRR (Free Range Routing) for dynamic routing protocols.
 
-Use the `arca` CLI to configure both VPP’s fast packet forwarding and FRR’s routing protocols with the same `set` commands. Review and commit changes together, or automate them over NETCONF or gRPC.
+With the `arca` CLI, you can configure VPP and FRR using the same Junos-like `set` commands. This makes high-performance Linux routers easier to deploy and operate. Review and commit changes together, or automate them over NETCONF or gRPC.
 
 - [Download packages](https://github.com/akam1o/arca-router/releases)
 - [Run your first forwarding test](docs/getting-started/quick-start.md)
