@@ -1,4 +1,4 @@
-.PHONY: help build build-cli clean rpm rpm-package rpm-test rpm-verify deb deb-package deb-test deb-verify version test fmt vet check release-check release-evidence-check install-nfpm integration-test script-lint netconf-client-lint netconf-client-evidence netconf-ncclient-evidence netconf-libnetconf2-evidence netconf-evidence-verify netconf-standard-xpath-evidence netconf-standard-xpath-evidence-verify netconf-pyez-evidence frr-mgmtd-smoke security-audit package-lint package-binary-arch-check generate-binapi generate-proto all packages
+.PHONY: help build build-cli clean rpm rpm-package rpm-test rpm-verify deb deb-package deb-test deb-verify version test fmt vet check release-check release-evidence-check install-nfpm integration-test script-lint netconf-client-lint netconf-client-evidence netconf-ncclient-evidence netconf-libnetconf2-evidence netconf-evidence-verify netconf-standard-xpath-evidence netconf-standard-xpath-evidence-verify netconf-pyez-evidence security-audit package-lint package-binary-arch-check generate-binapi generate-proto all packages
 
 # Binary names
 BINARY_NAME=arca-routerd
@@ -253,20 +253,13 @@ netconf-pyez-evidence: ## Run supplementary PyEZ NETCONF smoke and write sign-of
 	@echo "Running supplementary Junos PyEZ NETCONF evidence..."
 	NETCONF_INTEROP_EVIDENCE_DIR="$(NETCONF_EVIDENCE_DIR)/junos-eznc" PYTHON="$(PYTHON)" bash tests/netconf_clients/run_interop.sh tests/netconf_clients/junos_eznc_smoke.py
 
-frr-mgmtd-smoke: ## Run live FRR mgmtd transactional apply smoke test
-	@echo "Running live FRR mgmtd smoke test..."
-	ARCA_FRR_MGMTD_SMOKE=1 go test -v ./pkg/frr -run TestFRRMgmtdSmokeApplyAndCleanup -count=1
-
 security-audit: ## Audit installed service users, capabilities, and file/socket permissions
 	@bash scripts/security-audit.sh
 
 package-lint: ## Validate package metadata and current service expectations
 	@echo "Linting package metadata..."
-	@grep -q 'SupplementaryGroups=vpp frrvty' build/systemd/arca-routerd.service
-	@if grep -Eq '^[[:space:]]*ReadWritePaths=.*\/etc\/frr' build/systemd/arca-routerd.service; then \
-		echo "Error: default service must not grant direct /etc/frr writes"; \
-		exit 1; \
-	fi
+	@grep -q 'SupplementaryGroups=vpp frrvty frr' build/systemd/arca-routerd.service
+	@grep -Eq '^ReadWritePaths=.* /etc/frr( |$$)' build/systemd/arca-routerd.service
 	@grep -q 'observability/grafana/arca-routerd-dashboard.json' $(NFPM_CONFIG)
 	@grep -q '/usr/share/arca-router/grafana/arca-routerd-dashboard.json' $(NFPM_CONFIG)
 	@grep -Fq 'vpp < 25.0' $(NFPM_CONFIG)
@@ -286,7 +279,7 @@ package-lint: ## Validate package metadata and current service expectations
 		echo "Error: only the unified arca-routerd systemd service should be packaged"; \
 		exit 1; \
 	fi
-	@grep -q 'mgmtd=yes' build/package/scripts/postinstall.sh
+	@grep -q 'usermod -aG frr arca-router' build/package/scripts/postinstall.sh
 	@grep -q 'vrrpd=yes' build/package/scripts/postinstall.sh
 	@echo "Package metadata OK"
 

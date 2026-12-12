@@ -50,7 +50,7 @@ type VtyshBFDStatusReader struct {
 
 // NewVtyshBFDStatusReader creates a vtysh-backed BFD status reader.
 func NewVtyshBFDStatusReader() *VtyshBFDStatusReader {
-	return &VtyshBFDStatusReader{run: runVtyshMgmtCommand}
+	return &VtyshBFDStatusReader{run: runVtyshCommand}
 }
 
 // NewVtyshBFDStatusReaderWithRunner creates a reader with a test runner.
@@ -61,7 +61,7 @@ func NewVtyshBFDStatusReaderWithRunner(run VtyshRunner) *VtyshBFDStatusReader {
 // ReadBFDStatus executes FRR's JSON BFD show commands and parses the result.
 func (r *VtyshBFDStatusReader) ReadBFDStatus(ctx context.Context) (*BFDStatus, error) {
 	if r.run == nil {
-		r.run = runVtyshMgmtCommand
+		r.run = runVtyshCommand
 	}
 	output, err := r.run(ctx, "show bfd peers json")
 	if err != nil {

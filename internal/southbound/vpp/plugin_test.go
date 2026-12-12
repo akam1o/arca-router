@@ -870,6 +870,12 @@ func TestApplyChangesMapsRoutingInstanceTables(t *testing.T) {
 	if len(iface.Addresses) != 1 || iface.Addresses[0].String() != "192.0.2.1/24" {
 		t.Fatalf("interface addresses = %#v, want 192.0.2.1/24", iface.Addresses)
 	}
+	if got := client.LinuxVRFs["BLUE"]; got != 100 {
+		t.Fatalf("Linux VRF BLUE table = %d, want 100", got)
+	}
+	if got := client.LinuxVRFMasters["ge0-0-0"]; got != "BLUE" {
+		t.Fatalf("ge0-0-0 Linux VRF = %q, want BLUE", got)
+	}
 
 	withoutRI := model.NewRouterConfig()
 	withoutRI.Interfaces["ge-0/0/0"] = newCfg.Interfaces["ge-0/0/0"].Clone()
@@ -883,6 +889,12 @@ func TestApplyChangesMapsRoutingInstanceTables(t *testing.T) {
 		if client.IPTableExists(100, isIPv6) {
 			t.Fatalf("routing table 100 IPv6=%t still exists after removal", isIPv6)
 		}
+	}
+	if _, ok := client.LinuxVRFs["BLUE"]; ok {
+		t.Fatal("Linux VRF BLUE still exists after removal")
+	}
+	if got := client.LinuxVRFMasters["ge0-0-0"]; got != "" {
+		t.Fatalf("ge0-0-0 Linux VRF after removal = %q, want default", got)
 	}
 	state, err = plugin.CollectState(ctx)
 	if err != nil {

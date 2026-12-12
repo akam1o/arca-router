@@ -68,7 +68,8 @@ func TestIPVRRPSystemPreparerPrepare(t *testing.T) {
 	name := vrrpMacvlanName(vrrpIPv4Family, "ge0-0-0", 10)
 	for _, want := range []string{
 		"link delete arv4-100-dead",
-		"link add " + name + " link ge0-0-0 addrgenmode random type macvlan mode bridge",
+		"link add " + name + " link ge0-0-0 type macvlan mode bridge",
+		"link set dev " + name + " addrgenmode random",
 		"link set dev " + name + " address 00:00:5e:00:01:0a",
 		"addr replace 192.0.2.254/32 dev " + name,
 		"link set dev " + name + " up",
@@ -188,50 +189,6 @@ func TestArcaVRRPInterfaceNames(t *testing.T) {
 	}
 }
 
-func TestTransactionalApplierPreparesVRRPSystem(t *testing.T) {
-	client := &recordingMgmtClient{}
-	preparer := &recordingVRRPPreparer{}
-	applier := NewTransactionalApplierWithPreparer(client, preparer)
-	cfg := &Config{VRRP: &VRRPConfig{Groups: []VRRPGroup{
-		{ID: 10, Interface: "ge0-0-0", VirtualAddress: "192.0.2.254"},
-	}}}
-
-	if err := applier.ApplyConfig(context.Background(), "", cfg); err != nil {
-		t.Fatalf("ApplyConfig() error = %v", err)
-	}
-	if preparer.calls != 1 {
-		t.Fatalf("preparer calls = %d, want 1", preparer.calls)
-	}
-	if len(client.ops) == 0 {
-		t.Fatal("mgmt client did not receive operations")
-	}
-}
-
-func TestTransactionalApplierValidatesBeforeVRRPSystemPreparation(t *testing.T) {
-	client := &recordingMgmtClient{}
-	preparer := &recordingVRRPPreparer{}
-	applier := NewTransactionalApplierWithPreparer(client, preparer)
-	cfg := &Config{
-		VRRP: &VRRPConfig{Groups: []VRRPGroup{
-			{ID: 10, Interface: "ge0-0-0", VirtualAddress: "192.0.2.254"},
-		}},
-		BGP: &BGPConfig{Neighbors: []BGPNeighbor{
-			{IP: "192.0.2.2", RemoteAS: 65001},
-		}},
-	}
-
-	err := applier.ApplyConfig(context.Background(), "", cfg)
-	if err == nil || !strings.Contains(err.Error(), "BGP ASN is required") {
-		t.Fatalf("ApplyConfig() error = %v, want BGP validation error", err)
-	}
-	if preparer.calls != 0 {
-		t.Fatalf("preparer calls = %d, want 0", preparer.calls)
-	}
-	if len(client.ops) != 0 {
-		t.Fatalf("mgmt client ops = %d, want 0", len(client.ops))
-	}
-}
-
 func TestFileApplierValidatesVRRPBeforeSystemPreparation(t *testing.T) {
 	preparer := &recordingVRRPPreparer{}
 	applier := NewFileApplierWithPreparer(NewReloader(), preparer)
@@ -255,15 +212,6 @@ func containsCommand(commands []string, want string) bool {
 		}
 	}
 	return false
-}
-
-type recordingMgmtClient struct {
-	ops []MgmtOperation
-}
-
-func (c *recordingMgmtClient) Apply(ctx context.Context, ops []MgmtOperation) error {
-	c.ops = append([]MgmtOperation(nil), ops...)
-	return nil
 }
 
 type recordingVRRPPreparer struct {

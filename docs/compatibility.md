@@ -1,15 +1,15 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.10 stabilization policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.11.x Debian lab validation policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.10 supports direct, preflighted upgrades from:
+v0.11 supports direct, preflighted upgrades from:
 
-- v0.8.x
 - v0.9.x
+- v0.10.x
 
-Deployments on v0.7.x or older should first move through an intermediate validated v0.8/v0.9 upgrade. Before any package upgrade, run:
+Deployments on v0.8.x or older should first move through an intermediate upgrade to v0.10.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -39,10 +39,29 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 
 | Component | Supported | Required | Notes |
 | --- | --- | --- | --- |
+| Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL-family x86_64 RPM (not lab-verified) | systemd, dpkg or rpm | Lab-verified on Debian 12.15 and 13.8. The Ubuntu 24.04 DEB and the el9/el10 RPMs are built and checked in CI but not lab-verified; AlmaLinux 10 validation is planned for v0.11.1. |
 | VPP | 24.10 release series | `vpp`, `vpp-plugin-core`, linux-cp plugin | Certified against the 24.10 binapi surface. Newer VPP release series require regenerated binapi and compatibility evidence before support. |
-| FRR | 8.0+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `mgmtd`, `vrrpd`, `bfdd` | Transactional mgmtd is the default apply path; file backend remains a recovery compatibility path and is selected automatically outside FRR 9.x (Debian 12 ships FRR 8.4 without mgmtd; Debian 13 ships FRR 10.3). Lab restart recovery evidence is deferred to v0.11. |
+| FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. `mgmtd` is not used. `frr-pythontools` is required on Debian; on RHEL-family hosts `frr-reload.py` ships in the `frr` package. Verified with Debian 12 FRR 8.4.4 and Debian 13 FRR 10.3. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
+
+## Verified Lab (v0.11)
+
+v0.11 was validated on two KVM virtual machines, Debian 13.8 with FRR 10.3 and
+Debian 12.15 with FRR 8.4.4, both running VPP `24.10.0-1~gb3a21b9b0~b12` from
+the FD.io bookworm repository and connected back-to-back through `af_packet`
+interfaces. Verified: eBGP IPv4/IPv6 including import/export policy,
+OSPFv2/OSPFv3, BFD, VRRP failover and preempt, routing instances (VRF), MPLS
+enablement, restart recovery of VPP/FRR/arca-routerd, NETCONF (ncclient), gRPC
+mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
+
+## Known Limitations
+
+- **EVPN/VXLAN**: EVPN/VXLAN configuration is applied to VPP (VXLAN tunnel and
+  bridge domain) and rendered into the FRR configuration, but FRR EVPN learns
+  VNIs only from kernel VXLAN devices, so EVPN routes are not exchanged. EVPN is
+  not functional end-to-end in v0.11.
+- **Class-of-service**: remains intent-only.
 
 ## Deferred Gates
 

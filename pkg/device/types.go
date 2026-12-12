@@ -13,7 +13,7 @@ type PhysicalInterface struct {
 	// PCI is the PCI address (e.g., "0000:03:00.0")
 	PCI string `yaml:"pci" json:"pci"`
 
-	// Driver is the driver type: "avf" or "rdma"
+	// Driver is the driver type: "avf", "rdma", or "af_packet"
 	Driver string `yaml:"driver" json:"driver"`
 
 	// Description is a human-readable description
@@ -36,11 +36,14 @@ func (p *PhysicalInterface) Validate() error {
 	validDrivers := map[string]bool{
 		"avf":  true,
 		"rdma": true,
+		// af_packet attaches to the kernel netdev of the PCI device, so it works
+		// with NICs VPP has no native driver for, such as virtio NICs in VMs.
+		"af_packet": true,
 	}
 	if !validDrivers[p.Driver] {
 		return &ValidationError{
 			Field:   "driver",
-			Message: "driver must be one of: avf, rdma",
+			Message: "driver must be one of: avf, rdma, af_packet",
 		}
 	}
 

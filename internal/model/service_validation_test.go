@@ -203,3 +203,24 @@ func TestSecurityValidationRejectsOutOfRangeRateLimit(t *testing.T) {
 		t.Fatal("Validate() error = nil, want invalid rate-limit error")
 	}
 }
+
+func TestWebUIValidationRejectsNonLoopbackListenAddress(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0", "192.0.2.1", "::"} {
+		cfg := NewRouterConfig()
+		cfg.System = &SystemConfig{Services: &SystemServicesConfig{
+			WebUI: &WebUIConfig{Enabled: true, ListenAddress: addr},
+		}}
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("Validate() error = nil for web-ui listen-address %s, want loopback error", addr)
+		}
+	}
+	for _, addr := range []string{"127.0.0.1", "::1", "localhost"} {
+		cfg := NewRouterConfig()
+		cfg.System = &SystemConfig{Services: &SystemServicesConfig{
+			WebUI: &WebUIConfig{Enabled: true, ListenAddress: addr},
+		}}
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() error = %v for web-ui listen-address %s, want nil", err, addr)
+		}
+	}
+}

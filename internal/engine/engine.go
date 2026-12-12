@@ -237,6 +237,49 @@ func (e *Engine) Apply(ctx context.Context, candidate *model.RouterConfig, autho
 	return nil
 }
 
+// ApplyInitial pushes a persisted configuration to every plugin as a diff from
+// an empty configuration and records it as running at the persisted version.
+// It is used at startup, when VPP and FRR may have lost their state (VPP
+// restart, host reboot) even though the datastore still holds the config.
+// Plugins must tolerate objects that already exist from a previous run.
+func (e *Engine) ApplyInitial(ctx context.Context, cfg *model.RouterConfig, version uint64) error {
+	if cfg == nil {
+		return fmt.Errorf("configuration is nil")
+	}
+	cfg = cfg.Clone()
+	if err := cfg.Validate(); err != nil {
+		return configValidationError{cause: err}
+	}
+
+	e.applyMu.Lock()
+	defer e.applyMu.Unlock()
+
+	e.mu.RLock()
+	plugins := append([]Plugin(nil), e.plugins...)
+	e.mu.RUnlock()
+
+	diff := ComputeDiff(nil, cfg.Clone())
+	if diff.HasChanges() {
+		for _, p := range plugins {
+			if err := p.ValidateChanges(ctx, diff.Clone()); err != nil {
+				return fmt.Errorf("plugin %s validation failed: %w", p.Name(), err)
+			}
+		}
+		for _, p := range plugins {
+			if err := p.ApplyChanges(ctx, diff.Clone()); err != nil {
+				return &ApplyError{Plugin: p.Name(), Phase: "initial apply", Err: err}
+			}
+		}
+	}
+
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.version = version
+	e.running = model.NewSnapshot(cfg, version, "system", "initial load")
+	e.log.Info("Initial configuration reconciled", slog.Uint64("version", version))
+	return nil
+}
+
 // InitializeRunning sets the initial running configuration without applying a diff.
 // Used at startup when loading from datastore.
 func (e *Engine) InitializeRunning(cfg *model.RouterConfig, version uint64) {

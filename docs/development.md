@@ -397,7 +397,7 @@ arca-router uses GitHub Actions for continuous integration and deployment.
 1. **create-release** - Build and create GitHub release
    - Extracts version from tag
    - Builds binaries with version
-   - Creates DEB/RPM packages
+   - Creates DEB packages for Debian 12, Debian 13, and Ubuntu 24.04, and el9/el10 RPM packages
    - Generates SHA256 checksums
    - Extracts release notes from CHANGELOG.md
    - Creates GitHub Release
@@ -410,8 +410,11 @@ arca-router uses GitHub Actions for continuous integration and deployment.
    - Checks systemd unit files
 
 **Release artifacts:**
-- `arca-router_<version>-1_amd64.deb`
-- `arca-router-<version>-1.x86_64.rpm`
+- `arca-router_<version>-1~debian12_amd64.deb`
+- `arca-router_<version>-1~debian13_amd64.deb`
+- `arca-router_<version>-1~ubuntu24.04_amd64.deb`
+- `arca-router-<version>-1.el9.x86_64.rpm`
+- `arca-router-<version>-1.el10.x86_64.rpm`
 - `SHA256SUMS`
 
 See [Release Process Guide](release-process.md) for details.
@@ -434,7 +437,7 @@ make deb-test
 make deb-verify
 ```
 
-**RPM Package (RHEL/Rocky/Alma):**
+**RPM Package (RHEL-family, not lab-verified):**
 ```bash
 # Build RPM package
 make rpm
@@ -458,16 +461,22 @@ Packages are configured via NFPM: [build/package/nfpm.yaml](../build/package/nfp
 - Log directory: `/var/log/arca-router/`
 - Grafana dashboard: `/usr/share/arca-router/grafana/arca-routerd-dashboard.json`
 
-The v0.10 NFPM metadata targets amd64/x86_64 packages. Build package binaries
+The NFPM metadata targets amd64/x86_64 packages. Build package binaries
 in a Linux amd64 environment before running `make deb-package` or
 `make rpm-package`; the package targets reject missing or non-Linux-amd64
 binaries before invoking NFPM.
 
+The RPM depends on `vpp >= 24.10, < 25.0`, `vpp-plugin-core`, and `frr >= 8.4`.
+It does not depend on `frr-pythontools` because RHEL's `frr` package ships
+`frr-reload.py` itself. FD.io does not publish VPP 24.10 RPMs for RHEL, so VPP
+must be built from source on RHEL-family hosts.
+
 **Post-install scripts:**
 - Creates `arca-router` user/group
-- Adds the service user to `vpp` and `frrvty`
-- Sets directory permissions
-- Warns when required FRR daemons such as `mgmtd=yes`, `vrrpd=yes`, or `bfdd=yes` are missing
+- Adds the service user to `vpp`, `frrvty`, and `frr`
+- Sets directory permissions, including `/etc/frr` (`0770 frr:frr`, through `dpkg-statoverride` on Debian) and `/etc/frr/frr.conf` (group `frr`, `0660`)
+- Disables VPP `vrrp_plugin.so` in `/etc/vpp/startup.conf` (VPP must be restarted afterwards)
+- Warns when required FRR daemons such as `bgpd=yes`, `ospfd=yes`, `ospf6d=yes`, `vrrpd=yes`, or `bfdd=yes` are missing
 - Reloads systemd daemon
 
 ### Release Readiness Checks
@@ -492,9 +501,6 @@ make netconf-standard-xpath-evidence-verify
 
 # Re-run local release checks and verify required local evidence before sign-off
 make release-evidence-check
-
-# Run the live FRR mgmtd transactional apply smoke test
-make frr-mgmtd-smoke
 ```
 
 Attach the ncclient and libnetconf2 artifacts from either
@@ -513,9 +519,6 @@ The security audit requires an installed host. Attach the output to sign-off
 when that host is available, or record the missing host evidence as an accepted
 warning with owner and rationale.
 
-The FRR smoke test requires a host with FRR running, the standard daemon set enabled
-in `/etc/frr/daemons`, and `vtysh` access for the current user.
-
 ### Testing Packages in Docker
 
 **Debian 12:**
@@ -526,11 +529,20 @@ dpkg -i /packages/arca-router_*.deb || apt-get install -f -y
 /usr/sbin/arca-routerd --version
 ```
 
+**Debian 13:**
+```bash
+docker run --rm -it -v $(pwd)/dist:/packages debian:13 bash
+apt-get update
+dpkg -i /packages/arca-router_*.deb || apt-get install -f -y
+/usr/sbin/arca-routerd --version
+```
+
 **Rocky Linux 9:**
 ```bash
 docker run --rm -it -v $(pwd)/dist:/packages rockylinux:9 bash
-yum install -y /packages/arca-router-*.rpm
-/usr/sbin/arca-routerd --version
+# Inspect package metadata and contents; a full install also needs VPP 24.10 RPMs built from source
+rpm -qip /packages/arca-router-*.rpm
+rpm -qpl /packages/arca-router-*.rpm
 ```
 
 ---

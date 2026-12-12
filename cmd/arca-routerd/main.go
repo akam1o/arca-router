@@ -32,7 +32,6 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/datastore"
 	"github.com/akam1o/arca-router/pkg/device"
-	pkgfrr "github.com/akam1o/arca-router/pkg/frr"
 	"github.com/akam1o/arca-router/pkg/logger"
 	"github.com/akam1o/arca-router/pkg/netconf"
 	"github.com/akam1o/arca-router/pkg/security"
@@ -128,6 +127,12 @@ func main() {
 	defer cancel()
 
 	if err := run(ctx, f, log); err != nil {
+		if ctx.Err() != nil {
+			// A stop request (for example systemd stopping us because VPP or
+			// FRR restarts) interrupted startup; this is not a daemon failure.
+			log.Info("Startup interrupted by shutdown signal", slog.Any("error", err))
+			return
+		}
 		log.Error("Daemon failed", slog.Any("error", err))
 		os.Exit(1)
 	}
@@ -205,8 +210,8 @@ func parseFlags() *daemonFlags {
 		"SNMPv2c UDP listen address (disabled when empty)")
 	flag.StringVar(&f.snmpCommunity, "snmp-community", "",
 		"SNMPv2c read-only community (overrides system services snmp config; required when SNMP is enabled)")
-	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", string(pkgfrr.BackendModeTransactional),
-		"FRR apply backend: transactional or file (transactional falls back to file outside FRR 9.x)")
+	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", "file",
+		"Deprecated: FRR is always configured through frr.conf; only \"file\" is accepted")
 
 	flag.Parse()
 	return f
@@ -386,7 +391,6 @@ func logDaemonConfiguration(f *daemonFlags, log *logger.Logger) {
 		slog.String("metrics_listen", f.metricsListen),
 		slog.String("web_listen", f.webListen),
 		slog.String("snmp_listen", f.snmpListen),
-		slog.String("frr_apply_mode", f.frrApplyMode),
 	)
 }
 
@@ -416,9 +420,8 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 		vppClient = pkgvpp.NewGovppClientWithOptions(vppClientOptionsFromFlags(f))
 	}
 
-	frrApplyMode, err := pkgfrr.ParseBackendMode(f.frrApplyMode)
-	if err != nil {
-		return nil, err
+	if f.frrApplyMode != "file" {
+		return nil, fmt.Errorf("unsupported --frr-apply-mode %q: the transactional FRR backend was removed in v0.11; remove the flag", f.frrApplyMode)
 	}
 
 	configStore, processLock, datastoreConfig, err := openConfigStore(f)
@@ -441,7 +444,7 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 
 	clusterPlugin := newClusterSyncPlugin(datastoreConfig)
 	vppPlugin := sbvpp.NewVPPPlugin(vppClient, hwConfig, slog.Default())
-	frrPlugin := sbfrr.NewFRRPluginWithApplyMode(slog.Default(), frrApplyMode)
+	frrPlugin := sbfrr.NewFRRPlugin(slog.Default())
 
 	plugins := []engine.Plugin{clusterPlugin, vppPlugin, frrPlugin}
 	runtime.vppPlugin = vppPlugin
@@ -505,167 +508,6 @@ func (r *daemonRuntime) Close(log *logger.Logger) {
 			log.Error("Failed to release datastore process lock", slog.Any("error", closeErr))
 		}
 	}
-}
-
-type daemonManagementPlane struct {
-	grpcServer    *nbgrpc.Server
-	grpcListener  net.Listener
-	netconfServer *netconf.SSHServer
-	grpcErr       <-chan error
-	metricsErr    <-chan error
-	metricsStop   func(context.Context) error
-	webErr        <-chan error
-	webStop       func(context.Context) error
-	snmpErr       <-chan error
-	snmpStop      func(context.Context) error
-}
-
-func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *daemonRuntime, log *logger.Logger) (_ *daemonManagementPlane, err error) {
-	plane := &daemonManagementPlane{}
-	defer func() {
-		if err != nil {
-			plane.Stop(log)
-		}
-	}()
-
-	netconfListen := effectiveNETCONFListen(f.netconfListen, runtime.engine.RunningSnapshot())
-	if f.hostKeyPath != "" && netconfListen != "" {
-		plane.netconfServer, err = startNETCONFServer(
-			ctx,
-			f,
-			runtime.datastoreConfig,
-			runtime.engine,
-			newNETCONFOperationalStateProvider(runtime.vppPlugin, runtime.frrPlugin),
-			log,
-			netconfListen,
-		)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	lis, grpcServerOptions, grpcTransport, err := listenGRPCAPI(f)
-	if err != nil {
-		return nil, err
-	}
-	plane.grpcListener = lis
-	log.Info("Starting gRPC API",
-		slog.String("transport", grpcTransport),
-		slog.String("address", lis.Addr().String()),
-	)
-
-	grpcServer := nbgrpc.NewServer(runtime.engine, runtime.configStore, slog.Default())
-	grpcServer.SetConfigTextParser(parseLegacyRouterConfigText)
-	grpcServer.SetInterfaceStateCollector(runtime.vppPlugin)
-	grpcServer.SetLCPReconciliationSource(newGRPCLCPReconciliationSource(runtime.vppPlugin))
-	grpcServer.SetBFDOperationalSource(runtime.frrPlugin)
-	grpcServer.SetQoSCapabilitySource(runtime.vppPlugin)
-	plane.grpcServer = grpcServer
-
-	webAPITokens, err := loadWebAPITokens(f.webAPITokenFile)
-	if err != nil {
-		return nil, fmt.Errorf("load web API tokens: %w", err)
-	}
-
-	observabilitySource := metricsSource{
-		startedAt:        time.Now(),
-		engine:           runtime.engine,
-		netconfServer:    plane.netconfServer,
-		datastore:        runtime.datastoreConfig,
-		configAPI:        grpcServer,
-		telemetryAPI:     grpcServer,
-		webAPITokens:     webAPITokens,
-		webAPITokenFile:  strings.TrimSpace(f.webAPITokenFile),
-		webAPITokenCache: newWebAPITokenCache(f.webAPITokenFile, webAPITokens),
-		configSync:       runtime.configSync,
-		frr:              runtime.frrPlugin,
-		vpp:              runtime.vppPlugin,
-	}
-	grpcServer.SetHAStatusSource(newGRPCHAStatusSource(observabilitySource))
-
-	grpcErr := make(chan error, 1)
-	plane.grpcErr = grpcErr
-	go func() {
-		grpcErr <- grpcServer.ServeWithOptions(lis, grpcServerOptions...)
-	}()
-
-	if metricsListen := effectiveMetricsListen(f.metricsListen, runtime.engine.RunningSnapshot()); metricsListen != "" {
-		plane.metricsErr, plane.metricsStop, err = startMetricsServerWithShutdown(ctx, metricsListen, observabilitySource, log)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if webListen := effectiveWebListen(f.webListen, runtime.engine.RunningSnapshot()); webListen != "" {
-		plane.webErr, plane.webStop, err = startWebServerWithShutdown(ctx, webListen, observabilitySource, log)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	if snmpListen := effectiveSNMPListen(f.snmpListen, runtime.engine.RunningSnapshot()); snmpListen != "" {
-		plane.snmpErr, plane.snmpStop, err = startSNMPServerWithShutdown(ctx, snmpListen, effectiveSNMPCommunity(f.snmpCommunity, runtime.engine.RunningSnapshot()), observabilitySource, log)
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return plane, nil
-}
-
-func (p *daemonManagementPlane) Stop(log *logger.Logger) {
-	if p == nil {
-		return
-	}
-	stopDaemonEndpoint(log, "metrics endpoint", p.metricsStop)
-	stopDaemonEndpoint(log, "web endpoint", p.webStop)
-	stopDaemonEndpoint(log, "SNMP endpoint", p.snmpStop)
-	if p.grpcServer != nil {
-		p.grpcServer.Stop()
-	}
-	if p.grpcListener != nil {
-		_ = p.grpcListener.Close()
-	}
-	if p.netconfServer != nil {
-		if err := p.netconfServer.Stop(); err != nil {
-			log.Error("Failed to stop NETCONF server", slog.Any("error", err))
-		}
-	}
-}
-
-func stopDaemonEndpoint(log *logger.Logger, name string, stop func(context.Context) error) {
-	if stop == nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := stop(ctx); err != nil && log != nil {
-		log.Error("Failed to stop "+name, slog.Any("error", err))
-	}
-}
-
-func (p *daemonManagementPlane) Wait(ctx context.Context, log *logger.Logger) error {
-	log.Info("Daemon running, waiting for shutdown signal")
-	select {
-	case <-ctx.Done():
-		log.Info("Shutdown signal received, stopping")
-	case err := <-p.grpcErr:
-		return fmt.Errorf("gRPC API stopped: %w", err)
-	case err := <-p.metricsErr:
-		if err != nil {
-			return fmt.Errorf("metrics endpoint stopped: %w", err)
-		}
-	case err := <-p.webErr:
-		if err != nil {
-			return fmt.Errorf("web endpoint stopped: %w", err)
-		}
-	case err := <-p.snmpErr:
-		if err != nil {
-			return fmt.Errorf("SNMP endpoint stopped: %w", err)
-		}
-	}
-
-	return nil
 }
 
 func effectiveNETCONFListen(flagValue string, snapshot *model.ConfigSnapshot) string {
@@ -1028,8 +870,9 @@ func applyInitialConfig(ctx context.Context, eng *engine.Engine, st internalstor
 		if err := snap.Config.Validate(); err != nil {
 			return fmt.Errorf("validate datastore initial config: %w", err)
 		}
-		eng.InitializeRunning(snap.Config, initialSnapshotVersion(snap))
-		return nil
+		// The datastore already holds this version, so do not commit it again,
+		// but VPP and FRR may have restarted without it.
+		return eng.ApplyInitial(ctx, snap.Config, initialSnapshotVersion(snap))
 	}
 
 	var prepared internalstore.PreparedCommit

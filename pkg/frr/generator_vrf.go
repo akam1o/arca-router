@@ -25,12 +25,15 @@ func GenerateVRFConfig(vrfs []VRFConfig) (string, error) {
 		if vrf.VNI < 0 || vrf.VNI > 16777215 {
 			return "", NewInvalidConfigError(fmt.Sprintf("VRF %s: VNI must be between 1 and 16777215", vrf.Name))
 		}
-		fmt.Fprintf(&b, "vrf %s\n", vrf.Name)
+		// FRR learns VRFs from the Linux VRF device arca-routerd creates; a
+		// "vrf" stanza is only needed for VRF-level settings. FRR 8.x
+		// frr-reload.py mishandles an empty one ("vrf-policy" errors).
 		if vrf.VNI > 0 {
+			fmt.Fprintf(&b, "vrf %s\n", vrf.Name)
 			fmt.Fprintf(&b, " vni %d\n", vrf.VNI)
+			b.WriteString(" exit-vrf\n")
+			b.WriteString("!\n")
 		}
-		b.WriteString(" exit-vrf\n")
-		b.WriteString("!\n")
 
 		if !vrfHasBGPConfig(vrf) {
 			continue

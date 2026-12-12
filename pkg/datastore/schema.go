@@ -76,6 +76,9 @@ type CommitRequest struct {
 	Message       string // Optional commit message
 	SourceIP      string // Source IP address of the user (for audit)
 	CorrelationID string // Correlation ID for tracing related audit/log records
+	// KeepLock leaves the candidate lock with the session after the commit.
+	// NETCONF requires it: a <commit> does not end the session's <lock>.
+	KeepLock bool
 }
 
 // RollbackRequest contains parameters for a rollback operation.

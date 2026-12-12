@@ -36,7 +36,7 @@ type VtyshRouteStatusReader struct {
 
 // NewVtyshRouteStatusReader creates a vtysh-backed route status reader.
 func NewVtyshRouteStatusReader() *VtyshRouteStatusReader {
-	return &VtyshRouteStatusReader{run: runVtyshMgmtCommand}
+	return &VtyshRouteStatusReader{run: runVtyshCommand}
 }
 
 // NewVtyshRouteStatusReaderWithRunner creates a reader with a test runner.
@@ -47,7 +47,7 @@ func NewVtyshRouteStatusReaderWithRunner(run VtyshRunner) *VtyshRouteStatusReade
 // ReadRouteStatus executes FRR's JSON route show commands and parses the result.
 func (r *VtyshRouteStatusReader) ReadRouteStatus(ctx context.Context) (*RouteStatus, error) {
 	if r.run == nil {
-		r.run = runVtyshMgmtCommand
+		r.run = runVtyshCommand
 	}
 	var routes []RouteStatusEntry
 	for _, command := range []string{"show ip route json", "show ipv6 route json"} {

@@ -24,7 +24,8 @@ depends:
   - vpp < 25.0
   - vpp-plugin-core >= 24.10
   - vpp-plugin-core < 25.0
-  - frr >= 8.0
+  - frr >= 8.4
+  - frr-pythontools >= 8.4
 
 # Format-specific dependency syntax keeps VPP pinned to the certified 24.10 API series.
 overrides:
@@ -34,14 +35,15 @@ overrides:
       - vpp (<< 25.0)
       - vpp-plugin-core (>= 24.10)
       - vpp-plugin-core (<< 25.0)
-      - frr (>= 8.0)
+      - frr (>= 8.4)
+      - frr-pythontools (>= 8.4)
   rpm:
     depends:
       - vpp >= 24.10
       - vpp < 25.0
       - vpp-plugin-core >= 24.10
       - vpp-plugin-core < 25.0
-      - frr >= 8.0
+      - frr >= 8.4
 
 contents:
   # Daemon binary

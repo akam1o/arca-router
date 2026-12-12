@@ -99,11 +99,13 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 
 		// 5. Release candidate lock (if held by this session)
 		// Note: Only release candidate lock, not running lock (if any)
-		_, err = tx.ExecContext(ctx, `
-			DELETE FROM config_locks WHERE target = ? AND session_id = ?
-		`, LockTargetCandidate, req.SessionID)
-		if err != nil {
-			return NewError(ErrCodeInternal, "failed to release lock", err)
+		if !req.KeepLock {
+			_, err = tx.ExecContext(ctx, `
+				DELETE FROM config_locks WHERE target = ? AND session_id = ?
+			`, LockTargetCandidate, req.SessionID)
+			if err != nil {
+				return NewError(ErrCodeInternal, "failed to release lock", err)
+			}
 		}
 
 		// 6. Log audit event

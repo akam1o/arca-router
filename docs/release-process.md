@@ -82,12 +82,13 @@ arca-router follows a phase-based development model:
 | Phase 2 | v0.2.x | VPP/FRR integration, routing | ✅ Complete |
 | Phase 3 | v0.3.x | NETCONF, interactive CLI, policy | ✅ Complete |
 | Phase 4 | v0.4.x | Unified daemon, struct-first config engine, gRPC CLI | ✅ Complete |
-| Phase 5 | v0.5.x | Production hardening, transactional FRR apply, observability | ✅ Complete |
+| Phase 5 | v0.5.x | Production hardening, observability | ✅ Complete |
 | Phase 6 | v0.6.x | HA, MPLS/VPN, QoS/TE, Web UI | ✅ Complete |
 | Phase 7 | v0.7.x | IPv6 parity, VRF/routing instances, BFD | ✅ Complete |
 | Phase 8 | v0.8.x | EVPN/VXLAN, streaming telemetry, NMS integration | ✅ Complete |
 | Phase 9 | v0.9.x | NETCONF/YANG maturity, operational safety | ✅ Complete |
-| Phase 10 | v0.10.x | Stabilization, compatibility, upgrade readiness | 🚧 Current |
+| Phase 10 | v0.10.x | Stabilization, compatibility, upgrade readiness | ✅ Complete |
+| Phase 11 | v0.11.x | Debian lab validation (Debian 12 / 13) | 🚧 Current |
 
 Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
 
@@ -138,7 +139,7 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
   ```
 
 - [ ] **Installed-host security audit**: service user, capabilities, config
-  file modes, VPP socket access, and FRR file-backend readiness checked on a
+  file modes, VPP socket access, and FRR `/etc/frr` write access checked on a
   host when available, or recorded as accepted warning for missing host evidence
   ```bash
   make security-audit
@@ -156,24 +157,25 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
   `make netconf-standard-xpath-evidence` and
   `make netconf-standard-xpath-evidence-verify` locally.
 
-- [ ] **FRR mgmtd smoke**: Transactional FRR apply works on a live FRR host
-  ```bash
-  make frr-mgmtd-smoke
-  ```
+- [ ] **FRR apply on a live host**: commits apply through `frr.conf` and
+  `frr-reload.py` on Debian 12 (FRR 8.4) and Debian 13 (FRR 10.3) with the
+  standard daemon set enabled
 
 - [ ] **Manual testing**: Key scenarios verified
   - Fresh installation (DEB/RPM), when package artifacts are produced
   - Upgrade from previous version
   - VPP/FRR integration
-  - FRR transactional apply with the standard daemon set enabled
+  - FRR apply through `frr-reload.py` with the standard daemon set enabled
+  - Restart recovery of VPP, FRR, and arca-routerd
   - Prometheus, health, and SNMP endpoints
   - Grafana dashboard import
 
 - [ ] **Package testing**: Verify on all supported distros
   - Debian 12 (Bookworm)
   - Debian 13 (Trixie)
-  - Ubuntu 24.04 LTS
-  - RHEL 9 / AlmaLinux 9 / Rocky Linux 9
+  - Ubuntu 24.04 LTS (package install only; not lab-verified)
+  - Rocky Linux 9 (el9/el10 RPM checks only; not lab-verified; AlmaLinux 10
+    lab validation is planned for v0.11.1)
 
 ### 3. Documentation
 
@@ -211,12 +213,10 @@ Update version in relevant files:
 
 ### Added
 - Generated gRPC router API bindings wired into daemon and CLI
-- Transactional FRR apply backend using the FRR management candidate datastore
 - Prometheus, health, SNMP, and Grafana observability assets
 
 ### Changed
-- Default daemon package permissions no longer grant direct `/etc/frr` writes
-- `file` FRR apply backend remains available for recovery
+- FRR configuration is applied through `frr.conf` and `frr-reload.py`
 
 ### Fixed
 - daemon and CLI test coverage gaps
@@ -321,8 +321,10 @@ Once workflow completes:
 
 # Verify artifacts uploaded:
 # - arca-router_0.10.0-1~debian12_amd64.deb
+# - arca-router_0.10.0-1~debian13_amd64.deb
 # - arca-router_0.10.0-1~ubuntu24.04_amd64.deb
 # - arca-router-0.10.0-1.el9.x86_64.rpm
+# - arca-router-0.10.0-1.el10.x86_64.rpm
 # - SHA256SUMS
 ```
 
@@ -350,17 +352,17 @@ docker run --rm -it debian:12 bash
 # ... install and verify
 ```
 
-**RHEL/Rocky:**
+**RHEL-family (not lab-verified):**
 ```bash
-# Download RPM package
+# Download RPM package (use the el10 RPM on EL10 hosts)
 wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router-0.10.0-1.el9.x86_64.rpm
 
 # Verify checksum
 sha256sum arca-router-0.10.0-1.el9.x86_64.rpm
 curl -sL https://github.com/akam1o/arca-router/releases/download/v0.10.0/SHA256SUMS | grep rpm
 
-# Test installation
-sudo yum install -y ./arca-router-0.10.0-1.el9.x86_64.rpm
+# Test installation (VPP 24.10 must be built from source and installed first)
+sudo dnf install -y ./arca-router-0.10.0-1.el9.x86_64.rpm
 ```
 
 ---
@@ -388,16 +390,17 @@ arca-router v0.10.0 is the stabilization and compatibility release for upgrade r
 
 ## Installation
 
-**Debian/Ubuntu:**
+**Debian:**
 ```bash
 wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router_0.10.0-1~debian12_amd64.deb
-sudo dpkg -i arca-router_0.10.0-1~debian12_amd64.deb
+sudo apt-get install -y ./arca-router_0.10.0-1~debian12_amd64.deb
 ```
 
-**RHEL/Rocky/Alma:**
+**RHEL-family (not lab-verified):**
 ```bash
+# Use arca-router-0.10.0-1.el10.x86_64.rpm on EL10 hosts
 wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router-0.10.0-1.el9.x86_64.rpm
-sudo yum install -y ./arca-router-0.10.0-1.el9.x86_64.rpm
+sudo dnf install -y ./arca-router-0.10.0-1.el9.x86_64.rpm
 ```
 
 See [CHANGELOG](https://github.com/akam1o/arca-router/blob/main/CHANGELOG.md) for full details.
@@ -521,8 +524,8 @@ Each release includes:
   - `/etc/arca-router/*.yaml.example`
   - `/usr/share/arca-router/grafana/arca-routerd-dashboard.json`
 
-**RPM Package** (RHEL/Rocky/Alma):
-- **Filename**: `arca-router-<version>-<release>.x86_64.rpm`
+**RPM Package** (RHEL-family, not lab-verified):
+- **Filename**: `arca-router-<version>-1.el9.x86_64.rpm` and `arca-router-<version>-1.el10.x86_64.rpm`
 - **Architecture**: x86_64
 - **Size**: ~15-20 MB
 - **Contents**: Same as DEB
@@ -624,7 +627,7 @@ git push origin v0.10.0
 - [ ] Installed-host `make security-audit` output linked, or missing host evidence recorded as accepted warning
 - [ ] NETCONF client interop artifacts linked from release sign-off
 - [ ] Standard NETCONF `:xpath` evidence linked
-- [ ] Live FRR mgmtd smoke checked, or explicitly recorded as a v0.11 deferred lab gate
+- [ ] Live FRR apply checked on Debian 12 and Debian 13 lab hosts
 - [ ] v0.10 release sign-off recorded with `docs/v0.10-release-signoff.md`
 - [ ] Package artifacts tested when produced; RC packages are not required for v0.10 PR release
 

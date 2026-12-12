@@ -166,21 +166,25 @@ func (ds *etcdDatastore) Commit(ctx context.Context, req *CommitRequest) (string
 
 	lockValue := string(getLockResp.Kvs[0].Value)
 
+	ops := []clientv3.Op{
+		clientv3.OpPut(runningMetadataKey, string(metadataJSON)),
+		clientv3.OpPut(runningConfigKey, candidateData.ConfigText),
+		clientv3.OpPut(commitKey, string(entryJSON)),
+		clientv3.OpPut(commitIndexKey, string(entryJSON)),
+		clientv3.OpDelete(candidateKey),
+	}
+	if !req.KeepLock {
+		ops = append(ops, clientv3.OpDelete(lockKey))
+	}
+	ops = append(ops, clientv3.OpPut(auditKey, string(auditJSON)))
+
 	txnResp, err := ds.client.Txn(ctx).
 		If(
 			clientv3.Compare(clientv3.Value(lockKey), "=", lockValue),
 			clientv3.Compare(clientv3.Value(candidateKey), "=", candidateValue),             // Candidate unchanged
 			clientv3.Compare(clientv3.ModRevision(candidateKey), "=", candidateModRevision), // No concurrent modification
 		).
-		Then(
-			clientv3.OpPut(runningMetadataKey, string(metadataJSON)),
-			clientv3.OpPut(runningConfigKey, candidateData.ConfigText),
-			clientv3.OpPut(commitKey, string(entryJSON)),
-			clientv3.OpPut(commitIndexKey, string(entryJSON)),
-			clientv3.OpDelete(candidateKey),
-			clientv3.OpDelete(lockKey),
-			clientv3.OpPut(auditKey, string(auditJSON)),
-		).
+		Then(ops...).
 		Commit()
 
 	if err != nil {
@@ -192,7 +196,7 @@ func (ds *etcdDatastore) Commit(ctx context.Context, req *CommitRequest) (string
 	}
 
 	// Revoke lease
-	if currentLock.LeaseID > 0 {
+	if !req.KeepLock && currentLock.LeaseID > 0 {
 		if _, err := ds.client.Revoke(ctx, clientv3.LeaseID(currentLock.LeaseID)); err != nil {
 			// Best-effort cleanup; the commit already succeeded.
 			_ = err

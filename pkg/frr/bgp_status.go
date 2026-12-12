@@ -37,7 +37,7 @@ type VtyshBGPSummaryStatusReader struct {
 
 // NewVtyshBGPSummaryStatusReader creates a vtysh-backed BGP summary status reader.
 func NewVtyshBGPSummaryStatusReader() *VtyshBGPSummaryStatusReader {
-	return &VtyshBGPSummaryStatusReader{run: runVtyshMgmtCommand}
+	return &VtyshBGPSummaryStatusReader{run: runVtyshCommand}
 }
 
 // NewVtyshBGPSummaryStatusReaderWithRunner creates a reader with a test runner.
@@ -48,7 +48,7 @@ func NewVtyshBGPSummaryStatusReaderWithRunner(run VtyshRunner) *VtyshBGPSummaryS
 // ReadBGPSummaryStatus executes FRR's JSON BGP summary command and parses the result.
 func (r *VtyshBGPSummaryStatusReader) ReadBGPSummaryStatus(ctx context.Context) (*BGPSummaryStatus, error) {
 	if r.run == nil {
-		r.run = runVtyshMgmtCommand
+		r.run = runVtyshCommand
 	}
 	output, err := r.run(ctx, "show bgp summary json")
 	if err != nil {

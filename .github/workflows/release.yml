@@ -195,6 +195,11 @@ jobs:
     - name: Generate checksums
       run: |
         cd dist
+        # GitHub replaces "~" in release asset names with ".", so publish the
+        # files under that name and checksum them as published.
+        for f in *~*; do
+          [ -e "$f" ] && mv "$f" "${f//\~/.}"
+        done
         sha256sum *.deb *.rpm > SHA256SUMS
         cat SHA256SUMS
 

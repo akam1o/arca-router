@@ -15,15 +15,11 @@ import (
 
 // FRRPlugin implements engine.Plugin for FRR routing daemon operations.
 type FRRPlugin struct {
-	mu          sync.Mutex
-	applier     pkgfrr.Applier
-	fileApplier pkgfrr.Applier
-	mode        pkgfrr.BackendMode
-	log         *slog.Logger
-	healthCheck func(context.Context) error
-	// detectVersion selects the file backend on FRR releases that cannot
-	// apply transactional management operations.
-	detectVersion func(context.Context) (pkgfrr.FRRVersion, error)
+	mu             sync.Mutex
+	applier        pkgfrr.Applier
+	log            *slog.Logger
+	healthCheck    func(context.Context) error
+	softRefreshBGP func(context.Context, *pkgfrr.Config) error
 
 	statusReader    pkgfrr.VRRPStatusReader
 	bfdStatusReader pkgfrr.BFDStatusReader
@@ -36,24 +32,16 @@ type FRRPlugin struct {
 	hasRollbackConfig bool
 	currentFRRConfig  *pkgfrr.Config
 	rollbackFRRConfig *pkgfrr.Config
-	currentApplyMode  pkgfrr.BackendMode
-	rollbackApplyMode pkgfrr.BackendMode
 }
 
-// NewFRRPlugin creates a new FRR plugin.
+// NewFRRPlugin creates a new FRR plugin that writes frr.conf and applies it
+// with frr-reload.py.
 func NewFRRPlugin(log *slog.Logger) *FRRPlugin {
-	return NewFRRPluginWithApplyMode(log, pkgfrr.BackendModeTransactional)
-}
-
-// NewFRRPluginWithApplyMode creates a new FRR plugin with an explicit apply backend.
-func NewFRRPluginWithApplyMode(log *slog.Logger, mode pkgfrr.BackendMode) *FRRPlugin {
 	return &FRRPlugin{
-		applier:         pkgfrr.NewApplier(mode),
-		fileApplier:     pkgfrr.NewApplier(pkgfrr.BackendModeFile),
-		mode:            mode,
-		log:             log.With("plugin", "frr", "apply_mode", string(mode)),
+		applier:         pkgfrr.NewFileApplier(pkgfrr.NewReloader()),
+		log:             log.With("plugin", "frr"),
 		healthCheck:     defaultFRRHealthCheck,
-		detectVersion:   pkgfrr.DetectFRRVersion,
+		softRefreshBGP:  pkgfrr.SoftRefreshBGP,
 		statusReader:    pkgfrr.NewVtyshVRRPStatusReader(),
 		bfdStatusReader: pkgfrr.NewVtyshBFDStatusReader(),
 	}
@@ -62,8 +50,7 @@ func NewFRRPluginWithApplyMode(log *slog.Logger, mode pkgfrr.BackendMode) *FRRPl
 func (p *FRRPlugin) Name() string { return "frr" }
 
 func (p *FRRPlugin) Init(ctx context.Context) error {
-	// FRR apply backends are command-driven, so no persistent connection is needed.
-	p.selectBackendForFRRVersion(ctx)
+	// FRR is driven through frr.conf and vtysh, so no persistent connection is needed.
 	statusCtx, cancel := context.WithCancel(ctx)
 	p.mu.Lock()
 	p.statusCancel = cancel
@@ -71,27 +58,6 @@ func (p *FRRPlugin) Init(ctx context.Context) error {
 	go p.runVRRPStatusLoop(statusCtx)
 	go p.runBFDStatusLoop(statusCtx)
 	return nil
-}
-
-func (p *FRRPlugin) selectBackendForFRRVersion(ctx context.Context) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.mode != pkgfrr.BackendModeTransactional || p.detectVersion == nil {
-		return
-	}
-	version, err := p.detectVersion(ctx)
-	if err != nil {
-		p.log.Warn("Could not detect FRR version; keeping transactional apply backend", slog.Any("error", err))
-		return
-	}
-	if version.SupportsTransactionalBackend() {
-		return
-	}
-	p.applier = p.fileBackendApplier()
-	p.mode = pkgfrr.BackendModeFile
-	p.log.Warn("FRR release does not support the transactional apply backend; using the file backend",
-		slog.String("frr_version", version.String()),
-		slog.String("requirement", "arca-router needs the frr group and ReadWritePaths=/etc/frr; see docs/frr-setup-debian.md"))
 }
 
 func (p *FRRPlugin) Close() error {
@@ -160,20 +126,11 @@ func (p *FRRPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 	if !hasFRRRelevantChanges(diff) {
 		return nil
 	}
-	frrConfig, _, err := generateFRRArtifacts(p.buildFullConfig(diff))
-	if err != nil {
-		return err
-	}
-	if p.applyModeForConfig(frrConfig) == pkgfrr.BackendModeTransactional {
-		if _, err := pkgfrr.BuildMgmtOperations(frrConfig); err != nil {
-			return fmt.Errorf("validate transactional FRR config: %w", err)
-		}
-	}
-	return nil
+	_, _, err := generateFRRArtifacts(p.buildFullConfig(diff))
+	return err
 }
 
-// ApplyChanges regenerates the desired FRR view and commits it through the
-// configured apply backend. The default backend is transactional management.
+// ApplyChanges regenerates frr.conf and applies it with frr-reload.py.
 func (p *FRRPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -196,51 +153,37 @@ func (p *FRRPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 
 	previousConfig := p.currentConfig
 	previousFRRConfig := p.currentFRRConfig
-	previousApplyMode := p.currentApplyMode
 	hasRollbackConfig := previousConfig != "" || previousFRRConfig != nil
-	if previousApplyMode == "" {
-		previousApplyMode = p.mode
-	}
 	if previousConfig == "" && diff.OldConfig != nil {
 		if oldFRRConfig, oldConfigContent, oldErr := generateFRRArtifacts(diff.OldConfig); oldErr == nil {
 			previousConfig = oldConfigContent
 			previousFRRConfig = oldFRRConfig
-			previousApplyMode = p.applyModeForConfig(oldFRRConfig)
 			hasRollbackConfig = true
 		}
 	}
 
 	p.rollbackConfig = previousConfig
 	p.rollbackFRRConfig = previousFRRConfig
-	p.rollbackApplyMode = previousApplyMode
 	p.hasRollbackConfig = hasRollbackConfig
 
-	applier, applyMode := p.applierForConfig(frrConfig)
-	applied := false
-	if applyMode == pkgfrr.BackendModeTransactional && previousFRRConfig != nil {
-		if diffApplier, ok := applier.(pkgfrr.DifferentialApplier); ok {
-			diffApplied, err := diffApplier.ApplyConfigDiff(ctx, previousFRRConfig, frrConfig)
-			if err != nil {
-				return fmt.Errorf("apply FRR config diff: %w", err)
-			}
-			applied = diffApplied
-		}
+	if err := p.applier.ApplyConfig(ctx, configContent, frrConfig); err != nil {
+		return fmt.Errorf("apply FRR config: %w", err)
 	}
-	if !applied {
-		if err := applier.ApplyConfig(ctx, configContent, frrConfig); err != nil {
-			return fmt.Errorf("apply FRR config: %w", err)
+
+	if p.softRefreshBGP != nil && (diff.BGPChanged || diff.PolicyChanged || diff.RoutingInstancesChanged) {
+		if err := p.softRefreshBGP(ctx, frrConfig); err != nil {
+			// The configuration is applied; peers converge on their next update.
+			p.log.Warn("BGP soft refresh after FRR apply failed", slog.Any("error", err))
 		}
 	}
 
 	p.currentConfig = configContent
 	p.currentFRRConfig = frrConfig
-	p.currentApplyMode = applyMode
 	p.vrrpStatus = p.checkVRRPOperationalStatus(ctx, frrConfig)
 	p.bfdStatus = p.checkBFDOperationalStatus(ctx, frrConfig)
 
 	p.log.Info("FRR configuration applied",
 		slog.Int("config_length", len(configContent)),
-		slog.String("effective_apply_mode", string(applyMode)),
 		slog.Bool("bfd_changed", diff.BFDChanged),
 		slog.Bool("bgp_changed", diff.BGPChanged),
 		slog.Bool("ospf_changed", diff.OSPFChanged),
@@ -286,16 +229,12 @@ func (p *FRRPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 
 	rollbackConfig := p.rollbackConfig
 	rollbackFRRConfig := p.rollbackFRRConfig
-	rollbackApplyMode := p.rollbackApplyMode
 	hasRollbackConfig := p.hasRollbackConfig
 	if rollbackFRRConfig == nil && diff != nil && diff.OldConfig != nil {
 		if oldFRRConfig, oldConfigContent, oldErr := generateFRRArtifacts(diff.OldConfig); oldErr == nil {
 			rollbackFRRConfig = oldFRRConfig
 			if rollbackConfig == "" {
 				rollbackConfig = oldConfigContent
-			}
-			if rollbackApplyMode == "" {
-				rollbackApplyMode = p.applyModeForConfig(oldFRRConfig)
 			}
 			hasRollbackConfig = true
 		}
@@ -305,132 +244,18 @@ func (p *FRRPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 		return nil
 	}
 
-	applier, applyMode := p.applierForRollback(rollbackFRRConfig, rollbackApplyMode)
-	if err := applier.ApplyConfig(ctx, rollbackConfig, rollbackFRRConfig); err != nil {
+	if err := p.applier.ApplyConfig(ctx, rollbackConfig, rollbackFRRConfig); err != nil {
 		return fmt.Errorf("rollback FRR config: %w", err)
 	}
 	p.currentConfig = rollbackConfig
 	p.currentFRRConfig = rollbackFRRConfig
-	p.currentApplyMode = applyMode
 	p.vrrpStatus = p.checkVRRPOperationalStatus(ctx, rollbackFRRConfig)
 	p.bfdStatus = p.checkBFDOperationalStatus(ctx, rollbackFRRConfig)
 
-	p.log.Info("FRR configuration rolled back", slog.String("effective_apply_mode", string(applyMode)))
+	p.log.Info("FRR configuration rolled back")
 	p.logVRRPStatus(p.vrrpStatus)
 	p.logBFDStatus(p.bfdStatus)
 	return nil
-}
-
-func (p *FRRPlugin) applierForConfig(cfg *pkgfrr.Config) (pkgfrr.Applier, pkgfrr.BackendMode) {
-	mode := p.applyModeForConfig(cfg)
-	if mode == pkgfrr.BackendModeFile {
-		return p.fileBackendApplier(), mode
-	}
-	return p.applier, mode
-}
-
-func (p *FRRPlugin) applierForRollback(cfg *pkgfrr.Config, rollbackMode pkgfrr.BackendMode) (pkgfrr.Applier, pkgfrr.BackendMode) {
-	if p.currentApplyMode == pkgfrr.BackendModeFile || rollbackMode == pkgfrr.BackendModeFile {
-		return p.fileBackendApplier(), pkgfrr.BackendModeFile
-	}
-	return p.applierForConfig(cfg)
-}
-
-func (p *FRRPlugin) fileBackendApplier() pkgfrr.Applier {
-	if p.mode == pkgfrr.BackendModeFile && p.applier != nil {
-		return p.applier
-	}
-	if p.fileApplier != nil {
-		return p.fileApplier
-	}
-	return pkgfrr.NewApplier(pkgfrr.BackendModeFile)
-}
-
-func (p *FRRPlugin) applyModeForConfig(cfg *pkgfrr.Config) pkgfrr.BackendMode {
-	if p.mode == pkgfrr.BackendModeFile {
-		return pkgfrr.BackendModeFile
-	}
-	if requiresFRRFileBackend(cfg) {
-		return pkgfrr.BackendModeFile
-	}
-	return p.mode
-}
-
-func requiresFRRFileBackend(cfg *pkgfrr.Config) bool {
-	if cfg == nil {
-		return false
-	}
-	return cfg.OSPF3 != nil ||
-		frrBGPHasEVPN(cfg.BGP) ||
-		frrVRFsHaveEVPN(cfg.VRFs) ||
-		frrBGPHasBFDProfiles(cfg.BGP) ||
-		frrOSPFHasBFDProfiles(cfg.OSPF) ||
-		frrBFDRequiresFileBackend(cfg.BFD) ||
-		frrRouteMapsRequireFileBackend(cfg.RouteMaps) ||
-		len(cfg.ASPathAccessLists) > 0
-}
-
-func frrBGPHasBFDProfiles(cfg *pkgfrr.BGPConfig) bool {
-	if cfg == nil {
-		return false
-	}
-	for _, neighbor := range cfg.Neighbors {
-		if neighbor.BFDProfile != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func frrBGPHasEVPN(cfg *pkgfrr.BGPConfig) bool {
-	return cfg != nil && cfg.EVPN != nil
-}
-
-func frrVRFsHaveEVPN(vrfs []pkgfrr.VRFConfig) bool {
-	for _, vrf := range vrfs {
-		if vrf.VNI != 0 || vrf.EVPN != nil {
-			return true
-		}
-	}
-	return false
-}
-
-func frrOSPFHasBFDProfiles(cfg *pkgfrr.OSPFConfig) bool {
-	if cfg == nil {
-		return false
-	}
-	for _, iface := range cfg.Interfaces {
-		if iface.BFDProfile != "" {
-			return true
-		}
-	}
-	return false
-}
-
-func frrBFDRequiresFileBackend(cfg *pkgfrr.BFDConfig) bool {
-	if cfg == nil {
-		return false
-	}
-	for _, peer := range cfg.Peers {
-		if peer.Multihop && peer.LocalAddress == "" {
-			return true
-		}
-		if !peer.Multihop && peer.Interface == "" {
-			return true
-		}
-	}
-	return false
-}
-
-func frrRouteMapsRequireFileBackend(routeMaps []pkgfrr.RouteMap) bool {
-	for _, routeMap := range routeMaps {
-		for _, entry := range routeMap.Entries {
-			if entry.MatchProtocol != "" || entry.MatchNeighbor != "" || entry.MatchASPath != "" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // buildFullConfig reconstructs the complete RouterConfig from the diff's new state.

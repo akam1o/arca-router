@@ -1171,7 +1171,7 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 		"upgrade preflight:",
 		"running config: version 7",
 		"running validation: ok",
-		"supported direct upgrade sources: v0.8.x, v0.9.x",
+		"supported direct upgrade sources: v0.9.x, v0.10.x",
 		"datastore schema guard: SQLite schema 1-2 accepted",
 		"rollback archive: latest commit 12345678 available",
 		"rollback archive validation: ok",
@@ -1195,9 +1195,9 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	got := strings.Join(upgradeCompatibilityPreflightLines(), "\n")
 	for _, want := range []string{
-		"compatibility phase: v0.10.x stabilization and compatibility",
-		"supported direct upgrade sources: v0.8.x, v0.9.x",
-		"unsupported direct upgrades: v0.7.x and older",
+		"compatibility phase: v0.11.x Debian lab validation",
+		"supported direct upgrade sources: v0.9.x, v0.10.x",
+		"unsupported direct upgrades: v0.8.x and older",
 		"API compatibility: arca.router.v1, arca.telemetry.v1",
 		"datastore schema guard: SQLite schema 1-2 accepted",
 	} {

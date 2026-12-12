@@ -21,8 +21,8 @@ v0.6.x は統合デーモン経路を advanced features 向けに拡張し、v0.
 - **SQLite または etcd candidate/running datastore**: single-node では SQLite が標準。clustered deployment では etcd を選択できます。
 - **差分ベースエンジン**: 設定エンジン（`internal/engine`）が running/candidate の最小差分を計算し、変更箇所のみ適用。
 - **プラグインベース サウスバウンド**: VPP / FRR は `engine.Plugin` 実装として、それぞれ関連する差分のみを受け取る。
-- **Transactional FRR apply**: 標準の `--frr-apply-mode=transactional` は FRR management candidate datastore に対して `vtysh` の `mgmt commit check` / `mgmt commit apply` を実行。
-- **復旧用 FRR file backend**: `--frr-apply-mode=file` は復旧・互換用途の full-file reload 経路として保持。
+- **FRR apply**: arca-routerd は `/etc/frr/frr.conf` を書き出し、`vtysh --dryrun --inputfile` で検証して `frr-reload.py` で適用。[FRR apply backend](#frr-apply-backend) を参照。
+- **起動時の再適用**: 起動時に保存済み running configuration を VPP と FRR へ再適用し、VPP 再起動やホスト再起動後もインターフェース、アドレス、LCP pair、経路を復旧。
 - **gRPC 内部 API**: `arca` は Unix ソケット gRPC（`api/v1/router.proto`、デフォルト `/run/arca-router/routerd.sock`）経由でデーモンと通信。
 - **2 フェーズコミット**: 全プラグイン検証 → 全プラグイン適用 → 障害時ロールバック。
 - **Advanced and parity configuration model**: clustering、MPLS、VRRP、routing instances、class of service、Web UI service settings、IPv6 parity、BFD を構造体ファースト model と diff engine で扱います。
@@ -199,12 +199,16 @@ interfaces:
     pci: "0000:03:00.1"
     driver: "avf"
     description: "LAN Interface"
+  - name: "ge-0/0/2"
+    pci: "0000:00:07.0"
+    driver: "af_packet"    # Kernel netdev (e.g. virtio NIC in a VM)
+    description: "Lab link"
 ```
 
 **対応ドライバ**:
 - `avf`: Intel Adaptive Virtual Function（Intel NIC で推奨）
 - `rdma`: Mellanox の RDMA 対応 NIC
-- `dpdk`: 汎用 DPDK ドライバ
+- `af_packet`: 指定した PCI アドレスの NIC の kernel netdev に VPP を接続します（VM の virtio NIC など）。arca-routerd は VPP の L3 MTU を host netdev の MTU に合わせ、VPP interface と LCP tap に安定した MAC `02:fe:<host MAC の下位 4 byte>` を使い、host netdev の ARP と IPv6 アドレス自動生成を無効化します。host netdev は VPP 専用とし、管理用 NIC は使わないでください。
 
 **PCI アドレスの確認**:
 ```
@@ -354,6 +358,8 @@ set protocols bgp group EBGP export ANNOUNCE-CUSTOMER
 
 ポリシーの定義は [Policy Options](#policy-options) を参照してください。
 
+生成される FRR configuration には `no bgp ebgp-requires-policy` が含まれ、Junos と同様に import/export policy がなくても経路を受信・広告します。`from protocol static`、`direct`、`ospf`、`ospf3` を含む export policy は、BGP address family に対応する `redistribute` を生成します。BGP や policy の変更を適用した後、arca-routerd は BGP peer を soft refresh します。
+
 <a id="ospf-configuration"></a>
 ### OSPF 設定
 
@@ -465,7 +471,7 @@ set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd profile fast
 set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2 bfd source 192.0.2.1 profile fast
 ```
 
-BFD peer/profile、BGP/OSPF/OSPFv3 binding、static route BFD monitoring は parser、serializer、validation、internal model、diff、NETCONF XML/YANG、FRR apply backend に対応します。標準の transactional backend は explicit BFD peer/profile、static route BFD monitoring、profile なし BGP BFD、profile なし OSPF BFD を management operation として適用します。BGP/OSPF の BFD profile binding と OSPFv3 は、対応する FRR management YANG path が揃うまで file backend へ自動 fallback します。
+BFD peer/profile、BGP/OSPF/OSPFv3 binding、static route BFD monitoring は parser、serializer、validation、internal model、diff、NETCONF XML/YANG、FRR apply backend に対応します。これらは生成した `/etc/frr/frr.conf` を通じて適用されます。
 
 ### スタティックルート
 
@@ -582,7 +588,7 @@ set protocols bgp group external import PREFER-CUSTOMER
 
 以下の hierarchy は v0.6 の management-plane model です。parser、serializer、validation、clone、conversion、diff、candidate command replacement は実装済みです。FRR VRRP 適用、VPP MPLS interface forwarding、VPP routing-instance table plumbing、FRR L3VPN import/export 制御、VPP class-of-service profile binding と operational visibility、NETCONF live interface state、VPP queue placement telemetry は実装済みで、queue scheduler/policer enforcement と operational QoS counters は段階的に実装します。
 
-Class-of-service interface binding は、managed VPP interface に output traffic-control profile intent として適用されます。VRRP と L3VPN control-plane configuration は FRR file backend と標準の transactional FRR backend の両方で適用されます。
+Class-of-service interface binding は、managed VPP interface に output traffic-control profile intent として適用されます。class-of-service は引き続き intent-only です。VRRP と L3VPN control-plane configuration は生成した FRR configuration を通じて適用されます。
 
 MPLS、VRRP、OSPF、BFD、routing-instance、class-of-service の interface 参照は `interfaces` 配下に定義された interface を指す必要があります。未知の interface 参照は southbound apply 前の validation で失敗します。Routing-instance の VPN import/export 設定は、必要な import/export target、route distinguisher、または `routing-options autonomous-system` が不足している場合も apply 前の validation で失敗します。
 
@@ -604,7 +610,9 @@ set system services web-ui listen-address 127.0.0.1
 set system services web-ui port 8080
 ```
 
-`listen-address` は IP address または `localhost` を指定します。port を明示せずに有効化した場合、daemon は `8080` を使用します。
+`listen-address` は loopback address である必要があり、それ以外は commit で拒否されます。Web UI は平文 HTTP を提供するため、リモートから利用する場合は TLS reverse proxy を前段に置いてください。port を明示せずに有効化した場合、daemon は `8080` を使用します。
+
+NETCONF、Prometheus metrics、Web UI、SNMP は commit ごとに `system services` と `security netconf` に追従し、daemon の再起動は不要です。
 
 ### SNMP service
 
@@ -655,9 +663,11 @@ set routing-instances BLUE interface ge-0/0/1
 
 v0.6 では `instance-type vrf` のみ受け付けます。route distinguisher は `<asn>:<number>` 形式です。共通および方向別 VRF target は `target:<asn>:<number>` 形式です。bare `vrf-target` は import/export の両方向に適用され、`vrf-target import` と `vrf-target export` は方向別の extended-community target を追加します。`vrf-import` と `vrf-export` は設定済みの `policy-options policy-statement` 名を参照し、複数回指定して順序付き policy chain を構成できます。
 
-`protocols mpls interface` は対応する managed VPP interface で MPLS forwarding を有効化します。stanza を削除すると、interface を VPP から削除する前に MPLS forwarding を無効化します。MPLS と routing-instance の interface 参照は設定済み interface に解決できる必要があります。
+`protocols mpls interface` は対応する managed VPP interface で MPLS forwarding を有効化します。VPP の MPLS table 0 は自動的に作成されます。stanza を削除すると、interface を VPP から削除する前に MPLS forwarding を無効化します。MPLS と routing-instance の interface 参照は設定済み interface に解決できる必要があります。
 
 VPP dataplane plumbing では、routing instance ごとに IPv4 / IPv6 FIB table を作成します。`route-distinguisher <asn>:<number>` が設定されている場合は `<number>` を deterministic な VPP table ID として使い、未設定の場合は routing-instance 名から stable な non-zero table ID を導出します。routing instance 配下の interface はその table に bind され、既存 address は table 変更の前後で外して戻すため、address は binding と一緒に移動します。
+
+Linux と FRR 向けには、arca-routerd が routing instance ごとに instance 名の Linux VRF device を VPP table ID で作成し、instance の LCP tap を enslave します。routing instance を削除すると VRF device も削除します。FRR は kernel から VRF を学習します。
 
 FRR control-plane plumbing では、routing instance から FRR VRF entry と per-VRF BGP VPN import/export configuration を生成します。bare `vrf-target` は `rt vpn import` と `rt vpn export` の両方に適用され、directional target は指定方向だけに適用されます。export には `route-distinguisher` が必要で、`label vpn export auto` を自動的に有効化します。`vrf-import` と `vrf-export` は `route-map vpn import` / `route-map vpn export` として適用されます。複数 policy が設定されている場合、FRR の単一 route-map slot に合わせて順序付き synthetic route-map を生成します。
 
@@ -679,7 +689,7 @@ Forwarding class queue は `0` から `7` の範囲です。Interface binding �
 <a id="overlay-v08-configuration"></a>
 ## Overlay v0.8 Configuration
 
-v0.8 の management-plane model には EVPN/VXLAN VNI intent を追加しています。L2 / L3 VNI の parser、serializer、validation、clone、conversion、diff、NETCONF XML/YANG、`/overlays/evpn` structured telemetry path は実装済みです。FRR EVPN control-plane 生成は FRR file backend で実装済みで、global BGP `l2vpn evpn` の `advertise-all-vni`、明示的な L2 VNI route-target、L3 VNI の VRF binding、per-VRF EVPN route-target を生成します。VPP VXLAN dataplane apply は multicast VXLAN または unicast remote VTEP の L2 / L3 VNI に対応しました。L2 VNI では、VPP southbound が VNI を bridge ID とする bridge domain を作成し、VXLAN tunnel を作成して tunnel interface を up にし、bridge domain に L2 member として接続します。L3 VNI では、L3 VXLAN tunnel を作成し、tunnel interface を routing-instance の IPv4 / IPv6 table に bind し、依存する tunnel を削除した後に stale な routing-instance table を削除します。
+v0.8 の management-plane model には EVPN/VXLAN VNI intent を追加しています。L2 / L3 VNI の parser、serializer、validation、clone、conversion、diff、NETCONF XML/YANG、`/overlays/evpn` structured telemetry path は実装済みです。FRR EVPN control-plane 生成は生成 FRR configuration で実装済みで、global BGP `l2vpn evpn` の `advertise-all-vni`、明示的な L2 VNI route-target、L3 VNI の VRF binding、per-VRF EVPN route-target を生成します。VPP VXLAN dataplane apply は multicast VXLAN または unicast remote VTEP の L2 / L3 VNI に対応しました。L2 VNI では、VPP southbound が VNI を bridge ID とする bridge domain を作成し、VXLAN tunnel を作成して tunnel interface を up にし、bridge domain に L2 member として接続します。L3 VNI では、L3 VXLAN tunnel を作成し、tunnel interface を routing-instance の IPv4 / IPv6 table に bind し、依存する tunnel を削除した後に stale な routing-instance table を削除します。
 
 ```
 set protocols evpn vni 10010 type l2
@@ -700,6 +710,8 @@ set protocols evpn vni 20010 remote-vtep 198.51.100.20
 ```
 
 VNI は `1` から `16777215` の範囲です。`type l2` は `bridge-domain` が必須で、必要に応じて `vlan-id` を設定できます。`type l3` は `routing-instance` が必須で、設定済み routing instance を参照する必要があります。Route distinguisher は `<asn>:<number>`、route target は `target:<asn>:<number>` 形式です。`source-interface` は設定済み interface を参照し、`multicast-group` は multicast IPv4 / IPv6 address、`remote-vtep` は unicast IPv4 / IPv6 address である必要があります。`multicast-group` と `remote-vtep` は同時に指定できません。現在の VPP dataplane apply では L2 / L3 VNI に `source-interface` と、`multicast-group` または `remote-vtep` のどちらかが必要です。`source-address` は省略可能で、省略時は VXLAN destination と同じ address family の設定済み source-interface address から導出します。L3 VNI は参照先 routing-instance table を VXLAN encapsulation と tunnel interface table binding に使用します。FRR EVPN 生成では route-target intent を反映し、EVPN route distinguisher は FRR が local EVPN state から導出します。
+
+**既知の制限（v0.11）**: EVPN/VXLAN configuration は VPP（VXLAN tunnel と bridge domain）に適用され、FRR configuration にも反映されますが、FRR の EVPN は kernel の VXLAN device からしか VNI を学習しないため、VPP の VXLAN tunnel を認識できず EVPN route は交換されません。v0.11 では EVPN は end-to-end で機能しません。
 
 ---
 
@@ -758,7 +770,9 @@ set security users user <username> role <role>
 **ロール**:
 - `admin`: フルアクセス（`kill-session` を含む NETCONF 操作全般）
 - `operator`: 設定管理（edit/commit/lock/unlock）
-- `read-only`: 参照のみ（get-config/get）
+- `read-only`: 参照のみ（get-config/get/close-session）
+
+`security users` で設定したユーザーは commit 時に NETCONF user database に同期されます。`tools/netconf-userdb` で作成したユーザーは保持されます。NETCONF `<commit>` は session の candidate lock を保持するため、`<commit>` 後の `<unlock>` は成功します。
 
 **例**:
 ```
@@ -1075,7 +1089,7 @@ set security rate-limit per-user 20
 --netconf-listen <addr>    NETCONF/SSH listen address。security netconf ssh listen-address/port より優先し、NETCONF を有効化
 --host-key <path>          NETCONF SSH host key path
 --user-db <path>           NETCONF user database path
---frr-apply-mode <mode>    FRR backend: transactional または file（デフォルト: transactional）
+--frr-apply-mode <mode>    非推奨。`file` は互換性のため受け付け、`transactional` はエラー
 --metrics-listen <addr>    Prometheus listen address。system services prometheus config より優先
 --web-listen <addr>        Web UI listen address。system services web-ui config より優先
 --snmp-listen <addr>       SNMPv2c UDP listen address。空の場合は無効
@@ -1085,9 +1099,13 @@ set security rate-limit per-user 20
 
 ### FRR apply backend
 
-標準 backend は `transactional` です。FRR 側で `/etc/frr/daemons` の `mgmtd=yes` と、`arca-router` service user からの `vtysh` access（通常は `frrvty` group）が必要です。
+arca-routerd は生成した FRR configuration を `/etc/frr/frr.conf` に書き出し、`vtysh --dryrun --inputfile` で検証して `frr-reload.py --stdout --rundir <tmp> --reload` で適用します。`frr-reload.py` がインストールされていない場合のみ `vtysh -f /etc/frr/frr.conf` に fallback します。`frr-pythontools` を含む FRR 8.4 以降が必要です。
 
-arca-router 標準の FRR daemon set は `bgpd`、`ospfd`、`ospf6d`、`zebra`、`staticd`、`mgmtd`、`vrrpd`、`bfdd` です。transactional backend は FRR の interface tree 配下にある `frr-vrrpd` YANG model で VRRP を適用し、`frr-bfdd` で explicit BFD peer/profile、`frr-staticd` で static route BFD monitoring、`frr-bgp` で profile なし BGP BFD、`frr-ospfd` で profile なし OSPF BFD を適用します。BGP/OSPF の BFD profile binding と OSPFv3 は、対応する FRR management YANG path が揃うまで file backend へ自動 fallback します。`file` backend は full FRR config を書き出し、`frr-reload.py` で適用します。復旧・互換用途として保持しており、明示的に利用する場合や自動 fallback 対象の機能を使う場合は、service user が `/etc/frr/frr.conf` に書き込むための追加権限が必要です。
+パッケージの systemd unit は `SupplementaryGroups=vpp frrvty frr` と、`ReadWritePaths` に `/etc/frr` を含めて service を起動します。post-install script は `arca-router` をこれらのグループに追加し、`dpkg-statoverride` で `/etc/frr` を `0770 frr:frr` に、`/etc/frr/frr.conf` を group `frr`、mode `0660` に設定します。
+
+arca-router 標準の FRR daemon set は `bgpd`、`ospfd`、`ospf6d`、`zebra`、`staticd`、`vrrpd`、`bfdd` です。`mgmtd` は使用せず、有効化も不要です。
+
+`--frr-apply-mode` は非推奨です。FRR mgmtd の candidate datastore 経由で適用していた旧 `transactional` backend は v0.11 で削除しました。FRR 10.3 までのすべての release で mgmtd が管理するのは staticd、zebra、RIP のみであり、BGP、OSPF、BFD、VRRP を適用できないためです。
 
 ### Prometheus と health
 
@@ -1311,9 +1329,6 @@ arca
 # package metadata と service expectation を検証
 make package-lint
 
-# FRR mgmtd が有効なホストで transactional apply smoke test を実行
-make frr-mgmtd-smoke
-
 # FRR configuration is generated/applied by arca-routerd; verify on the host using vtysh
 
 # Check BGP session status
@@ -1355,7 +1370,7 @@ sudo vppctl show interface
 
 ```
 sudo systemctl status frr
-grep '^mgmtd=yes' /etc/frr/daemons
+grep -E '^(bgpd|ospfd|ospf6d|vrrpd|bfdd)=yes' /etc/frr/daemons
 sudo vtysh -c "show running-config"
 ```
 
@@ -1406,6 +1421,13 @@ sudo vppctl show interface addr
 
 ## バージョン履歴
 
+- **v0.11.x**: Debian lab validation
+  - Debian 12（FRR 8.4.4）と Debian 13（FRR 10.3）、VPP 24.10 で検証
+  - `frr.conf` と `frr-reload.py` による FRR apply。mgmtd transactional backend は削除
+  - `af_packet` interface driver、保存済み設定の起動時再適用、routing instance 向け Linux VRF device
+  - 管理サービスが commit 時に `system services` / `security netconf` に追従
+  - Debian 12/13 でラボ検証。RHEL 系向け el9/el10 RPM は引き続きビルド（AlmaLinux 10 での検証は v0.11.1 で予定）
+
 - **v0.6.x**: Advanced feature foundations
   - clustering、MPLS、VRRP、routing instances、class of service、Web UI の management-plane config model
   - clustered candidate/running configuration 向け etcd datastore backend selection
@@ -1416,7 +1438,7 @@ sudo vppctl show interface addr
   - 現行コマンド名は `arca-routerd` と `arca`
   - daemon/CLI 間の generated gRPC API
   - SQLite-backed candidate/running datastore と commit history
-  - FRR management candidate datastore を使う transactional apply
+  - FRR mgmtd candidate datastore を使う transactional apply（v0.11 で削除）
   - Prometheus、health、SNMP、Grafana observability
   - 廃止済み command entrypoint を削除
 

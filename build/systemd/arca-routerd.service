@@ -15,7 +15,7 @@ RestartSec=5s
 # User and permissions
 User=arca-router
 Group=arca-router
-SupplementaryGroups=vpp frrvty
+SupplementaryGroups=vpp frrvty frr
 
 # Required capabilities for VPP, optional NETCONF/SNMP, and network operations
 # CAP_NET_ADMIN: LCP operations, VRRP macvlan preparation, netlink, VPP FIB synchronization
@@ -28,11 +28,10 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/arca-router /run/arca-router /var/log/arca-router
+ReadWritePaths=/var/lib/arca-router /run/arca-router /var/log/arca-router /etc/frr
 
-# The default FRR backend applies changes through vtysh/mgmtd and does not
-# write /etc/frr directly. If you intentionally run with --frr-apply-mode=file,
-# add a systemd drop-in that grants the frr group and ReadWritePaths=/etc/frr.
+# The default FRR file backend replaces /etc/frr/frr.conf and applies it with
+# frr-reload.py, so the service needs the frr group and write access to /etc/frr.
 
 # Runtime directories (auto-created by systemd)
 RuntimeDirectory=arca-router

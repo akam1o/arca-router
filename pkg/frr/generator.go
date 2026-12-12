@@ -3,6 +3,7 @@ package frr
 import (
 	"fmt"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -121,6 +122,10 @@ func GenerateFRRConfig(cfg *config.Config) (*Config, error) {
 		frrConfig.VRFs = vrfs
 	}
 
+	if frrConfig.BGP != nil {
+		frrConfig.BGP.Redistributions = bgpExportRedistributions(frrConfig.BGP, frrConfig.RouteMaps)
+	}
+
 	if frrConfig.BGP != nil && frrConfig.BGP.EVPN != nil {
 		vrfs, err := applyEVPNToVRFs(frrConfig.BGP.EVPN, frrConfig.VRFs)
 		if err != nil {
@@ -162,6 +167,20 @@ func GenerateFRRConfigFile(frrConfig *Config) (string, error) {
 	}
 
 	b.WriteString("!\n")
+
+	// VRF definitions come first, as in FRR's own running-config. FRR 8.x
+	// frr-reload.py otherwise sends "vrf NAME" while still inside a preceding
+	// "router bgp" node, where bgpd parses it as "vrf-policy" and fails.
+	var vrfRouting string
+	if len(frrConfig.VRFs) > 0 {
+		vrfConfig, err := GenerateVRFConfig(frrConfig.VRFs)
+		if err != nil {
+			return "", err
+		}
+		var definitions string
+		definitions, vrfRouting = splitVRFDefinitions(vrfConfig)
+		b.WriteString(definitions)
+	}
 
 	// Static routes
 	if len(frrConfig.StaticRoutes) > 0 {
@@ -244,13 +263,9 @@ func GenerateFRRConfigFile(frrConfig *Config) (string, error) {
 		b.WriteString(vrrpConfig)
 	}
 
-	if len(frrConfig.VRFs) > 0 {
-		vrfConfig, err := GenerateVRFConfig(frrConfig.VRFs)
-		if err != nil {
-			return "", err
-		}
-		b.WriteString(vrfConfig)
-	}
+	b.WriteString(vrfRouting)
+
+	writeInterfaceAnchors(&b, frrConfig.InterfaceMapping)
 
 	// Footer
 	b.WriteString("!\n")
@@ -258,7 +273,110 @@ func GenerateFRRConfigFile(frrConfig *Config) (string, error) {
 	b.WriteString("!\n")
 	b.WriteString("end\n")
 
-	return b.String(), nil
+	return withExplicitNodeExits(b.String()), nil
+}
+
+// splitVRFDefinitions separates the top-level "vrf NAME ... exit-vrf" blocks
+// of generated VRF configuration from the per-VRF routing blocks.
+func splitVRFDefinitions(vrfConfig string) (definitions, routing string) {
+	var defs, rest strings.Builder
+	inDefinition := false
+	for _, line := range strings.SplitAfter(vrfConfig, "\n") {
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "vrf ") {
+			inDefinition = true
+		}
+		if inDefinition {
+			defs.WriteString(line)
+			if strings.TrimSpace(line) == "exit-vrf" {
+				inDefinition = false
+			}
+			continue
+		}
+		rest.WriteString(line)
+	}
+	return defs.String(), rest.String()
+}
+
+// writeInterfaceAnchors emits an empty "interface" node for every managed
+// interface that has no other FRR configuration. When the last protocol setting
+// on an interface is removed, frr-reload.py otherwise runs "no interface X",
+// which FRR rejects for active interfaces and turns the whole reload into a
+// failure; with the node present it removes only the individual lines.
+func writeInterfaceAnchors(b *strings.Builder, mapping map[string]string) {
+	written := make(map[string]bool)
+	for _, line := range strings.Split(b.String(), "\n") {
+		if fields := strings.Fields(line); len(fields) >= 2 && fields[0] == "interface" && !strings.HasPrefix(line, " ") {
+			written[fields[1]] = true
+		}
+	}
+	names := make([]string, 0, len(mapping))
+	for _, linuxName := range mapping {
+		if !written[linuxName] {
+			names = append(names, linuxName)
+			written[linuxName] = true
+		}
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		fmt.Fprintf(b, "!\ninterface %s\nexit\n", name)
+	}
+}
+
+// withExplicitNodeExits closes every configuration node with "exit" (or
+// keeps the node's own exit-* line). FRR 8.x does not leave a node on "!", so
+// for example an "interface X" line after "router ospf6" is parsed as the
+// ospf6 "interface IFNAME area" subcommand and the whole file is rejected.
+// A line opens a node when the next significant line is indented deeper.
+func withExplicitNodeExits(config string) string {
+	lines := strings.Split(strings.TrimSuffix(config, "\n"), "\n")
+	significant := func(line string) bool {
+		trimmed := strings.TrimSpace(line)
+		return trimmed != "" && !strings.HasPrefix(trimmed, "!")
+	}
+	indentOf := func(line string) int {
+		return len(line) - len(strings.TrimLeft(line, " "))
+	}
+
+	var out []string
+	var open []int
+	closeTo := func(indent int) {
+		for len(open) > 0 && open[len(open)-1] >= indent {
+			top := open[len(open)-1]
+			open = open[:len(open)-1]
+			out = append(out, strings.Repeat(" ", top)+"exit")
+		}
+	}
+	for i, line := range lines {
+		if !significant(line) {
+			out = append(out, line)
+			continue
+		}
+		indent := indentOf(line)
+		if strings.HasPrefix(strings.TrimSpace(line), "exit") {
+			// An explicit exit-address-family/exit-vrf closes the innermost
+			// open node; exit-vrf is indented under the vrf line it closes.
+			if len(open) > 0 && open[len(open)-1] <= indent {
+				open = open[:len(open)-1]
+			}
+			out = append(out, line)
+			continue
+		}
+		closeTo(indent)
+		out = append(out, line)
+		for _, next := range lines[i+1:] {
+			if significant(next) {
+				if indentOf(next) > indent {
+					open = append(open, indent)
+				}
+				break
+			}
+		}
+	}
+	closeTo(0)
+	return strings.Join(out, "\n") + "\n"
 }
 
 func validateFRRConfigReferences(frrConfig *Config) error {

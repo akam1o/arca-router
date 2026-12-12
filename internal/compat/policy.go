@@ -1,9 +1,9 @@
-// Package compat centralizes the v0.10 compatibility policy that is shown by
+// Package compat centralizes the compatibility policy that is shown by
 // CLI preflight commands and mirrored in release documentation.
 package compat
 
 const (
-	PolicyPhase               = "v0.10.x stabilization and compatibility"
+	PolicyPhase               = "v0.11.x Debian lab validation"
 	CurrentSQLiteSchema       = 2
 	TelemetryEventSchema      = "arca.telemetry.v1"
 	NMSOperationalSchema      = "arca.nms.operational.v1"
@@ -34,12 +34,12 @@ type ComponentSupport struct {
 	Notes     string
 }
 
-// CurrentPolicy returns the v0.10 compatibility policy.
+// CurrentPolicy returns the current compatibility policy.
 func CurrentPolicy() Policy {
 	return Policy{
 		Phase:                         PolicyPhase,
-		SupportedDirectUpgradeSources: []string{"v0.8.x", "v0.9.x"},
-		UnsupportedDirectUpgradeNote:  "v0.7.x and older require an intermediate validated upgrade before entering v0.10.x",
+		SupportedDirectUpgradeSources: []string{"v0.9.x", "v0.10.x"},
+		UnsupportedDirectUpgradeNote:  "v0.8.x and older require an intermediate upgrade to v0.10.x before entering v0.11.x",
 		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v0.x unless a release note explicitly calls out a change",
 		CLICompatibility:              "documented operational commands remain scriptable; automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available",
 		APIVersioning:                 "gRPC uses arca.router.v1; telemetry and NMS JSON schemas are additive within their v1 schema IDs",
@@ -47,9 +47,15 @@ func CurrentPolicy() Policy {
 	}
 }
 
-// ComponentMatrix returns the supported v0.10 external dependency matrix.
+// ComponentMatrix returns the supported external dependency matrix.
 func ComponentMatrix() []ComponentSupport {
 	return []ComponentSupport{
+		{
+			Component: "Operating system",
+			Supported: "Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL-family x86_64 RPM",
+			Required:  "systemd, dpkg or rpm",
+			Notes:     "lab-verified on Debian 12.15 and 13.8; the Ubuntu 24.04 DEB and the el9/el10 RPMs are built but not lab-verified",
+		},
 		{
 			Component: "VPP",
 			Supported: "24.10 release series",
@@ -58,9 +64,9 @@ func ComponentMatrix() []ComponentSupport {
 		},
 		{
 			Component: "FRR",
-			Supported: "8.0+",
-			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, mgmtd, vrrpd, bfdd",
-			Notes:     "transactional mgmtd is the default apply path; FRR releases other than 9.x (Debian 12 FRR 8.4, Debian 13 FRR 10.3) automatically use the file backend; lab restart recovery evidence is deferred to v0.11",
+			Supported: "8.4+",
+			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-pythontools",
+			Notes:     "configuration is applied through frr.conf and frr-reload.py; verified with Debian 12 FRR 8.4 and Debian 13 FRR 10.3",
 		},
 		{
 			Component: "SQLite datastore",

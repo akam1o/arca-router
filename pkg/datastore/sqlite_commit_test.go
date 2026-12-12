@@ -169,3 +169,27 @@ func insertCommitHistoryRows(t *testing.T, ds *sqliteDatastore, count int) {
 		)
 	}
 }
+
+func TestSQLiteCommitKeepLockLeavesCandidateLock(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		ds := openSQLiteDatastoreForTest(t, filepath.Join(t.TempDir(), "config.db"))
+		ctx := context.Background()
+		if err := ds.AcquireLock(ctx, &LockRequest{Target: LockTargetCandidate, SessionID: "nc-1", User: "alice"}); err != nil {
+			t.Fatalf("AcquireLock() error = %v", err)
+		}
+		if err := ds.SaveCandidate(ctx, "nc-1", "set system host-name r1\n"); err != nil {
+			t.Fatalf("SaveCandidate() error = %v", err)
+		}
+		if _, err := ds.Commit(ctx, &CommitRequest{SessionID: "nc-1", User: "alice", KeepLock: keep}); err != nil {
+			t.Fatalf("Commit(KeepLock=%v) error = %v", keep, err)
+		}
+		info, err := ds.GetLockInfo(ctx, LockTargetCandidate)
+		if err != nil {
+			t.Fatalf("GetLockInfo() error = %v", err)
+		}
+		held := info != nil && info.IsLocked && info.SessionID == "nc-1"
+		if held != keep {
+			t.Fatalf("lock held after Commit(KeepLock=%v) = %v", keep, held)
+		}
+	}
+}

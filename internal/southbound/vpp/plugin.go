@@ -234,6 +234,10 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
+	if diff.VRRPChanged && diff.NewVRRP != nil && len(diff.NewVRRP.Groups) > 0 {
+		p.warnIfVPPVRRPPluginLoaded(ctx)
+	}
+
 	// 5. Apply EVPN/VXLAN overlay state before interfaces are removed.
 	if diff.EVPNChanged {
 		if err := p.applyEVPNChanges(ctx, diff, &rollbackOps); err != nil {
@@ -518,6 +522,10 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 	if hw == nil {
 		return fmt.Errorf("no hardware config for %s", name)
 	}
+	if swIfIndex, ok := p.ifaceIndex[name]; ok {
+		// The interface survived a daemon restart; Init matched it by PCI tag.
+		return p.adoptExistingInterface(ctx, name, swIfIndex)
+	}
 
 	// Determine interface type
 	var ifaceType pkgvpp.InterfaceType
@@ -531,6 +539,13 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 		linuxIfName, err := pkgvpp.GetLinuxIfNameFromPCI(hw.PCI)
 		if err != nil {
 			return fmt.Errorf("PCI resolve for RDMA: %w", err)
+		}
+		deviceInstance = linuxIfName
+	case "af_packet":
+		ifaceType = pkgvpp.InterfaceTypeAFPacket
+		linuxIfName, err := pkgvpp.GetLinuxIfNameFromPCI(hw.PCI)
+		if err != nil {
+			return fmt.Errorf("PCI resolve for AF_PACKET: %w", err)
 		}
 		deviceInstance = linuxIfName
 	default:
@@ -578,6 +593,42 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 		}
 	}
 
+	return nil
+}
+
+// vrrpPluginDetector is implemented by VPP clients that can tell whether
+// VPP's own VRRP plugin is loaded.
+type vrrpPluginDetector interface {
+	VRRPPluginLoaded(ctx context.Context) (bool, error)
+}
+
+func (p *VPPPlugin) warnIfVPPVRRPPluginLoaded(ctx context.Context) {
+	detector, ok := p.client.(vrrpPluginDetector)
+	if !ok {
+		return
+	}
+	loaded, err := detector.VRRPPluginLoaded(ctx)
+	if err != nil || !loaded {
+		return
+	}
+	p.log.Warn("VPP vrrp_plugin.so is loaded and drops VRRP adverts before they reach FRR; disable it in /etc/vpp/startup.conf (plugins { plugin vrrp_plugin.so { disable } })")
+}
+
+func (p *VPPPlugin) adoptExistingInterface(ctx context.Context, name string, swIfIndex uint32) error {
+	if err := p.client.SetInterfaceUp(ctx, swIfIndex); err != nil {
+		return fmt.Errorf("set up: %w", err)
+	}
+	if _, err := p.lcpManager.Get(ctx, swIfIndex); err == nil {
+		return nil
+	}
+	linuxName, err := pkgvpp.ConvertJunosToLinuxName(name)
+	if err != nil {
+		p.log.Warn("LCP name conversion failed", slog.String("interface", name), slog.Any("error", err))
+		return nil
+	}
+	if err := p.lcpManager.Create(ctx, swIfIndex, linuxName, name); err != nil {
+		p.log.Warn("LCP creation failed", slog.String("interface", name), slog.Any("error", err))
+	}
 	return nil
 }
 
@@ -873,6 +924,15 @@ func (p *VPPPlugin) applyRoutingInstanceChanges(ctx context.Context, diff *engin
 			})
 		}
 	}
+	vrfByTable := make(map[uint32]string, len(newPlans))
+	for _, plan := range newPlans {
+		vrfByTable[plan.tableID] = plan.name
+		// Ensure on every apply: the device is lost on reboot while the VPP
+		// table is recreated from the persisted configuration.
+		if err := p.ensureLinuxVRF(ctx, plan); err != nil {
+			return nil, err
+		}
+	}
 
 	handledAddresses := make(map[string]bool)
 	oldBindings := routingInterfaceBindings(oldPlans)
@@ -885,11 +945,32 @@ func (p *VPPPlugin) applyRoutingInstanceChanges(ctx context.Context, diff *engin
 			}
 			return nil, fmt.Errorf("interface %s not found in VPP", binding.name)
 		}
+		if p.interfaceInTable(ctx, binding.name, binding.newTable) {
+			// Already bound, for example when the persisted configuration is
+			// reapplied after a daemon restart; addresses are ensured later.
+			if err := p.setLinuxVRFMaster(ctx, binding.name, vrfByTable[binding.newTable]); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if err := p.removeConfiguredAddresses(ctx, diff.OldConfig, binding.name, rollback); err != nil {
 			return nil, fmt.Errorf("remove addresses before binding %s to table %d: %w", binding.name, binding.newTable, err)
 		}
 		if err := p.setInterfaceTablePair(ctx, binding.name, binding.newTable, binding.oldTable); err != nil {
 			return nil, fmt.Errorf("bind interface %s to table %d: %w", binding.name, binding.newTable, err)
+		}
+		if err := p.setLinuxVRFMaster(ctx, binding.name, vrfByTable[binding.newTable]); err != nil {
+			return nil, err
+		}
+		if rollback != nil {
+			bindingName := binding.name
+			oldVRF := ""
+			if oldPlan, ok := planByTable(oldPlans, binding.oldTable); ok {
+				oldVRF = oldPlan.name
+			}
+			*rollback = append(*rollback, func(ctx context.Context) error {
+				return p.setLinuxVRFMaster(ctx, bindingName, oldVRF)
+			})
 		}
 		if rollback != nil {
 			bindingCopy := binding
@@ -925,6 +1006,11 @@ func (p *VPPPlugin) deleteStaleRoutingInstanceTables(ctx context.Context, diff *
 		if err := p.deleteIPTablePair(ctx, plan); err != nil {
 			return fmt.Errorf("delete routing-instance %s table %d: %w", plan.name, plan.tableID, err)
 		}
+		if manager, ok := p.client.(linuxVRFManager); ok {
+			if err := manager.DeleteLinuxVRF(ctx, plan.name); err != nil {
+				return err
+			}
+		}
 		if rollback != nil {
 			planCopy := plan
 			*rollback = append(*rollback, func(ctx context.Context) error {
@@ -933,6 +1019,65 @@ func (p *VPPPlugin) deleteStaleRoutingInstanceTables(ctx context.Context, diff *
 		}
 	}
 	return nil
+}
+
+// linuxVRFManager is implemented by VPP clients that manage the Linux VRF
+// devices FRR and linux-nl use for routing instances.
+type linuxVRFManager interface {
+	EnsureLinuxVRF(ctx context.Context, name string, tableID uint32) error
+	SetLinuxVRFMaster(ctx context.Context, linuxIfName, vrfName string) error
+	DeleteLinuxVRF(ctx context.Context, name string) error
+}
+
+func (p *VPPPlugin) ensureLinuxVRF(ctx context.Context, plan routingInstancePlan) error {
+	manager, ok := p.client.(linuxVRFManager)
+	if !ok {
+		return nil
+	}
+	if err := manager.EnsureLinuxVRF(ctx, plan.name, plan.tableID); err != nil {
+		return fmt.Errorf("routing-instance %s: %w", plan.name, err)
+	}
+	return nil
+}
+
+// setLinuxVRFMaster moves the LCP tap of an interface into the Linux VRF of
+// its routing instance, or back to the default VRF when vrfName is empty.
+func (p *VPPPlugin) setLinuxVRFMaster(ctx context.Context, name, vrfName string) error {
+	manager, ok := p.client.(linuxVRFManager)
+	if !ok {
+		return nil
+	}
+	linuxName, err := pkgvpp.ConvertJunosToLinuxName(name)
+	if err != nil {
+		return fmt.Errorf("interface %s: %w", name, err)
+	}
+	return manager.SetLinuxVRFMaster(ctx, linuxName, vrfName)
+}
+
+func (p *VPPPlugin) interfaceInTable(ctx context.Context, name string, tableID uint32) bool {
+	swIfIndex, ok := p.ifaceIndex[name]
+	if !ok {
+		return false
+	}
+	for _, isIPv6 := range []bool{false, true} {
+		current, err := p.client.GetInterfaceTable(ctx, swIfIndex, isIPv6)
+		if err != nil || current != tableID {
+			return false
+		}
+	}
+	return true
+}
+
+func planByTable(plans map[string]routingInstancePlan, tableID uint32) (routingInstancePlan, bool) {
+	if tableID == 0 {
+		return routingInstancePlan{}, false
+	}
+	for _, plan := range plans {
+		if plan.tableID == tableID {
+			return plan, true
+		}
+	}
+	return routingInstancePlan{}, false
 }
 
 func routingInstancePlanMap(instances map[string]*model.RoutingInstance) (map[string]routingInstancePlan, error) {
@@ -1065,6 +1210,21 @@ func (p *VPPPlugin) removeConfiguredAddresses(ctx context.Context, cfg *model.Ro
 	addresses, err := configuredInterfaceAddresses(cfg, name)
 	if err != nil {
 		return err
+	}
+	// VPP refuses to move an interface with addresses to another table, so
+	// also remove addresses that VPP has but cfg does not list (cfg is empty
+	// when the persisted configuration is reapplied at startup).
+	listed := make(map[string]bool, len(addresses))
+	for _, address := range addresses {
+		listed[address.String()] = true
+	}
+	for existing := range p.existingInterfaceAddresses(ctx, swIfIndex) {
+		if listed[existing] {
+			continue
+		}
+		if address, err := pkgvpp.ParseCIDRAddress(existing); err == nil {
+			addresses = append(addresses, address)
+		}
 	}
 	for _, address := range addresses {
 		if err := p.client.DeleteInterfaceAddress(ctx, swIfIndex, address); err != nil {
@@ -1207,12 +1367,16 @@ func isLCPNotFound(err error) bool {
 }
 
 func (p *VPPPlugin) applyAddresses(ctx context.Context, swIfIndex uint32, ifaceCfg *model.InterfaceConfig, rollback *[]func(context.Context) error) error {
+	existing := p.existingInterfaceAddresses(ctx, swIfIndex)
 	for _, unit := range ifaceCfg.Units {
 		for _, family := range unit.Family {
 			for _, addrStr := range family.Addresses {
 				ipNet, err := pkgvpp.ParseCIDRAddress(addrStr)
 				if err != nil {
 					return fmt.Errorf("parse CIDR %s: %w", addrStr, err)
+				}
+				if existing[ipNet.String()] {
+					continue
 				}
 				if err := p.client.SetInterfaceAddress(ctx, swIfIndex, ipNet); err != nil {
 					return fmt.Errorf("set address %s: %w", addrStr, err)
@@ -1225,6 +1389,25 @@ func (p *VPPPlugin) applyAddresses(ctx context.Context, swIfIndex uint32, ifaceC
 		}
 	}
 	return nil
+}
+
+// existingInterfaceAddresses returns the addresses VPP already has on an
+// interface, keyed by CIDR, so a startup reconcile does not add them twice.
+func (p *VPPPlugin) existingInterfaceAddresses(ctx context.Context, swIfIndex uint32) map[string]bool {
+	existing := make(map[string]bool)
+	ifaces, err := p.client.ListInterfaces(ctx)
+	if err != nil {
+		return existing
+	}
+	for _, iface := range ifaces {
+		if iface.SwIfIndex != swIfIndex {
+			continue
+		}
+		for _, addr := range iface.Addresses {
+			existing[addr.String()] = true
+		}
+	}
+	return existing
 }
 
 func (p *VPPPlugin) deleteConfiguredAddresses(ctx context.Context, swIfIndex uint32, ifaceCfg *model.InterfaceConfig) error {

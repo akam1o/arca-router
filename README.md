@@ -13,7 +13,7 @@ arca-router is a software router with Junos-compatible configuration syntax, pow
 
 ## Status
 
-arca-router is currently in the v0.10.x stabilization and compatibility phase after completing the v0.9.x NETCONF/YANG and operational safety implementation. This README
+arca-router v0.11.x is the first release line validated on real Debian 12 and Debian 13 hosts, following the v0.10.x stabilization and compatibility phase. This README
 describes the current unified daemon path; detailed release history is kept in
 [`CHANGELOG.md`](CHANGELOG.md), and future scope is tracked in
 [`ROADMAP.md`](ROADMAP.md).
@@ -23,7 +23,11 @@ Current capabilities:
 - Unified `arca-routerd` process for VPP, FRR, NETCONF, and gRPC
 - Junos-like `set` configuration syntax with a thin `arca` client
 - Struct-first configuration model with diff-based 2-phase commit and rollback
-- FRR transactional apply through the management candidate datastore
+- FRR apply through a generated `/etc/frr/frr.conf` and `frr-reload.py`, with BGP soft refresh after BGP/policy changes
+- Persisted configuration re-applied to VPP and FRR at daemon startup, so VPP restarts and reboots recover interfaces, addresses, LCP pairs, and routes
+- Management services (NETCONF, Prometheus metrics, Web UI, SNMP) follow `system services` / `security netconf` on every commit without a daemon restart
+- `avf`, `rdma`, and `af_packet` interface drivers
+- v0.11 lab validation on Debian 12 (FRR 8.4.4) and Debian 13 (FRR 10.3): eBGP v4/v6 with policy, OSPFv2/OSPFv3, BFD, VRRP, VRF, MPLS, restart recovery, NETCONF, gRPC mTLS, Web/API RBAC, SNMP, and Prometheus
 - v0.6-v0.8 config and observability foundations for clustering, VRRP, MPLS, routing instances, QoS, IPv6 parity, BFD, EVPN/VXLAN, streaming telemetry, and NMS APIs
 - Prometheus, health, SNMP, Web UI, Grafana observability, and authenticated Web config workflow
 - SQLite or etcd-backed candidate/running datastore with commit history and etcd config sync
@@ -36,19 +40,20 @@ Current capabilities:
 
 ### System Requirements
 
-- **OS**: Debian 12 (Bookworm), Debian 13 (Trixie), or RHEL 9 / AlmaLinux 9 / Rocky Linux 9
+- **OS**: Debian 12 (Bookworm) or Debian 13 (Trixie), amd64. An Ubuntu 24.04 DEB and RHEL-family x86_64 el9/el10 RPMs are also built and checked in CI but are not lab-verified; AlmaLinux 10 validation is planned for v0.11.1.
 - **CPU**: x86_64 with multi-core support (2+ cores recommended)
 - **Memory**: 4GB+ RAM (VPP requires hugepages)
-- **NIC**: Intel (AVF) or Mellanox (RDMA) compatible NICs
+- **NIC**: Intel (AVF) or Mellanox (RDMA) compatible NICs, or any kernel netdev (for example virtio in VMs) through `af_packet`
 
 ### Required Software
 
 - **VPP 24.10 release series**: Vector Packet Processing framework
-  - See [VPP Setup Guide (Debian)](docs/vpp-setup-debian.md) and [VPP Setup Guide (RHEL9)](docs/vpp-setup-rhel9.md)
+  - See [VPP Setup Guide (Debian)](docs/vpp-setup-debian.md)
 
-- **FRR 8.0+**: Free Range Routing for dynamic routing protocols
-  - See [FRR Setup Guide (Debian)](docs/frr-setup-debian.md) and [FRR Setup Guide (RHEL9)](docs/frr-setup-rhel9.md)
-  - Enable `bgpd`, `ospfd`, `zebra`, `staticd`, `mgmtd`, `vrrpd`, and `bfdd` in `/etc/frr/daemons`
+- **FRR 8.4+ with `frr-pythontools`**: Free Range Routing for dynamic routing protocols
+  - See [FRR Setup Guide (Debian)](docs/frr-setup-debian.md)
+  - On RHEL-family hosts, `frr-reload.py` ships in the `frr` package; there is no separate `frr-pythontools` package
+  - Enable `bgpd`, `ospfd`, `ospf6d`, `vrrpd`, and `bfdd` in `/etc/frr/daemons` (`zebra` and `staticd` always run; `mgmtd` is not required)
 
 - **Go 1.25+**: For building from source (optional)
 
@@ -56,7 +61,7 @@ Current capabilities:
 
 ## Quick Start
 
-Requires the VPP 24.10 release series and FRR 8.0+ with the standard arca-router FRR daemon set enabled.
+Requires the VPP 24.10 release series and FRR 8.4+ with `frr-pythontools` and the standard arca-router FRR daemon set enabled.
 
 ### 1. Install Prerequisites
 
@@ -78,37 +83,51 @@ sudo apt-get install -y frr frr-pythontools
 # - docs/frr-setup-debian.md
 ```
 
-> Debian note: Debian 12 ships FRR 8.4 (no mgmtd) and Debian 13 ships FRR 10.3, so arca-routerd automatically uses the FRR file backend on both. Grant the service `/etc/frr` access as described in [docs/frr-setup-debian.md](docs/frr-setup-debian.md#file-backend-setup-for-debian-frr).
+Enable `linux_cp_plugin.so` and `linux_nl_plugin.so` in `/etc/vpp/startup.conf`
+and the required daemons in `/etc/frr/daemons` as described in the setup guides.
 
-> RHEL note: FD.io does not publish VPP 24.10 RPMs for RHEL9; build VPP from source per [docs/vpp-setup-rhel9.md](docs/vpp-setup-rhel9.md) before installing.
+> RHEL note: FD.io does not publish VPP 24.10 RPMs for RHEL, so VPP must be built from source before installing. The RPM is not lab-verified in v0.11.0; a RHEL-family setup guide is planned for v0.11.1.
 
-**RHEL 9 / AlmaLinux 9 / Rocky Linux 9**:
+**RHEL-family (x86_64, not lab-verified)**:
 ```bash
-# Build VPP 24.10 RPMs from source (see docs/vpp-setup-rhel9.md), then install VPP + FRR
-sudo dnf install -y /path/to/vpp-24.10-*.rpm /path/to/vpp-plugin-core-24.10-*.rpm frr frr-pythontools
+# Build VPP 24.10 RPMs from source, then install VPP + FRR
+sudo dnf install -y /path/to/vpp-24.10-*.rpm /path/to/vpp-plugin-core-24.10-*.rpm frr
 ```
 
 ### 2. Install arca-router
 
 **Debian 12 / Debian 13**:
 ```bash
-# Install DEB package
-sudo dpkg -i arca-router_*.deb
+# Install DEB package (install VPP and FRR first)
+sudo apt-get install -y ./arca-router_*.deb
+
+# Restart VPP so the startup.conf change made by the package takes effect
+sudo systemctl restart vpp
 
 # Verify installation
 /usr/sbin/arca-routerd --version
 arca --version
 ```
 
-**RHEL 9 / AlmaLinux 9 / Rocky Linux 9**:
+**RHEL-family (x86_64, not lab-verified)**:
 ```bash
-# Install RPM package
+# Install RPM package (install VPP and FRR first)
 sudo dnf install -y ./arca-router-*.rpm
 
+# Restart VPP so the startup.conf change made by the package takes effect
+sudo systemctl restart vpp
+
 # Verify installation
 /usr/sbin/arca-routerd --version
 arca --version
 ```
+
+The package configures FRR and VPP access automatically: the systemd unit runs
+with `SupplementaryGroups=vpp frrvty frr` and write access to `/etc/frr`, the
+post-install script adds `arca-router` to those groups and opens `/etc/frr` to
+the `frr` group (`dpkg-statoverride ... 0770`), and it disables VPP's
+`vrrp_plugin.so` in `/etc/vpp/startup.conf` so FRR `vrrpd` receives VRRP
+adverts. No manual drop-in or permission changes are needed.
 
 To use `arca` as a non-root operator, add that login user to the
 `arca-router` group and start a new login session:
@@ -140,6 +159,13 @@ interfaces:
     driver: "avf"
     description: "LAN Interface"
 ```
+
+Supported drivers are `avf`, `rdma`, and `af_packet`. `af_packet` attaches VPP
+to the kernel netdev of the NIC at the given PCI address (for example virtio
+NICs in VMs); arca-routerd sets the VPP MTU from the host netdev, uses a stable
+MAC `02:fe:<last 4 bytes of the host MAC>`, and disables ARP and IPv6 address
+generation on the host netdev, so dedicate that NIC to VPP and do not use the
+management NIC.
 
 Find your NIC PCI addresses:
 
@@ -221,6 +247,8 @@ set security rate-limit per-user 20
 ```
 
 > NETCONF is built into `arca-routerd`; no separate NETCONF daemon is needed. When `--netconf-listen` is omitted, NETCONF remains disabled until `security netconf ssh enabled true` or a configured NETCONF SSH listen address/port is present. Enabled NETCONF binds to `127.0.0.1:830` by default unless `listen-address` or `port` is configured.
+
+> NETCONF, Prometheus metrics, the Web UI, and SNMP follow `system services` / `security netconf` on every commit; no daemon restart is needed. NETCONF users come from `set security users user ...` and are synced into the NETCONF user database (users created with `tools/netconf-userdb` are kept). `system services web-ui listen-address` must be a loopback address because the Web UI serves plaintext HTTP; put a TLS reverse proxy in front for remote access.
 
 Standard NETCONF `:xpath` capability advertisement is enabled by default. Use
 `arca-routerd --netconf-standard-xpath=false` only for compatibility testing
@@ -365,7 +393,6 @@ make generate-proto   # Generate typed gRPC bindings
 make test             # Run unit tests
 make integration-test # Run integration tests
 make package-lint     # Validate package metadata and service expectations
-make frr-mgmtd-smoke  # Run live FRR mgmtd smoke test
 make fmt              # Format code
 make vet              # Run go vet
 make check            # Run all checks (fmt, vet, test)
@@ -406,7 +433,7 @@ arca-router/
 │   │   └── plugin.go           # Southbound plugin interface
 │   ├── southbound/
 │   │   ├── vpp/plugin.go       # VPP plugin (govpp)
-│   │   └── frr/plugin.go       # FRR plugin (transactional/file apply)
+│   │   └── frr/plugin.go       # FRR plugin (frr.conf + frr-reload.py apply)
 │   ├── northbound/
 │   │   └── grpc/               # gRPC server + client
 │   │       ├── server.go       # Session mgmt, config ops
@@ -442,9 +469,7 @@ arca-router/
 - [Documentation Index](docs/README.md) - All docs in one place
 - [Roadmap](ROADMAP.md) - Planned feature scope
 - [VPP Setup Guide for Debian](docs/vpp-setup-debian.md) - VPP installation for Debian
-- [VPP Setup Guide for RHEL9](docs/vpp-setup-rhel9.md) - VPP installation for RHEL9
 - [FRR Setup Guide for Debian](docs/frr-setup-debian.md) - FRR installation for Debian
-- [FRR Setup Guide for RHEL9](docs/frr-setup-rhel9.md) - FRR installation for RHEL9
 - [Design Specification](SPEC.md) - Architecture and design decisions
 - [JSON Schema Convention](docs/json-schema-convention.md) - Naming conventions
 - [Changelog](CHANGELOG.md) - Release history

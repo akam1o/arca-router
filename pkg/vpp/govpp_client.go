@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -25,9 +26,12 @@ import (
 	"go.fd.io/govpp/adapter/socketclient"
 	"go.fd.io/govpp/adapter/statsclient"
 	"go.fd.io/govpp/api"
+	govppafpacket "go.fd.io/govpp/binapi/af_packet"
 	govppiftypes "go.fd.io/govpp/binapi/interface_types"
 	govppiptypes "go.fd.io/govpp/binapi/ip_types"
 	govppl2 "go.fd.io/govpp/binapi/l2"
+	govppmpls "go.fd.io/govpp/binapi/mpls"
+	govppvrrp "go.fd.io/govpp/binapi/vrrp"
 	govppvxlan "go.fd.io/govpp/binapi/vxlan"
 	"go.fd.io/govpp/core"
 )
@@ -359,6 +363,8 @@ func (c *govppClient) CreateInterface(ctx context.Context, req *CreateInterfaceR
 		return c.createAVFInterface(ctx, req)
 	case InterfaceTypeRDMA:
 		return c.createRDMAInterface(ctx, req)
+	case InterfaceTypeAFPacket:
+		return c.createAFPacketInterface(ctx, req)
 	default:
 		return nil, fmt.Errorf("unsupported interface type: %s", req.Type)
 	}
@@ -496,17 +502,162 @@ func getPCIAddressFromSysfs(ifName string) (string, error) {
 	return pciAddr, nil
 }
 
+// createAFPacketInterface attaches VPP to a Linux netdev through AF_PACKET
+func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateInterfaceRequest) (*Interface, error) {
+	createReq := &govppafpacket.AfPacketCreateV3{
+		Mode:        govppafpacket.AF_PACKET_API_MODE_ETHERNET,
+		HostIfName:  req.DeviceInstance,
+		Flags:       govppafpacket.AF_PACKET_API_FLAG_QDISC_BYPASS,
+		NumRxQueues: max(req.NumRxQueues, 1),
+		NumTxQueues: max(req.NumTxQueues, 1),
+	}
+	if err := isolateAFPacketHostNetdev(ctx, req.DeviceInstance); err != nil {
+		return nil, err
+	}
+	// A random MAC changes on every VPP restart and leaves stale neighbor
+	// entries on peers, so derive a stable one from the host netdev.
+	if mac, err := afPacketMACForHost(req.DeviceInstance); err == nil {
+		copy(createReq.HwAddr[:], mac)
+	} else {
+		createReq.UseRandomHwAddr = true
+	}
+
+	var swIfIndex uint32
+	reply := &govppafpacket.AfPacketCreateV3Reply{}
+	err := c.ch.SendRequest(createReq).ReceiveReply(reply)
+	switch {
+	case errors.Is(err, api.IF_ALREADY_EXISTS):
+		// A previous attempt created the interface but failed before tagging
+		// it; adopt the existing host-<netdev> interface.
+		existing, findErr := c.findInterfaceByName(ctx, "host-"+req.DeviceInstance)
+		if findErr != nil {
+			return nil, fmt.Errorf("AF_PACKET create failed: %w (lookup existing: %v)", err, findErr)
+		}
+		swIfIndex = existing.SwIfIndex
+	case err != nil:
+		return nil, fmt.Errorf("AF_PACKET create failed: %w", err)
+	case reply.Retval != 0:
+		return nil, fmt.Errorf("AF_PACKET create returned error code: %d", reply.Retval)
+	default:
+		swIfIndex = uint32(reply.SwIfIndex)
+	}
+
+	if req.PCIAddress != "" {
+		// Store PCI address in interface tag for reconciliation after restart
+		_ = c.setInterfaceTag(ctx, swIfIndex, fmt.Sprintf("pci=%s", strings.ToLower(req.PCIAddress)))
+	}
+
+	// VPP defaults af_packet interfaces to a 9000 byte MTU, but frames larger
+	// than the host netdev MTU are dropped silently. Match the L3 MTU to the
+	// host so the LCP tap created next uses a working MTU (OSPF, PMTUD). The
+	// hardware MTU cannot be changed: VPP would try to resize the host link.
+	if mtu, err := hostInterfaceMTU(req.DeviceInstance); err == nil {
+		mtuReq := &vppif.SwInterfaceSetMtu{
+			SwIfIndex: interface_types.InterfaceIndex(swIfIndex),
+			Mtu:       []uint32{uint32(mtu), 0, 0, 0},
+		}
+		mtuReply := &vppif.SwInterfaceSetMtuReply{}
+		if err := c.ch.SendRequest(mtuReq).ReceiveReply(mtuReply); err != nil {
+			return nil, fmt.Errorf("set AF_PACKET MTU: %w", err)
+		}
+	}
+
+	iface, err := c.GetInterface(ctx, swIfIndex)
+	if err != nil {
+		return nil, err
+	}
+	if req.PCIAddress != "" {
+		iface.PCIAddress = strings.ToLower(req.PCIAddress)
+	}
+	return iface, nil
+}
+
+func (c *govppClient) findInterfaceByName(ctx context.Context, name string) (*Interface, error) {
+	ifaces, err := c.ListInterfaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, iface := range ifaces {
+		if iface.Name == name {
+			return iface, nil
+		}
+	}
+	return nil, fmt.Errorf("interface %s not found", name)
+}
+
+// isolateAFPacketHostNetdev keeps the kernel off the netdev that VPP reads
+// through AF_PACKET. The kernel still receives every frame on it and would
+// otherwise answer ARP for the LCP tap's addresses with the netdev's own MAC
+// (Linux replies to ARP for any local address on any interface), and send
+// IPv6 ND/RS from a link-local address.
+func isolateAFPacketHostNetdev(ctx context.Context, linuxIfName string) error {
+	ipPath, err := trustedCommandPath("ip")
+	if err != nil {
+		return fmt.Errorf("prepare AF_PACKET host interface %s: %w", linuxIfName, err)
+	}
+	for _, args := range [][]string{
+		{"link", "set", "dev", linuxIfName, "arp", "off"},
+		{"link", "set", "dev", linuxIfName, "addrgenmode", "none"},
+		{"-6", "addr", "flush", "dev", linuxIfName, "scope", "link"},
+	} {
+		cmd := exec.CommandContext(ctx, ipPath, args...)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("prepare AF_PACKET host interface %s (ip %s): %s: %w",
+				linuxIfName, strings.Join(args, " "), strings.TrimSpace(string(output)), err)
+		}
+	}
+	return nil
+}
+
+// afPacketMACForHost returns a locally administered MAC that is stable for a
+// host netdev but differs from it, so the LCP tap's IPv6 link-local address
+// does not collide with the one on the underlying netdev.
+func afPacketMACForHost(linuxIfName string) (net.HardwareAddr, error) {
+	data, err := os.ReadFile(filepath.Join("/sys/class/net", linuxIfName, "address"))
+	if err != nil {
+		return nil, err
+	}
+	hostMAC, err := net.ParseMAC(strings.TrimSpace(string(data)))
+	if err != nil || len(hostMAC) != 6 {
+		return nil, fmt.Errorf("parse MAC of %s: %v", linuxIfName, err)
+	}
+	return net.HardwareAddr{0x02, 0xfe, hostMAC[2], hostMAC[3], hostMAC[4], hostMAC[5]}, nil
+}
+
+func hostInterfaceMTU(linuxIfName string) (int, error) {
+	data, err := os.ReadFile(filepath.Join("/sys/class/net", linuxIfName, "mtu"))
+	if err != nil {
+		return 0, err
+	}
+	mtu, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil {
+		return 0, fmt.Errorf("parse MTU of %s: %w", linuxIfName, err)
+	}
+	if mtu <= 0 || mtu > 65535 {
+		return 0, fmt.Errorf("MTU of %s out of range: %d", linuxIfName, mtu)
+	}
+	return mtu, nil
+}
+
 // GetLinuxIfNameFromPCI retrieves Linux interface name from PCI address via sysfs
 // This is exported for use in apply.go to resolve RDMA interface names
 func GetLinuxIfNameFromPCI(pciAddr string) (string, error) {
 	// Normalize PCI address to lowercase for consistent sysfs lookup
 	pciAddr = strings.ToLower(pciAddr)
 
-	// List network interfaces in /sys/bus/pci/devices/<pci>/net/
+	// List network interfaces in /sys/bus/pci/devices/<pci>/net/. virtio NICs
+	// expose their netdev one level deeper, under virtio<N>/net/.
 	netPath := fmt.Sprintf("/sys/bus/pci/devices/%s/net", pciAddr)
 	entries, err := os.ReadDir(netPath)
 	if err != nil {
-		return "", fmt.Errorf("failed to read PCI device net directory: %w", err)
+		virtioNetPaths, globErr := filepath.Glob(fmt.Sprintf("/sys/bus/pci/devices/%s/virtio*/net", pciAddr))
+		if globErr != nil || len(virtioNetPaths) == 0 {
+			return "", fmt.Errorf("failed to read PCI device net directory: %w", err)
+		}
+		entries, err = os.ReadDir(virtioNetPaths[0])
+		if err != nil {
+			return "", fmt.Errorf("failed to read PCI device net directory: %w", err)
+		}
 	}
 
 	if len(entries) == 0 {
@@ -712,6 +863,16 @@ func (c *govppClient) SetMPLSInterface(ctx context.Context, ifIndex uint32, enab
 	case <-ctx.Done():
 		return fmt.Errorf("operation cancelled: %w", ctx.Err())
 	default:
+	}
+
+	if enabled {
+		// VPP refuses to enable MPLS on an interface ("No such FIB / VRF")
+		// until the default MPLS table exists. Adding it again is harmless.
+		tableReq := &govppmpls.MplsTableAddDel{MtIsAdd: true, MtTable: govppmpls.MplsTable{MtTableID: 0}}
+		tableReply := &govppmpls.MplsTableAddDelReply{}
+		if err := c.ch.SendRequest(tableReq).ReceiveReply(tableReply); err != nil {
+			return fmt.Errorf("failed to create MPLS table 0: %w", err)
+		}
 	}
 
 	req := &mpls.SwInterfaceSetMplsEnable{
@@ -1671,7 +1832,43 @@ func (c *govppClient) CreateLCPInterface(ctx context.Context, ifIndex uint32, li
 		return fmt.Errorf("LCP pair add failed: retval=%d (VPP error code)", reply.Retval)
 	}
 
+	return c.ensureLCPHostMAC(ctx, ifIndex, linuxIfName)
+}
+
+// ensureLCPHostMAC makes the Linux side of an LCP pair use the VPP interface
+// MAC. If they differ, ARP replies from Linux advertise a MAC that VPP drops.
+func (c *govppClient) ensureLCPHostMAC(ctx context.Context, ifIndex uint32, linuxIfName string) error {
+	phy, err := c.GetInterface(ctx, ifIndex)
+	if err != nil || len(phy.MAC) != 6 {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join("/sys/class/net", linuxIfName, "address"))
+	if err != nil {
+		return nil
+	}
+	hostMAC, err := net.ParseMAC(strings.TrimSpace(string(data)))
+	if err == nil && hostMAC.String() == phy.MAC.String() {
+		return nil
+	}
+	ipPath, err := trustedCommandPath("ip")
+	if err != nil {
+		return fmt.Errorf("set %s MAC: %w", linuxIfName, err)
+	}
+	cmd := exec.CommandContext(ctx, ipPath, "link", "set", "dev", linuxIfName, "address", phy.MAC.String())
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("set %s MAC to %s: %s: %w", linuxIfName, phy.MAC, strings.TrimSpace(string(output)), err)
+	}
 	return nil
+}
+
+func trustedCommandPath(name string) (string, error) {
+	for _, dir := range []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"} {
+		path := filepath.Join(dir, name)
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path, nil
+		}
+	}
+	return "", fmt.Errorf("%s not found in system paths", name)
 }
 
 // DeleteLCPInterface removes an LCP pair
@@ -1791,6 +1988,16 @@ func receiveLCPPairPage(ctx context.Context, stream lcp.RPCService_LcpItfPairGet
 			// JunosName is populated by state manager, not VPP
 		})
 	}
+}
+
+// VRRPPluginLoaded reports whether VPP's own VRRP plugin is loaded. It
+// consumes IP protocol 112 and drops adverts for VRs it does not know, so FRR
+// vrrpd on the LCP taps never sees its peers while the plugin is loaded.
+func (c *govppClient) VRRPPluginLoaded(ctx context.Context) (bool, error) {
+	if c.ch == nil {
+		return false, fmt.Errorf("not connected to VPP")
+	}
+	return c.ch.CheckCompatiblity(&govppvrrp.VrrpVrDump{}) == nil, nil
 }
 
 // GetVersion retrieves VPP version information

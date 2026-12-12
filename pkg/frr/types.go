@@ -66,6 +66,19 @@ type BGPConfig struct {
 
 	// EVPN holds EVPN/VXLAN BGP address-family configuration
 	EVPN *EVPNConfig
+
+	// Redistributions bring non-BGP routes matched by export policies into BGP
+	Redistributions []BGPRedistribution
+}
+
+// BGPRedistribution is one `redistribute` statement in a BGP address family.
+type BGPRedistribution struct {
+	// Protocol is the FRR protocol name (static, connected, ospf, ospf6)
+	Protocol string
+	// RouteMap filters redistributed routes; empty redistributes all routes
+	RouteMap string
+	// IPv6 selects the ipv6 unicast address family
+	IPv6 bool
 }
 
 // EVPNConfig represents FRR EVPN/VXLAN BGP configuration.

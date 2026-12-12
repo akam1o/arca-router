@@ -40,7 +40,7 @@ type VtyshOSPFNeighborStatusReader struct {
 
 // NewVtyshOSPFNeighborStatusReader creates a vtysh-backed OSPF neighbor reader.
 func NewVtyshOSPFNeighborStatusReader() *VtyshOSPFNeighborStatusReader {
-	return &VtyshOSPFNeighborStatusReader{run: runVtyshMgmtCommand}
+	return &VtyshOSPFNeighborStatusReader{run: runVtyshCommand}
 }
 
 // NewVtyshOSPFNeighborStatusReaderWithRunner creates a reader with a test runner.
@@ -51,7 +51,7 @@ func NewVtyshOSPFNeighborStatusReaderWithRunner(run VtyshRunner) *VtyshOSPFNeigh
 // ReadOSPFNeighborStatus executes FRR's JSON OSPF neighbor command and parses the result.
 func (r *VtyshOSPFNeighborStatusReader) ReadOSPFNeighborStatus(ctx context.Context, ipv6 bool) (*OSPFNeighborStatus, error) {
 	if r.run == nil {
-		r.run = runVtyshMgmtCommand
+		r.run = runVtyshCommand
 	}
 	command := "show ip ospf neighbor json"
 	if ipv6 {
