@@ -629,3 +629,66 @@ func TestConvertBGPConfigPolicyValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestWithExplicitNodeExits(t *testing.T) {
+	in := strings.Join([]string{
+		"!",
+		"hostname r1",
+		"!",
+		"router bgp 65001",
+		" neighbor 10.0.0.2 remote-as 65002",
+		" !",
+		" address-family ipv4 unicast",
+		"  neighbor 10.0.0.2 activate",
+		" exit-address-family",
+		"!",
+		"bfd",
+		" peer 10.0.0.2",
+		"  detect-multiplier 3",
+		" !",
+		"!",
+		"router ospf6",
+		" ospf6 router-id 10.0.0.1",
+		"!",
+		"interface ge0-0-1",
+		" ipv6 ospf6 area 0.0.0.0",
+		"!",
+		"line vty",
+		"!",
+		"end",
+	}, "\n") + "\n"
+	want := strings.Join([]string{
+		"!",
+		"hostname r1",
+		"!",
+		"router bgp 65001",
+		" neighbor 10.0.0.2 remote-as 65002",
+		" !",
+		" address-family ipv4 unicast",
+		"  neighbor 10.0.0.2 activate",
+		" exit-address-family",
+		"!",
+		"exit",
+		"bfd",
+		" peer 10.0.0.2",
+		"  detect-multiplier 3",
+		" !",
+		"!",
+		" exit",
+		"exit",
+		"router ospf6",
+		" ospf6 router-id 10.0.0.1",
+		"!",
+		"exit",
+		"interface ge0-0-1",
+		" ipv6 ospf6 area 0.0.0.0",
+		"!",
+		"exit",
+		"line vty",
+		"!",
+		"end",
+	}, "\n") + "\n"
+	if got := withExplicitNodeExits(in); got != want {
+		t.Fatalf("withExplicitNodeExits() =\n%s\nwant\n%s", got, want)
+	}
+}

@@ -262,7 +262,60 @@ func GenerateFRRConfigFile(frrConfig *Config) (string, error) {
 	b.WriteString("!\n")
 	b.WriteString("end\n")
 
-	return b.String(), nil
+	return withExplicitNodeExits(b.String()), nil
+}
+
+// withExplicitNodeExits closes every configuration node with "exit" (or
+// keeps the node's own exit-* line). FRR 8.x does not leave a node on "!", so
+// for example an "interface X" line after "router ospf6" is parsed as the
+// ospf6 "interface IFNAME area" subcommand and the whole file is rejected.
+// A line opens a node when the next significant line is indented deeper.
+func withExplicitNodeExits(config string) string {
+	lines := strings.Split(strings.TrimSuffix(config, "\n"), "\n")
+	significant := func(line string) bool {
+		trimmed := strings.TrimSpace(line)
+		return trimmed != "" && !strings.HasPrefix(trimmed, "!")
+	}
+	indentOf := func(line string) int {
+		return len(line) - len(strings.TrimLeft(line, " "))
+	}
+
+	var out []string
+	var open []int
+	closeTo := func(indent int) {
+		for len(open) > 0 && open[len(open)-1] >= indent {
+			top := open[len(open)-1]
+			open = open[:len(open)-1]
+			out = append(out, strings.Repeat(" ", top)+"exit")
+		}
+	}
+	for i, line := range lines {
+		if !significant(line) {
+			out = append(out, line)
+			continue
+		}
+		indent := indentOf(line)
+		if strings.HasPrefix(strings.TrimSpace(line), "exit") {
+			// An explicit exit-address-family/exit-vrf closes its own node.
+			for len(open) > 0 && open[len(open)-1] >= indent {
+				open = open[:len(open)-1]
+			}
+			out = append(out, line)
+			continue
+		}
+		closeTo(indent)
+		out = append(out, line)
+		for _, next := range lines[i+1:] {
+			if significant(next) {
+				if indentOf(next) > indent {
+					open = append(open, indent)
+				}
+				break
+			}
+		}
+	}
+	closeTo(0)
+	return strings.Join(out, "\n") + "\n"
 }
 
 func validateFRRConfigReferences(frrConfig *Config) error {
