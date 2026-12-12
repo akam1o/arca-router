@@ -34,7 +34,7 @@ type VtyshVRRPStatusReader struct {
 
 // NewVtyshVRRPStatusReader creates a vtysh-backed VRRP status reader.
 func NewVtyshVRRPStatusReader() *VtyshVRRPStatusReader {
-	return &VtyshVRRPStatusReader{run: runVtyshMgmtCommand}
+	return &VtyshVRRPStatusReader{run: runVtyshCommand}
 }
 
 // NewVtyshVRRPStatusReaderWithRunner creates a reader with a test runner.
@@ -45,7 +45,7 @@ func NewVtyshVRRPStatusReaderWithRunner(run VtyshRunner) *VtyshVRRPStatusReader 
 // ReadVRRPStatus executes FRR's JSON VRRP show command and parses the result.
 func (r *VtyshVRRPStatusReader) ReadVRRPStatus(ctx context.Context) (*VRRPStatus, error) {
 	if r.run == nil {
-		r.run = runVtyshMgmtCommand
+		r.run = runVtyshCommand
 	}
 	output, err := r.run(ctx, "show vrrp json")
 	if err != nil {

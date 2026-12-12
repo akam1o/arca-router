@@ -58,9 +58,9 @@ func ComponentMatrix() []ComponentSupport {
 		},
 		{
 			Component: "FRR",
-			Supported: "8.0+",
-			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, mgmtd, vrrpd, bfdd",
-			Notes:     "transactional mgmtd is the default apply path; FRR releases other than 9.x (Debian 12 FRR 8.4, Debian 13 FRR 10.3) automatically use the file backend; lab restart recovery evidence is deferred to v0.11",
+			Supported: "8.4+",
+			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-pythontools",
+			Notes:     "configuration is applied through frr.conf and frr-reload.py; verified with Debian 12 FRR 8.4 and Debian 13 FRR 10.3",
 		},
 		{
 			Component: "SQLite datastore",

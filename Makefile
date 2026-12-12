@@ -1,4 +1,4 @@
-.PHONY: help build build-cli clean rpm rpm-package rpm-test rpm-verify deb deb-package deb-test deb-verify version test fmt vet check release-check release-evidence-check install-nfpm integration-test script-lint netconf-client-lint netconf-client-evidence netconf-ncclient-evidence netconf-libnetconf2-evidence netconf-evidence-verify netconf-standard-xpath-evidence netconf-standard-xpath-evidence-verify netconf-pyez-evidence frr-mgmtd-smoke security-audit package-lint package-binary-arch-check generate-binapi generate-proto all packages
+.PHONY: help build build-cli clean rpm rpm-package rpm-test rpm-verify deb deb-package deb-test deb-verify version test fmt vet check release-check release-evidence-check install-nfpm integration-test script-lint netconf-client-lint netconf-client-evidence netconf-ncclient-evidence netconf-libnetconf2-evidence netconf-evidence-verify netconf-standard-xpath-evidence netconf-standard-xpath-evidence-verify netconf-pyez-evidence security-audit package-lint package-binary-arch-check generate-binapi generate-proto all packages
 
 # Binary names
 BINARY_NAME=arca-routerd
@@ -252,10 +252,6 @@ netconf-standard-xpath-evidence-verify: ## Verify dedicated standard :xpath evid
 netconf-pyez-evidence: ## Run supplementary PyEZ NETCONF smoke and write sign-off evidence
 	@echo "Running supplementary Junos PyEZ NETCONF evidence..."
 	NETCONF_INTEROP_EVIDENCE_DIR="$(NETCONF_EVIDENCE_DIR)/junos-eznc" PYTHON="$(PYTHON)" bash tests/netconf_clients/run_interop.sh tests/netconf_clients/junos_eznc_smoke.py
-
-frr-mgmtd-smoke: ## Run live FRR mgmtd transactional apply smoke test
-	@echo "Running live FRR mgmtd smoke test..."
-	ARCA_FRR_MGMTD_SMOKE=1 go test -v ./pkg/frr -run TestFRRMgmtdSmokeApplyAndCleanup -count=1
 
 security-audit: ## Audit installed service users, capabilities, and file/socket permissions
 	@bash scripts/security-audit.sh

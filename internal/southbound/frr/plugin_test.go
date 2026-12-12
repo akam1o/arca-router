@@ -113,7 +113,7 @@ func TestBuildFullConfigPreservesBFDFromDiffFields(t *testing.T) {
 	}
 }
 
-func TestValidateChangesAllowsTransactionalVRRP(t *testing.T) {
+func TestValidateChangesAllowsVRRP(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	addTestInterface(newCfg, "ge-0/0/0")
 	newCfg.Protocols = &model.ProtocolsConfig{
@@ -124,22 +124,6 @@ func TestValidateChangesAllowsTransactionalVRRP(t *testing.T) {
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
 
 	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
-	if err != nil {
-		t.Fatalf("ValidateChanges() error = %v, want nil", err)
-	}
-}
-
-func TestValidateChangesAllowsVRRPWithFileBackend(t *testing.T) {
-	newCfg := model.NewRouterConfig()
-	addTestInterface(newCfg, "ge-0/0/0")
-	newCfg.Protocols = &model.ProtocolsConfig{
-		VRRP: &model.VRRPConfig{Groups: map[string]*model.VRRPGroup{
-			"10": {Interface: "ge-0/0/0", VirtualAddress: "192.0.2.254"},
-		}},
-	}
-	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-
-	err := NewFRRPluginWithApplyMode(testLogger(), pkgfrr.BackendModeFile).ValidateChanges(context.Background(), diff)
 	if err != nil {
 		t.Fatalf("ValidateChanges() error = %v, want nil", err)
 	}
@@ -188,42 +172,7 @@ func TestValidateChangesAllowsRemovingEVPNIntent(t *testing.T) {
 	}
 }
 
-func TestValidateChangesAllowsOSPF3WithTransactionalBackend(t *testing.T) {
-	newCfg := model.NewRouterConfig()
-	addTestInterface(newCfg, "ge-0/0/0")
-	newCfg.Protocols = &model.ProtocolsConfig{
-		OSPF3: &model.OSPFConfig{Areas: map[string]*model.OSPFArea{
-			"0.0.0.0": {
-				Interfaces: map[string]*model.OSPFInterface{
-					"ge-0/0/0": {},
-				},
-			},
-		}},
-	}
-	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-
-	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
-	if err != nil {
-		t.Fatalf("ValidateChanges() error = %v, want nil", err)
-	}
-}
-
-func TestValidateChangesAllowsBFDWithTransactionalBackend(t *testing.T) {
-	newCfg := model.NewRouterConfig()
-	newCfg.Protocols = &model.ProtocolsConfig{
-		BFD: &model.BFDConfig{Peers: map[string]*model.BFDPeer{
-			"192.0.2.2": {},
-		}},
-	}
-	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-
-	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
-	if err != nil {
-		t.Fatalf("ValidateChanges() error = %v, want nil", err)
-	}
-}
-
-func TestValidateChangesAllowsBGPBFDBindingWithTransactionalBackend(t *testing.T) {
+func TestValidateChangesAllowsBGPBFDBinding(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	setTestRoutingOptions(newCfg)
 	newCfg.Protocols = &model.ProtocolsConfig{
@@ -244,31 +193,7 @@ func TestValidateChangesAllowsBGPBFDBindingWithTransactionalBackend(t *testing.T
 	}
 }
 
-func TestValidateChangesAllowsBGPBFDProfileWithTransactionalBackend(t *testing.T) {
-	newCfg := model.NewRouterConfig()
-	setTestRoutingOptions(newCfg)
-	newCfg.Protocols = &model.ProtocolsConfig{
-		BFD: &model.BFDConfig{Profiles: map[string]*model.BFDProfile{
-			"fast": {},
-		}},
-		BGP: &model.BGPConfig{Groups: map[string]*model.BGPGroup{
-			"EBGP": {
-				Type: "external",
-				Neighbors: map[string]*model.BGPNeighbor{
-					"192.0.2.2": {PeerAS: 65001, BFD: true, BFDProfile: "fast"},
-				},
-			},
-		}},
-	}
-	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-
-	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
-	if err != nil {
-		t.Fatalf("ValidateChanges() error = %v, want nil", err)
-	}
-}
-
-func TestValidateChangesAllowsOSPFBFDBindingWithTransactionalBackend(t *testing.T) {
+func TestValidateChangesAllowsOSPFBFDBinding(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	addTestInterface(newCfg, "ge-0/0/0")
 	setTestRoutingOptions(newCfg)
@@ -289,7 +214,7 @@ func TestValidateChangesAllowsOSPFBFDBindingWithTransactionalBackend(t *testing.
 	}
 }
 
-func TestValidateChangesAllowsOSPFBFDProfileWithTransactionalBackend(t *testing.T) {
+func TestValidateChangesAllowsOSPFBFDProfile(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	addTestInterface(newCfg, "ge-0/0/0")
 	setTestRoutingOptions(newCfg)
@@ -313,38 +238,7 @@ func TestValidateChangesAllowsOSPFBFDProfileWithTransactionalBackend(t *testing.
 	}
 }
 
-func TestValidateChangesAllowsBFDStaticRouteWithTransactionalBackend(t *testing.T) {
-	newCfg := model.NewRouterConfig()
-	newCfg.Protocols = &model.ProtocolsConfig{
-		BFD: &model.BFDConfig{Profiles: map[string]*model.BFDProfile{
-			"fast": {},
-		}},
-	}
-	newCfg.Routing = &model.RoutingConfig{StaticRoutes: []*model.StaticRoute{
-		{Prefix: "203.0.113.0/24", NextHop: "192.0.2.2", BFD: true, BFDProfile: "fast"},
-	}}
-	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-
-	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
-	if err != nil {
-		t.Fatalf("ValidateChanges() error = %v, want nil", err)
-	}
-}
-
-func TestValidateChangesRejectsTransactionalStaticRouteBFDProfileGap(t *testing.T) {
-	newCfg := model.NewRouterConfig()
-	newCfg.Routing = &model.RoutingConfig{StaticRoutes: []*model.StaticRoute{
-		{Prefix: "203.0.113.0/24", NextHop: "192.0.2.2", BFD: true, BFDProfile: "missing"},
-	}}
-	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-
-	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
-	if err == nil || !strings.Contains(err.Error(), "unknown BFD profile missing") {
-		t.Fatalf("ValidateChanges() error = %v, want missing static route BFD profile", err)
-	}
-}
-
-func TestValidateChangesAllowsOSPF3WithFileBackend(t *testing.T) {
+func TestValidateChangesAllowsOSPF3(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	addTestInterface(newCfg, "ge-0/0/0")
 	newCfg.Protocols = &model.ProtocolsConfig{
@@ -358,13 +252,13 @@ func TestValidateChangesAllowsOSPF3WithFileBackend(t *testing.T) {
 	}
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
 
-	err := NewFRRPluginWithApplyMode(testLogger(), pkgfrr.BackendModeFile).ValidateChanges(context.Background(), diff)
+	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
 	if err != nil {
 		t.Fatalf("ValidateChanges() error = %v, want nil", err)
 	}
 }
 
-func TestValidateChangesAllowsBFDProtocolBindingWithFileBackend(t *testing.T) {
+func TestValidateChangesAllowsBFDProtocolBinding(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	setTestRoutingOptions(newCfg)
 	newCfg.Protocols = &model.ProtocolsConfig{
@@ -382,26 +276,26 @@ func TestValidateChangesAllowsBFDProtocolBindingWithFileBackend(t *testing.T) {
 	}
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
 
-	err := NewFRRPluginWithApplyMode(testLogger(), pkgfrr.BackendModeFile).ValidateChanges(context.Background(), diff)
+	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
 	if err != nil {
 		t.Fatalf("ValidateChanges() error = %v, want nil", err)
 	}
 }
 
-func TestValidateChangesAllowsBFDStaticRouteWithFileBackend(t *testing.T) {
+func TestValidateChangesAllowsBFDStaticRoute(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	newCfg.Routing = &model.RoutingConfig{StaticRoutes: []*model.StaticRoute{
 		{Prefix: "203.0.113.0/24", NextHop: "192.0.2.2", BFD: true, BFDProfile: "fast"},
 	}}
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
 
-	err := NewFRRPluginWithApplyMode(testLogger(), pkgfrr.BackendModeFile).ValidateChanges(context.Background(), diff)
+	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
 	if err != nil {
 		t.Fatalf("ValidateChanges() error = %v, want nil", err)
 	}
 }
 
-func TestValidateChangesAllowsBFDWithFileBackend(t *testing.T) {
+func TestValidateChangesAllowsBFD(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	newCfg.Protocols = &model.ProtocolsConfig{
 		BFD: &model.BFDConfig{Peers: map[string]*model.BFDPeer{
@@ -410,7 +304,7 @@ func TestValidateChangesAllowsBFDWithFileBackend(t *testing.T) {
 	}
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
 
-	err := NewFRRPluginWithApplyMode(testLogger(), pkgfrr.BackendModeFile).ValidateChanges(context.Background(), diff)
+	err := NewFRRPlugin(testLogger()).ValidateChanges(context.Background(), diff)
 	if err != nil {
 		t.Fatalf("ValidateChanges() error = %v, want nil", err)
 	}
@@ -430,7 +324,7 @@ func TestValidateChangesAllowsRoutingInstances(t *testing.T) {
 	}
 }
 
-func TestApplyChangesPassesVRRPToTransactionalApplier(t *testing.T) {
+func TestApplyChangesPassesVRRPToApplier(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	newCfg.Interfaces["ge-0/0/0"] = &model.InterfaceConfig{Units: map[int]*model.Unit{}}
 	newCfg.Protocols = &model.ProtocolsConfig{
@@ -501,7 +395,7 @@ func TestApplyChangesPassesRoutingInstancesToApplier(t *testing.T) {
 	}
 }
 
-func TestApplyChangesFallsBackToFileBackendForOSPF3(t *testing.T) {
+func TestApplyChangesRendersOSPF3(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	newCfg.Interfaces["ge-0/0/0"] = &model.InterfaceConfig{
 		Units: map[int]*model.Unit{
@@ -518,23 +412,15 @@ func TestApplyChangesFallsBackToFileBackendForOSPF3(t *testing.T) {
 		}},
 	}
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-	transactionalApplier := &recordingApplier{}
 	fileApplier := &recordingApplier{}
 	plugin := NewFRRPlugin(testLogger())
-	plugin.applier = transactionalApplier
-	plugin.fileApplier = fileApplier
+	plugin.applier = fileApplier
 
 	if err := plugin.ApplyChanges(context.Background(), diff); err != nil {
 		t.Fatalf("ApplyChanges() error = %v", err)
 	}
-	if transactionalApplier.calls != 0 {
-		t.Fatalf("transactional ApplyConfig calls = %d, want 0", transactionalApplier.calls)
-	}
 	if fileApplier.calls != 1 {
 		t.Fatalf("file ApplyConfig calls = %d, want 1", fileApplier.calls)
-	}
-	if plugin.currentApplyMode != pkgfrr.BackendModeFile {
-		t.Fatalf("currentApplyMode = %q, want file", plugin.currentApplyMode)
 	}
 	if fileApplier.cfg == nil || fileApplier.cfg.OSPF3 == nil {
 		t.Fatalf("file applier config OSPF3 = %#v, want OSPF3 config", fileApplier.cfg)
@@ -544,7 +430,7 @@ func TestApplyChangesFallsBackToFileBackendForOSPF3(t *testing.T) {
 	}
 }
 
-func TestApplyChangesFallsBackToFileBackendForEVPN(t *testing.T) {
+func TestApplyChangesRendersEVPN(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	newCfg.Routing = &model.RoutingConfig{AutonomousSystem: 65000, RouterID: "192.0.2.1"}
 	newCfg.Protocols = &model.ProtocolsConfig{
@@ -553,23 +439,15 @@ func TestApplyChangesFallsBackToFileBackendForEVPN(t *testing.T) {
 		}},
 	}
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-	transactionalApplier := &recordingApplier{}
 	fileApplier := &recordingApplier{}
 	plugin := NewFRRPlugin(testLogger())
-	plugin.applier = transactionalApplier
-	plugin.fileApplier = fileApplier
+	plugin.applier = fileApplier
 
 	if err := plugin.ApplyChanges(context.Background(), diff); err != nil {
 		t.Fatalf("ApplyChanges() error = %v", err)
 	}
-	if transactionalApplier.calls != 0 {
-		t.Fatalf("transactional ApplyConfig calls = %d, want 0", transactionalApplier.calls)
-	}
 	if fileApplier.calls != 1 {
 		t.Fatalf("file ApplyConfig calls = %d, want 1", fileApplier.calls)
-	}
-	if plugin.currentApplyMode != pkgfrr.BackendModeFile {
-		t.Fatalf("currentApplyMode = %q, want file", plugin.currentApplyMode)
 	}
 	for _, want := range []string{
 		"address-family l2vpn evpn",
@@ -584,7 +462,7 @@ func TestApplyChangesFallsBackToFileBackendForEVPN(t *testing.T) {
 	}
 }
 
-func TestApplyChangesFallsBackToFileBackendForSourceLessBFDMultihopPeer(t *testing.T) {
+func TestApplyChangesRendersSourceLessBFDMultihopPeer(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	newCfg.Protocols = &model.ProtocolsConfig{
 		BFD: &model.BFDConfig{Peers: map[string]*model.BFDPeer{
@@ -592,30 +470,22 @@ func TestApplyChangesFallsBackToFileBackendForSourceLessBFDMultihopPeer(t *testi
 		}},
 	}
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-	transactionalApplier := &recordingApplier{}
 	fileApplier := &recordingApplier{}
 	plugin := NewFRRPlugin(testLogger())
-	plugin.applier = transactionalApplier
-	plugin.fileApplier = fileApplier
+	plugin.applier = fileApplier
 
 	if err := plugin.ApplyChanges(context.Background(), diff); err != nil {
 		t.Fatalf("ApplyChanges() error = %v", err)
 	}
-	if transactionalApplier.calls != 0 {
-		t.Fatalf("transactional ApplyConfig calls = %d, want 0", transactionalApplier.calls)
-	}
 	if fileApplier.calls != 1 {
 		t.Fatalf("file ApplyConfig calls = %d, want 1", fileApplier.calls)
-	}
-	if plugin.currentApplyMode != pkgfrr.BackendModeFile {
-		t.Fatalf("currentApplyMode = %q, want file", plugin.currentApplyMode)
 	}
 	if !strings.Contains(fileApplier.configContent, " peer 192.0.2.2 multihop") {
 		t.Fatalf("file applier config missing BFD multihop peer:\n%s", fileApplier.configContent)
 	}
 }
 
-func TestApplyChangesFallsBackToFileBackendForInterfaceLessBFDSingleHopPeer(t *testing.T) {
+func TestApplyChangesRendersInterfaceLessBFDSingleHopPeer(t *testing.T) {
 	newCfg := model.NewRouterConfig()
 	newCfg.Protocols = &model.ProtocolsConfig{
 		BFD: &model.BFDConfig{Peers: map[string]*model.BFDPeer{
@@ -623,30 +493,22 @@ func TestApplyChangesFallsBackToFileBackendForInterfaceLessBFDSingleHopPeer(t *t
 		}},
 	}
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-	transactionalApplier := &recordingApplier{}
 	fileApplier := &recordingApplier{}
 	plugin := NewFRRPlugin(testLogger())
-	plugin.applier = transactionalApplier
-	plugin.fileApplier = fileApplier
+	plugin.applier = fileApplier
 
 	if err := plugin.ApplyChanges(context.Background(), diff); err != nil {
 		t.Fatalf("ApplyChanges() error = %v", err)
 	}
-	if transactionalApplier.calls != 0 {
-		t.Fatalf("transactional ApplyConfig calls = %d, want 0", transactionalApplier.calls)
-	}
 	if fileApplier.calls != 1 {
 		t.Fatalf("file ApplyConfig calls = %d, want 1", fileApplier.calls)
-	}
-	if plugin.currentApplyMode != pkgfrr.BackendModeFile {
-		t.Fatalf("currentApplyMode = %q, want file", plugin.currentApplyMode)
 	}
 	if !strings.Contains(fileApplier.configContent, " peer 192.0.2.2\n") {
 		t.Fatalf("file applier config missing BFD peer:\n%s", fileApplier.configContent)
 	}
 }
 
-func TestApplyChangesFallsBackToFileBackendForUnsupportedRouteMapMatches(t *testing.T) {
+func TestApplyChangesRendersUnsupportedRouteMapMatches(t *testing.T) {
 	accept := true
 	newCfg := model.NewRouterConfig()
 	newCfg.Policy = &model.PolicyConfig{PolicyStatements: map[string]*model.PolicyStatement{
@@ -661,66 +523,18 @@ func TestApplyChangesFallsBackToFileBackendForUnsupportedRouteMapMatches(t *test
 		},
 	}}
 	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-	transactionalApplier := &recordingApplier{}
 	fileApplier := &recordingApplier{}
 	plugin := NewFRRPlugin(testLogger())
-	plugin.applier = transactionalApplier
-	plugin.fileApplier = fileApplier
+	plugin.applier = fileApplier
 
 	if err := plugin.ApplyChanges(context.Background(), diff); err != nil {
 		t.Fatalf("ApplyChanges() error = %v", err)
-	}
-	if transactionalApplier.calls != 0 {
-		t.Fatalf("transactional ApplyConfig calls = %d, want 0", transactionalApplier.calls)
 	}
 	if fileApplier.calls != 1 {
 		t.Fatalf("file ApplyConfig calls = %d, want 1", fileApplier.calls)
 	}
-	if plugin.currentApplyMode != pkgfrr.BackendModeFile {
-		t.Fatalf("currentApplyMode = %q, want file", plugin.currentApplyMode)
-	}
 	if !strings.Contains(fileApplier.configContent, "match as-path AS-PATH-1") {
 		t.Fatalf("file applier config missing AS-path route-map match:\n%s", fileApplier.configContent)
-	}
-}
-
-func TestRollbackUsesFileBackendAfterFileFallback(t *testing.T) {
-	newCfg := model.NewRouterConfig()
-	newCfg.Interfaces["ge-0/0/0"] = &model.InterfaceConfig{
-		Units: map[int]*model.Unit{
-			0: {Family: map[string]*model.AddressFamily{"inet6": {Addresses: []string{"2001:db8::1/64"}}}},
-		},
-	}
-	newCfg.Protocols = &model.ProtocolsConfig{
-		OSPF3: &model.OSPFConfig{Areas: map[string]*model.OSPFArea{
-			"0.0.0.0": {
-				Interfaces: map[string]*model.OSPFInterface{
-					"ge-0/0/0": {Metric: 20},
-				},
-			},
-		}},
-	}
-	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-	transactionalApplier := &recordingApplier{}
-	fileApplier := &recordingApplier{}
-	plugin := NewFRRPlugin(testLogger())
-	plugin.applier = transactionalApplier
-	plugin.fileApplier = fileApplier
-
-	if err := plugin.ApplyChanges(context.Background(), diff); err != nil {
-		t.Fatalf("ApplyChanges() error = %v", err)
-	}
-	if err := plugin.RollbackChanges(context.Background(), diff); err != nil {
-		t.Fatalf("RollbackChanges() error = %v", err)
-	}
-	if transactionalApplier.calls != 0 {
-		t.Fatalf("transactional ApplyConfig calls = %d, want 0", transactionalApplier.calls)
-	}
-	if fileApplier.calls != 2 {
-		t.Fatalf("file ApplyConfig calls = %d, want 2", fileApplier.calls)
-	}
-	if plugin.currentApplyMode != pkgfrr.BackendModeFile {
-		t.Fatalf("currentApplyMode after rollback = %q, want file", plugin.currentApplyMode)
 	}
 }
 
@@ -759,7 +573,6 @@ func TestRollbackChangesAllowsEmptyRollbackConfig(t *testing.T) {
 	plugin.applier = applier
 	plugin.rollbackConfig = ""
 	plugin.rollbackFRRConfig = &pkgfrr.Config{}
-	plugin.rollbackApplyMode = pkgfrr.BackendModeTransactional
 	plugin.hasRollbackConfig = true
 
 	if err := plugin.RollbackChanges(context.Background(), nil); err != nil {
@@ -770,91 +583,6 @@ func TestRollbackChangesAllowsEmptyRollbackConfig(t *testing.T) {
 	}
 	if applier.configContent != "" {
 		t.Fatalf("rollback config content = %q, want empty config", applier.configContent)
-	}
-}
-
-func TestApplyChangesUsesConfiguredFileBackend(t *testing.T) {
-	newCfg := model.NewRouterConfig()
-	newCfg.Routing = &model.RoutingConfig{StaticRoutes: []*model.StaticRoute{
-		{Prefix: "203.0.113.0/24", NextHop: "192.0.2.1"},
-	}}
-	diff := engine.ComputeDiff(model.NewRouterConfig(), newCfg)
-	configuredFileApplier := &recordingApplier{}
-	fallbackFileApplier := &recordingApplier{}
-	plugin := NewFRRPluginWithApplyMode(testLogger(), pkgfrr.BackendModeFile)
-	plugin.applier = configuredFileApplier
-	plugin.fileApplier = fallbackFileApplier
-
-	if err := plugin.ApplyChanges(context.Background(), diff); err != nil {
-		t.Fatalf("ApplyChanges() error = %v", err)
-	}
-	if configuredFileApplier.calls != 1 {
-		t.Fatalf("configured file ApplyConfig calls = %d, want 1", configuredFileApplier.calls)
-	}
-	if fallbackFileApplier.calls != 0 {
-		t.Fatalf("fallback file ApplyConfig calls = %d, want 0", fallbackFileApplier.calls)
-	}
-	if plugin.currentApplyMode != pkgfrr.BackendModeFile {
-		t.Fatalf("currentApplyMode = %q, want file", plugin.currentApplyMode)
-	}
-}
-
-func TestApplyChangesUsesTransactionalDiffForStaticRouteOnlyChange(t *testing.T) {
-	oldCfg := model.NewRouterConfig()
-	oldCfg.Routing = &model.RoutingConfig{StaticRoutes: []*model.StaticRoute{
-		{Prefix: "203.0.113.0/24", NextHop: "192.0.2.1"},
-	}}
-	newCfg := oldCfg.Clone()
-	newCfg.Routing.StaticRoutes = append(newCfg.Routing.StaticRoutes, &model.StaticRoute{
-		Prefix: "198.51.100.0/24", NextHop: "192.0.2.254",
-	})
-	diff := engine.ComputeDiff(oldCfg, newCfg)
-	applier := &recordingDiffApplier{diffApplied: true}
-	plugin := NewFRRPlugin(testLogger())
-	plugin.applier = applier
-
-	if err := plugin.ApplyChanges(context.Background(), diff); err != nil {
-		t.Fatalf("ApplyChanges() error = %v", err)
-	}
-	if applier.diffCalls != 1 {
-		t.Fatalf("ApplyConfigDiff calls = %d, want 1", applier.diffCalls)
-	}
-	if applier.calls != 0 {
-		t.Fatalf("ApplyConfig calls = %d, want 0", applier.calls)
-	}
-	if applier.oldCfg == nil || len(applier.oldCfg.StaticRoutes) != 1 {
-		t.Fatalf("diff old config = %#v, want one static route", applier.oldCfg)
-	}
-	if applier.newCfg == nil || len(applier.newCfg.StaticRoutes) != 2 {
-		t.Fatalf("diff new config = %#v, want two static routes", applier.newCfg)
-	}
-}
-
-func TestApplyChangesFallsBackWhenTransactionalDiffUnsupported(t *testing.T) {
-	oldCfg := model.NewRouterConfig()
-	oldCfg.Routing = &model.RoutingConfig{AutonomousSystem: 65000, RouterID: "192.0.2.1"}
-	newCfg := oldCfg.Clone()
-	newCfg.Protocols = &model.ProtocolsConfig{
-		BGP: &model.BGPConfig{Groups: map[string]*model.BGPGroup{
-			"external": {
-				Type:      "external",
-				Neighbors: map[string]*model.BGPNeighbor{"192.0.2.2": {PeerAS: 65001}},
-			},
-		}},
-	}
-	diff := engine.ComputeDiff(oldCfg, newCfg)
-	applier := &recordingDiffApplier{}
-	plugin := NewFRRPlugin(testLogger())
-	plugin.applier = applier
-
-	if err := plugin.ApplyChanges(context.Background(), diff); err != nil {
-		t.Fatalf("ApplyChanges() error = %v", err)
-	}
-	if applier.diffCalls != 1 {
-		t.Fatalf("ApplyConfigDiff calls = %d, want 1", applier.diffCalls)
-	}
-	if applier.calls != 1 {
-		t.Fatalf("ApplyConfig calls = %d, want 1 fallback", applier.calls)
 	}
 }
 
@@ -1083,21 +811,6 @@ func (a *failOnceApplier) ApplyConfig(ctx context.Context, configContent string,
 	return nil
 }
 
-type recordingDiffApplier struct {
-	recordingApplier
-	oldCfg      *pkgfrr.Config
-	newCfg      *pkgfrr.Config
-	diffCalls   int
-	diffApplied bool
-}
-
-func (a *recordingDiffApplier) ApplyConfigDiff(ctx context.Context, oldCfg, newCfg *pkgfrr.Config) (bool, error) {
-	a.diffCalls++
-	a.oldCfg = oldCfg
-	a.newCfg = newCfg
-	return a.diffApplied, nil
-}
-
 type fakeVRRPStatusReader struct {
 	status *pkgfrr.VRRPStatus
 	err    error
@@ -1126,45 +839,4 @@ func (r fakeBFDStatusReader) ReadBFDStatus(ctx context.Context) (*pkgfrr.BFDStat
 		return &pkgfrr.BFDStatus{}, nil
 	}
 	return r.status, nil
-}
-
-func TestSelectBackendForFRRVersionUsesFileBackendWithoutMgmtd(t *testing.T) {
-	p := NewFRRPlugin(testLogger())
-	p.detectVersion = func(context.Context) (pkgfrr.FRRVersion, error) {
-		return pkgfrr.FRRVersion{Major: 8, Minor: 4}, nil
-	}
-
-	p.selectBackendForFRRVersion(context.Background())
-
-	if p.mode != pkgfrr.BackendModeFile {
-		t.Fatalf("mode = %q, want %q", p.mode, pkgfrr.BackendModeFile)
-	}
-	if _, ok := p.applier.(*pkgfrr.FileApplier); !ok {
-		t.Fatalf("applier = %T, want *frr.FileApplier", p.applier)
-	}
-	if got := p.applyModeForConfig(&pkgfrr.Config{}); got != pkgfrr.BackendModeFile {
-		t.Fatalf("applyModeForConfig() = %q, want %q", got, pkgfrr.BackendModeFile)
-	}
-}
-
-func TestSelectBackendForFRRVersionKeepsTransactionalBackend(t *testing.T) {
-	for name, detect := range map[string]func(context.Context) (pkgfrr.FRRVersion, error){
-		"frr10": func(context.Context) (pkgfrr.FRRVersion, error) {
-			return pkgfrr.FRRVersion{Major: 10, Minor: 3}, nil
-		},
-		"detection failure": func(context.Context) (pkgfrr.FRRVersion, error) {
-			return pkgfrr.FRRVersion{}, errors.New("vtysh not found")
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			p := NewFRRPlugin(testLogger())
-			p.detectVersion = detect
-
-			p.selectBackendForFRRVersion(context.Background())
-
-			if p.mode != pkgfrr.BackendModeTransactional {
-				t.Fatalf("mode = %q, want %q", p.mode, pkgfrr.BackendModeTransactional)
-			}
-		})
-	}
 }

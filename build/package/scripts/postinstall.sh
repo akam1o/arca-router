@@ -28,9 +28,8 @@ chown arca-router:arca-router /var/log/arca-router || true
 chmod 0750 /var/lib/arca-router || true
 chmod 0750 /var/log/arca-router || true
 
-# The default FRR apply backend is transactional and uses vtysh/mgmtd.
 # arca-router treats vrrpd and bfdd as part of the standard appliance router daemon set.
-# The default FRR file backend replaces /etc/frr/frr.conf through a temporary
+# The FRR file backend replaces /etc/frr/frr.conf through a temporary
 # file, so the frr group needs write and search access on /etc/frr. Debian's frr
 # package keeps it at 0750 (Debian 12) or 0700 via dpkg-statoverride (Debian 13).
 if [ -d /etc/frr ] && getent group frr >/dev/null 2>&1; then
@@ -62,6 +61,37 @@ if command -v systemctl >/dev/null 2>&1; then
     if ! systemctl list-unit-files 2>/dev/null | grep -q frr.service; then
         echo "WARNING: FRR service not found. arca-router requires FRR 8.0+"
         echo "Install FRR: sudo apt install frr (Debian) or sudo dnf install frr (RHEL)"
+    fi
+fi
+
+# VPP's own VRRP plugin consumes VRRP adverts (IP protocol 112) and drops the
+# ones for VRs it does not know, so FRR vrrpd on the LCP taps never hears its
+# peers. Disable it in /etc/vpp/startup.conf unless the admin chose otherwise.
+VPP_STARTUP_CONF=/etc/vpp/startup.conf
+if [ -f "$VPP_STARTUP_CONF" ]; then
+    if grep -Eq '^[[:space:]]*plugin[[:space:]]+vrrp_plugin\.so' "$VPP_STARTUP_CONF" ||
+        grep -Eq '^[[:space:]]*plugin[[:space:]]+default[[:space:]]*\{[[:space:]]*disable' "$VPP_STARTUP_CONF"; then
+        :
+    elif grep -Eq '^[[:space:]]*plugins[[:space:]]*\{[[:space:]]*$' "$VPP_STARTUP_CONF"; then
+        tmp="${VPP_STARTUP_CONF}.arca-tmp"
+        awk 'done != 1 && /^[[:space:]]*plugins[[:space:]]*\{[[:space:]]*$/ { print; print "  # Added by arca-router: FRR vrrpd needs VRRP adverts punted to Linux"; print "  plugin vrrp_plugin.so { disable }"; done = 1; next } { print }' \
+            "$VPP_STARTUP_CONF" > "$tmp" && cat "$tmp" > "$VPP_STARTUP_CONF"
+        rm -f "$tmp"
+        VPP_STARTUP_CHANGED=1
+    elif grep -Eq '^[[:space:]]*plugins([[:space:]]|\{|$)' "$VPP_STARTUP_CONF"; then
+        echo "WARNING: could not add 'plugin vrrp_plugin.so { disable }' to the plugins section of $VPP_STARTUP_CONF; add it manually for VRRP support."
+    else
+        {
+            echo ""
+            echo "# Added by arca-router: FRR vrrpd needs VRRP adverts punted to Linux"
+            echo "plugins {"
+            echo "  plugin vrrp_plugin.so { disable }"
+            echo "}"
+        } >> "$VPP_STARTUP_CONF"
+        VPP_STARTUP_CHANGED=1
+    fi
+    if [ "${VPP_STARTUP_CHANGED:-0}" = "1" ]; then
+        echo "NOTE: disabled VPP vrrp_plugin.so in $VPP_STARTUP_CONF for FRR VRRP; restart VPP (systemctl restart vpp) to apply it."
     fi
 fi
 

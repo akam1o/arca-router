@@ -32,7 +32,6 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/datastore"
 	"github.com/akam1o/arca-router/pkg/device"
-	pkgfrr "github.com/akam1o/arca-router/pkg/frr"
 	"github.com/akam1o/arca-router/pkg/logger"
 	"github.com/akam1o/arca-router/pkg/netconf"
 	"github.com/akam1o/arca-router/pkg/security"
@@ -205,8 +204,8 @@ func parseFlags() *daemonFlags {
 		"SNMPv2c UDP listen address (disabled when empty)")
 	flag.StringVar(&f.snmpCommunity, "snmp-community", "",
 		"SNMPv2c read-only community (overrides system services snmp config; required when SNMP is enabled)")
-	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", string(pkgfrr.BackendModeFile),
-		"FRR apply backend: file, or experimental transactional (FRR 9+ mgmtd; cannot apply BGP, OSPF, BFD, or VRRP)")
+	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", "file",
+		"Deprecated: FRR is always configured through frr.conf; only \"file\" is accepted")
 
 	flag.Parse()
 	return f
@@ -386,7 +385,6 @@ func logDaemonConfiguration(f *daemonFlags, log *logger.Logger) {
 		slog.String("metrics_listen", f.metricsListen),
 		slog.String("web_listen", f.webListen),
 		slog.String("snmp_listen", f.snmpListen),
-		slog.String("frr_apply_mode", f.frrApplyMode),
 	)
 }
 
@@ -416,9 +414,8 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 		vppClient = pkgvpp.NewGovppClientWithOptions(vppClientOptionsFromFlags(f))
 	}
 
-	frrApplyMode, err := pkgfrr.ParseBackendMode(f.frrApplyMode)
-	if err != nil {
-		return nil, err
+	if f.frrApplyMode != "file" {
+		return nil, fmt.Errorf("unsupported --frr-apply-mode %q: the transactional FRR backend was removed in v0.11; remove the flag", f.frrApplyMode)
 	}
 
 	configStore, processLock, datastoreConfig, err := openConfigStore(f)
@@ -441,7 +438,7 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 
 	clusterPlugin := newClusterSyncPlugin(datastoreConfig)
 	vppPlugin := sbvpp.NewVPPPlugin(vppClient, hwConfig, slog.Default())
-	frrPlugin := sbfrr.NewFRRPluginWithApplyMode(slog.Default(), frrApplyMode)
+	frrPlugin := sbfrr.NewFRRPlugin(slog.Default())
 
 	plugins := []engine.Plugin{clusterPlugin, vppPlugin, frrPlugin}
 	runtime.vppPlugin = vppPlugin
