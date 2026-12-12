@@ -59,7 +59,7 @@ func ComponentMatrix() []ComponentSupport {
 		{
 			Component: "VPP",
 			Supported: "24.10 release series",
-			Required:  "vpp, vpp-plugin-core, linux-cp plugin",
+			Required:  "vpp, vpp-plugin-core (DEB) or vpp-plugins (RPM), linux-cp plugin",
 			Notes:     "certified against the 24.10 binapi surface; newer VPP release series require regenerated binapi and compatibility evidence before support",
 		},
 		{

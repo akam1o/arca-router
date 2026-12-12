@@ -41,8 +41,9 @@ overrides:
     depends:
       - vpp >= 24.10
       - vpp < 25.0
-      - vpp-plugin-core >= 24.10
-      - vpp-plugin-core < 25.0
+      # FD.io's RPM spec ships all plugins in vpp-plugins.
+      - vpp-plugins >= 24.10
+      - vpp-plugins < 25.0
       - frr >= 8.4
 
 contents:

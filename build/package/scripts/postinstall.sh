@@ -56,7 +56,7 @@ if command -v systemctl >/dev/null 2>&1; then
     if ! systemctl list-unit-files 2>/dev/null | grep -q vpp.service; then
         echo "WARNING: VPP service not found. arca-router requires the VPP 24.10 release series"
         echo "Install VPP (Debian): https://packagecloud.io/fdio/2410"
-        echo "Install VPP (RHEL): sudo dnf install vpp vpp-plugin-core"
+        echo "Install VPP (RHEL): build VPP 24.10 RPMs from source, then sudo dnf install vpp vpp-plugins"
     fi
     if ! systemctl list-unit-files 2>/dev/null | grep -q frr.service; then
         echo "WARNING: FRR service not found. arca-router requires FRR 8.4+"
