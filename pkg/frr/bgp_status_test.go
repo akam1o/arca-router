@@ -140,3 +140,17 @@ func TestVtyshBGPSummaryStatusReaderRunsShowBGPSummaryJSON(t *testing.T) {
 		t.Fatalf("neighbor = %#v, want parsed BGP summary", got)
 	}
 }
+
+// FRR reports both "state" and "peerState"; the session state must win
+// regardless of map iteration order.
+func TestParseBGPSummaryJSONPrefersStateOverPeerState(t *testing.T) {
+	for i := 0; i < 50; i++ {
+		status, err := ParseBGPSummaryJSON([]byte(`{"ipv4Unicast":{"peers":{"192.0.2.2":{"remoteAs":65002,"state":"Established","peerState":"OK","pfxRcd":1}}}}`))
+		if err != nil {
+			t.Fatalf("ParseBGPSummaryJSON() error = %v", err)
+		}
+		if len(status.Neighbors) != 1 || status.Neighbors[0].State != "Established" {
+			t.Fatalf("neighbors = %#v, want state Established", status.Neighbors)
+		}
+	}
+}

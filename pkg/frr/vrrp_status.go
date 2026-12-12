@@ -170,13 +170,17 @@ func intFromNormalized(object map[string]any, names ...string) int {
 	}
 }
 
+// lookupNormalized returns the value of the first name, in the given order,
+// that the object has. Map iteration order is random, so names are the
+// priority list: FRR BGP summaries carry both "state" (Established) and
+// "peerState" (OK), for example.
 func lookupNormalized(object map[string]any, names ...string) any {
-	wanted := make(map[string]struct{}, len(names))
-	for _, name := range names {
-		wanted[normalizeJSONKey(name)] = struct{}{}
-	}
+	normalized := make(map[string]any, len(object))
 	for key, value := range object {
-		if _, ok := wanted[normalizeJSONKey(key)]; ok {
+		normalized[normalizeJSONKey(key)] = value
+	}
+	for _, name := range names {
+		if value, ok := normalized[normalizeJSONKey(name)]; ok {
 			return value
 		}
 	}
