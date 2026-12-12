@@ -692,10 +692,30 @@ func TestErrorTypes(t *testing.T) {
 }
 
 func TestFRRReloadArgsAvoidFRROwnedPaths(t *testing.T) {
-	args := strings.Join(frrReloadArgs("/etc/frr/frr.conf"), " ")
+	args := strings.Join(frrReloadArgs("/etc/frr/frr.conf", false), " ")
 	want := "--stdout --rundir " + os.TempDir() + " --reload /etc/frr/frr.conf"
 	if args != want {
 		t.Fatalf("frrReloadArgs() = %q, want %q", args, want)
+	}
+	args = strings.Join(frrReloadArgs("/etc/frr/frr.conf", true), " ")
+	want = "--stdout --rundir " + os.TempDir() + " --logfile " + filepath.Join(os.TempDir(), "frr-reload.log") + " --reload /etc/frr/frr.conf"
+	if args != want {
+		t.Fatalf("frrReloadArgs(logfile) = %q, want %q", args, want)
+	}
+}
+
+func TestFRRReloadSupportsLogfile(t *testing.T) {
+	dir := t.TempDir()
+	newScript := filepath.Join(dir, "new.py")
+	oldScript := filepath.Join(dir, "old.py")
+	if err := os.WriteFile(newScript, []byte(`parser.add_argument("--logfile", help="logfile")`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(oldScript, []byte(`parser.add_argument("--stdout")`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !frrReloadSupportsLogfile(newScript) || frrReloadSupportsLogfile(oldScript) {
+		t.Fatal("frrReloadSupportsLogfile() did not detect --logfile support")
 	}
 }
 

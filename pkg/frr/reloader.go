@@ -1,6 +1,7 @@
 package frr
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -495,7 +496,7 @@ func (r *Reloader) applyWithFRRReload(ctx context.Context) error {
 	// Run frr-reload.py --reload <config>. By default it logs to
 	// /var/log/frr/frr-reload.log and writes its temp file under /var/run/frr,
 	// neither of which the hardened arca-routerd service can write.
-	cmd := exec.CommandContext(ctx, script, frrReloadArgs(r.ConfigPath)...)
+	cmd := exec.CommandContext(ctx, script, frrReloadArgs(r.ConfigPath, frrReloadSupportsLogfile(script))...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		commandErr := commandFailureError(output, err)
@@ -511,8 +512,20 @@ func (r *Reloader) applyWithFRRReload(ctx context.Context) error {
 	return nil
 }
 
-func frrReloadArgs(configPath string) []string {
-	return []string{"--stdout", "--rundir", os.TempDir(), "--reload", configPath}
+func frrReloadArgs(configPath string, logfile bool) []string {
+	args := []string{"--stdout", "--rundir", os.TempDir()}
+	if logfile {
+		// FRR 10.6+ opens the reload log even with --stdout.
+		args = append(args, "--logfile", filepath.Join(os.TempDir(), "frr-reload.log"))
+	}
+	return append(args, "--reload", configPath)
+}
+
+// frrReloadSupportsLogfile reports whether frr-reload.py accepts --logfile,
+// which FRR 10.6 added; older versions reject unknown options.
+func frrReloadSupportsLogfile(script string) bool {
+	content, err := os.ReadFile(script)
+	return err == nil && bytes.Contains(content, []byte(`"--logfile"`))
 }
 
 // applyWithVtysh applies config using vtysh -f command.
