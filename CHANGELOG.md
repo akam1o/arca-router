@@ -17,6 +17,7 @@
 - **systemd unit**: `StartLimitIntervalSec`/`StartLimitBurst` moved to `[Unit]`, where systemd honors them
 - **Security audit on systemd 257**: capability checks accept the lower-case names that systemd 257 reports
 - **Tests under umask 0002**: datastore tests set umask `0022` so they pass on Debian 13 login sessions
+- **Go toolchain and dependency security updates**: builds use Go 1.26.12, and `golang.org/x/net` v0.65.0, `golang.org/x/crypto` v0.61.0, and `google.golang.org/grpc` v1.86.0 resolve the standard library and module vulnerabilities reported by `govulncheck`
 
 - **v0.10 PR release gate**: release readiness and sign-off docs now treat PR CI plus required evidence as sufficient for v0.10, without requiring RC package artifacts
 - **NETCONF standard XPath default**: `arca-routerd` and NETCONF interop helpers now advertise standard `:xpath` by default, while `--netconf-standard-xpath=false` and `-standard-xpath=false` remain available for compatibility suppression tests
