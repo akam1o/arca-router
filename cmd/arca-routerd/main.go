@@ -127,6 +127,12 @@ func main() {
 	defer cancel()
 
 	if err := run(ctx, f, log); err != nil {
+		if ctx.Err() != nil {
+			// A stop request (for example systemd stopping us because VPP or
+			// FRR restarts) interrupted startup; this is not a daemon failure.
+			log.Info("Startup interrupted by shutdown signal", slog.Any("error", err))
+			return
+		}
 		log.Error("Daemon failed", slog.Any("error", err))
 		os.Exit(1)
 	}

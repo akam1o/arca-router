@@ -438,12 +438,14 @@ func (r *Reloader) ApplyConfig(ctx context.Context, configContent string) error 
 func (r *Reloader) applyConfigInternal(ctx context.Context) error {
 	mode := r.ApplyMode
 
-	// Auto mode: try frr-reload.py first, fall back to vtysh
+	// Auto mode: use frr-reload.py, and fall back to vtysh -f only when the
+	// script is not installed. vtysh -f merges into the running config and
+	// cannot remove anything, so a failed reload must not be retried with it.
 	if mode == ApplyModeAuto {
-		if err := r.applyWithFRRReload(ctx); err == nil {
-			return nil
+		err := r.applyWithFRRReload(ctx)
+		if err == nil || !HasErrorCode(err, ErrCodeToolNotFound) {
+			return err
 		}
-		// frr-reload failed, try vtysh
 		mode = ApplyModeVtysh
 	}
 
