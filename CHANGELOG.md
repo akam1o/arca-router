@@ -7,7 +7,7 @@
 - **SELinux**: the RPM loads `arca-router-vpp` and `arca-router-frr` modules. Without them VPP hung creating af_packet interfaces and FRR vrrpd stayed in `Initialize` with SELinux enforcing
 - **NetworkManager**: the RPM installs a `conf.d` snippet that leaves LCP taps, VRRP macvlans, and VRF devices unmanaged. NetworkManager removed their addresses, and linux-cp then removed them from VPP
 - **frr-reload.py**: found in `/usr/libexec/frr` (RHEL) as well as `/usr/lib/frr` (Debian), and on FRR 10.6+ its log goes to the temporary directory; it opened `/var/log/frr/frr-reload.log` even with `--stdout`
-- **CI**: GitHub Actions moved to the Node.js 24 majors (`checkout@v5`, `setup-go@v6`, `upload-artifact@v6`, `download-artifact@v7`)
+- **CI**: GitHub Actions moved to the Node.js 24 majors (`checkout@v5`, `setup-go@v6`, `upload-artifact@v6`, `download-artifact@v7`, `golangci-lint-action@v9`)
 
 ## v0.11.0 - Debian Lab Validation
 
