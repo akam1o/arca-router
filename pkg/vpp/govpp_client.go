@@ -382,7 +382,7 @@ func (c *govppClient) createAVFInterface(ctx context.Context, req *CreateInterfa
 	}
 	attachReply := &dev.DevAttachReply{}
 	if err := c.ch.SendRequest(attachReq).ReceiveReply(attachReply); err != nil {
-		return nil, fmt.Errorf("AVF attach failed: %w", err)
+		return nil, fmt.Errorf("AVF attach %s failed: %w%s", attachReq.DeviceID, err, devErrorDetail(attachReply.ErrorString))
 	}
 	if attachReply.Retval != 0 {
 		return nil, fmt.Errorf("AVF attach returned error code %d: %s", attachReply.Retval, attachReply.ErrorString)
@@ -398,7 +398,7 @@ func (c *govppClient) createAVFInterface(ctx context.Context, req *CreateInterfa
 	reply := &dev.DevCreatePortIfReply{}
 	if err := c.ch.SendRequest(createReq).ReceiveReply(reply); err != nil {
 		c.detachDevice(attachReply.DevIndex)
-		return nil, fmt.Errorf("AVF create failed: %w", err)
+		return nil, fmt.Errorf("AVF create failed: %w%s", err, devErrorDetail(reply.ErrorString))
 	}
 	if reply.Retval != 0 {
 		c.detachDevice(attachReply.DevIndex)
@@ -675,6 +675,15 @@ func GetLinuxIfNameFromPCI(pciAddr string) (string, error) {
 
 	// Return the first interface name (usually there's only one)
 	return entries[0].Name(), nil
+}
+
+// devErrorDetail formats the error_string of a failed dev API call; govpp
+// returns the retval as the error but leaves the reply decoded.
+func devErrorDetail(errorString string) string {
+	if errorString == "" {
+		return ""
+	}
+	return " (" + errorString + ")"
 }
 
 // detachDevice releases a device attached with dev_attach after a failed
