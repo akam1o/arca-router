@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"syscall"
 )
@@ -103,11 +104,31 @@ func commandFailureError(output []byte, err error) error {
 	return fmt.Errorf("%s: %w", detail, err)
 }
 
+var vtyshPAMWarningPattern = regexp.MustCompile(`vtysh_pam: [^(]*\(\d+\)`)
+
+// vtyshOutputWithoutStartupWarnings drops warnings vtysh prints before running
+// any command. Debian 13 packages /etc/frr as 0700 frr:frr, so a frrvty member
+// cannot read vtysh.conf, and PAM account checks fail under NoNewPrivileges;
+// vtysh still runs the commands, so these lines do not explain a failure.
+func vtyshOutputWithoutStartupWarnings(output []byte) string {
+	lines := strings.Split(string(output), "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if strings.HasPrefix(line, "% Can't open configuration file /etc/frr/vtysh.conf") ||
+			strings.HasPrefix(line, "Configuration file[/etc/frr/frr.conf] processing failure: 11") {
+			continue
+		}
+		// vtysh prints the PAM message without a trailing newline.
+		kept = append(kept, vtyshPAMWarningPattern.ReplaceAllString(line, ""))
+	}
+	return strings.Join(kept, "\n")
+}
+
 func commandFailureLooksPermissionDenied(output []byte, err error) bool {
 	if errors.Is(err, os.ErrPermission) {
 		return true
 	}
-	detail := strings.ToLower(strings.TrimSpace(string(output)))
+	detail := strings.ToLower(strings.TrimSpace(vtyshOutputWithoutStartupWarnings(output)))
 	return strings.Contains(detail, "permission denied") ||
 		strings.Contains(detail, "operation not permitted") ||
 		strings.Contains(detail, "privilege")

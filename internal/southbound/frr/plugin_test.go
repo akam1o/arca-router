@@ -1127,3 +1127,44 @@ func (r fakeBFDStatusReader) ReadBFDStatus(ctx context.Context) (*pkgfrr.BFDStat
 	}
 	return r.status, nil
 }
+
+func TestSelectBackendForFRRVersionUsesFileBackendOnFRR10(t *testing.T) {
+	p := NewFRRPlugin(testLogger())
+	p.detectVersion = func(context.Context) (pkgfrr.FRRVersion, error) {
+		return pkgfrr.FRRVersion{Major: 10, Minor: 3}, nil
+	}
+
+	p.selectBackendForFRRVersion(context.Background())
+
+	if p.mode != pkgfrr.BackendModeFile {
+		t.Fatalf("mode = %q, want %q", p.mode, pkgfrr.BackendModeFile)
+	}
+	if _, ok := p.applier.(*pkgfrr.FileApplier); !ok {
+		t.Fatalf("applier = %T, want *frr.FileApplier", p.applier)
+	}
+	if got := p.applyModeForConfig(&pkgfrr.Config{}); got != pkgfrr.BackendModeFile {
+		t.Fatalf("applyModeForConfig() = %q, want %q", got, pkgfrr.BackendModeFile)
+	}
+}
+
+func TestSelectBackendForFRRVersionKeepsTransactionalBackend(t *testing.T) {
+	for name, detect := range map[string]func(context.Context) (pkgfrr.FRRVersion, error){
+		"frr9": func(context.Context) (pkgfrr.FRRVersion, error) {
+			return pkgfrr.FRRVersion{Major: 9, Minor: 1}, nil
+		},
+		"detection failure": func(context.Context) (pkgfrr.FRRVersion, error) {
+			return pkgfrr.FRRVersion{}, errors.New("vtysh not found")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := NewFRRPlugin(testLogger())
+			p.detectVersion = detect
+
+			p.selectBackendForFRRVersion(context.Background())
+
+			if p.mode != pkgfrr.BackendModeTransactional {
+				t.Fatalf("mode = %q, want %q", p.mode, pkgfrr.BackendModeTransactional)
+			}
+		})
+	}
+}

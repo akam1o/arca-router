@@ -67,7 +67,7 @@ func NewReloader() *Reloader {
 	}
 }
 
-// ValidateConfig validates FRR configuration file using vtysh --check.
+// ValidateConfig validates FRR configuration file using vtysh --dryrun.
 func (r *Reloader) ValidateConfig(ctx context.Context, configPath string) error {
 	// Check if vtysh exists in a trusted system path and get its path.
 	vtyshPath, err := lookupVtyshPath()
@@ -78,8 +78,8 @@ func (r *Reloader) ValidateConfig(ctx context.Context, configPath string) error 
 		return NewToolNotFoundError("vtysh")
 	}
 
-	// Run vtysh --check
-	cmd := exec.CommandContext(ctx, vtyshPath, "--check", configPath)
+	// vtysh has no --check option; -C/--dryrun with -f/--inputfile parses the file without applying it.
+	cmd := exec.CommandContext(ctx, vtyshPath, "--dryrun", "--inputfile", configPath)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		commandErr := commandFailureError(output, err)
@@ -359,7 +359,11 @@ func (r *Reloader) checkConfigDirectoryWriteAccess(operation string) error {
 func preserveOwnership(path string, origStat os.FileInfo) error {
 	// Get original file's uid/gid using syscall
 	if sysStat, ok := origStat.Sys().(*syscall.Stat_t); ok {
-		return os.Chown(path, int(sysStat.Uid), int(sysStat.Gid))
+		if err := os.Chown(path, int(sysStat.Uid), int(sysStat.Gid)); err != nil {
+			// Without CAP_CHOWN the service user can still keep the original
+			// group (e.g. frr) when it is a member of that group.
+			return os.Chown(path, -1, int(sysStat.Gid))
+		}
 	}
 	return nil // Best effort - if we can't get sys info, skip
 }
@@ -466,8 +470,10 @@ func (r *Reloader) applyWithFRRReload(ctx context.Context) error {
 		return NewApplyError("stat frr-reload.py", err)
 	}
 
-	// Run frr-reload.py --reload <config>
-	cmd := exec.CommandContext(ctx, FRRReloadScript, "--reload", r.ConfigPath)
+	// Run frr-reload.py --reload <config>. By default it logs to
+	// /var/log/frr/frr-reload.log and writes its temp file under /var/run/frr,
+	// neither of which the hardened arca-routerd service can write.
+	cmd := exec.CommandContext(ctx, FRRReloadScript, frrReloadArgs(r.ConfigPath)...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		commandErr := commandFailureError(output, err)
@@ -481,6 +487,10 @@ func (r *Reloader) applyWithFRRReload(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func frrReloadArgs(configPath string) []string {
+	return []string{"--stdout", "--rundir", os.TempDir(), "--reload", configPath}
 }
 
 // applyWithVtysh applies config using vtysh -f command.

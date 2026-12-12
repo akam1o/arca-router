@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -52,50 +53,59 @@ type DifferentialApplier interface {
 // VtyshRunner executes one vtysh command.
 type VtyshRunner func(ctx context.Context, command string) ([]byte, error)
 
+// VtyshSessionRunner executes commands in order within one vtysh session,
+// stopping at the first command that fails.
+type VtyshSessionRunner func(ctx context.Context, commands []string) ([]byte, error)
+
+// mgmtConfigLockCommand enters configuration mode holding explicit mgmtd
+// candidate and running datastore locks (FRR 9.0+). mgmtd discards the
+// session's candidate changes when the vtysh session ends, so every
+// transaction must be loaded and committed within a single vtysh invocation.
+const mgmtConfigLockCommand = "configure terminal file-lock"
+
 // VtyshMgmtClient uses vtysh's mgmt commands as the first transactional backend.
 type VtyshMgmtClient struct {
-	run VtyshRunner
+	run VtyshSessionRunner
 }
 
 // NewVtyshMgmtClient creates a vtysh-backed management client.
 func NewVtyshMgmtClient() *VtyshMgmtClient {
-	return &VtyshMgmtClient{run: runVtyshMgmtCommand}
+	return &VtyshMgmtClient{run: runVtyshMgmtSession}
 }
 
 // NewVtyshMgmtClientWithRunner creates a client with a test runner.
-func NewVtyshMgmtClientWithRunner(run VtyshRunner) *VtyshMgmtClient {
+func NewVtyshMgmtClientWithRunner(run VtyshSessionRunner) *VtyshMgmtClient {
 	return &VtyshMgmtClient{run: run}
 }
 
 // Apply loads all operations into FRR candidate, checks them, and commits them.
 func (c *VtyshMgmtClient) Apply(ctx context.Context, ops []MgmtOperation) error {
 	if c.run == nil {
-		c.run = runVtyshMgmtCommand
+		c.run = runVtyshMgmtSession
 	}
-	if _, err := c.run(ctx, "mgmt commit abort"); err != nil {
-		return wrapMgmtApplyError("abort stale FRR management candidate", err)
-	}
+	commands := make([]string, 0, len(ops)+2)
+	commands = append(commands, mgmtConfigLockCommand, "mgmt commit abort")
 	for _, op := range ops {
-		if _, err := c.run(ctx, op.Command()); err != nil {
-			_, _ = c.run(ctx, "mgmt commit abort")
-			return wrapMgmtApplyError(fmt.Sprintf("apply FRR management operation %q", op.Command()), err)
-		}
+		commands = append(commands, op.Command())
 	}
-	if _, err := c.run(ctx, "mgmt commit check"); err != nil {
-		_, _ = c.run(ctx, "mgmt commit abort")
+	// The check session ends without committing, so its candidate is discarded.
+	if _, err := c.run(ctx, slices.Concat(commands, []string{"mgmt commit check"})); err != nil {
 		return wrapMgmtValidateError("FRR management commit check failed", err)
 	}
-	if _, err := c.run(ctx, "mgmt commit apply"); err != nil {
-		_, _ = c.run(ctx, "mgmt commit abort")
+	if _, err := c.run(ctx, slices.Concat(commands, []string{"mgmt commit apply"})); err != nil {
 		return wrapMgmtApplyError("FRR management commit apply failed", err)
 	}
-	if _, err := c.run(ctx, "write memory"); err != nil {
+	if _, err := c.run(ctx, []string{"write memory"}); err != nil {
 		return wrapMgmtApplyError("persist FRR running configuration", err)
 	}
 	return nil
 }
 
 func runVtyshMgmtCommand(ctx context.Context, command string) ([]byte, error) {
+	return runVtyshMgmtSession(ctx, []string{command})
+}
+
+func runVtyshMgmtSession(ctx context.Context, commands []string) ([]byte, error) {
 	vtyshPath, err := lookupVtyshPath()
 	if err != nil {
 		if errors.Is(err, os.ErrPermission) {
@@ -103,7 +113,11 @@ func runVtyshMgmtCommand(ctx context.Context, command string) ([]byte, error) {
 		}
 		return nil, NewToolNotFoundError("vtysh")
 	}
-	cmd := exec.CommandContext(ctx, vtyshPath, "-c", command)
+	args := make([]string, 0, len(commands)*2)
+	for _, command := range commands {
+		args = append(args, "-c", command)
+	}
+	cmd := exec.CommandContext(ctx, vtyshPath, args...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		commandErr := commandFailureError(output, err)

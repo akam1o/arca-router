@@ -21,6 +21,9 @@ type FRRPlugin struct {
 	mode        pkgfrr.BackendMode
 	log         *slog.Logger
 	healthCheck func(context.Context) error
+	// detectVersion selects the file backend on FRR releases that cannot
+	// apply transactional management operations.
+	detectVersion func(context.Context) (pkgfrr.FRRVersion, error)
 
 	statusReader    pkgfrr.VRRPStatusReader
 	bfdStatusReader pkgfrr.BFDStatusReader
@@ -50,6 +53,7 @@ func NewFRRPluginWithApplyMode(log *slog.Logger, mode pkgfrr.BackendMode) *FRRPl
 		mode:            mode,
 		log:             log.With("plugin", "frr", "apply_mode", string(mode)),
 		healthCheck:     defaultFRRHealthCheck,
+		detectVersion:   pkgfrr.DetectFRRVersion,
 		statusReader:    pkgfrr.NewVtyshVRRPStatusReader(),
 		bfdStatusReader: pkgfrr.NewVtyshBFDStatusReader(),
 	}
@@ -59,6 +63,7 @@ func (p *FRRPlugin) Name() string { return "frr" }
 
 func (p *FRRPlugin) Init(ctx context.Context) error {
 	// FRR apply backends are command-driven, so no persistent connection is needed.
+	p.selectBackendForFRRVersion(ctx)
 	statusCtx, cancel := context.WithCancel(ctx)
 	p.mu.Lock()
 	p.statusCancel = cancel
@@ -66,6 +71,27 @@ func (p *FRRPlugin) Init(ctx context.Context) error {
 	go p.runVRRPStatusLoop(statusCtx)
 	go p.runBFDStatusLoop(statusCtx)
 	return nil
+}
+
+func (p *FRRPlugin) selectBackendForFRRVersion(ctx context.Context) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.mode != pkgfrr.BackendModeTransactional || p.detectVersion == nil {
+		return
+	}
+	version, err := p.detectVersion(ctx)
+	if err != nil {
+		p.log.Warn("Could not detect FRR version; keeping transactional apply backend", slog.Any("error", err))
+		return
+	}
+	if version.SupportsTransactionalBackend() {
+		return
+	}
+	p.applier = p.fileBackendApplier()
+	p.mode = pkgfrr.BackendModeFile
+	p.log.Warn("FRR release does not support the transactional apply backend; using the file backend",
+		slog.String("frr_version", version.String()),
+		slog.String("requirement", "arca-router needs the frr group and ReadWritePaths=/etc/frr; see docs/frr-setup-debian.md"))
 }
 
 func (p *FRRPlugin) Close() error {
