@@ -162,7 +162,7 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
   standard daemon set enabled
 
 - [ ] **Manual testing**: Key scenarios verified
-  - Fresh installation (DEB), when package artifacts are produced
+  - Fresh installation (DEB/RPM), when package artifacts are produced
   - Upgrade from previous version
   - VPP/FRR integration
   - FRR apply through `frr-reload.py` with the standard daemon set enabled
@@ -174,6 +174,8 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
   - Debian 12 (Bookworm)
   - Debian 13 (Trixie)
   - Ubuntu 24.04 LTS (package install only; not lab-verified)
+  - Rocky Linux 9 (el9/el10 RPM checks only; not lab-verified; AlmaLinux 10
+    lab validation is planned for v0.11.1)
 
 ### 3. Documentation
 
@@ -298,7 +300,7 @@ git push origin v0.10.0
 
 The `release.yml` GitHub Action will automatically:
 1. Build binaries
-2. Create DEB packages
+2. Create DEB/RPM packages
 3. Generate SHA256 checksums
 4. Verify package contents on supported distros
 5. Create or update the GitHub Release
@@ -321,6 +323,8 @@ Once workflow completes:
 # - arca-router_0.10.0-1~debian12_amd64.deb
 # - arca-router_0.10.0-1~debian13_amd64.deb
 # - arca-router_0.10.0-1~ubuntu24.04_amd64.deb
+# - arca-router-0.10.0-1.el9.x86_64.rpm
+# - arca-router-0.10.0-1.el10.x86_64.rpm
 # - SHA256SUMS
 ```
 
@@ -346,6 +350,19 @@ curl -sL https://github.com/akam1o/arca-router/releases/download/v0.10.0/SHA256S
 # Test installation (in Docker)
 docker run --rm -it debian:12 bash
 # ... install and verify
+```
+
+**RHEL-family (not lab-verified):**
+```bash
+# Download RPM package (use the el10 RPM on EL10 hosts)
+wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router-0.10.0-1.el9.x86_64.rpm
+
+# Verify checksum
+sha256sum arca-router-0.10.0-1.el9.x86_64.rpm
+curl -sL https://github.com/akam1o/arca-router/releases/download/v0.10.0/SHA256SUMS | grep rpm
+
+# Test installation (VPP 24.10 must be built from source and installed first)
+sudo dnf install -y ./arca-router-0.10.0-1.el9.x86_64.rpm
 ```
 
 ---
@@ -377,6 +394,13 @@ arca-router v0.10.0 is the stabilization and compatibility release for upgrade r
 ```bash
 wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router_0.10.0-1~debian12_amd64.deb
 sudo apt-get install -y ./arca-router_0.10.0-1~debian12_amd64.deb
+```
+
+**RHEL-family (not lab-verified):**
+```bash
+# Use arca-router-0.10.0-1.el10.x86_64.rpm on EL10 hosts
+wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router-0.10.0-1.el9.x86_64.rpm
+sudo dnf install -y ./arca-router-0.10.0-1.el9.x86_64.rpm
 ```
 
 See [CHANGELOG](https://github.com/akam1o/arca-router/blob/main/CHANGELOG.md) for full details.
@@ -441,7 +465,7 @@ Fixes #234"
 make check
 
 # Build and test packages
-make deb-test
+make deb-test rpm-test
 
 # Manual testing
 ```
@@ -500,6 +524,12 @@ Each release includes:
   - `/etc/arca-router/*.yaml.example`
   - `/usr/share/arca-router/grafana/arca-routerd-dashboard.json`
 
+**RPM Package** (RHEL-family, not lab-verified):
+- **Filename**: `arca-router-<version>-1.el9.x86_64.rpm` and `arca-router-<version>-1.el10.x86_64.rpm`
+- **Architecture**: x86_64
+- **Size**: ~15-20 MB
+- **Contents**: Same as DEB
+
 **Checksums**:
 - **Filename**: `SHA256SUMS`
 - Contains SHA256 hashes for all artifacts
@@ -549,6 +579,7 @@ git push origin main v0.10.0
 Check which distro failed:
 - Debian 12 / Debian 13
 - Ubuntu 24.04
+- Rocky Linux 9
 
 Common causes:
 - Missing dependencies in package

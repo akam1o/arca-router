@@ -6,9 +6,9 @@ First release validated end to end on real hosts: two KVM routers (Debian 13.8 w
 
 ### Breaking changes
 
-- **Debian only**: RPM packages and RHEL/Rocky/Alma documentation are removed. Supported: Debian 12 and Debian 13 (amd64); the Ubuntu 24.04 DEB is built but not lab-verified
+- **RHEL setup guides withdrawn**: `docs/frr-setup-rhel9.md` and `docs/vpp-setup-rhel9.md` described the removed transactional backend and are deleted. The el9 and el10 RPMs are still built in CI but are not lab-verified; AlmaLinux 10 validation and a new RHEL-family guide are planned for v0.11.1
 - **Transactional FRR backend removed**: FRR mgmtd only manages staticd, zebra, and RIP in every release up to 10.3, so it could never apply BGP, OSPF, BFD, or VRRP. arca-routerd always writes `frr.conf` and applies it with `frr-reload.py`. `--frr-apply-mode` is deprecated: `file` is accepted, `transactional` fails at startup. `make frr-mgmtd-smoke` is removed
-- **FRR 8.4+ and frr-pythontools required**: the package now depends on `frr (>= 8.4)` and `frr-pythontools (>= 8.4)`
+- **FRR 8.4+ required**: the DEB now depends on `frr (>= 8.4)` and `frr-pythontools (>= 8.4)`, the RPM on `frr >= 8.4`
 - **web-ui listen-address must be loopback**: commit now rejects other addresses; the daemon already refused to serve plaintext HTTP on them, so such a commit left it unable to start
 
 ### Packaging

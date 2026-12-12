@@ -43,17 +43,24 @@ if [ -d /etc/frr ] && getent group frr >/dev/null 2>&1; then
     fi
 fi
 
+# SELinux context for log directory (RHEL 9)
+if command -v semanage >/dev/null 2>&1 && command -v restorecon >/dev/null 2>&1; then
+    semanage fcontext -a -t var_log_t "/var/log/arca-router(/.*)?" 2>/dev/null || true
+    restorecon -R /var/log/arca-router 2>/dev/null || true
+fi
+
 # Verify VPP/FRR installation
 if command -v systemctl >/dev/null 2>&1; then
     echo ""
     echo "Verifying VPP/FRR installation..."
     if ! systemctl list-unit-files 2>/dev/null | grep -q vpp.service; then
         echo "WARNING: VPP service not found. arca-router requires the VPP 24.10 release series"
-        echo "Install VPP: see docs/vpp-setup-debian.md (FD.io packagecloud fdio/2410, bookworm suite)"
+        echo "Install VPP (Debian): https://packagecloud.io/fdio/2410"
+        echo "Install VPP (RHEL): sudo dnf install vpp vpp-plugin-core"
     fi
     if ! systemctl list-unit-files 2>/dev/null | grep -q frr.service; then
         echo "WARNING: FRR service not found. arca-router requires FRR 8.4+"
-        echo "Install FRR: sudo apt install frr frr-pythontools"
+        echo "Install FRR: sudo apt install frr frr-pythontools (Debian) or sudo dnf install frr (RHEL)"
     fi
 fi
 

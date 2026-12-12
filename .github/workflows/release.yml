@@ -104,12 +104,86 @@ jobs:
         path: dist/*.deb
         retention-days: 30
 
+  build-rpm:
+    name: Build RPM (EL)
+    needs: prepare
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rpm_release: 1.el9
+            artifact_name: rpm-el9
+            preferred_image: rockylinux/rockylinux:9
+            fallback_image: almalinux:9
+          - rpm_release: 1.el10
+            artifact_name: rpm-el10
+            preferred_image: rockylinux/rockylinux:10
+            fallback_image: almalinux:10
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Build RPM package (in container)
+      run: |
+        set -euo pipefail
+
+        rm -rf dist
+        mkdir -p dist
+
+        IMAGE="${{ matrix.preferred_image }}"
+        if ! docker pull "${IMAGE}"; then
+          IMAGE="${{ matrix.fallback_image }}"
+          docker pull "${IMAGE}"
+        fi
+
+        docker run --rm \
+          -v "${PWD}:/work" \
+          -w /work \
+          "${IMAGE}" \
+          bash -lc '
+            set -euo pipefail
+
+            dnf -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs install \
+              ca-certificates curl-minimal file gcc git make tar gzip xz findutils >/dev/null
+            git config --global --add safe.directory /work
+
+            GO_SHA256="625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f"
+            NFPM_SHA256="2861a6e417e003750c588e44b0dd116804f0f8fd68036561734f30aef89a64e2"
+            curl -fsSL "https://go.dev/dl/go1.26.12.linux-amd64.tar.gz" -o /tmp/go.tgz
+            printf "%s  /tmp/go.tgz\n" "${GO_SHA256}" | sha256sum -c -
+            rm -rf /usr/local/go
+            tar -C /usr/local -xzf /tmp/go.tgz
+            mkdir -p /usr/local/bin
+            curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v2.35.0/nfpm_2.35.0_Linux_x86_64.tar.gz" -o /tmp/nfpm.tgz
+            printf "%s  /tmp/nfpm.tgz\n" "${NFPM_SHA256}" | sha256sum -c -
+            tar -C /usr/local/bin -xzf /tmp/nfpm.tgz nfpm
+            chmod +x /usr/local/bin/nfpm
+
+            export PATH="/usr/local/go/bin:/usr/local/bin:${PATH}"
+            VERSION=${{ needs.prepare.outputs.version }} RPM_RELEASE=${{ matrix.rpm_release }} make build
+            VERSION=${{ needs.prepare.outputs.version }} RPM_RELEASE=${{ matrix.rpm_release }} make rpm-package
+          '
+
+    - name: Upload RPM artifacts
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.artifact_name }}
+        path: |
+          dist/*.rpm
+        retention-days: 30
+
   bundle-artifacts:
     name: Bundle Artifacts
     runs-on: ubuntu-24.04
     needs:
       - prepare
       - build-deb
+      - build-rpm
 
     steps:
     - name: Download packages
@@ -126,7 +200,7 @@ jobs:
         for f in *~*; do
           [ -e "$f" ] && mv "$f" "${f//\~/.}"
         done
-        sha256sum *.deb > SHA256SUMS
+        sha256sum *.deb *.rpm > SHA256SUMS
         cat SHA256SUMS
 
     - name: Upload bundled artifacts
@@ -135,6 +209,7 @@ jobs:
         name: bundle-${{ needs.prepare.outputs.version }}
         path: |
           dist/*.deb
+          dist/*.rpm
           dist/SHA256SUMS
         retention-days: 30
 
@@ -160,6 +235,7 @@ jobs:
         tag_name: ${{ needs.prepare.outputs.tag }}
         files: |
           dist/*.deb
+          dist/*.rpm
           dist/SHA256SUMS
         token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -187,6 +263,7 @@ jobs:
         generate_release_notes: true
         files: |
           dist/*.deb
+          dist/*.rpm
           dist/SHA256SUMS
         token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -209,6 +286,8 @@ jobs:
           - image: debian:trixie
             type: deb
             deb_suffix: debian13
+          - image: rockylinux:9
+            type: rpm
 
     container:
       image: ${{ matrix.os.image }}
@@ -242,4 +321,34 @@ jobs:
             echo "Missing file in DEB: ${expected}"
             exit 1
           fi
+        done
+
+    - name: Install package (RPM)
+      if: matrix.os.type == 'rpm'
+      run: |
+        ls -la packages
+
+        for suffix in el9 el10; do
+          if ! ls -1 "packages/"*"${suffix}"*.rpm >/dev/null 2>&1; then
+            echo "Missing RPM artifact for ${suffix}"
+            exit 1
+          fi
+        done
+
+        for RPM_PKG in packages/*.rpm; do
+          echo "Inspecting: ${RPM_PKG}"
+          rpm -qip "${RPM_PKG}" >/dev/null
+          FILES="$(rpm -qpl "${RPM_PKG}")"
+          for expected in \
+            /usr/sbin/arca-routerd \
+            /usr/bin/arca \
+            /usr/lib/systemd/system/arca-routerd.service \
+            /etc/arca-router/hardware.yaml.example \
+            /usr/share/arca-router/grafana/arca-routerd-dashboard.json \
+          ; do
+            if ! printf '%s\n' "${FILES}" | grep -qx "${expected}"; then
+              echo "Missing file in RPM (${RPM_PKG}): ${expected}"
+              exit 1
+            fi
+          done
         done

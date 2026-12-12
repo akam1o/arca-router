@@ -40,7 +40,7 @@ arca-router v0.11.x は、v0.10.x の stabilization and compatibility フェー�
 
 ### システム要件
 
-- **OS**: Debian 12（Bookworm）または Debian 13（Trixie）、amd64。Ubuntu 24.04 向け DEB もビルドしますが、ラボ検証は未実施です。
+- **OS**: Debian 12（Bookworm）または Debian 13（Trixie）、amd64。Ubuntu 24.04 向け DEB と RHEL 系 x86_64 向け el9/el10 RPM もビルドし CI でパッケージを検査していますが、ラボ検証は未実施です。AlmaLinux 10 での検証は v0.11.1 で予定しています。
 - **CPU**: x86_64（マルチコア推奨、2+ cores）
 - **メモリ**: 4GB+ RAM（VPP は hugepages を使用）
 - **NIC**: Intel（AVF）または Mellanox（RDMA）互換 NIC、または `af_packet` 経由の任意の kernel netdev（VM の virtio など）
@@ -52,6 +52,7 @@ arca-router v0.11.x は、v0.10.x の stabilization and compatibility フェー�
 
 - **FRR 8.4+ と `frr-pythontools`**: 動的ルーティングプロトコルのための Free Range Routing
   - [FRR Setup Guide (Debian)](docs/frr-setup-debian.md)
+  - RHEL 系ホストでは `frr-reload.py` は `frr` パッケージに含まれており、独立した `frr-pythontools` パッケージはありません
   - `/etc/frr/daemons` で `bgpd`、`ospfd`、`ospf6d`、`vrrpd`、`bfdd` を有効化してください（`zebra` と `staticd` は常に起動します。`mgmtd` は不要です）
 
 - **Go 1.25+**: ソースからビルドする場合（任意）
@@ -85,12 +86,33 @@ sudo apt-get install -y frr frr-pythontools
 セットアップガイドに従い、`/etc/vpp/startup.conf` で `linux_cp_plugin.so` と
 `linux_nl_plugin.so` を、`/etc/frr/daemons` で必要な daemon を有効化してください。
 
+> RHEL 注: FD.io は RHEL 向けに VPP 24.10 の RPM を配布していないため、インストール前に VPP をソースからビルドする必要があります。v0.11.0 の RPM はラボ検証が未実施です。RHEL 系向けセットアップガイドは v0.11.1 で予定しています。
+
+**RHEL 系（x86_64、ラボ検証未実施）**:
+```bash
+# Build VPP 24.10 RPMs from source, then install VPP + FRR
+sudo dnf install -y /path/to/vpp-24.10-*.rpm /path/to/vpp-plugin-core-24.10-*.rpm frr
+```
+
 ### 2. arca-router をインストール
 
 **Debian 12 / Debian 13**:
 ```bash
 # Install DEB package (install VPP and FRR first)
 sudo apt-get install -y ./arca-router_*.deb
+
+# Restart VPP so the startup.conf change made by the package takes effect
+sudo systemctl restart vpp
+
+# Verify installation
+/usr/sbin/arca-routerd --version
+arca --version
+```
+
+**RHEL 系（x86_64、ラボ検証未実施）**:
+```bash
+# Install RPM package (install VPP and FRR first)
+sudo dnf install -y ./arca-router-*.rpm
 
 # Restart VPP so the startup.conf change made by the package takes effect
 sudo systemctl restart vpp
@@ -317,7 +339,7 @@ sudo vtysh -c 'show ip route'
 ### 前提
 
 - Go 1.25+
-- NFPM 2.35.0+（DEB パッケージング用）
+- NFPM 2.35.0+（DEB/RPM パッケージング用）
 
 ### 手順
 
@@ -334,6 +356,9 @@ make test
 
 # Build DEB package (nfpm config: build/package/nfpm.yaml)
 make deb
+
+# Build RPM package
+make rpm
 
 # Packages will be in dist/ directory
 ls -lh dist/
@@ -358,7 +383,10 @@ make install-nfpm     # Install NFPM tool
 make deb              # Build DEB package
 make deb-test         # Test DEB package metadata
 make deb-verify       # Verify DEB package reproducibility
-make packages         # Build the DEB package
+make rpm              # Build RPM package
+make rpm-test         # Test RPM package metadata
+make rpm-verify       # Verify reproducible build
+make packages         # Build both RPM and DEB packages
 ```
 
 ---

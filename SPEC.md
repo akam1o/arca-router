@@ -1359,7 +1359,7 @@ sudo vppctl show interface addr
   - FRR apply through `frr.conf` and `frr-reload.py`; mgmtd transactional backend removed
   - `af_packet` interface driver, startup re-apply of persisted configuration, Linux VRF devices for routing instances
   - Management services follow `system services` / `security netconf` on commit
-  - Debian-only packaging (RPM packaging removed)
+  - Debian 12/13 lab validation; RHEL-family el9/el10 RPMs still built (AlmaLinux 10 validation planned for v0.11.1)
 
 - **v0.6.x**: Advanced feature foundations
   - Management-plane config model for clustering, MPLS, VRRP, routing instances, class of service, and Web UI

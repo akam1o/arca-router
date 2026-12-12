@@ -40,7 +40,7 @@ Current capabilities:
 
 ### System Requirements
 
-- **OS**: Debian 12 (Bookworm) or Debian 13 (Trixie), amd64. An Ubuntu 24.04 DEB is also built but is not lab-verified.
+- **OS**: Debian 12 (Bookworm) or Debian 13 (Trixie), amd64. An Ubuntu 24.04 DEB and RHEL-family x86_64 el9/el10 RPMs are also built and checked in CI but are not lab-verified; AlmaLinux 10 validation is planned for v0.11.1.
 - **CPU**: x86_64 with multi-core support (2+ cores recommended)
 - **Memory**: 4GB+ RAM (VPP requires hugepages)
 - **NIC**: Intel (AVF) or Mellanox (RDMA) compatible NICs, or any kernel netdev (for example virtio in VMs) through `af_packet`
@@ -52,6 +52,7 @@ Current capabilities:
 
 - **FRR 8.4+ with `frr-pythontools`**: Free Range Routing for dynamic routing protocols
   - See [FRR Setup Guide (Debian)](docs/frr-setup-debian.md)
+  - On RHEL-family hosts, `frr-reload.py` ships in the `frr` package; there is no separate `frr-pythontools` package
   - Enable `bgpd`, `ospfd`, `ospf6d`, `vrrpd`, and `bfdd` in `/etc/frr/daemons` (`zebra` and `staticd` always run; `mgmtd` is not required)
 
 - **Go 1.25+**: For building from source (optional)
@@ -85,12 +86,33 @@ sudo apt-get install -y frr frr-pythontools
 Enable `linux_cp_plugin.so` and `linux_nl_plugin.so` in `/etc/vpp/startup.conf`
 and the required daemons in `/etc/frr/daemons` as described in the setup guides.
 
+> RHEL note: FD.io does not publish VPP 24.10 RPMs for RHEL, so VPP must be built from source before installing. The RPM is not lab-verified in v0.11.0; a RHEL-family setup guide is planned for v0.11.1.
+
+**RHEL-family (x86_64, not lab-verified)**:
+```bash
+# Build VPP 24.10 RPMs from source, then install VPP + FRR
+sudo dnf install -y /path/to/vpp-24.10-*.rpm /path/to/vpp-plugin-core-24.10-*.rpm frr
+```
+
 ### 2. Install arca-router
 
 **Debian 12 / Debian 13**:
 ```bash
 # Install DEB package (install VPP and FRR first)
 sudo apt-get install -y ./arca-router_*.deb
+
+# Restart VPP so the startup.conf change made by the package takes effect
+sudo systemctl restart vpp
+
+# Verify installation
+/usr/sbin/arca-routerd --version
+arca --version
+```
+
+**RHEL-family (x86_64, not lab-verified)**:
+```bash
+# Install RPM package (install VPP and FRR first)
+sudo dnf install -y ./arca-router-*.rpm
 
 # Restart VPP so the startup.conf change made by the package takes effect
 sudo systemctl restart vpp
@@ -335,7 +357,7 @@ Top-level stanzas:
 ### Prerequisites
 
 - Go 1.25+
-- NFPM 2.35.0+ (for DEB packaging)
+- NFPM 2.35.0+ (for DEB/RPM packaging)
 
 ### Build Steps
 
@@ -352,6 +374,9 @@ make test
 
 # Build DEB package (nfpm config: build/package/nfpm.yaml)
 make deb
+
+# Build RPM package
+make rpm
 
 # Packages will be in dist/ directory
 ls -lh dist/
@@ -376,7 +401,10 @@ make install-nfpm     # Install NFPM tool
 make deb              # Build DEB package
 make deb-test         # Test DEB package metadata
 make deb-verify       # Verify DEB package reproducibility
-make packages         # Build the DEB package
+make rpm              # Build RPM package
+make rpm-test         # Test RPM package metadata
+make rpm-verify       # Verify reproducible build
+make packages         # Build both RPM and DEB packages
 ```
 
 ---

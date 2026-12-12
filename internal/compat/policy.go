@@ -52,9 +52,9 @@ func ComponentMatrix() []ComponentSupport {
 	return []ComponentSupport{
 		{
 			Component: "Operating system",
-			Supported: "Debian 12 (bookworm), Debian 13 (trixie), amd64",
-			Required:  "systemd, dpkg",
-			Notes:     "lab-verified on Debian 12.15 and 13.8; the Ubuntu 24.04 DEB is built but not lab-verified",
+			Supported: "Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL-family x86_64 RPM",
+			Required:  "systemd, dpkg or rpm",
+			Notes:     "lab-verified on Debian 12.15 and 13.8; the Ubuntu 24.04 DEB and the el9/el10 RPMs are built but not lab-verified",
 		},
 		{
 			Component: "VPP",

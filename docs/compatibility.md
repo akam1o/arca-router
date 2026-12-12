@@ -39,9 +39,9 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 
 | Component | Supported | Required | Notes |
 | --- | --- | --- | --- |
-| Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64 | systemd, dpkg | Lab-verified on Debian 12.15 and 13.8. The Ubuntu 24.04 DEB is built but not lab-verified. RHEL-family distributions are not supported. |
+| Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL-family x86_64 RPM (not lab-verified) | systemd, dpkg or rpm | Lab-verified on Debian 12.15 and 13.8. The Ubuntu 24.04 DEB and the el9/el10 RPMs are built and checked in CI but not lab-verified; AlmaLinux 10 validation is planned for v0.11.1. |
 | VPP | 24.10 release series | `vpp`, `vpp-plugin-core`, linux-cp plugin | Certified against the 24.10 binapi surface. Newer VPP release series require regenerated binapi and compatibility evidence before support. |
-| FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. `mgmtd` is not used. Verified with Debian 12 FRR 8.4.4 and Debian 13 FRR 10.3. |
+| FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. `mgmtd` is not used. `frr-pythontools` is required on Debian; on RHEL-family hosts `frr-reload.py` ships in the `frr` package. Verified with Debian 12 FRR 8.4.4 and Debian 13 FRR 10.3. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
