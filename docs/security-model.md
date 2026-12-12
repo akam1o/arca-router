@@ -29,11 +29,10 @@
 |------|--------|------|
 | **実行ユーザー** | `arca-router` (専用ユーザー) | root実行を避け、権限を制限 |
 | **プライマリグループ** | `arca-router` | 設定ファイル所有権管理 |
-| **セカンダリグループ** | `vpp`, `frrvty` | VPP API と FRR vtysh/mgmtd へのアクセス |
-| **復旧・fallback 用追加グループ** | `frr` | `--frr-apply-mode=file` または OSPFv3 / BFD profile binding の自動 file fallback 利用時に `/etc/frr/frr.conf` へ書き込み |
+| **セカンダリグループ** | `vpp`, `frrvty`, `frr` | VPP API、FRR vtysh へのアクセス、`/etc/frr/frr.conf` の書き込み |
 | **ホームディレクトリ** | `/var/lib/arca-router` | 状態ファイル・キャッシュ保存先 |
 
-#### 専用ユーザー作成（RPM postinstallスクリプトで実施）
+#### 専用ユーザー作成（DEB postinstallスクリプトで実施）
 
 ```bash
 # Create arca-router user if not exists
@@ -45,13 +44,17 @@ if ! id arca-router &>/dev/null; then
         arca-router
 fi
 
-# Add arca-router to groups used by the default v0.5 backends
+# Add arca-router to the VPP and FRR groups
 usermod -aG vpp arca-router
 usermod -aG frrvty arca-router
-
-# Optional: only required for --frr-apply-mode=file or automatic file fallback
 usermod -aG frr arca-router
+
+# Let the frr group write /etc/frr (Debian keeps it 0750/0700)
+dpkg-statoverride --update --add --force-statoverride-add frr frr 0770 /etc/frr
+chgrp frr /etc/frr/frr.conf && chmod 0660 /etc/frr/frr.conf
 ```
+
+postinstall は上記に加えて `/etc/vpp/startup.conf` の `plugins` セクションに `plugin vrrp_plugin.so { disable }` を追加する（VPP の VRRP plugin が VRRP advert を FRR `vrrpd` に届く前に破棄するため）。反映には VPP の再起動が必要。
 
 ---
 
@@ -62,8 +65,8 @@ usermod -aG frr arca-router
 | 操作 | 必要な権限 | 理由 |
 |------|-----------|------|
 | VPP API socket接続 (`/run/vpp/api.sock`) | `vpp`グループ所属 | VPP APIアクセス |
-| FRR設定適用 (`vtysh` management commit) | `frrvty`グループ所属 | FRR設定管理 |
-| FRR設定ファイル書き込み (`/etc/frr/frr.conf`) | `frr`グループ所属 | 復旧用 `--frr-apply-mode=file` または OSPFv3 / BFD profile binding の自動 file fallback のみ |
+| FRR設定適用 (`frr-reload.py` / `vtysh`) | `frrvty`グループ所属 | FRR設定管理 |
+| FRR設定ファイル書き込み (`/etc/frr/frr.conf`) | `frr`グループ所属 + `/etc/frr` 書き込み | arca-routerd が生成した設定を書き出して適用 |
 | LCP (Linux Control Plane) / VRRP macvlan 操作 | `CAP_NET_ADMIN` | netlink/TAP/macvlan操作 |
 | VPP FIB操作（経路同期） | `CAP_NET_ADMIN` | Kernel routing table操作 |
 | NETCONF/SNMP privileged port bind | `CAP_NET_BIND_SERVICE` | 830/TCP と任意の 161/UDP |
@@ -92,7 +95,7 @@ usermod -aG frr arca-router
 [Service]
 User=arca-router
 Group=arca-router
-SupplementaryGroups=vpp frrvty
+SupplementaryGroups=vpp frrvty frr
 
 # Linux Capabilities
 AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
@@ -103,10 +106,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/arca-router /run/arca-router /var/log/arca-router
-
-# --frr-apply-mode=file を使う場合のみ、systemd drop-in で
-# SupplementaryGroups=frr と ReadWritePaths=/etc/frr を追加する。
+ReadWritePaths=/var/lib/arca-router /run/arca-router /var/log/arca-router /etc/frr
 
 # VPP/FRR integration
 RuntimeDirectory=arca-router
@@ -124,7 +124,7 @@ LogsDirectory=arca-router
 |-------------|----------------|------|------|
 | `/etc/arca-router/arca-router.conf` | `root:arca-router` | `0640` | 設定には機密情報を含む可能性 |
 | `/etc/arca-router/hardware.yaml` | `root:arca-router` | `0640` | PCIアドレスは機密情報ではないが統一 |
-| `/etc/frr/frr.conf` | `root:frr` | `0660` | `--frr-apply-mode=file` 利用時のみ arca-routerd が書き込み可能（frrグループ所属） |
+| `/etc/frr/frr.conf` | `frr:frr` | `0660` | arca-routerd が書き込み・適用（frrグループ所属） |
 
 #### 設定ファイル作成時の権限設定
 
@@ -156,7 +156,8 @@ func writeConfigFile(path string, content []byte) error {
 | リソース | 所有者:グループ | 権限 | アクセス方法 |
 |---------|----------------|------|-------------|
 | `/run/vpp/api.sock` | `root:vpp` | `0660` | `vpp`グループ所属で接続 |
-| `/etc/frr/frr.conf` | `root:frr` | `0660` | `file` backend 利用時は `frr` グループ所属で読み書き |
+| `/etc/frr/` | `frr:frr` | `0770` | `dpkg-statoverride` で設定。`frr` グループ所属で一時ファイル作成・置換 |
+| `/etc/frr/frr.conf` | `frr:frr` | `0660` | `frr` グループ所属で読み書き |
 | `/run/frr/` | `frr:frr` | `0775` | FRR socket通信 |
 
 #### VPP API socket権限の確認
@@ -172,7 +173,7 @@ unix {
 }
 ```
 
-RPM postinstallで権限を確認:
+DEB postinstallで権限を確認:
 
 ```bash
 # Verify VPP socket permissions
@@ -262,7 +263,7 @@ endpoint に接続する。
 |-------|--------|--------|
 | 設定ファイル改ざん | 不正なルーティング設定 | root権限のみ書き込み可能、設定検証 |
 | VPP API socket不正アクセス | VPP設定改ざん | vppグループのみアクセス、ソケット権限 |
-| FRR設定ファイル改ざん | ルーティング乗っ取り | 標準経路では直接書き込み不可。`file` backend 利用時のみ frrグループとatomic write |
+| FRR設定ファイル改ざん | ルーティング乗っ取り | `/etc/frr` の書き込みは frrグループに限定、atomic write、`vtysh --dryrun` による事前検証 |
 | arca-routerdプロセス乗っ取り | システム権限昇格 | Capabilities制限、systemd sandboxing |
 | LCP操作悪用 | Kernel network stack操作 | CAP_NET_ADMIN最小化、入力検証 |
 
@@ -271,7 +272,6 @@ endpoint に接続する。
 - **設定ファイル暗号化**: 機密情報（BGP password等）の暗号化
 - **Audit log**: 設定変更のログ記録
 - **RBAC**: 複数管理者向けの役割ベースアクセス制御
-- **SELinux policy**: RHEL 9でのSELinuxポリシー定義
 
 ---
 
@@ -314,27 +314,16 @@ func (c *govppClient) Connect(ctx context.Context) error {
 
 | 操作 | 必要な権限 | 実装方法 |
 |------|-----------|---------|
-| FRR設定適用 | `frrvty`グループ | 標準は `vtysh` の management commit、復旧用 `file` backend では `frr-reload.py` または `vtysh -f` |
-| FRR設定ファイル書き込み | `frr`グループ | 復旧用 `--frr-apply-mode=file` または OSPFv3 / BFD profile binding の自動 file fallback のみ `/etc/frr/frr.conf`へ直接書き込み（0660） |
+| FRR設定適用 | `frrvty`グループ | `frr-reload.py --reload`（未インストール時のみ `vtysh -f`） |
+| FRR設定ファイル書き込み | `frr`グループ + `/etc/frr` 書き込み | `/etc/frr/frr.conf`へ atomic write（0660） |
 | FRR状態確認（arca用） | `frrvty`グループ | `vtysh -c 'show running-config'` |
 
-**注**: v0.5以降の標準経路では、arca-routerd は FRR management candidate に変更を投入し、commit check/apply で適用する。標準の FRR daemon set は `bgpd`、`ospfd`、`ospf6d`、`zebra`、`staticd`、`mgmtd`、`vrrpd`、`bfdd`。`frrvty`グループはarca（vtysh経由）とFRR設定適用時に必要。復旧・互換用途の `--frr-apply-mode=file` と、OSPFv3 / BFD profile binding の自動 file fallback では従来通り `frr.conf` を直接書き込み、`frr-reload.py` で適用する。
+**注**: arca-routerd は生成した設定を `vtysh --dryrun --inputfile` で検証してから `/etc/frr/frr.conf` に書き込み、`frr-reload.py --stdout --rundir <tmp> --reload` で適用する（`frr-reload.py` が未インストールの場合のみ `vtysh -f`）。標準の FRR daemon set は `bgpd`、`ospfd`、`ospf6d`、`zebra`、`staticd`、`vrrpd`、`bfdd` で、`mgmtd` は使用しない。旧 transactional（mgmtd）backend は v0.11 で削除した。`frrvty`グループはarca（vtysh経由）とFRR設定適用時に、`frr`グループと `/etc/frr` の書き込みは設定ファイル更新時に必要で、いずれもパッケージの systemd unit と postinstall で設定される。
 
 **権限確認フロー**:
 
 ```go
-// pkg/frr/transactional.go
-func (a *TransactionalApplier) ApplyConfig(ctx context.Context, _ string, cfg *Config) error {
-    ops, err := BuildMgmtOperations(cfg)
-    if err != nil {
-        return err
-    }
-
-    // Requires frrvty group access to vtysh and mgmtd enabled in FRR.
-    return a.client.Apply(ctx, ops)
-}
-
-// pkg/frr/reloader.go (only for --frr-apply-mode=file)
+// pkg/frr/reloader.go
 func (r *Reloader) ApplyConfig(ctx context.Context, configContent string) error {
     // Writes /etc/frr/frr.conf and applies it through frr-reload.py/vtysh.
     // Requires frr group for file write and frrvty group for vtysh access.
@@ -350,10 +339,10 @@ func (r *Reloader) ApplyConfig(ctx context.Context, configContent string) error 
 
 - [x] systemd unit fileに`User=arca-router`を設定
 - [x] `AmbientCapabilities=CAP_NET_ADMIN`を設定
-- [x] RPM postinstallで`arca-router`ユーザー作成
-- [x] RPM postinstallで標準グループ追加（`vpp`, `frrvty`）
+- [x] DEB postinstallで`arca-router`ユーザー作成
+- [x] DEB postinstallで標準グループ追加（`vpp`, `frrvty`, `frr`）と `/etc/frr` の権限設定
 - [x] VPP socket権限確認ロジック実装（`pkg/vpp/govpp_client.go`）
-- [x] FRR設定適用権限確認（`pkg/frr/transactional.go`, `pkg/frr/reloader.go`）
+- [x] FRR設定適用権限確認（`pkg/frr/reloader.go`, `pkg/frr/permissions.go`）
 - [x] 設定ファイル権限設定（`pkg/config/writer.go`）
 - [x] 統合テストで権限エラーハンドリング検証
 
@@ -393,29 +382,30 @@ sudo systemctl restart vpp
 
 ### 6.2 FRR設定適用エラー
 
-**症状**: `FRR management commit failed`, `vtysh` permission denied, or `FRR config not writable`
+**症状**: `vtysh` permission denied, or `FRR config not writable`
 
 **原因**:
-- ユーザーが`frrvty`グループに所属していない
-- FRRで`mgmtd`、`vrrpd`、または`bfdd`が有効化されていない
-- `--frr-apply-mode=file`または自動 file fallback 利用時のみ、ユーザーが`frr`グループに所属していない
-- `--frr-apply-mode=file`または自動 file fallback 利用時のみ、`/etc/frr/frr.conf`の権限が正しくない
+- ユーザーが`frrvty`または`frr`グループに所属していない（`arca-router` パッケージより後に FRR をインストールした場合など）
+- FRRで`bgpd`、`ospfd`、`ospf6d`、`vrrpd`、または`bfdd`が有効化されていない
+- `/etc/frr` が `0770 frr:frr` でない、または `/etc/frr/frr.conf` の権限が正しくない
+- `frr-pythontools`（`frr-reload.py`）がインストールされていない
 
 **解決方法**:
 
 ```bash
-# Add user to FRR access groups
-sudo usermod -aG frrvty arca-router
-sudo usermod -aG frr arca-router  # only required for --frr-apply-mode=file or automatic file fallback
+# Check groups and /etc/frr permissions set by the package postinstall
+id arca-router
+ls -ld /etc/frr
+ls -l /etc/frr/frr.conf
+
+# Re-run the package postinstall if FRR was installed after arca-router
+sudo apt-get install --reinstall ./arca-router_*.deb
 
 # Enable standard arca-router daemons in /etc/frr/daemons
-grep '^mgmtd=yes' /etc/frr/daemons
-grep '^vrrpd=yes' /etc/frr/daemons
-grep '^bfdd=yes' /etc/frr/daemons
+grep -E '^(bgpd|ospfd|ospf6d|vrrpd|bfdd)=yes' /etc/frr/daemons
 
-# Fix FRR config permissions (only required for --frr-apply-mode=file or automatic file fallback)
-sudo chown root:frr /etc/frr/frr.conf
-sudo chmod 0660 /etc/frr/frr.conf
+# Ensure frr-reload.py is installed
+sudo apt-get install -y frr-pythontools
 
 # Restart arca-routerd
 sudo systemctl restart arca-routerd

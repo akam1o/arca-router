@@ -21,8 +21,8 @@ The v0.6.x line extends the unified daemon path:
 - **SQLite or etcd candidate/running datastore**: SQLite remains the single-node default; etcd can be selected for clustered deployments.
 - **Diff-based engine**: The config engine (`internal/engine`) computes minimal diffs between running and candidate configs, applying only what changed.
 - **Plugin-based southbound**: VPP and FRR are `engine.Plugin` implementations, each receiving only the relevant diff.
-- **Transactional FRR apply**: The default `--frr-apply-mode=transactional` backend uses the FRR management candidate datastore through `vtysh` `mgmt commit check` / `mgmt commit apply`.
-- **Recovery FRR file backend**: `--frr-apply-mode=file` keeps the full-file reload path for recovery and compatibility.
+- **FRR apply**: arca-routerd writes `/etc/frr/frr.conf`, validates it with `vtysh --dryrun --inputfile`, and applies it with `frr-reload.py`. See [FRR Apply](#frr-apply-backend).
+- **Startup re-apply**: At startup the persisted running configuration is re-applied to VPP and FRR, so a VPP restart or host reboot recovers interfaces, addresses, LCP pairs, and routes.
 - **gRPC internal API**: `arca` communicates with the daemon via Unix socket gRPC (`api/v1/router.proto`, default `/run/arca-router/routerd.sock`).
 - **2-phase commit**: Validate all plugins → apply all plugins → rollback on any failure.
 - **Advanced configuration model**: Clustering, MPLS, VRRP, routing instances, class of service, and Web UI service settings are represented in the struct-first model and diff engine.
@@ -195,12 +195,16 @@ interfaces:
     pci: "0000:03:00.1"
     driver: "avf"
     description: "LAN Interface"
+  - name: "ge-0/0/2"
+    pci: "0000:00:07.0"
+    driver: "af_packet"    # Kernel netdev (e.g. virtio NIC in a VM)
+    description: "Lab link"
 ```
 
 **Supported Drivers**:
 - `avf`: Intel Adaptive Virtual Function (recommended for Intel NICs)
 - `rdma`: Mellanox RDMA-capable NICs
-- `dpdk`: Generic DPDK driver
+- `af_packet`: Attaches VPP to the kernel netdev of the NIC at the given PCI address (for example virtio NICs in VMs). arca-routerd sets the VPP L3 MTU to the host netdev MTU, uses the stable MAC `02:fe:<last 4 bytes of the host MAC>` for the VPP interface and its LCP tap, and disables ARP and IPv6 address generation on the host netdev. The host netdev must be dedicated to VPP; do not use the management NIC.
 
 **Finding PCI Addresses**:
 ```
@@ -335,6 +339,8 @@ set protocols bgp group EBGP export ANNOUNCE-CUSTOMER
 ```
 
 See [Policy Options](#policy-options) for policy configuration.
+
+The generated FRR configuration includes `no bgp ebgp-requires-policy`, so routes are accepted and advertised without an import or export policy, matching Junos semantics. Export policy terms with `from protocol static`, `direct`, `ospf`, or `ospf3` generate the corresponding `redistribute` statements in the BGP address family. After BGP or policy changes are applied, arca-routerd soft-refreshes the BGP peers.
 
 ### OSPF Configuration
 
@@ -490,7 +496,7 @@ set protocols bgp group external import PREFER-CUSTOMER
 
 The following hierarchies are part of the v0.6 management-plane model. Parser, serializer, validation, clone, conversion, diff, and candidate command replacement support are implemented. FRR VRRP application, VPP MPLS interface forwarding, VPP routing-instance table plumbing, FRR L3VPN import/export control, VPP class-of-service profile binding and operational visibility, NETCONF live interface state, and VPP queue placement telemetry are implemented; queue scheduler/policer enforcement and operational QoS counters are staged separately.
 
-Class-of-service interface bindings are applied to managed VPP interfaces as output traffic-control profile intent. VRRP and L3VPN control-plane configuration are applied by the FRR file backend and the default transactional FRR backend.
+Class-of-service interface bindings are applied to managed VPP interfaces as output traffic-control profile intent; class-of-service remains intent-only. VRRP and L3VPN control-plane configuration are applied through the generated FRR configuration.
 
 MPLS, VRRP, OSPF, routing-instance, and class-of-service interface references must point to interfaces defined under `interfaces`. Unknown interface references fail validation before southbound apply. Routing-instance VPN import/export settings also fail validation before apply when required import/export targets, route distinguishers, or `routing-options autonomous-system` are missing.
 
@@ -512,7 +518,9 @@ set system services web-ui listen-address 127.0.0.1
 set system services web-ui port 8080
 ```
 
-`listen-address` must be an IP address or `localhost`. When enabled without an explicit port, the daemon uses port `8080`.
+`listen-address` must be a loopback address; commit rejects other addresses. The Web UI serves plaintext HTTP, so put a TLS reverse proxy in front of it for remote access. When enabled without an explicit port, the daemon uses port `8080`.
+
+NETCONF, Prometheus metrics, the Web UI, and SNMP follow `system services` and `security netconf` on every commit; no daemon restart is needed.
 
 ### SNMP Service
 
@@ -567,9 +575,11 @@ set routing-instances BLUE interface ge-0/0/1
 
 Only `instance-type vrf` is accepted in v0.6. Route distinguishers use `<asn>:<number>`. Shared and directional VRF targets use `target:<asn>:<number>`; bare `vrf-target` applies to both import and export, while `vrf-target import` and `vrf-target export` add direction-specific extended-community targets. `vrf-import` and `vrf-export` reference configured `policy-options policy-statement` names and may be repeated to build ordered policy chains.
 
-`protocols mpls interface` enables MPLS forwarding on the corresponding managed VPP interface. Removing the stanza disables MPLS forwarding before the interface is removed from VPP. MPLS and routing-instance interface references must resolve to configured interfaces.
+`protocols mpls interface` enables MPLS forwarding on the corresponding managed VPP interface; the VPP MPLS table 0 is created automatically. Removing the stanza disables MPLS forwarding before the interface is removed from VPP. MPLS and routing-instance interface references must resolve to configured interfaces.
 
 For VPP dataplane plumbing, each routing instance gets IPv4 and IPv6 FIB tables. When `route-distinguisher <asn>:<number>` is configured, `<number>` is used as the deterministic VPP table ID; otherwise arca-router derives a stable non-zero table ID from the routing-instance name. Interfaces listed under the routing instance are rebound to those tables, and configured addresses are removed and restored around table changes so existing addresses move with the binding. Live interface state reports the bound IPv4 and IPv6 VPP table IDs for operator verification. The internal gRPC state API, NETCONF `<get>` `state/routing-instances`, and `arca show routing-instances [name]` summarize routing-instance table IDs, interfaces, targets, and import/export policy chains from the same deterministic table plan.
+
+For Linux and FRR, arca-routerd creates a Linux VRF device named after each routing instance with the instance's VPP table ID, enslaves the instance's LCP taps to it, and removes the device when the instance is deleted. FRR learns the VRF from the kernel.
 
 For FRR control-plane plumbing, routing instances render FRR VRF entries and per-VRF BGP VPN import/export configuration. Bare `vrf-target` applies to both `rt vpn import` and `rt vpn export`; directional targets apply only to their direction. Export requires `route-distinguisher` and automatically enables `label vpn export auto`. `vrf-import` and `vrf-export` are applied as `route-map vpn import` and `route-map vpn export`; when multiple policies are configured, arca-router generates an ordered synthetic route-map for FRR's single route-map slot.
 
@@ -591,7 +601,7 @@ Forwarding class queues must be between `0` and `7`. Interface bindings must ref
 <a id="overlay-v08-configuration"></a>
 ## Overlay v0.8 Configuration
 
-The v0.8 management-plane model includes EVPN/VXLAN VNI intent. Parser, serializer, validation, clone, conversion, diff, NETCONF XML/YANG coverage, and the `/overlays/evpn` structured telemetry path are implemented for L2 and L3 VNIs. FRR EVPN control-plane generation is implemented through the FRR file backend: arca-router renders global BGP `l2vpn evpn` with `advertise-all-vni`, explicit L2 VNI route-targets, L3 VNI VRF bindings, and per-VRF EVPN route-targets. VPP VXLAN dataplane apply supports L2 and L3 VNIs with multicast VXLAN or unicast remote VTEPs. For L2 VNIs, the VPP southbound creates a bridge domain using the VNI as the bridge ID, creates the VXLAN tunnel, brings the tunnel interface up, and attaches it to the bridge domain. For L3 VNIs, it creates an L3 VXLAN tunnel, binds the tunnel interface to the routing-instance IPv4/IPv6 table, and deletes stale routing-instance tables only after dependent tunnels are removed.
+The v0.8 management-plane model includes EVPN/VXLAN VNI intent. Parser, serializer, validation, clone, conversion, diff, NETCONF XML/YANG coverage, and the `/overlays/evpn` structured telemetry path are implemented for L2 and L3 VNIs. FRR EVPN control-plane generation is implemented in the generated FRR configuration: arca-router renders global BGP `l2vpn evpn` with `advertise-all-vni`, explicit L2 VNI route-targets, L3 VNI VRF bindings, and per-VRF EVPN route-targets. VPP VXLAN dataplane apply supports L2 and L3 VNIs with multicast VXLAN or unicast remote VTEPs. For L2 VNIs, the VPP southbound creates a bridge domain using the VNI as the bridge ID, creates the VXLAN tunnel, brings the tunnel interface up, and attaches it to the bridge domain. For L3 VNIs, it creates an L3 VXLAN tunnel, binds the tunnel interface to the routing-instance IPv4/IPv6 table, and deletes stale routing-instance tables only after dependent tunnels are removed.
 
 ```
 set protocols evpn vni 10010 type l2
@@ -612,6 +622,8 @@ set protocols evpn vni 20010 remote-vtep 198.51.100.20
 ```
 
 VNI values must be between `1` and `16777215`. `type l2` requires `bridge-domain` and may include `vlan-id`; `type l3` requires `routing-instance` and must reference a configured routing instance. Route distinguishers use `<asn>:<number>`, route targets use `target:<asn>:<number>`, source interfaces must reference configured interfaces, multicast groups must be valid multicast IPv4 or IPv6 addresses, and remote VTEPs must be valid unicast IPv4 or IPv6 addresses. `multicast-group` and `remote-vtep` are mutually exclusive. For current VPP dataplane apply, L2 and L3 VNIs require `source-interface` plus either `multicast-group` or `remote-vtep`; `source-address` may be omitted when it can be derived from a configured source-interface address in the same address family as the VXLAN destination. L3 VNIs use the referenced routing-instance table for VXLAN encapsulation and tunnel interface table binding. FRR EVPN generation currently maps route-target intent; FRR derives EVPN route distinguishers from local EVPN state.
+
+**Known limitation (v0.11)**: EVPN/VXLAN configuration is applied to VPP (VXLAN tunnel and bridge domain) and rendered into the FRR configuration, but FRR EVPN learns VNIs only from kernel VXLAN devices, so it does not see the VPP VXLAN tunnels and EVPN routes are not exchanged. EVPN is not functional end-to-end in v0.11.
 
 ---
 
@@ -683,7 +695,9 @@ set security users user <username> role <role>
 **Roles**:
 - `admin`: Full access (all NETCONF operations including `kill-session`)
 - `operator`: Configuration management (edit, commit, lock, unlock)
-- `read-only`: View-only access (get-config, get)
+- `read-only`: View-only access (get-config, get, close-session)
+
+Users configured under `security users` are synced into the NETCONF user database on commit; users created with `tools/netconf-userdb` are kept. A NETCONF `<commit>` keeps the session's candidate lock, so `<unlock>` after `<commit>` succeeds.
 
 **Examples**:
 ```
@@ -1003,7 +1017,7 @@ Common options:
 --netconf-listen <addr>    NETCONF/SSH listen address; overrides security netconf ssh listen-address/port and enables NETCONF
 --host-key <path>          NETCONF SSH host key path
 --user-db <path>           NETCONF user database path
---frr-apply-mode <mode>    FRR backend: transactional or file (default: transactional)
+--frr-apply-mode <mode>    Deprecated: `file` is accepted for compatibility; `transactional` is rejected
 --metrics-listen <addr>    Prometheus listen address; overrides system services prometheus config
 --web-listen <addr>        Web UI listen address; overrides system services web-ui config
 --web-api-token-file <path>
@@ -1015,9 +1029,13 @@ Common options:
 
 ### FRR Apply Backend
 
-The default backend is `transactional`. It requires FRR `mgmtd=yes` in `/etc/frr/daemons` and `vtysh` access for the `arca-router` service user, typically through the `frrvty` group.
+arca-routerd writes the generated FRR configuration to `/etc/frr/frr.conf`, validates it with `vtysh --dryrun --inputfile`, and applies it with `frr-reload.py --stdout --rundir <tmp> --reload`. If `frr-reload.py` is not installed, it falls back to `vtysh -f /etc/frr/frr.conf`. FRR 8.4 or later with `frr-pythontools` is required.
 
-The standard FRR daemon set for arca-router is `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `mgmtd`, `vrrpd`, and `bfdd`. The transactional backend applies VRRP through the FRR `frr-vrrpd` YANG model under the interface tree, explicit BFD profiles/sessions through `frr-bfdd`, static route BFD monitoring through `frr-staticd`, profile-less BGP neighbor BFD enablement through `frr-bgp`, and profile-less OSPF interface BFD through `frr-ospfd`. arca-routerd automatically falls back to the file backend for OSPFv3 and BGP/OSPF BFD profile bindings until FRR exposes those management YANG paths. The `file` backend writes a full FRR config and applies it with `frr-reload.py`. It is retained for recovery and compatibility; deployments that use it directly or through automatic fallback must grant the service user the additional permissions needed to write `/etc/frr/frr.conf`.
+The packaged systemd unit runs the service with `SupplementaryGroups=vpp frrvty frr` and `/etc/frr` in `ReadWritePaths`. The package post-install script adds `arca-router` to these groups, sets `/etc/frr` to `0770 frr:frr` with `dpkg-statoverride`, and sets `/etc/frr/frr.conf` to group `frr`, mode `0660`.
+
+The standard FRR daemon set for arca-router is `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, and `bfdd`. `mgmtd` is not used and does not need to be enabled.
+
+`--frr-apply-mode` is deprecated. The former `transactional` backend, which applied changes through the FRR mgmtd candidate datastore, was removed in v0.11: FRR mgmtd in every release up to 10.3 manages only staticd, zebra, and RIP, so it cannot apply BGP, OSPF, BFD, or VRRP.
 
 ### Prometheus and Health
 
@@ -1244,9 +1262,6 @@ arca
 # Validate local package metadata and service expectations
 make package-lint
 
-# Run the live FRR transactional apply smoke test on a host with FRR mgmtd enabled
-make frr-mgmtd-smoke
-
 # FRR configuration is generated/applied by arca-routerd; verify on the host using vtysh
 
 # Check BGP session status
@@ -1288,7 +1303,7 @@ sudo vppctl show interface
 
 ```
 sudo systemctl status frr
-grep '^mgmtd=yes' /etc/frr/daemons
+grep -E '^(bgpd|ospfd|ospf6d|vrrpd|bfdd)=yes' /etc/frr/daemons
 sudo vtysh -c "show running-config"
 ```
 
@@ -1339,6 +1354,13 @@ sudo vppctl show interface addr
 
 ## Version History
 
+- **v0.11.x**: Debian lab validation
+  - Validated on Debian 12 (FRR 8.4.4) and Debian 13 (FRR 10.3) with VPP 24.10
+  - FRR apply through `frr.conf` and `frr-reload.py`; mgmtd transactional backend removed
+  - `af_packet` interface driver, startup re-apply of persisted configuration, Linux VRF devices for routing instances
+  - Management services follow `system services` / `security netconf` on commit
+  - Debian-only packaging (RPM packaging removed)
+
 - **v0.6.x**: Advanced feature foundations
   - Management-plane config model for clustering, MPLS, VRRP, routing instances, class of service, and Web UI
   - etcd datastore backend selection for clustered candidate/running configuration
@@ -1349,7 +1371,7 @@ sudo vppctl show interface addr
   - Current command names: `arca-routerd` and `arca`
   - Generated gRPC API between daemon and CLI
   - SQLite-backed candidate/running datastore with commit history
-  - FRR transactional apply through management candidate datastore
+  - FRR transactional apply through the mgmtd candidate datastore (removed in v0.11)
   - Prometheus, health, SNMP, and Grafana observability
   - Obsolete command entrypoints removed
 

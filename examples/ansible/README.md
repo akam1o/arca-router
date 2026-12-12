@@ -26,10 +26,6 @@ brew install ansible
 # Ubuntu/Debian
 sudo apt install ansible python3-pip
 pip3 install ansible
-
-# RHEL/CentOS
-sudo yum install ansible python3-pip
-pip3 install ansible
 ```
 
 ### 2. Install NETCONF Collection

@@ -29,10 +29,20 @@ interfaces:
   #   driver: "rdma"
   #   description: "10G Backup"
 
+  # Kernel netdev example (using af_packet, e.g. virtio NICs in VMs)
+  # The host netdev at this PCI address must be dedicated to VPP;
+  # do not use the management NIC.
+  # - name: "ge-0/0/2"
+  #   pci: "0000:00:07.0"
+  #   driver: "af_packet"
+  #   description: "Lab link (virtio)"
+
 # Driver types:
-# - avf:  Intel Adaptive Virtual Function (native kernel driver)
-# - rdma: Mellanox RDMA (native kernel driver)
-# - dpdk: DPDK mode (advanced, not recommended for Phase 1)
+# - avf:       Intel Adaptive Virtual Function (native kernel driver)
+# - rdma:      Mellanox RDMA (native kernel driver)
+# - af_packet: Kernel netdev of the NIC at the PCI address. arca sets the VPP
+#              MTU to the host netdev MTU, uses MAC 02:fe:<last 4 bytes of the
+#              host MAC>, and disables ARP/IPv6 addrgen on the host netdev.
 
 # Interface naming convention:
 # - ge-X/Y/Z: Gigabit Ethernet (1GbE)

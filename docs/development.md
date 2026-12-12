@@ -33,7 +33,7 @@ This guide covers the development workflow, local build and test procedures, and
   curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin
   ```
 
-- **NFPM**: Package builder (for DEB/RPM)
+- **NFPM**: Package builder (for DEB)
   ```bash
   make install-nfpm
   ```
@@ -179,10 +179,6 @@ SOURCE_DATE_EPOCH=1609459200 make build
 # Verify reproducibility (DEB)
 make clean
 make deb-verify
-
-# Verify reproducibility (RPM)
-make clean
-make rpm-verify
 ```
 
 ---
@@ -363,7 +359,7 @@ arca-router uses GitHub Actions for continuous integration and deployment.
    - Generates coverage report
    - Uploads binaries as artifacts
 
-2. **build-packages** - Build DEB/RPM packages
+2. **build-packages** - Build DEB packages
    - Requires: build job success
    - Uses NFPM to create packages
    - Verifies package metadata
@@ -397,21 +393,22 @@ arca-router uses GitHub Actions for continuous integration and deployment.
 1. **create-release** - Build and create GitHub release
    - Extracts version from tag
    - Builds binaries with version
-   - Creates DEB/RPM packages
+   - Creates DEB packages for Debian 12, Debian 13, and Ubuntu 24.04
    - Generates SHA256 checksums
    - Extracts release notes from CHANGELOG.md
    - Creates GitHub Release
    - Uploads artifacts
 
 2. **verify-packages** - Test packages on multiple distros
-   - Matrix: Debian 12/13, Ubuntu 24.04, Rocky Linux 9
+   - Matrix: Debian 12/13, Ubuntu 24.04
    - Installs packages
    - Verifies binaries work
    - Checks systemd unit files
 
 **Release artifacts:**
-- `arca-router_<version>-1_amd64.deb`
-- `arca-router-<version>-1.x86_64.rpm`
+- `arca-router_<version>-1~debian12_amd64.deb`
+- `arca-router_<version>-1~debian13_amd64.deb`
+- `arca-router_<version>-1~ubuntu24.04_amd64.deb`
 - `SHA256SUMS`
 
 See [Release Process Guide](release-process.md) for details.
@@ -434,18 +431,6 @@ make deb-test
 make deb-verify
 ```
 
-**RPM Package (RHEL/Rocky/Alma):**
-```bash
-# Build RPM package
-make rpm
-
-# Test package contents and current package metadata expectations
-make rpm-test
-
-# Verify reproducibility
-make rpm-verify
-```
-
 ### Package Configuration
 
 Packages are configured via NFPM: [build/package/nfpm.yaml](../build/package/nfpm.yaml)
@@ -458,16 +443,17 @@ Packages are configured via NFPM: [build/package/nfpm.yaml](../build/package/nfp
 - Log directory: `/var/log/arca-router/`
 - Grafana dashboard: `/usr/share/arca-router/grafana/arca-routerd-dashboard.json`
 
-The v0.10 NFPM metadata targets amd64/x86_64 packages. Build package binaries
-in a Linux amd64 environment before running `make deb-package` or
-`make rpm-package`; the package targets reject missing or non-Linux-amd64
+The NFPM metadata targets amd64 DEB packages only; RPM packaging was removed
+in v0.11. Build package binaries in a Linux amd64 environment before running
+`make deb-package`; the package target reject missing or non-Linux-amd64
 binaries before invoking NFPM.
 
 **Post-install scripts:**
 - Creates `arca-router` user/group
-- Adds the service user to `vpp` and `frrvty`
-- Sets directory permissions
-- Warns when required FRR daemons such as `mgmtd=yes`, `vrrpd=yes`, or `bfdd=yes` are missing
+- Adds the service user to `vpp`, `frrvty`, and `frr`
+- Sets directory permissions, including `/etc/frr` (`0770 frr:frr` through `dpkg-statoverride`) and `/etc/frr/frr.conf` (group `frr`, `0660`)
+- Disables VPP `vrrp_plugin.so` in `/etc/vpp/startup.conf` (VPP must be restarted afterwards)
+- Warns when required FRR daemons such as `bgpd=yes`, `ospfd=yes`, `ospf6d=yes`, `vrrpd=yes`, or `bfdd=yes` are missing
 - Reloads systemd daemon
 
 ### Release Readiness Checks
@@ -492,9 +478,6 @@ make netconf-standard-xpath-evidence-verify
 
 # Re-run local release checks and verify required local evidence before sign-off
 make release-evidence-check
-
-# Run the live FRR mgmtd transactional apply smoke test
-make frr-mgmtd-smoke
 ```
 
 Attach the ncclient and libnetconf2 artifacts from either
@@ -513,9 +496,6 @@ The security audit requires an installed host. Attach the output to sign-off
 when that host is available, or record the missing host evidence as an accepted
 warning with owner and rationale.
 
-The FRR smoke test requires a host with FRR running, the standard daemon set enabled
-in `/etc/frr/daemons`, and `vtysh` access for the current user.
-
 ### Testing Packages in Docker
 
 **Debian 12:**
@@ -526,10 +506,11 @@ dpkg -i /packages/arca-router_*.deb || apt-get install -f -y
 /usr/sbin/arca-routerd --version
 ```
 
-**Rocky Linux 9:**
+**Debian 13:**
 ```bash
-docker run --rm -it -v $(pwd)/dist:/packages rockylinux:9 bash
-yum install -y /packages/arca-router-*.rpm
+docker run --rm -it -v $(pwd)/dist:/packages debian:13 bash
+apt-get update
+dpkg -i /packages/arca-router_*.deb || apt-get install -f -y
 /usr/sbin/arca-routerd --version
 ```
 
@@ -617,8 +598,7 @@ gh pr create                 # Create PR
 
 # Package development
 make deb                     # Build DEB
-make rpm                     # Build RPM
-make deb-test rpm-test       # Test packages
+make deb-test                # Test package
 
 # Release (maintainers only)
 git tag -a v0.10.0 -m "Release v0.10.0"

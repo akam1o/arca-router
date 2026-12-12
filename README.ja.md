@@ -13,7 +13,7 @@ arca-router は、VPP（Vector Packet Processing）と FRR（Free Range Routing�
 
 ## ステータス
 
-arca-router は v0.9.x の NETCONF/YANG and operational safety 実装を完了し、現在は v0.10.x の stabilization and compatibility フェーズです。この README は
+arca-router v0.11.x は、v0.10.x の stabilization and compatibility フェーズに続き、実機の Debian 12 / Debian 13 ホストで初めて検証したリリースラインです。この README は
 現在の統合デーモン経路を説明します。詳細なリリース履歴は
 [`CHANGELOG.md`](CHANGELOG.md)、今後の計画は [`ROADMAP.md`](ROADMAP.md) に
 集約しています。
@@ -23,7 +23,11 @@ arca-router は v0.9.x の NETCONF/YANG and operational safety 実装を完了�
 - VPP、FRR、NETCONF、gRPC を単一の `arca-routerd` プロセスに統合
 - Junos-like な `set` 設定構文とシン `arca` クライアント
 - 構造体ファースト設定モデル、差分ベース 2 フェーズコミット、ロールバック
-- FRR management candidate datastore 経由の transactional apply
+- 生成した `/etc/frr/frr.conf` と `frr-reload.py` による FRR apply、BGP/policy 変更後の BGP soft refresh
+- デーモン起動時に保存済み設定を VPP と FRR へ再適用し、VPP 再起動やホスト再起動後もインターフェース、アドレス、LCP pair、経路を復旧
+- 管理サービス（NETCONF、Prometheus metrics、Web UI、SNMP）は commit ごとに `system services` / `security netconf` に追従し、デーモン再起動は不要
+- `avf`、`rdma`、`af_packet` インターフェースドライバ
+- v0.11 で Debian 12（FRR 8.4.4）と Debian 13（FRR 10.3）のラボ検証を実施: eBGP v4/v6 と policy、OSPFv2/OSPFv3、BFD、VRRP、VRF、MPLS、再起動復旧、NETCONF、gRPC mTLS、Web/API RBAC、SNMP、Prometheus
 - clustering、VRRP、MPLS、routing instances、QoS、IPv6 parity、BFD、EVPN/VXLAN、streaming telemetry、NMS API 向け v0.6-v0.8 設定・observability 基盤
 - Prometheus、health、SNMP、Web UI、Grafana によるオブザーバビリティと認証付き Web 設定ワークフロー
 - SQLite または etcd ベースの candidate/running datastore とコミット履歴
@@ -36,19 +40,19 @@ arca-router は v0.9.x の NETCONF/YANG and operational safety 実装を完了�
 
 ### システム要件
 
-- **OS**: Debian 12（Bookworm）、Debian 13（Trixie）、または RHEL 9 / AlmaLinux 9 / Rocky Linux 9
+- **OS**: Debian 12（Bookworm）または Debian 13（Trixie）、amd64。Ubuntu 24.04 向け DEB もビルドしますが、ラボ検証は未実施です。
 - **CPU**: x86_64（マルチコア推奨、2+ cores）
 - **メモリ**: 4GB+ RAM（VPP は hugepages を使用）
-- **NIC**: Intel（AVF）または Mellanox（RDMA）互換 NIC
+- **NIC**: Intel（AVF）または Mellanox（RDMA）互換 NIC、または `af_packet` 経由の任意の kernel netdev（VM の virtio など）
 
 ### 必要ソフトウェア
 
 - **VPP 24.10 release series**: Vector Packet Processing フレームワーク
-  - [VPP Setup Guide (Debian)](docs/vpp-setup-debian.md) / [VPP Setup Guide (RHEL9)](docs/vpp-setup-rhel9.md)
+  - [VPP Setup Guide (Debian)](docs/vpp-setup-debian.md)
 
-- **FRR 8.0+**: 動的ルーティングプロトコルのための Free Range Routing
-  - [FRR Setup Guide (Debian)](docs/frr-setup-debian.md) / [FRR Setup Guide (RHEL9)](docs/frr-setup-rhel9.md)
-  - `/etc/frr/daemons` で `bgpd`、`ospfd`、`zebra`、`staticd`、`mgmtd`、`vrrpd`、`bfdd` を有効化してください
+- **FRR 8.4+ と `frr-pythontools`**: 動的ルーティングプロトコルのための Free Range Routing
+  - [FRR Setup Guide (Debian)](docs/frr-setup-debian.md)
+  - `/etc/frr/daemons` で `bgpd`、`ospfd`、`ospf6d`、`vrrpd`、`bfdd` を有効化してください（`zebra` と `staticd` は常に起動します。`mgmtd` は不要です）
 
 - **Go 1.25+**: ソースからビルドする場合（任意）
 
@@ -56,7 +60,7 @@ arca-router は v0.9.x の NETCONF/YANG and operational safety 実装を完了�
 
 ## クイックスタート
 
-VPP 24.10 release series と、arca-router 標準の FRR daemon set を有効化した FRR 8.0+ が必要です。
+VPP 24.10 release series と、`frr-pythontools` を含み arca-router 標準の FRR daemon set を有効化した FRR 8.4+ が必要です。
 
 ### 1. 前提ソフトをインストール
 
@@ -78,37 +82,30 @@ sudo apt-get install -y frr frr-pythontools
 # - docs/frr-setup-debian.md
 ```
 
-> Debian 注: Debian 12 は mgmtd のない FRR 8.4、Debian 13 は FRR 10.3 を同梱するため、arca-routerd はどちらでも FRR の file backend を自動選択します。[docs/frr-setup-debian.md](docs/frr-setup-debian.md#file-backend-setup-for-debian-frr) の手順でサービスに `/etc/frr` へのアクセスを許可してください。
-
-> RHEL 注: FD.io は RHEL9 向けに VPP 24.10 の RPM を配布していません。インストール前に [docs/vpp-setup-rhel9.md](docs/vpp-setup-rhel9.md) の手順で VPP をソースからビルドしてください。
-
-**RHEL 9 / AlmaLinux 9 / Rocky Linux 9**:
-```bash
-# Build VPP 24.10 RPMs from source (see docs/vpp-setup-rhel9.md), then install VPP + FRR
-sudo dnf install -y /path/to/vpp-24.10-*.rpm /path/to/vpp-plugin-core-24.10-*.rpm frr frr-pythontools
-```
+セットアップガイドに従い、`/etc/vpp/startup.conf` で `linux_cp_plugin.so` と
+`linux_nl_plugin.so` を、`/etc/frr/daemons` で必要な daemon を有効化してください。
 
 ### 2. arca-router をインストール
 
 **Debian 12 / Debian 13**:
 ```bash
-# Install DEB package
-sudo dpkg -i arca-router_*.deb
+# Install DEB package (install VPP and FRR first)
+sudo apt-get install -y ./arca-router_*.deb
+
+# Restart VPP so the startup.conf change made by the package takes effect
+sudo systemctl restart vpp
 
 # Verify installation
 /usr/sbin/arca-routerd --version
 arca --version
 ```
 
-**RHEL 9 / AlmaLinux 9 / Rocky Linux 9**:
-```bash
-# Install RPM package
-sudo dnf install -y ./arca-router-*.rpm
-
-# Verify installation
-/usr/sbin/arca-routerd --version
-arca --version
-```
+パッケージが FRR と VPP へのアクセスを自動で設定します。systemd unit は
+`SupplementaryGroups=vpp frrvty frr` と `/etc/frr` への書き込み権限付きで動作し、
+post-install script が `arca-router` をこれらのグループに追加して `/etc/frr` を
+`frr` グループに開放（`dpkg-statoverride ... 0770`）します。また、FRR `vrrpd` が
+VRRP advert を受信できるよう `/etc/vpp/startup.conf` で VPP の `vrrp_plugin.so`
+を無効化します。手動の drop-in や権限変更は不要です。
 
 root 以外の運用ユーザーで `arca` を使う場合は、そのログインユーザーを
 `arca-router` グループに追加し、ログインし直してください。
@@ -140,6 +137,12 @@ interfaces:
     driver: "avf"
     description: "LAN Interface"
 ```
+
+対応ドライバは `avf`、`rdma`、`af_packet` です。`af_packet` は指定した PCI
+アドレスの NIC の kernel netdev に VPP を接続します（VM の virtio NIC など）。
+arca-routerd は VPP の MTU を host netdev に合わせ、安定した MAC
+`02:fe:<host MAC の下位 4 byte>` を使い、host netdev の ARP と IPv6
+アドレス自動生成を無効化します。その NIC は VPP 専用とし、管理用 NIC は使わないでください。
 
 NIC の PCI アドレスを確認:
 
@@ -221,6 +224,8 @@ set security rate-limit per-user 20
 ```
 
 > NETCONF は `arca-routerd` に統合されています。別プロセスの NETCONF デーモンは不要です。`--netconf-listen` を省略した場合、`security netconf ssh enabled true`、または NETCONF SSH の listen address/port が設定されるまで NETCONF は無効のままです。有効化された NETCONF は、`listen-address` または `port` を設定しない限り `127.0.0.1:830` で待ち受けます。
+
+> NETCONF、Prometheus metrics、Web UI、SNMP は commit ごとに `system services` / `security netconf` に追従し、デーモン再起動は不要です。NETCONF ユーザーは `set security users user ...` から NETCONF user database に同期されます（`tools/netconf-userdb` で作成したユーザーは保持されます）。Web UI は平文 HTTP を提供するため、`system services web-ui listen-address` は loopback アドレスである必要があります。リモートから利用する場合は TLS reverse proxy を前段に置いてください。
 
 Standard NETCONF `:xpath` capability advertisement は default で有効です。
 advertised XPath filter を扱えない client との互換性確認が必要な場合のみ、
@@ -312,7 +317,7 @@ sudo vtysh -c 'show ip route'
 ### 前提
 
 - Go 1.25+
-- NFPM 2.35.0+（DEB/RPM パッケージング用）
+- NFPM 2.35.0+（DEB パッケージング用）
 
 ### 手順
 
@@ -330,9 +335,6 @@ make test
 # Build DEB package (nfpm config: build/package/nfpm.yaml)
 make deb
 
-# Build RPM package
-make rpm
-
 # Packages will be in dist/ directory
 ls -lh dist/
 ```
@@ -348,7 +350,6 @@ make generate-proto   # typed gRPC bindings を生成
 make test             # Run unit tests
 make integration-test # Run integration tests
 make package-lint     # Validate package metadata and service expectations
-make frr-mgmtd-smoke  # Run live FRR mgmtd smoke test
 make fmt              # Format code
 make vet              # Run go vet
 make check            # Run all checks (fmt, vet, test)
@@ -357,10 +358,7 @@ make install-nfpm     # Install NFPM tool
 make deb              # Build DEB package
 make deb-test         # Test DEB package metadata
 make deb-verify       # Verify DEB package reproducibility
-make rpm              # Build RPM package
-make rpm-test         # Test RPM package metadata
-make rpm-verify       # Verify reproducible build
-make packages         # Build both RPM and DEB packages
+make packages         # Build the DEB package
 ```
 
 ---
@@ -389,7 +387,7 @@ arca-router/
 │   │   └── plugin.go           # サウスバウンドプラグインインターフェース
 │   ├── southbound/
 │   │   ├── vpp/plugin.go       # VPP プラグイン（govpp）
-│   │   └── frr/plugin.go       # FRR プラグイン（transactional/file apply）
+│   │   └── frr/plugin.go       # FRR プラグイン（frr.conf + frr-reload.py による apply）
 │   ├── northbound/
 │   │   └── grpc/               # gRPC サーバ + クライアント
 │   │       ├── server.go       # セッション管理、設定操作
@@ -425,9 +423,7 @@ arca-router/
 - [Documentation Index](docs/README.md) - ドキュメント一覧
 - [Roadmap](ROADMAP.md) - 今後の機能計画
 - [VPP Setup Guide for Debian](docs/vpp-setup-debian.md) - Debian 向け VPP インストール
-- [VPP Setup Guide for RHEL9](docs/vpp-setup-rhel9.md) - RHEL9 向け VPP インストール
 - [FRR Setup Guide for Debian](docs/frr-setup-debian.md) - Debian 向け FRR インストール
-- [FRR Setup Guide for RHEL9](docs/frr-setup-rhel9.md) - RHEL9 向け FRR インストール
 - [設定仕様（日本語）](SPEC.ja.md) - 設定構文と意味
 - [Design Specification](SPEC.md) - アーキテクチャと設計判断（英語）
 - [JSON Schema Convention](docs/json-schema-convention.md) - 命名規約

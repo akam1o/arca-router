@@ -1,6 +1,6 @@
 # FRR Setup Guide for Debian 12 (Bookworm) / Debian 13 (Trixie)
 
-This guide covers FRR 8.0+ installation and configuration for arca-router.
+This guide covers FRR 8.4+ installation and configuration for arca-router.
 
 **Status**: FRR is **required** for dynamic routing and VRRP-based HA.
 
@@ -12,11 +12,8 @@ This guide covers FRR 8.0+ installation and configuration for arca-router.
 - VPP 24.10 already installed and running (see [vpp-setup-debian.md](vpp-setup-debian.md))
 - Root or sudo access
 
-> **Debian 12 / 13**: Debian 12 ships FRR 8.4 (no mgmtd) and Debian 13 ships
-> FRR 10.3. arca-routerd detects the FRR version at startup and uses the file
-> backend instead of the transactional backend on both, so complete
-> [File Backend Setup for Debian FRR](#file-backend-setup-for-debian-frr) after
-> the common steps below.
+arca-router has been lab-verified with the distribution FRR packages: FRR 8.4.4
+on Debian 12 and FRR 10.3 on Debian 13. FRR 8.4 or later is required.
 
 ---
 
@@ -33,12 +30,12 @@ sudo apt-get install -y frr frr-pythontools
 
 # Verify installation
 vtysh --version
-# Expected: FRRouting 8.x.x ...
+# Expected: FRRouting 8.4.x (Debian 12) or 10.3 (Debian 13)
 ```
 
 **Installed components**:
 - `frr`: Main FRR package (all daemons)
-- `frr-pythontools`: Includes `frr-reload.py` for the optional `--frr-apply-mode=file` recovery backend
+- `frr-pythontools`: Includes `frr-reload.py`, which arca-routerd uses to apply configuration. The `arca-router` package depends on it.
 
 ---
 
@@ -52,17 +49,14 @@ Edit `/etc/frr/daemons`:
 sudo vi /etc/frr/daemons
 ```
 
-**Enable the following daemons** (FRR 8.4 on Debian 12 has no `mgmtd`; omit that line there):
+**Enable the following daemons**:
 
 ```bash
-# /etc/frr/daemons - REQUIRED for arca-router v0.7+
+# /etc/frr/daemons - REQUIRED for arca-router
 
 bgpd=yes
 ospfd=yes
 ospf6d=yes
-zebra=yes
-staticd=yes
-mgmtd=yes
 vrrpd=yes
 bfdd=yes
 
@@ -80,7 +74,7 @@ pbrd=no
 fabricd=no
 pathd=no
 
-# Integrated config file (used by FRR and the optional file backend)
+# Integrated config file (/etc/frr/frr.conf, written by arca-routerd)
 vtysh_enable=yes
 zebra_options="  -A 127.0.0.1 -s 90000000"
 bgpd_options="   -A 127.0.0.1"
@@ -88,158 +82,117 @@ ospfd_options="  -A 127.0.0.1"
 staticd_options=""
 ```
 
-On FRR 9.0+ (including Debian 13's FRR 10.3), `zebra`, `staticd`, and `mgmtd`
-are always started and have no entry in `/etc/frr/daemons`; enable the other
-daemons listed above.
+`zebra` and `staticd` always run. On FRR 8.4 (Debian 12) the file may still
+contain `zebra=yes` and `staticd=yes` lines; leave them enabled. On FRR 9.0+
+(Debian 13's FRR 10.3) `zebra`, `staticd`, and `mgmtd` are always started and
+have no entry in `/etc/frr/daemons`. arca-router does not use `mgmtd` and does
+not require it to be enabled.
 
 **Key daemons for arca-router**:
 - `zebra`: Routing information base (RIB) manager
-- `bgpd`: BGP routing protocol
-- `ospfd`: OSPF routing protocol
 - `staticd`: Static route management
-- `mgmtd`: Transactional management datastore used by arca-router v0.5+
+- `bgpd`: BGP routing protocol
+- `ospfd`: OSPFv2 routing protocol
+- `ospf6d`: OSPFv3 routing protocol
 - `vrrpd`: VRRP daemon used for appliance-style control-plane HA
 - `bfdd`: BFD peer monitoring daemon used for fast-failure detection
 
-### 3. Configure FRR Apply Access
+### 3. FRR Permissions (Configured by the Package)
 
-By default, `arca-router` applies FRR changes through the FRR management candidate datastore via `vtysh`. This requires `mgmtd=yes`, the standard `vrrpd=yes` HA daemon, `bfdd=yes` for BFD workflows, and `frrvty` group access. The transactional backend covers VRRP, explicit BFD sessions/profiles, static route BFD monitoring, profile-less BGP BFD, and profile-less OSPF BFD. arca-routerd automatically falls back to the file backend for OSPFv3 and BGP/OSPF BFD profile bindings until FRR exposes those management YANG paths.
+The `arca-router` package configures FRR access automatically; no manual
+group changes or systemd drop-ins are needed:
 
-When VRRP is configured, arca-routerd also prepares arca-owned Linux macvlan interfaces on the LCP interface before applying FRR. It stores prepared interface names in `/var/lib/arca-router/vrrp-interfaces.json` so cleanup survives daemon restarts. The packaged systemd unit grants `CAP_NET_ADMIN`, which is required for this macvlan and virtual-address reconciliation.
+- The packaged systemd unit runs `arca-routerd` with
+  `SupplementaryGroups=vpp frrvty frr` and adds `/etc/frr` to `ReadWritePaths`.
+- The post-install script adds the `arca-router` user to the `vpp`, `frrvty`,
+  and `frr` groups.
+- Debian's `frr` package keeps `/etc/frr` closed to other users (`0750` on
+  Debian 12, `0700` through `dpkg-statoverride` on Debian 13). The post-install
+  script runs
+  `dpkg-statoverride --update --add --force-statoverride-add frr frr 0770 /etc/frr`
+  and sets `/etc/frr/frr.conf` to group `frr`, mode `0660`.
 
-arca-routerd polls FRR VRRP operational state with `vtysh -c "show vrrp json"` for HA convergence status, and BFD operational state with `show bfd peers json` plus per-peer counter reads. The `arca-router` service user must retain `frrvty` group access so these read-only commands work in addition to transactional configuration applies.
+Install FRR before the `arca-router` package so these groups and paths exist.
+If FRR was installed afterwards, reinstall the package
+(`sudo apt-get install --reinstall ./arca-router_*.deb`) to rerun the
+post-install script.
 
-If you plan to use the recovery backend `--frr-apply-mode=file`, or OSPFv3 / BFD profile bindings that require the automatic file fallback, also allow the `frr` group to write `/etc/frr/frr.conf`:
+When VRRP is configured, arca-routerd also prepares arca-owned Linux macvlan interfaces on the LCP interface before applying FRR. It stores prepared interface names in `/var/lib/arca-router/vrrp-interfaces.json` so cleanup survives daemon restarts. The packaged systemd unit grants `CAP_NET_ADMIN`, which is required for this macvlan and virtual-address reconciliation. VRRP also requires VPP's own `vrrp_plugin.so` to be disabled; see [vpp-setup-debian.md](vpp-setup-debian.md).
 
-```bash
-# Optional: only required for --frr-apply-mode=file or automatic file fallback features
-sudo chown root:frr /etc/frr/frr.conf
-sudo chmod 0660 /etc/frr/frr.conf
+arca-routerd polls FRR VRRP operational state with `vtysh -c "show vrrp json"` for HA convergence status, and BFD operational state with `show bfd peers json` plus per-peer counter reads.
 
-# Verify permissions
-ls -l /etc/frr/frr.conf
-# Expected: -rw-rw---- 1 root frr ... /etc/frr/frr.conf
-```
-
-### 4. Add arca-router User to FRR Groups
-
-**Note**: The `arca-router` user will be created automatically when you install the `arca-router` package. Complete this step after installing the `arca-router` package.
-
-```bash
-# Required for transactional apply through vtysh
-sudo usermod -aG frrvty arca-router
-
-# Optional: only required for --frr-apply-mode=file or automatic file fallback features
-sudo usermod -aG frr arca-router
-
-# Verify group membership
-groups arca-router
-# Expected: arca-router : arca-router vpp frrvty (and frr if file backend or fallback is enabled)
-```
-
-### 5. Start FRR Service
+### 4. Start FRR Service
 
 ```bash
 # Enable FRR to start on boot
 sudo systemctl enable frr
 
-# Start FRR
-sudo systemctl start frr
+# Start FRR (restart if it was already running when /etc/frr/daemons changed)
+sudo systemctl restart frr
 
 # Check status
 sudo systemctl status frr
 ```
 
-### 6. Verify FRR is Running
+### 5. Verify FRR is Running
 
 ```bash
 # Check FRR service status
 sudo systemctl status frr
 
 # Verify daemons are running
-ps aux | grep -E 'zebra|bgpd|ospfd|ospf6d|staticd|mgmtd|vrrpd|bfdd'
+ps aux | grep -E 'zebra|bgpd|ospfd|ospf6d|staticd|vrrpd|bfdd'
 
 # Test FRR CLI (vtysh)
 sudo vtysh -c 'show version'
-# Expected: FRRouting 8.x.x ...
+
+# Verify frr-reload.py is installed
+ls -l /usr/lib/frr/frr-reload.py
 
 # Check running configuration
 sudo vtysh -c 'show running-config'
 ```
 
----
-
-## File Backend Setup for Debian FRR
-
-The transactional backend needs FRR 9.x. FRR 8.x (Debian 12) has no mgmtd, and
-FRR 10's mgmtd does not accept the protocol YANG paths that the transactional
-backend generates (bgpd, ospfd, bfdd, and vrrpd are not mgmtd clients). On
-those releases arca-routerd logs a warning and applies configuration through
-the file backend even when `--frr-apply-mode=transactional` (the default) is
-set:
-
-```
-WARN FRR release does not support the transactional apply backend; using the file backend frr_version=8.4
-```
-
-Debian's `frr` package keeps `/etc/frr` closed to other users (`0750 frr:frr`
-on Debian 12; `0700 frr:frr` through `dpkg-statoverride` on Debian 13), so the
-file backend also needs directory access:
+After installing the `arca-router` package, verify the service user's groups:
 
 ```bash
-# Let members of the frr group traverse and replace files in /etc/frr
-sudo dpkg-statoverride --update --add --force-statoverride-add frr frr 0770 /etc/frr
-# Allow the frr group to update frr.conf
-sudo chown frr:frr /etc/frr/frr.conf
-sudo chmod 0660 /etc/frr/frr.conf
-
-# Add arca-router to the frr group (after installing the arca-router package)
-sudo usermod -aG frr arca-router
-
-# Grant the service the frr group and /etc/frr writes through a local drop-in
-sudo mkdir -p /etc/systemd/system/arca-routerd.service.d
-sudo tee /etc/systemd/system/arca-routerd.service.d/frr-file-backend.conf <<'EOF'
-[Service]
-SupplementaryGroups=frr
-ReadWritePaths=/etc/frr
-EOF
-sudo systemctl daemon-reload
-sudo systemctl restart arca-routerd
+groups arca-router
+# Expected: arca-router : arca-router vpp frrvty frr
 ```
-
-Without the `frr` group, `vtysh` run by `arca-router` also prints
-`Can't open configuration file /etc/frr/vtysh.conf due to 'Permission denied'`
-and a `vtysh_pam` account warning. These warnings do not stop the command;
-arca-routerd ignores them when classifying FRR errors.
 
 ---
 
 ## Configuration Management
 
-### FRR Apply Backend
+### FRR Apply
 
-`arca-router` generates an FRR view from the router model, then applies it through the selected backend.
+`arca-router` generates an FRR configuration from the router model on every
+commit and at daemon startup:
 
-**Configuration apply methods**:
+1. Validates the generated configuration with `vtysh --dryrun --inputfile`.
+2. Writes it to `/etc/frr/frr.conf`.
+3. Applies it with `frr-reload.py --stdout --rundir <tmp> --reload`, which
+   computes the difference against the running FRR configuration.
+4. Falls back to `vtysh -f /etc/frr/frr.conf` only if `frr-reload.py` is not
+   installed.
 
-1. **Method A: transactional management** (default)
-   - Enabled with `--frr-apply-mode=transactional`
-   - Uses FRR management commands through `vtysh`
-   - Runs candidate `commit check`, `commit apply`, then `write memory`
-   - Requires `mgmtd=yes` and `frrvty` group access
-   - Automatically falls back to the file backend for OSPFv3 and BGP/OSPF BFD profile bindings
+After BGP or policy changes, arca-routerd soft-refreshes the BGP peers.
+Invalid configurations are rejected with detailed error messages.
 
-2. **Method B: file backend** (recovery)
-   - Enabled with `--frr-apply-mode=file`
-   - Writes `/etc/frr/frr.conf`
-   - Uses `/usr/lib/frr/frr-reload.py --reload`, then falls back to `vtysh -f /etc/frr/frr.conf`
-   - Required directly, or through automatic fallback, for OSPFv3 until FRR exposes core `ospf6d` management YANG paths
-   - Packaged systemd units do not grant `/etc/frr` write access by default; add a local drop-in with the `frr` group and `ReadWritePaths=/etc/frr` before using this backend.
+Do not edit `/etc/frr/frr.conf` by hand; arca-routerd overwrites it on the next
+commit or restart.
 
-**Validation**:
-- Transactional apply validates with FRR management `commit check`
-- File backend validates with `vtysh --dryrun --inputfile` before applying
-- Invalid configurations are rejected with detailed error messages
+The `--frr-apply-mode` flag is deprecated. `file` is accepted for
+compatibility; `transactional` is rejected because the FRR management
+(mgmtd) backend was removed. FRR mgmtd in every release up to 10.3 manages only
+staticd, zebra, and RIP, so it cannot apply BGP, OSPF, BFD, or VRRP.
+
+### Routing Instances (VRF)
+
+For each routing instance, arca-routerd creates a Linux VRF device named after
+the instance (using the VPP table ID derived from the route-distinguisher) and
+enslaves the instance's LCP taps to it. FRR learns the VRF from the kernel. The
+VRF device is removed when the routing instance is deleted.
 
 ---
 
@@ -255,27 +208,33 @@ sudo tail -f /var/log/frr/frr.log
 
 **Common issues**:
 - **Daemon not enabled**: Check `/etc/frr/daemons` and ensure required daemons are set to `yes`
-- **Configuration syntax error**: Check the arca-routerd log for the failing backend command. For `--frr-apply-mode=file` or automatic file fallback, run `sudo vtysh --dryrun --inputfile /etc/frr/frr.conf` to validate the generated file.
+- **Configuration syntax error**: Check the arca-routerd log for the failing command, and run `sudo vtysh --dryrun --inputfile /etc/frr/frr.conf` to validate the generated file.
 
-### Permission Denied on /etc/frr/frr.conf (file backend or fallback only)
+### Permission Denied on /etc/frr
 
-**Symptom**: `arca-routerd --frr-apply-mode=file` or an OSPFv3 / BFD profile binding commit fails with "permission denied" writing to `/etc/frr/frr.conf`
+**Symptom**: an arca-routerd commit fails with "permission denied" writing to `/etc/frr/frr.conf`
 
-**Solution**:
+**Solution**: Verify the settings that the package post-install script applies:
+
 ```bash
-# Check file permissions
+# Directory must be 0770 frr:frr
+ls -ld /etc/frr
+dpkg-statoverride --list /etc/frr
+
+# frr.conf must be group frr, mode 0660
 ls -l /etc/frr/frr.conf
 
-# Fix ownership and permissions
-sudo chown root:frr /etc/frr/frr.conf
-sudo chmod 0660 /etc/frr/frr.conf
-
-# Verify arca-router is in frr group for the file backend
-groups arca-router | grep frr
-
-# If not, add to group
-sudo usermod -aG frr arca-router
+# arca-router must be in the frr and frrvty groups
+groups arca-router
 ```
+
+If FRR was installed after `arca-router`, reinstall the `arca-router` package
+and restart the service.
+
+`vtysh` may print `Can't open configuration file /etc/frr/vtysh.conf due to
+'Permission denied'` or a `vtysh_pam` account warning when run as
+`arca-router`. These warnings do not stop the command; arca-routerd ignores
+them when classifying FRR errors.
 
 ### BGP/OSPF Routes Not Appearing
 
@@ -285,6 +244,9 @@ sudo vtysh -c 'show ip route'
 sudo vtysh -c 'show bgp summary'
 sudo vtysh -c 'show ip ospf neighbor'
 ```
+
+arca-router generates `no bgp ebgp-requires-policy`, so eBGP routes are
+accepted without an import policy (Junos semantics).
 
 **Check LCP status** (VPP interfaces visible in Linux):
 ```bash
@@ -298,6 +260,13 @@ ip route show
 **Verify route synchronization**:
 - FRR → Kernel: `ip route show`
 - Kernel → VPP: `sudo vppctl show ip fib`
+
+### VRRP Peers Do Not See Each Other
+
+Both routers stay in Master state when VPP's `vrrp_plugin.so` is loaded,
+because it drops VRRP adverts before FRR `vrrpd` sees them. Check that
+`/etc/vpp/startup.conf` contains `plugin vrrp_plugin.so { disable }` and that
+VPP was restarted afterwards (see [vpp-setup-debian.md](vpp-setup-debian.md)).
 
 ---
 

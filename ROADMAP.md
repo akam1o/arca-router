@@ -13,8 +13,7 @@ Focus: expand the hardened unified daemon into higher-level router features.
   - Runtime config synchronization through etcd running revision polling
   - Commit-time consistency guard between cluster sync config and the active etcd datastore backend
   - Cluster and config sync observability through Web UI status and Prometheus metrics
-  - FRR VRRP config generation through the file apply backend
-  - FRR VRRP transactional apply through the management candidate datastore
+  - FRR VRRP config generation through the generated FRR configuration
   - VRRP Linux macvlan preparation for FRR vrrpd
   - FRR VRRP operational state polling for control-plane HA
   - VPP LCP cache reconciliation status through Web UI, Prometheus, and SNMP
@@ -69,7 +68,7 @@ Focus: deliver data-center overlay support and richer external observability.
 
 - **EVPN / VXLAN**
   - L2/L3 VNI configuration model with CLI, validation, diff, and NETCONF/YANG coverage
-  - FRR EVPN control-plane generation through the FRR file backend
+  - FRR EVPN control-plane generation in the generated FRR configuration
   - VPP VXLAN L2/L3 multicast and unicast remote-VTEP dataplane plumbing
 - **Streaming telemetry**
   - Structured gRPC telemetry event stream with JSON payload schemas for selected config, daemon, and routing state paths
@@ -163,6 +162,36 @@ Focus: complete final pre-stable stabilization and compatibility work.
     accepted v0.11 deferred gates)
   - Support matrix (published through compatibility policy and release readiness docs)
   - Operational runbooks (v0.10 runbook documented)
+
+## v0.11.x - Debian Lab Validation
+
+Focus: validate arca-router on real Debian hosts and fix what the lab exposed.
+
+- **Lab validation**
+  - Two KVM VMs (Debian 12.15 with FRR 8.4.4, Debian 13.8 with FRR 10.3) on
+    VPP 24.10 from the FD.io bookworm repository, linked back-to-back through
+    `af_packet`
+  - Verified eBGP IPv4/IPv6 with import/export policy, OSPFv2/OSPFv3, BFD,
+    VRRP failover and preempt, VRF, MPLS enablement, restart recovery of
+    VPP/FRR/arca-routerd, NETCONF (ncclient), gRPC mTLS role mapping, Web/API
+    RBAC, SNMP, and Prometheus
+- **Platform**
+  - Debian 12 and Debian 13 only; RHEL-family support and RPM packaging removed
+  - FRR applied through `frr.conf` and `frr-reload.py`; the mgmtd transactional
+    backend was removed because FRR mgmtd cannot apply BGP, OSPF, BFD, or VRRP
+  - Package configures FRR group and `/etc/frr` access and disables VPP's
+    `vrrp_plugin.so`
+  - `af_packet` interface driver for kernel netdevs such as virtio NICs
+- **Fixes**
+  - Persisted configuration re-applied to VPP and FRR at startup
+  - Management services follow `system services` / `security netconf` on commit
+  - Junos BGP semantics (`no bgp ebgp-requires-policy`), protocol
+    redistribution from export policies, and soft refresh after policy changes
+  - Linux VRF devices for routing instances; MPLS table created automatically
+  - NETCONF users synced from `security users`; lock handling after commit
+- **Future work**
+  - EVPN end-to-end: FRR learns VNIs only from kernel VXLAN devices, so EVPN
+    routes are not exchanged with VPP VXLAN tunnels yet
 
 ## v0.11.x - Deferred Lab Compatibility Gates
 

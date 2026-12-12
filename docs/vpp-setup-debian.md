@@ -101,10 +101,12 @@ socksvr {
   default
 }
 
-## The linux-cp and linux-nl plugins are disabled by default in VPP 24.10
+## The linux-cp and linux-nl plugins are disabled by default in VPP 24.10.
+## VPP's own VRRP plugin must be disabled so FRR vrrpd receives VRRP adverts.
 plugins {
   plugin linux_cp_plugin.so { enable }
   plugin linux_nl_plugin.so { enable }
+  plugin vrrp_plugin.so { disable }
 }
 
 ## Linux Control Plane (LCP) plugin configuration
@@ -128,8 +130,20 @@ cpu {
 
 **Key settings**:
 - `unix { gid vpp }` and `api-segment { gid vpp }`: Allow the `arca-router` user (member of `vpp` group) to access the API socket
-- `plugins { ... }`: Enables the `linux_cp` and `linux_nl` plugins, which VPP 24.10 ships disabled
+- `plugins { ... }`: Enables the `linux_cp` and `linux_nl` plugins, which VPP 24.10 ships disabled, and disables `vrrp_plugin.so`
 - `linux-cp { lcp-sync lcp-auto-subint }`: Enables LCP plugin for Linux kernel integration
+
+VPP's `vrrp_plugin.so` consumes VRRP adverts (IP protocol 112) and drops those
+for virtual routers it does not know, so FRR `vrrpd` on the LCP taps never hears
+its peers. The `arca-router` package post-install script adds
+`plugin vrrp_plugin.so { disable }` to the `plugins` section of
+`/etc/vpp/startup.conf` (or appends a `plugins` section) unless the file
+already configures `vrrp_plugin.so`. Restart VPP after installing the package
+so the change takes effect:
+
+```bash
+sudo systemctl restart vpp
+```
 
 The packaged `startup.conf` logs to `/var/log/vpp/vpp.log`, but the package
 does not create that directory. Create it before restarting VPP:
@@ -138,16 +152,17 @@ does not create that directory. Create it before restarting VPP:
 sudo mkdir -p /var/log/vpp
 ```
 
-### 4. Create VPP Group and Add User
+### 4. VPP Group Access
 
-**Note**: The `arca-router` user will be created automatically when you install the `arca-router` package. If you want to test VPP before installing `arca-router`, skip the `usermod` command and come back after package installation.
+The VPP package creates the `vpp` group. The `arca-router` package creates the
+`arca-router` user, adds it to the `vpp` group, and the packaged systemd unit
+sets `SupplementaryGroups=vpp frrvty frr`. Install VPP before the
+`arca-router` package so the group exists.
 
 ```bash
-# Create vpp group (usually created by VPP package)
-sudo groupadd vpp 2>/dev/null || true
-
-# Add arca-router user to vpp group (after arca-router package installation)
-sudo usermod -aG vpp arca-router
+# Verify after installing the arca-router package
+groups arca-router
+# Expected: arca-router : arca-router vpp frrvty frr
 ```
 
 ### 5. Start VPP Service
@@ -177,7 +192,44 @@ sudo vppctl show version
 # Verify LCP plugins are loaded
 sudo vppctl show plugins | grep -E 'linux_(cp|nl)'
 # Expected: linux_cp_plugin.so and linux_nl_plugin.so
+
+# Verify the VRRP plugin is not loaded
+sudo vppctl show plugins | grep vrrp
+# Expected: no output
 ```
+
+### 7. Interface Drivers
+
+arca-routerd creates VPP interfaces from `/etc/arca-router/hardware.yaml`.
+Supported drivers are `avf`, `rdma`, and `af_packet`:
+
+- `avf`: Intel Adaptive Virtual Function (SR-IOV VF)
+- `rdma`: Mellanox/NVIDIA ConnectX via RDMA
+- `af_packet`: Attaches VPP to the kernel netdev of the NIC at the given PCI
+  address. Useful for virtio NICs in VMs and lab hosts.
+
+For `af_packet`, arca-routerd sets the VPP L3 MTU to the host netdev MTU, uses
+a stable MAC address `02:fe:<last 4 bytes of the host MAC>` for the VPP
+interface and its LCP tap, and disables ARP and IPv6 address generation on the
+host netdev. The host netdev must be dedicated to VPP; do not use the
+management NIC.
+
+```yaml
+interfaces:
+  - name: "ge-0/0/1"
+    pci: "0000:00:07.0"
+    driver: "af_packet"
+    description: "Lab link (virtio)"
+```
+
+### Restart Recovery
+
+At startup arca-routerd re-applies the persisted configuration to VPP and FRR,
+so interfaces, addresses, LCP pairs, and routes are restored after a VPP
+restart or host reboot. The packaged unit declares `Requires=vpp.service`, so
+`sudo systemctl restart vpp` also restarts `arca-routerd`. If VPP restarts
+any other way, restart `arca-routerd` with
+`sudo systemctl restart arca-routerd`.
 
 ### Debian 13 Notes
 

@@ -208,11 +208,12 @@ FRR doesn't need special configuration for linux-cp integration. Standard FRR se
 ```
 bgpd=yes
 ospfd=yes
-zebra=yes
-staticd=yes
-mgmtd=yes
+ospf6d=yes
 vrrpd=yes
+bfdd=yes
 ```
+
+`zebra` and `staticd` always run. See [frr-setup-debian.md](frr-setup-debian.md).
 
 ### zebra Configuration
 

@@ -1,6 +1,47 @@
 # Changelog
 
-## v0.10.x - Stabilization and Compatibility (current)
+## v0.11.0 - Debian Lab Validation (current)
+
+First release validated end to end on real hosts: two KVM routers (Debian 13.8 with FRR 10.3, Debian 12.15 with FRR 8.4.4, VPP 24.10.0-1~gb3a21b9b0~b12) connected back to back through VPP. Verified: interfaces, addresses, and LCP pairs; eBGP IPv4/IPv6 with import and export policies; OSPFv2 and OSPFv3; BFD; VRRP failover and preemption; routing instances; MPLS enable; recovery after VPP, FRR, and arca-routerd restarts; NETCONF (ncclient), gRPC mTLS with role mapping, Web/NMS API RBAC, SNMP, and Prometheus.
+
+### Breaking changes
+
+- **Debian only**: RPM packages and RHEL/Rocky/Alma documentation are removed. Supported: Debian 12 and Debian 13 (amd64); the Ubuntu 24.04 DEB is built but not lab-verified
+- **Transactional FRR backend removed**: FRR mgmtd only manages staticd, zebra, and RIP in every release up to 10.3, so it could never apply BGP, OSPF, BFD, or VRRP. arca-routerd always writes `frr.conf` and applies it with `frr-reload.py`. `--frr-apply-mode` is deprecated: `file` is accepted, `transactional` fails at startup. `make frr-mgmtd-smoke` is removed
+- **FRR 8.4+ and frr-pythontools required**: the package now depends on `frr (>= 8.4)` and `frr-pythontools (>= 8.4)`
+- **web-ui listen-address must be loopback**: commit now rejects other addresses; the daemon already refused to serve plaintext HTTP on them, so such a commit left it unable to start
+
+### Packaging
+
+- The systemd unit grants the `frr` group and `/etc/frr` write access, and postinst opens `/etc/frr` to the `frr` group (`dpkg-statoverride`); no manual drop-in is needed
+- postinst disables VPP's `vrrp_plugin.so` in `/etc/vpp/startup.conf`; it dropped VRRP adverts before FRR vrrpd saw them
+- Release `SHA256SUMS` lists the asset names GitHub publishes, so `sha256sum -c` works on downloaded files
+
+### Dataplane (VPP)
+
+- **af_packet driver**: `driver: "af_packet"` in `hardware.yaml` attaches VPP to a NIC's kernel netdev (for example virtio NICs in VMs); the PCI lookup follows `virtio<N>/net`. The VPP L3 MTU follows the host netdev, the MAC is stable across VPP restarts, the LCP tap uses the VPP MAC, and the kernel is kept off the host netdev
+- **Startup reconciliation**: the persisted configuration is reapplied at startup, so interfaces, addresses, LCP pairs, and routing come back after a VPP restart or reboot; existing VPP objects are adopted
+- **Routing instances**: a Linux VRF device with the VPP table ID is created per instance and the instance's LCP taps are enslaved to it, so FRR VRF configuration and kernel-to-VPP route sync work
+- **MPLS**: MPLS table 0 is created before MPLS is enabled on an interface
+- **Known limitation**: EVPN/VXLAN is applied to VPP and rendered into FRR, but FRR only learns VNIs from kernel VXLAN devices, so EVPN routes are not exchanged
+
+### Control plane (FRR)
+
+- BGP: `no bgp ebgp-requires-policy` (Junos semantics), `redistribute` for protocols matched by export policies, and a soft refresh after BGP or policy changes
+- `frr.conf` closes every node with `exit` (FRR 8.4 rejected OSPFv3 configs otherwise), anchors every managed interface so `frr-reload.py` never runs `no interface`, and emits VRF stanzas only when they carry settings
+- A failed `frr-reload.py` is no longer retried with `vtysh -f`, which could not remove deleted configuration
+- VRRP macvlans are created without `addrgenmode` in `RTM_NEWLINK`, which Linux rejects
+- vtysh stdout is read separately from stderr, so BFD/VRRP status no longer fails on PAM warnings
+- BGP neighbor state no longer randomly shows `OK` instead of `Established`
+
+### Management plane
+
+- NETCONF, metrics, web, and SNMP follow `system services` and `security netconf` on every commit without a restart
+- NETCONF authenticates users from `security users`; read-only users may send `<close-session>`; `<commit>` keeps the session's candidate lock
+- `arca` reports the TLS error behind a failed gRPC TCP connection instead of `context deadline exceeded`
+- A startup interrupted by a stop request is logged as a shutdown, not a daemon failure
+
+## v0.10.x - Stabilization and Compatibility
 
 - **Debian 13 support**: Debian 13 (Trixie) is now a documented target, verified on Debian 13.8 with FD.io VPP 24.10 (bookworm packages) and Debian's FRR 10.3; Debian 12.15 was re-verified with the same VPP build and Debian's FRR 8.4.4, and the VPP/FRR Debian setup guides cover both releases
 - **FRR version-based backend selection**: `arca-routerd` detects the FRR version at startup and uses the file backend outside FRR 9.x, because FRR 8.x has no mgmtd and FRR 10 mgmtd does not accept the generated bgpd/ospfd/bfdd/vrrpd paths
