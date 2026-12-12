@@ -300,6 +300,10 @@ jobs:
         DEB_PKG="$(ls -1 packages/*${{ matrix.os.deb_suffix }}*.deb | head -n 1)"
         echo "Inspecting: ${DEB_PKG}"
         dpkg-deb -I "${DEB_PKG}" >/dev/null
+        # dpkg-deb -f parses the control file strictly (e.g. duplicate fields), like dpkg -i does.
+        test "$(dpkg-deb -f "${DEB_PKG}" Package)" = "arca-router"
+        test "$(dpkg-deb -f "${DEB_PKG}" Section)" = "net"
+        test "$(dpkg-deb -f "${DEB_PKG}" Priority)" = "optional"
         FILES="$(dpkg-deb -c "${DEB_PKG}" | awk '{p=$NF; sub(/^\.\//, "", p); if (p !~ /^\//) p="/" p; print p}')"
         for expected in \
           /usr/sbin/arca-routerd \

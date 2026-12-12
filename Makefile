@@ -132,7 +132,7 @@ rpm-package: package-lint package-binary-arch-check ## Build RPM package (assume
 	@echo "RPM package created:"
 	@ls -lh $(DIST_DIR)/*.rpm
 
-deb: build deb-package ## Build DEB package (for Debian Bookworm)
+deb: build deb-package ## Build DEB package (for Debian 12/13 and Ubuntu 24.04)
 
 deb-package: package-lint package-binary-arch-check ## Build DEB package (assumes binaries already built)
 	@echo "Building DEB package..."
@@ -181,6 +181,7 @@ rpm-verify: ## Verify RPM package reproducibility (requires clean dist/)
 deb-test: deb ## Build and test DEB package metadata
 	@echo "Testing DEB package..."
 	@dpkg-deb -I $(DIST_DIR)/arca-router_*.deb
+	@test "$$(dpkg-deb -f $(DIST_DIR)/arca-router_*.deb Section)" = "net"
 	@echo ""
 	@echo "DEB contents:"
 	@dpkg-deb -c $(DIST_DIR)/arca-router_*.deb
