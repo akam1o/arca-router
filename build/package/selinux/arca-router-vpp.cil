@@ -1,0 +1,5 @@
+; Permissions VPP needs for af_packet interfaces that vpp-selinux-policy lacks:
+; the netlink link query and the ioctl control socket. Without them VPP hangs
+; creating the interface.
+(allow vpp_t self (netlink_route_socket (nlmsg_read)))
+(allow vpp_t self (tcp_socket (create ioctl)))
