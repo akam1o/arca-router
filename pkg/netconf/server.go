@@ -122,9 +122,11 @@ func (s *Server) HandleRPC(ctx context.Context, sess *Session, rpc *RPC) *RPCRep
 // checkRBAC enforces role-based access control per design document Section 4
 func (s *Server) checkRBAC(role, operation string) *RPCError {
 	// Define RBAC matrix per design document
+	// Every role may end its own session (RFC 6241 section 7.8).
 	readOnlyOps := map[string]bool{
-		"get-config": true,
-		"get":        true,
+		"get-config":    true,
+		"get":           true,
+		"close-session": true,
 	}
 
 	operatorOps := map[string]bool{

@@ -66,6 +66,7 @@ func (s *Server) handleCommit(ctx context.Context, sess *Session, rpc *RPC) *RPC
 		User:      sess.Username,
 		SourceIP:  sess.RemoteAddr(),
 		Message:   fmt.Sprintf("NETCONF commit by %s", sess.Username),
+		KeepLock:  true,
 	}
 
 	persist := func(ctx context.Context) (string, error) {
@@ -88,8 +89,6 @@ func (s *Server) handleCommit(ctx context.Context, sess *Session, rpc *RPC) *RPC
 		log.Printf("[NETCONF] Commit failed for session %s: %v", sess.ID, err)
 		return NewErrorReply(rpc.MessageID, commitFailureError(err))
 	}
-	sess.RemoveLock(DatastoreCandidate)
-
 	log.Printf("[NETCONF] Commit successful: %s (session: %s, user: %s)", commitID, sess.ID, sess.Username)
 
 	return NewOKReply(rpc.MessageID)

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akam1o/arca-router/internal/model"
 	nbgrpc "github.com/akam1o/arca-router/internal/northbound/grpc"
 	"github.com/akam1o/arca-router/pkg/logger"
 	"github.com/akam1o/arca-router/pkg/netconf"
@@ -199,6 +200,12 @@ func (p *daemonManagementPlane) reconcile(initial bool) error {
 		}
 	}
 
+	if server := p.currentNETCONFServer(); server != nil {
+		if err := server.SyncConfigUsers(netconfConfigUsers(snapshot)); err != nil {
+			d.log.Error("Failed to sync NETCONF users from configuration", slog.Any("error", err))
+		}
+	}
+
 	metricsListen := effectiveMetricsListen(d.flags.metricsListen, snapshot)
 	if metricsListen != p.metricsListen {
 		stopDaemonEndpoint(d.log, "metrics endpoint", p.metricsStop)
@@ -255,6 +262,22 @@ func (p *daemonManagementPlane) reconcile(initial bool) error {
 		}
 	}
 	return nil
+}
+
+// netconfConfigUsers returns the `security users` of a snapshot in the form
+// the NETCONF user database stores them.
+func netconfConfigUsers(snapshot *model.ConfigSnapshot) map[string]netconf.ConfigUser {
+	users := make(map[string]netconf.ConfigUser)
+	if snapshot == nil || snapshot.Config == nil || snapshot.Config.Security == nil {
+		return users
+	}
+	for name, user := range snapshot.Config.Security.Users {
+		if user == nil {
+			continue
+		}
+		users[name] = netconf.ConfigUser{PasswordHash: user.Password, Role: user.Role, SSHKey: user.SSHKey}
+	}
+	return users
 }
 
 // watchEndpoint forwards a service failure to Wait. A service stopped by

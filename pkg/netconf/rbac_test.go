@@ -12,7 +12,7 @@ func TestRBACMatrix(t *testing.T) {
 		operation string
 		allowed   bool
 	}{
-		// Read-only role - should only allow get-config and get
+		// Read-only role - should only allow get-config, get, and close-session
 		{RoleReadOnly, "get-config", true},
 		{RoleReadOnly, "get", true},
 		{RoleReadOnly, "lock", false},
@@ -23,7 +23,7 @@ func TestRBACMatrix(t *testing.T) {
 		{RoleReadOnly, "discard-changes", false},
 		{RoleReadOnly, "copy-config", false},
 		{RoleReadOnly, "delete-config", false},
-		{RoleReadOnly, "close-session", false},
+		{RoleReadOnly, "close-session", true},
 		{RoleReadOnly, "kill-session", false},
 
 		// Operator role - should allow all operations except kill-session
@@ -101,7 +101,7 @@ func TestRBACRoleReadOnly(t *testing.T) {
 	role := RoleReadOnly
 
 	// Test allowed operations
-	allowedOps := []string{"get-config", "get"}
+	allowedOps := []string{"get-config", "get", "close-session"}
 	for _, op := range allowedOps {
 		err := server.checkRBAC(role, op)
 		if err != nil {
@@ -113,7 +113,7 @@ func TestRBACRoleReadOnly(t *testing.T) {
 	deniedOps := []string{
 		"lock", "unlock", "edit-config", "validate", "commit",
 		"discard-changes", "copy-config", "delete-config",
-		"close-session", "kill-session",
+		"kill-session",
 	}
 	for _, op := range deniedOps {
 		err := server.checkRBAC(role, op)
@@ -304,8 +304,8 @@ func TestRBACConsistency(t *testing.T) {
 	}
 
 	// Verify expected counts
-	if readOnlyCount != 2 {
-		t.Errorf("Expected read-only role to allow 2 operations, got %d", readOnlyCount)
+	if readOnlyCount != 3 {
+		t.Errorf("Expected read-only role to allow 3 operations, got %d", readOnlyCount)
 	}
 	if operatorCount != 11 {
 		t.Errorf("Expected operator role to allow 11 operations, got %d", operatorCount)
