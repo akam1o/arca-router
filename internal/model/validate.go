@@ -62,6 +62,11 @@ func (c *RouterConfig) validateSystem() error {
 		if web.ListenAddress != "" && web.ListenAddress != "localhost" && net.ParseIP(web.ListenAddress) == nil {
 			return fmt.Errorf("system services web-ui: invalid listen-address %q", web.ListenAddress)
 		}
+		// The web UI serves plaintext HTTP; the daemon refuses to start it on
+		// any other address, so reject the setting at commit time.
+		if ip := net.ParseIP(web.ListenAddress); ip != nil && !ip.IsLoopback() {
+			return fmt.Errorf("system services web-ui: listen-address %q must be a loopback address because the web UI serves plaintext HTTP; publish it through a TLS reverse proxy", web.ListenAddress)
+		}
 	}
 	if prometheus := c.System.Services.Prometheus; prometheus != nil {
 		if prometheus.Port < 0 || prometheus.Port > 65535 {

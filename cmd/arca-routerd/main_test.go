@@ -195,13 +195,32 @@ func TestDaemonManagementPlaneWaitReturnsOnContextCancel(t *testing.T) {
 func TestDaemonManagementPlaneWaitPropagatesEndpointError(t *testing.T) {
 	metricsErr := make(chan error, 1)
 	metricsErr <- errors.New("listen failed")
+	plane := &daemonManagementPlane{endpointErr: make(chan error, 1)}
+	plane.watchEndpoint("metrics endpoint", metricsErr)
 
-	err := (&daemonManagementPlane{metricsErr: metricsErr}).Wait(context.Background(), testDaemonLogger())
+	err := plane.Wait(context.Background(), testDaemonLogger())
 	if err == nil {
 		t.Fatal("Wait() error = nil, want metrics endpoint error")
 	}
 	if !strings.Contains(err.Error(), "metrics endpoint stopped") {
 		t.Fatalf("Wait() error = %v, want metrics endpoint stopped", err)
+	}
+}
+
+// A service stopped by reconcile reports nil, which must not end Wait.
+func TestDaemonManagementPlaneWaitIgnoresStoppedEndpoint(t *testing.T) {
+	webErr := make(chan error, 1)
+	webErr <- nil
+	plane := &daemonManagementPlane{endpointErr: make(chan error, 1)}
+	plane.watchEndpoint("web endpoint", webErr)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if err := plane.Wait(ctx, testDaemonLogger()); err != nil {
+		t.Fatalf("Wait() error = %v, want nil after context timeout", err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("Wait() returned before the context ended")
 	}
 }
 

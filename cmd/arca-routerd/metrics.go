@@ -34,7 +34,7 @@ const (
 type metricsSource struct {
 	startedAt        time.Time
 	engine           *engine.Engine
-	netconfServer    *netconf.SSHServer
+	netconfServer    func() *netconf.SSHServer
 	datastore        *datastore.Config
 	configAPI        webConfigAPI
 	telemetryAPI     webTelemetryAPI
@@ -45,6 +45,13 @@ type metricsSource struct {
 	configSync       configSyncRuntimeSource
 	frr              frrVRRPSource
 	vpp              vppReconciliationSource
+}
+
+func (s metricsSource) currentNETCONFServer() *netconf.SSHServer {
+	if s.netconfServer == nil {
+		return nil
+	}
+	return s.netconfServer()
 }
 
 type frrVRRPSource interface {
@@ -186,8 +193,8 @@ func (s metricsSource) snapshot(now time.Time) routerMetrics {
 		metrics.RunningHostname = "arca-router"
 	}
 
-	if s.netconfServer != nil {
-		nc := s.netconfServer.GetMetrics()
+	if server := s.currentNETCONFServer(); server != nil {
+		nc := server.GetMetrics()
 		metrics.NETCONFActiveSessions = nc.ActiveSessions
 		metrics.NETCONFActiveConns = nc.ActiveConnections
 		metrics.NETCONFTotalConns = nc.TotalConnections
