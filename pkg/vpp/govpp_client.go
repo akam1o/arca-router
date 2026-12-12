@@ -25,6 +25,7 @@ import (
 	"go.fd.io/govpp/adapter/socketclient"
 	"go.fd.io/govpp/adapter/statsclient"
 	"go.fd.io/govpp/api"
+	govppafpacket "go.fd.io/govpp/binapi/af_packet"
 	govppiftypes "go.fd.io/govpp/binapi/interface_types"
 	govppiptypes "go.fd.io/govpp/binapi/ip_types"
 	govppl2 "go.fd.io/govpp/binapi/l2"
@@ -359,6 +360,8 @@ func (c *govppClient) CreateInterface(ctx context.Context, req *CreateInterfaceR
 		return c.createAVFInterface(ctx, req)
 	case InterfaceTypeRDMA:
 		return c.createRDMAInterface(ctx, req)
+	case InterfaceTypeAFPacket:
+		return c.createAFPacketInterface(ctx, req)
 	default:
 		return nil, fmt.Errorf("unsupported interface type: %s", req.Type)
 	}
@@ -496,17 +499,57 @@ func getPCIAddressFromSysfs(ifName string) (string, error) {
 	return pciAddr, nil
 }
 
+// createAFPacketInterface attaches VPP to a Linux netdev through AF_PACKET
+func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateInterfaceRequest) (*Interface, error) {
+	createReq := &govppafpacket.AfPacketCreateV3{
+		Mode:            govppafpacket.AF_PACKET_API_MODE_ETHERNET,
+		UseRandomHwAddr: true,
+		HostIfName:      req.DeviceInstance,
+		Flags:           govppafpacket.AF_PACKET_API_FLAG_QDISC_BYPASS,
+		NumRxQueues:     max(req.NumRxQueues, 1),
+		NumTxQueues:     max(req.NumTxQueues, 1),
+	}
+
+	reply := &govppafpacket.AfPacketCreateV3Reply{}
+	if err := c.ch.SendRequest(createReq).ReceiveReply(reply); err != nil {
+		return nil, fmt.Errorf("AF_PACKET create failed: %w", err)
+	}
+	if reply.Retval != 0 {
+		return nil, fmt.Errorf("AF_PACKET create returned error code: %d", reply.Retval)
+	}
+
+	iface, err := c.GetInterface(ctx, uint32(reply.SwIfIndex))
+	if err != nil {
+		return nil, err
+	}
+	if req.PCIAddress != "" {
+		pciAddr := strings.ToLower(req.PCIAddress)
+		iface.PCIAddress = pciAddr
+		// Store PCI address in interface tag for reconciliation after restart
+		_ = c.setInterfaceTag(ctx, uint32(reply.SwIfIndex), fmt.Sprintf("pci=%s", pciAddr))
+	}
+	return iface, nil
+}
+
 // GetLinuxIfNameFromPCI retrieves Linux interface name from PCI address via sysfs
 // This is exported for use in apply.go to resolve RDMA interface names
 func GetLinuxIfNameFromPCI(pciAddr string) (string, error) {
 	// Normalize PCI address to lowercase for consistent sysfs lookup
 	pciAddr = strings.ToLower(pciAddr)
 
-	// List network interfaces in /sys/bus/pci/devices/<pci>/net/
+	// List network interfaces in /sys/bus/pci/devices/<pci>/net/. virtio NICs
+	// expose their netdev one level deeper, under virtio<N>/net/.
 	netPath := fmt.Sprintf("/sys/bus/pci/devices/%s/net", pciAddr)
 	entries, err := os.ReadDir(netPath)
 	if err != nil {
-		return "", fmt.Errorf("failed to read PCI device net directory: %w", err)
+		virtioNetPaths, globErr := filepath.Glob(fmt.Sprintf("/sys/bus/pci/devices/%s/virtio*/net", pciAddr))
+		if globErr != nil || len(virtioNetPaths) == 0 {
+			return "", fmt.Errorf("failed to read PCI device net directory: %w", err)
+		}
+		entries, err = os.ReadDir(virtioNetPaths[0])
+		if err != nil {
+			return "", fmt.Errorf("failed to read PCI device net directory: %w", err)
+		}
 	}
 
 	if len(entries) == 0 {

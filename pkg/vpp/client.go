@@ -123,6 +123,7 @@ type CreateInterfaceRequest struct {
 	// DeviceInstance for AVF/RDMA
 	// - AVF: PCI address (e.g., "0000:03:00.0")
 	// - RDMA: Linux interface name (e.g., "eth1")
+	// - AF_PACKET: Linux interface name (e.g., "ens19")
 	DeviceInstance string
 
 	// PCIAddress is the original PCI address (optional, for reconciliation)
@@ -264,6 +265,9 @@ const (
 
 	// InterfaceTypeRDMA is the RDMA (Mellanox) interface type
 	InterfaceTypeRDMA InterfaceType = "rdma"
+
+	// InterfaceTypeAFPacket attaches to a Linux netdev through AF_PACKET
+	InterfaceTypeAFPacket InterfaceType = "af_packet"
 
 	// InterfaceTypeTap is the TAP interface type (for LCP)
 	InterfaceTypeTap InterfaceType = "tap"

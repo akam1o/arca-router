@@ -262,21 +262,22 @@ func (m *MockClient) CreateInterface(ctx context.Context, req *CreateInterfaceRe
 			errors.ErrCodeVPPOperation,
 			"Interface type is required",
 			"Interface type must be specified",
-			"Specify a valid interface type (avf, rdma, tap)",
+			"Specify a valid interface type (avf, rdma, af_packet, tap)",
 		)
 	}
 
 	// Validate interface type
 	validTypes := map[InterfaceType]bool{
-		InterfaceTypeAVF:  true,
-		InterfaceTypeRDMA: true,
-		InterfaceTypeTap:  true,
+		InterfaceTypeAVF:      true,
+		InterfaceTypeRDMA:     true,
+		InterfaceTypeAFPacket: true,
+		InterfaceTypeTap:      true,
 	}
 	if !validTypes[req.Type] {
 		return nil, errors.New(
 			errors.ErrCodeVPPOperation,
 			fmt.Sprintf("Invalid interface type: %s", req.Type),
-			"Interface type must be one of: avf, rdma, tap",
+			"Interface type must be one of: avf, rdma, af_packet, tap",
 			"Use a valid interface type",
 		)
 	}

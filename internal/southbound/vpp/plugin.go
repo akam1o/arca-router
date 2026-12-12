@@ -533,6 +533,13 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 			return fmt.Errorf("PCI resolve for RDMA: %w", err)
 		}
 		deviceInstance = linuxIfName
+	case "af_packet":
+		ifaceType = pkgvpp.InterfaceTypeAFPacket
+		linuxIfName, err := pkgvpp.GetLinuxIfNameFromPCI(hw.PCI)
+		if err != nil {
+			return fmt.Errorf("PCI resolve for AF_PACKET: %w", err)
+		}
+		deviceInstance = linuxIfName
 	default:
 		return fmt.Errorf("unsupported driver: %s", hw.Driver)
 	}
