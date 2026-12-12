@@ -36,7 +36,7 @@ arca-router は v0.9.x の NETCONF/YANG and operational safety 実装を完了�
 
 ### システム要件
 
-- **OS**: Debian 12（Bookworm）または RHEL 9 / AlmaLinux 9 / Rocky Linux 9
+- **OS**: Debian 12（Bookworm）、Debian 13（Trixie）、または RHEL 9 / AlmaLinux 9 / Rocky Linux 9
 - **CPU**: x86_64（マルチコア推奨、2+ cores）
 - **メモリ**: 4GB+ RAM（VPP は hugepages を使用）
 - **NIC**: Intel（AVF）または Mellanox（RDMA）互換 NIC
@@ -60,11 +60,15 @@ VPP 24.10 release series と、arca-router 標準の FRR daemon set を有効化
 
 ### 1. 前提ソフトをインストール
 
-**Debian Bookworm**:
+**Debian 12 / Debian 13**:
 ```bash
-# Install VPP 24.10
-curl -s https://packagecloud.io/install/repositories/fdio/2410/script.deb.sh | sudo bash
-sudo apt-get install -y vpp=24.10-release vpp-plugin-core=24.10-release
+# Install VPP 24.10 (FD.io publishes bookworm packages; Debian 13 uses them too)
+curl -fsSL https://packagecloud.io/fdio/2410/gpgkey \
+  | sudo gpg --dearmor -o /usr/share/keyrings/fdio_2410-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/fdio_2410-archive-keyring.gpg] https://packagecloud.io/fdio/2410/debian/ bookworm main" \
+  | sudo tee /etc/apt/sources.list.d/fdio_2410.list
+sudo apt-get update
+sudo apt-get install -y vpp=24.10.0-1~gb3a21b9b0~b12 vpp-plugin-core=24.10.0-1~gb3a21b9b0~b12
 
 # Install FRR
 sudo apt-get install -y frr frr-pythontools
@@ -73,6 +77,8 @@ sudo apt-get install -y frr frr-pythontools
 # - docs/vpp-setup-debian.md
 # - docs/frr-setup-debian.md
 ```
+
+> Debian 注: Debian 12 は mgmtd のない FRR 8.4、Debian 13 は FRR 10.3 を同梱するため、arca-routerd はどちらでも FRR の file backend を自動選択します。[docs/frr-setup-debian.md](docs/frr-setup-debian.md#file-backend-setup-for-debian-frr) の手順でサービスに `/etc/frr` へのアクセスを許可してください。
 
 > RHEL 注: FD.io は RHEL9 向けに VPP 24.10 の RPM を配布していません。インストール前に [docs/vpp-setup-rhel9.md](docs/vpp-setup-rhel9.md) の手順で VPP をソースからビルドしてください。
 
@@ -84,7 +90,7 @@ sudo dnf install -y /path/to/vpp-24.10-*.rpm /path/to/vpp-plugin-core-24.10-*.rp
 
 ### 2. arca-router をインストール
 
-**Debian Bookworm**:
+**Debian 12 / Debian 13**:
 ```bash
 # Install DEB package
 sudo dpkg -i arca-router_*.deb

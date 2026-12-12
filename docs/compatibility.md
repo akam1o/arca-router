@@ -40,7 +40,7 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | Component | Supported | Required | Notes |
 | --- | --- | --- | --- |
 | VPP | 24.10 release series | `vpp`, `vpp-plugin-core`, linux-cp plugin | Certified against the 24.10 binapi surface. Newer VPP release series require regenerated binapi and compatibility evidence before support. |
-| FRR | 8.0+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `mgmtd`, `vrrpd`, `bfdd` | Transactional mgmtd is the default apply path; file backend remains a recovery compatibility path. Lab restart recovery evidence is deferred to v0.11. |
+| FRR | 8.0+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `mgmtd`, `vrrpd`, `bfdd` | Transactional mgmtd is the default apply path; file backend remains a recovery compatibility path and is selected automatically outside FRR 9.x (Debian 12 ships FRR 8.4 without mgmtd; Debian 13 ships FRR 10.3). Lab restart recovery evidence is deferred to v0.11. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 

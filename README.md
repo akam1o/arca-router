@@ -36,7 +36,7 @@ Current capabilities:
 
 ### System Requirements
 
-- **OS**: Debian 12 (Bookworm) or RHEL 9 / AlmaLinux 9 / Rocky Linux 9
+- **OS**: Debian 12 (Bookworm), Debian 13 (Trixie), or RHEL 9 / AlmaLinux 9 / Rocky Linux 9
 - **CPU**: x86_64 with multi-core support (2+ cores recommended)
 - **Memory**: 4GB+ RAM (VPP requires hugepages)
 - **NIC**: Intel (AVF) or Mellanox (RDMA) compatible NICs
@@ -60,11 +60,15 @@ Requires the VPP 24.10 release series and FRR 8.0+ with the standard arca-router
 
 ### 1. Install Prerequisites
 
-**Debian Bookworm**:
+**Debian 12 / Debian 13**:
 ```bash
-# Install VPP 24.10
-curl -s https://packagecloud.io/install/repositories/fdio/2410/script.deb.sh | sudo bash
-sudo apt-get install -y vpp=24.10-release vpp-plugin-core=24.10-release
+# Install VPP 24.10 (FD.io publishes bookworm packages; Debian 13 uses them too)
+curl -fsSL https://packagecloud.io/fdio/2410/gpgkey \
+  | sudo gpg --dearmor -o /usr/share/keyrings/fdio_2410-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/fdio_2410-archive-keyring.gpg] https://packagecloud.io/fdio/2410/debian/ bookworm main" \
+  | sudo tee /etc/apt/sources.list.d/fdio_2410.list
+sudo apt-get update
+sudo apt-get install -y vpp=24.10.0-1~gb3a21b9b0~b12 vpp-plugin-core=24.10.0-1~gb3a21b9b0~b12
 
 # Install FRR
 sudo apt-get install -y frr frr-pythontools
@@ -73,6 +77,8 @@ sudo apt-get install -y frr frr-pythontools
 # - docs/vpp-setup-debian.md
 # - docs/frr-setup-debian.md
 ```
+
+> Debian note: Debian 12 ships FRR 8.4 (no mgmtd) and Debian 13 ships FRR 10.3, so arca-routerd automatically uses the FRR file backend on both. Grant the service `/etc/frr` access as described in [docs/frr-setup-debian.md](docs/frr-setup-debian.md#file-backend-setup-for-debian-frr).
 
 > RHEL note: FD.io does not publish VPP 24.10 RPMs for RHEL9; build VPP from source per [docs/vpp-setup-rhel9.md](docs/vpp-setup-rhel9.md) before installing.
 
@@ -84,7 +90,7 @@ sudo dnf install -y /path/to/vpp-24.10-*.rpm /path/to/vpp-plugin-core-24.10-*.rp
 
 ### 2. Install arca-router
 
-**Debian Bookworm**:
+**Debian 12 / Debian 13**:
 ```bash
 # Install DEB package
 sudo dpkg -i arca-router_*.deb

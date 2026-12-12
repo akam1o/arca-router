@@ -2,6 +2,22 @@
 
 ## v0.10.x - Stabilization and Compatibility (current)
 
+- **Debian 13 support**: Debian 13 (Trixie) is now a documented target, verified on Debian 13.8 with FD.io VPP 24.10 (bookworm packages) and Debian's FRR 10.3; Debian 12.15 was re-verified with the same VPP build and Debian's FRR 8.4.4, and the VPP/FRR Debian setup guides cover both releases
+- **FRR version-based backend selection**: `arca-routerd` detects the FRR version at startup and uses the file backend outside FRR 9.x, because FRR 8.x has no mgmtd and FRR 10 mgmtd does not accept the generated bgpd/ospfd/bfdd/vrrpd paths
+- **postinst FRR checks**: the package no longer asks for `mgmtd=yes` when FRR has no mgmtd (Debian 12) or always starts it (FRR 9.0+)
+- **FRR transactional apply sessions**: the transactional backend now loads, checks, and commits each transaction in a single `vtysh` session under `configure terminal file-lock`, because mgmtd discards candidate changes when a session ends
+- **frr-reload.py under service hardening**: the file backend now runs `frr-reload.py --stdout --rundir <tmp>` so it does not need write access to `/var/log/frr` or `/var/run/frr`; previously it failed under `ProtectSystem=strict` and fell back to additive `vtysh -f`, which could not remove deleted routes
+- **FRR validation command**: file backend validation now uses `vtysh --dryrun --inputfile`; vtysh has no `--check` option
+- **vtysh warning classification**: unreadable `vtysh.conf` and `vtysh_pam` warnings no longer turn FRR command failures into permission errors
+- **frr.conf group preservation**: the file backend keeps the original `frr.conf` group when it cannot restore the owner
+- **VPP LCP pair listing**: `lcp_itf_pair_get` is now read as a cursor stream; reading it as a dump desynchronized the GoVPP channel and caused interface dump timeouts
+- **VPP interface dumps**: interface address dumps no longer interleave with the interface dump on the same channel, and single-interface lookups drain the dump before returning
+- **DEB control fields**: DEB packages no longer emit duplicate `Priority`/`Section` fields, which `dpkg -i` rejects; release verification now parses control fields with `dpkg-deb -f`
+- **DEB maintainer scripts**: install/upgrade/remove handling now recognizes Debian maintainer script arguments (`configure`, `remove`) in addition to RPM's numeric arguments
+- **systemd unit**: `StartLimitIntervalSec`/`StartLimitBurst` moved to `[Unit]`, where systemd honors them
+- **Security audit on systemd 257**: capability checks accept the lower-case names that systemd 257 reports
+- **Tests under umask 0002**: datastore tests set umask `0022` so they pass on Debian 13 login sessions
+
 - **v0.10 PR release gate**: release readiness and sign-off docs now treat PR CI plus required evidence as sufficient for v0.10, without requiring RC package artifacts
 - **NETCONF standard XPath default**: `arca-routerd` and NETCONF interop helpers now advertise standard `:xpath` by default, while `--netconf-standard-xpath=false` and `-standard-xpath=false` remain available for compatibility suppression tests
 - **NETCONF startup datastore policy**: startup datastore support is now formalized as intentionally unsupported and unadvertised instead of a v0.11 deferred gate

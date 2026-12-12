@@ -183,7 +183,7 @@ sudo vtysh -c 'show running-config'
 
 **Validation**:
 - Transactional apply validates with FRR management `commit check`
-- File backend validates with `vtysh --check` before applying
+- File backend validates with `vtysh --dryrun --inputfile` before applying
 - Invalid configurations are rejected with detailed error messages
 
 ---
@@ -200,7 +200,7 @@ sudo tail -f /var/log/frr/frr.log
 
 **Common issues**:
 - **Daemon not enabled**: Check `/etc/frr/daemons` and ensure required daemons are set to `yes`
-- **Configuration syntax error**: Check the arca-routerd log for the failing backend command. For `--frr-apply-mode=file` or automatic file fallback, run `sudo vtysh --check /etc/frr/frr.conf` to validate the generated file.
+- **Configuration syntax error**: Check the arca-routerd log for the failing backend command. For `--frr-apply-mode=file` or automatic file fallback, run `sudo vtysh --dryrun --inputfile /etc/frr/frr.conf` to validate the generated file.
 
 ### Permission Denied on /etc/frr/frr.conf (file backend or fallback only)
 
