@@ -19,8 +19,7 @@ RHEL 10 family hosts (x86_64) with SELinux enforcing.
 
 FD.io publishes VPP 24.10 packages for Debian and Ubuntu only, and VPP is not
 packaged in the RHEL 10 family repositories or EPEL, so build the RPMs from
-source. Build on a separate host if you can: the `vpp-lib` RPM ships the
-rdma-core libraries it was built with and conflicts with `rdma-core-devel`.
+source.
 
 ### Install build dependencies
 
@@ -52,8 +51,8 @@ git checkout b3a21b9b0
 
 ### Adapt the build for EL10
 
-Three changes are needed for the RHEL 10 toolchain. None of them affects the
-plugins arca-router uses (`linux_cp`, `linux_nl`, `af_packet`, `avf`, `rdma`).
+Four changes are needed for RHEL 10. None of them affects the plugins
+arca-router uses (`linux_cp`, `linux_nl`, `af_packet`, `avf`, `rdma`).
 
 ```bash
 # 1. Skip DPDK and xdp-tools. DPDK 24.07 does not build against the EL10
@@ -73,6 +72,12 @@ sed -i '/^vpp_cmake_args += -DCMAKE_PREFIX_PATH/a vpp_cmake_args += -DVPP_EXCLUD
 #    reports new maybe-uninitialized warnings.
 sed -i 's/add_compile_options(-g -Werror -Wall)/add_compile_options(-g -Wall)/' \
   src/CMakeLists.txt
+
+# 4. Do not package the rdma-core shared libraries built for the rdma plugin
+#    (it links them statically). In vpp-lib they conflict with the system's
+#    libibverbs, librdmacm, and libibumad.
+sed -i "s|find %{_mu_build_dir}/%{_vpp_install_dir}/\*/lib\* -type f|find %{_mu_build_dir}/%{_vpp_install_dir}/*/lib* -path '*/external/*' -prune -o -type f|" \
+  extras/rpm/vpp.spec
 
 # The RPM build packages the committed tree (git archive HEAD).
 git -c user.name=build -c user.email=build@localhost commit -am "Build for EL10"
