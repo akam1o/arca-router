@@ -543,14 +543,14 @@ func TestGovppClient_CreateInterface_AVF(t *testing.T) {
 
 	fakeChannel := &fakeChannel{
 		sendRequestFunc: func(msg api.Message) api.RequestCtx {
-			switch msg.(type) {
+			switch m := msg.(type) {
 			case *dev.DevAttach:
-				if m := msg.(*dev.DevAttach); m.DeviceID != "pci/0000:00:06.0" || m.DriverName != "iavf" {
+				if m.DeviceID != "pci/0000:00:06.0" || m.DriverName != "iavf" {
 					t.Errorf("DevAttach = %+v, want pci/0000:00:06.0 with iavf", m)
 				}
 				return &fakeRequestCtx{reply: &dev.DevAttachReply{DevIndex: 7}}
 			case *dev.DevCreatePortIf:
-				if m := msg.(*dev.DevCreatePortIf); m.DevIndex != 7 {
+				if m.DevIndex != 7 {
 					t.Errorf("DevCreatePortIf.DevIndex = %d, want 7", m.DevIndex)
 				}
 				return &fakeRequestCtx{
