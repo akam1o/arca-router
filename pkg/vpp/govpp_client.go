@@ -30,6 +30,7 @@ import (
 	govppiftypes "go.fd.io/govpp/binapi/interface_types"
 	govppiptypes "go.fd.io/govpp/binapi/ip_types"
 	govppl2 "go.fd.io/govpp/binapi/l2"
+	govppmpls "go.fd.io/govpp/binapi/mpls"
 	govppvrrp "go.fd.io/govpp/binapi/vrrp"
 	govppvxlan "go.fd.io/govpp/binapi/vxlan"
 	"go.fd.io/govpp/core"
@@ -862,6 +863,16 @@ func (c *govppClient) SetMPLSInterface(ctx context.Context, ifIndex uint32, enab
 	case <-ctx.Done():
 		return fmt.Errorf("operation cancelled: %w", ctx.Err())
 	default:
+	}
+
+	if enabled {
+		// VPP refuses to enable MPLS on an interface ("No such FIB / VRF")
+		// until the default MPLS table exists. Adding it again is harmless.
+		tableReq := &govppmpls.MplsTableAddDel{MtIsAdd: true, MtTable: govppmpls.MplsTable{MtTableID: 0}}
+		tableReply := &govppmpls.MplsTableAddDelReply{}
+		if err := c.ch.SendRequest(tableReq).ReceiveReply(tableReply); err != nil {
+			return fmt.Errorf("failed to create MPLS table 0: %w", err)
+		}
 	}
 
 	req := &mpls.SwInterfaceSetMplsEnable{
