@@ -2,7 +2,7 @@
 // versions:
 //  binapi-generator: v0.13.0
 //  VPP:              unknown
-// source: ip.api.json
+// source: core/ip.api.json
 
 // Package ip contains generated bindings for API file ip.api.
 //
@@ -33,7 +33,7 @@ const _ = api.GoVppAPIPackageIsVersion2
 const (
 	APIFile    = "ip"
 	APIVersion = "3.2.0"
-	VersionCrc = 0x4645df38
+	VersionCrc = 0xc55aec44
 )
 
 // IPReassType defines enum 'ip_reass_type'.
@@ -1015,28 +1015,6 @@ func (m *IPLocalReassGetReply) Unmarshal(b []byte) error {
 	return nil
 }
 
-// Add / del route request
-//
-//	Adds a route, consisting both of the MFIB entry to match packets
-//	(which may already exist) and a path to send those packets down.
-//	Routes can be entered repeatedly to add multiple paths.  Deletions are
-//	per-path.
-//	- table_id - fib table /vrf associated with the route
-//	- is_add - true if adding a route; false if deleting one
-//	- is_ipv6 - true iff all the addresses are v6
-//	- entry_flags - see fib_entry_flag_t
-//	- itf_flags - see mfib_entry_flags_t
-//	- next_hop_afi - see dpo_proto_t; the type of destination description
-//	- src_address - the source of the packet
-//	- grp_address - the group the packet is destined to
-//	- nh_address - the nexthop to forward the packet to
-//	- next_hop_sw_if_index - interface to emit packet on
-//	BIER AFIs use the BIER imposition ID.  v4 and v6 AFIs use either the
-//	interface or the nexthop address.
-//	Note that if the route is source-specific (S is supplied, not all 0s),
-//	the prefix match is treated as exact (prefixlen /32 or /128).
-//	FIXME not complete yet
-//
 // IPMrouteAddDel defines message 'ip_mroute_add_del'.
 type IPMrouteAddDel struct {
 	IsAdd       bool     `binapi:"bool,name=is_add,default=true" json:"is_add,omitempty"`
@@ -1692,14 +1670,6 @@ func (m *IPPathMtuReplaceEndReply) Unmarshal(b []byte) error {
 	return nil
 }
 
-// @brief Set a Path MTU value. i.e. a MTU value for a given neighbour.
-//
-//	       The neighbour can be described as attached (w/ interface and next-hop)
-//	       or remote (w/ table_id and next-hop);
-//	- table_id - table-ID for next-hop
-//	- nh - Next hop
-//	- path_mtu - value to set, 0 is disable.
-//
 // IPPathMtuUpdate defines message 'ip_path_mtu_update'.
 type IPPathMtuUpdate struct {
 	Pmtu IPPathMtu `binapi:"ip_path_mtu,name=pmtu" json:"pmtu,omitempty"`
@@ -1776,85 +1746,6 @@ func (m *IPPathMtuUpdateReply) Marshal(b []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 func (m *IPPathMtuUpdateReply) Unmarshal(b []byte) error {
-	buf := codec.NewBuffer(b)
-	m.Retval = buf.DecodeInt32()
-	return nil
-}
-
-// IP punt policer
-//   - is_add - 1 to add neighbor, 0 to delete
-//   - is_ipv6 - 1 for IPv6 neighbor, 0 for IPv4
-//   - policer_index - Index of policer to use
-//
-// IPPuntPolice defines message 'ip_punt_police'.
-type IPPuntPolice struct {
-	PolicerIndex uint32 `binapi:"u32,name=policer_index" json:"policer_index,omitempty"`
-	IsAdd        bool   `binapi:"bool,name=is_add,default=true" json:"is_add,omitempty"`
-	IsIP6        bool   `binapi:"bool,name=is_ip6" json:"is_ip6,omitempty"`
-}
-
-func (m *IPPuntPolice) Reset()               { *m = IPPuntPolice{} }
-func (*IPPuntPolice) GetMessageName() string { return "ip_punt_police" }
-func (*IPPuntPolice) GetCrcString() string   { return "db867cea" }
-func (*IPPuntPolice) GetMessageType() api.MessageType {
-	return api.RequestMessage
-}
-
-func (m *IPPuntPolice) Size() (size int) {
-	if m == nil {
-		return 0
-	}
-	size += 4 // m.PolicerIndex
-	size += 1 // m.IsAdd
-	size += 1 // m.IsIP6
-	return size
-}
-func (m *IPPuntPolice) Marshal(b []byte) ([]byte, error) {
-	if b == nil {
-		b = make([]byte, m.Size())
-	}
-	buf := codec.NewBuffer(b)
-	buf.EncodeUint32(m.PolicerIndex)
-	buf.EncodeBool(m.IsAdd)
-	buf.EncodeBool(m.IsIP6)
-	return buf.Bytes(), nil
-}
-func (m *IPPuntPolice) Unmarshal(b []byte) error {
-	buf := codec.NewBuffer(b)
-	m.PolicerIndex = buf.DecodeUint32()
-	m.IsAdd = buf.DecodeBool()
-	m.IsIP6 = buf.DecodeBool()
-	return nil
-}
-
-// IPPuntPoliceReply defines message 'ip_punt_police_reply'.
-type IPPuntPoliceReply struct {
-	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
-}
-
-func (m *IPPuntPoliceReply) Reset()               { *m = IPPuntPoliceReply{} }
-func (*IPPuntPoliceReply) GetMessageName() string { return "ip_punt_police_reply" }
-func (*IPPuntPoliceReply) GetCrcString() string   { return "e8d4e804" }
-func (*IPPuntPoliceReply) GetMessageType() api.MessageType {
-	return api.ReplyMessage
-}
-
-func (m *IPPuntPoliceReply) Size() (size int) {
-	if m == nil {
-		return 0
-	}
-	size += 4 // m.Retval
-	return size
-}
-func (m *IPPuntPoliceReply) Marshal(b []byte) ([]byte, error) {
-	if b == nil {
-		b = make([]byte, m.Size())
-	}
-	buf := codec.NewBuffer(b)
-	buf.EncodeInt32(m.Retval)
-	return buf.Bytes(), nil
-}
-func (m *IPPuntPoliceReply) Unmarshal(b []byte) error {
 	buf := codec.NewBuffer(b)
 	m.Retval = buf.DecodeInt32()
 	return nil
@@ -4615,16 +4506,6 @@ func (m *SetIPFlowHashRouterIDReply) Unmarshal(b []byte) error {
 	return nil
 }
 
-// @brief flow hash settings for an IP table
-//   - src - include src in flow hash
-//   - dst - include dst in flow hash
-//   - sport - include sport in flow hash
-//   - dport - include dport in flow hash
-//   - proto - include proto in flow hash
-//   - reverse - include reverse in flow hash
-//   - symmetric - include symmetry in flow hash
-//   - flowlabel - include flowlabel in flow hash
-//
 // SetIPFlowHashV2 defines message 'set_ip_flow_hash_v2'.
 type SetIPFlowHashV2 struct {
 	TableID        uint32                 `binapi:"u32,name=table_id" json:"table_id,omitempty"`
@@ -4699,17 +4580,6 @@ func (m *SetIPFlowHashV2Reply) Unmarshal(b []byte) error {
 	return nil
 }
 
-// @brief flow hash settings for an IP table
-//   - src - include src in flow hash
-//   - dst - include dst in flow hash
-//   - sport - include sport in flow hash
-//   - dport - include dport in flow hash
-//   - proto - include proto in flow hash
-//   - reverse - include reverse in flow hash
-//   - symmetric - include symmetry in flow hash
-//   - flowlabel - include flowlabel in flow hash
-//   - gtpv1teid - include gtpv1teid in flow hash
-//
 // SetIPFlowHashV3 defines message 'set_ip_flow_hash_v3'.
 // InProgress: the message form may change in the future versions
 type SetIPFlowHashV3 struct {
@@ -4781,6 +4651,82 @@ func (m *SetIPFlowHashV3Reply) Marshal(b []byte) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 func (m *SetIPFlowHashV3Reply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
+// IPv4 interface enable / disable request
+//   - sw_if_index - interface used to reach neighbor
+//   - enable - if non-zero enable ip4 on interface, else disable
+//
+// SwInterfaceIP4EnableDisable defines message 'sw_interface_ip4_enable_disable'.
+type SwInterfaceIP4EnableDisable struct {
+	SwIfIndex interface_types.InterfaceIndex `binapi:"interface_index,name=sw_if_index" json:"sw_if_index,omitempty"`
+	Enable    bool                           `binapi:"bool,name=enable" json:"enable,omitempty"`
+}
+
+func (m *SwInterfaceIP4EnableDisable) Reset()               { *m = SwInterfaceIP4EnableDisable{} }
+func (*SwInterfaceIP4EnableDisable) GetMessageName() string { return "sw_interface_ip4_enable_disable" }
+func (*SwInterfaceIP4EnableDisable) GetCrcString() string   { return "ae6cfcfb" }
+func (*SwInterfaceIP4EnableDisable) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *SwInterfaceIP4EnableDisable) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.SwIfIndex
+	size += 1 // m.Enable
+	return size
+}
+func (m *SwInterfaceIP4EnableDisable) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint32(uint32(m.SwIfIndex))
+	buf.EncodeBool(m.Enable)
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceIP4EnableDisable) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.SwIfIndex = interface_types.InterfaceIndex(buf.DecodeUint32())
+	m.Enable = buf.DecodeBool()
+	return nil
+}
+
+// SwInterfaceIP4EnableDisableReply defines message 'sw_interface_ip4_enable_disable_reply'.
+type SwInterfaceIP4EnableDisableReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *SwInterfaceIP4EnableDisableReply) Reset() { *m = SwInterfaceIP4EnableDisableReply{} }
+func (*SwInterfaceIP4EnableDisableReply) GetMessageName() string {
+	return "sw_interface_ip4_enable_disable_reply"
+}
+func (*SwInterfaceIP4EnableDisableReply) GetCrcString() string { return "e8d4e804" }
+func (*SwInterfaceIP4EnableDisableReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *SwInterfaceIP4EnableDisableReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *SwInterfaceIP4EnableDisableReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *SwInterfaceIP4EnableDisableReply) Unmarshal(b []byte) error {
 	buf := codec.NewBuffer(b)
 	m.Retval = buf.DecodeInt32()
 	return nil
@@ -5059,8 +5005,6 @@ func file_ip_binapi_init() {
 	api.RegisterMessage((*IPPathMtuReplaceEndReply)(nil), "ip_path_mtu_replace_end_reply_e8d4e804")
 	api.RegisterMessage((*IPPathMtuUpdate)(nil), "ip_path_mtu_update_10bbe5cb")
 	api.RegisterMessage((*IPPathMtuUpdateReply)(nil), "ip_path_mtu_update_reply_e8d4e804")
-	api.RegisterMessage((*IPPuntPolice)(nil), "ip_punt_police_db867cea")
-	api.RegisterMessage((*IPPuntPoliceReply)(nil), "ip_punt_police_reply_e8d4e804")
 	api.RegisterMessage((*IPPuntRedirect)(nil), "ip_punt_redirect_6580f635")
 	api.RegisterMessage((*IPPuntRedirectDetails)(nil), "ip_punt_redirect_details_2cef63e7")
 	api.RegisterMessage((*IPPuntRedirectDump)(nil), "ip_punt_redirect_dump_2d033de4")
@@ -5115,6 +5059,8 @@ func file_ip_binapi_init() {
 	api.RegisterMessage((*SetIPFlowHashV2Reply)(nil), "set_ip_flow_hash_v2_reply_e8d4e804")
 	api.RegisterMessage((*SetIPFlowHashV3)(nil), "set_ip_flow_hash_v3_b7876e07")
 	api.RegisterMessage((*SetIPFlowHashV3Reply)(nil), "set_ip_flow_hash_v3_reply_e8d4e804")
+	api.RegisterMessage((*SwInterfaceIP4EnableDisable)(nil), "sw_interface_ip4_enable_disable_ae6cfcfb")
+	api.RegisterMessage((*SwInterfaceIP4EnableDisableReply)(nil), "sw_interface_ip4_enable_disable_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceIP6EnableDisable)(nil), "sw_interface_ip6_enable_disable_ae6cfcfb")
 	api.RegisterMessage((*SwInterfaceIP6EnableDisableReply)(nil), "sw_interface_ip6_enable_disable_reply_e8d4e804")
 	api.RegisterMessage((*SwInterfaceIP6GetLinkLocalAddress)(nil), "sw_interface_ip6_get_link_local_address_f9e6675e")
@@ -5159,8 +5105,6 @@ func AllMessages() []api.Message {
 		(*IPPathMtuReplaceEndReply)(nil),
 		(*IPPathMtuUpdate)(nil),
 		(*IPPathMtuUpdateReply)(nil),
-		(*IPPuntPolice)(nil),
-		(*IPPuntPoliceReply)(nil),
 		(*IPPuntRedirect)(nil),
 		(*IPPuntRedirectDetails)(nil),
 		(*IPPuntRedirectDump)(nil),
@@ -5215,6 +5159,8 @@ func AllMessages() []api.Message {
 		(*SetIPFlowHashV2Reply)(nil),
 		(*SetIPFlowHashV3)(nil),
 		(*SetIPFlowHashV3Reply)(nil),
+		(*SwInterfaceIP4EnableDisable)(nil),
+		(*SwInterfaceIP4EnableDisableReply)(nil),
 		(*SwInterfaceIP6EnableDisable)(nil),
 		(*SwInterfaceIP6EnableDisableReply)(nil),
 		(*SwInterfaceIP6GetLinkLocalAddress)(nil),

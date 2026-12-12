@@ -2,7 +2,7 @@
 // versions:
 //  binapi-generator: v0.13.0
 //  VPP:              unknown
-// source: ip_types.api.json
+// source: core/ip_types.api.json
 
 // Package ip_types contains generated bindings for API file ip_types.api.
 //

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# generate-binapi.sh - Generate govpp binapi for VPP 24.10
+# generate-binapi.sh - Generate govpp binapi for VPP 26.10
 #
 # This script generates Go bindings for VPP Binary API from .api.json files.
 # Generated bindings are placed in pkg/vpp/binapi/ for reproducible builds.
 #
 # Prerequisites:
-# - VPP 24.10 installed (for .api.json files) OR .api.json files manually placed
+# - VPP 26.10 installed (for .api.json files) OR .api.json files manually placed
 # - govpp binapi-generator installed: go install go.fd.io/govpp/cmd/binapi-generator@v0.13.0
 # - Go 1.22+
 #
@@ -61,7 +61,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 echo "=================================================="
-echo "  govpp binapi Generator for VPP 24.10"
+echo "  govpp binapi Generator for VPP 26.10"
 echo "=================================================="
 echo ""
 
@@ -84,9 +84,8 @@ if [[ ! -d "$API_DIR" ]]; then
     echo -e "${RED}Error: API directory not found: $API_DIR${NC}" >&2
     echo ""
     echo "Possible solutions:"
-    echo "1. Install VPP 24.10: sudo dnf install vpp"
+    echo "1. Install VPP 26.10 (see docs/vpp-setup-debian.md or docs/setup-rhel10.md)"
     echo "2. Specify custom path: --api-dir /path/to/api"
-    echo "3. See docs/vpp-setup-rhel9.md for setup instructions"
     exit 1
 fi
 
@@ -98,56 +97,25 @@ echo ""
 # Create output directory
 mkdir -p "$OUTPUT_DIR"
 
-# Determine which APIs to generate
+# APIs used by arca-router. The generator resolves the API files under
+# $API_DIR (core/ and plugins/) and also generates the type modules they import.
 if [[ "$MINIMAL_MODE" == "true" ]]; then
     echo "Generating minimal binapi (PoC mode)..."
-    API_FILES=("$API_DIR/vpe.api.json")
+    APIS=(vpe)
 else
-    echo "Generating full binapi (Phase 2 mode)..."
-    API_FILES=(
-        "$API_DIR/vpe.api.json"
-        "$API_DIR/interface.api.json"
-        "$API_DIR/ip.api.json"
-        "$API_DIR/avf.api.json"
-        "$API_DIR/rdma.api.json"
-        "$API_DIR/tapv2.api.json"
-        "$API_DIR/lcp.api.json"
-    )
+    APIS=(vpe memclnt interface ip mpls l2 af_packet dev rdma tapv2 lcp vrrp vxlan)
 fi
 
-# Check if API files exist
-MISSING_FILES=()
-for api_file in "${API_FILES[@]}"; do
-    if [[ ! -f "$api_file" ]]; then
-        MISSING_FILES+=("$(basename "$api_file")")
-    fi
-done
-
-if [[ ${#MISSING_FILES[@]} -gt 0 ]]; then
-    echo -e "${RED}Error: Missing API files:${NC}" >&2
-    for missing in "${MISSING_FILES[@]}"; do
-        echo "  - $missing" >&2
-    done
-    exit 1
-fi
-
-# Generate binapi
 echo ""
-echo "Generating binapi..."
+echo "Generating binapi: ${APIS[*]}"
 echo ""
 
-for api_file in "${API_FILES[@]}"; do
-    api_name=$(basename "$api_file" .api.json)
-    echo "Processing: $api_name"
-
-    binapi-generator \
-        --input="$api_file" \
-        --output-dir="$OUTPUT_DIR" \
-        --gen=rpc \
-        --import-prefix="github.com/akam1o/arca-router/pkg/vpp/binapi"
-
-    echo -e "${GREEN}✓${NC} Generated: $OUTPUT_DIR/$api_name/$api_name.ba.go"
-done
+binapi-generator \
+    --input="$API_DIR" \
+    --output-dir="$OUTPUT_DIR" \
+    --gen=rpc \
+    --import-prefix="github.com/akam1o/arca-router/pkg/vpp/binapi" \
+    "${APIS[@]}"
 
 echo ""
 echo -e "${GREEN}binapi generation complete!${NC}"

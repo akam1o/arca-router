@@ -20,30 +20,33 @@ description: |
 
 # VPP and FRR dependencies
 depends:
-  - vpp >= 24.10
-  - vpp < 25.0
-  - vpp-plugin-core >= 24.10
-  - vpp-plugin-core < 25.0
+  - vpp >= 26.10
+  - vpp < 27.0
+  - vpp-plugin-core >= 26.10
+  - vpp-plugin-core < 27.0
   - frr >= 8.4
   - frr-pythontools >= 8.4
 
-# Format-specific dependency syntax keeps VPP pinned to the certified 24.10 API series.
+# Format-specific dependency syntax keeps VPP pinned to the certified 26.10 API series.
 overrides:
   deb:
     depends:
-      - vpp (>= 24.10)
-      - vpp (<< 25.0)
-      - vpp-plugin-core (>= 24.10)
-      - vpp-plugin-core (<< 25.0)
+      - vpp (>= 26.10)
+      - vpp (<< 27.0)
+      - vpp-plugin-core (>= 26.10)
+      - vpp-plugin-core (<< 27.0)
       - frr (>= 8.4)
       - frr-pythontools (>= 8.4)
+    # iavf (the AVF driver since VPP 26.10) ships in vpp-drivers.
+    recommends:
+      - vpp-drivers (>= 26.10)
   rpm:
     depends:
-      - vpp >= 24.10
-      - vpp < 25.0
+      - vpp >= 26.10
+      - vpp < 27.0
       # FD.io's RPM spec ships all plugins in vpp-plugins.
-      - vpp-plugins >= 24.10
-      - vpp-plugins < 25.0
+      - vpp-plugins >= 26.10
+      - vpp-plugins < 27.0
       - frr >= 8.4
 
 contents:

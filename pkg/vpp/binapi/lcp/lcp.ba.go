@@ -2,13 +2,13 @@
 // versions:
 //  binapi-generator: v0.13.0
 //  VPP:              unknown
-// source: lcp.api.json
+// source: plugins/lcp.api.json
 
 // Package lcp contains generated bindings for API file lcp.api.
 //
 // Contents:
 // -  1 enum
-// - 19 messages
+// - 31 messages
 package lcp
 
 import (
@@ -28,7 +28,7 @@ const _ = api.GoVppAPIPackageIsVersion2
 const (
 	APIFile    = "lcp"
 	APIVersion = "1.0.0"
-	VersionCrc = 0x9ae8ba3b
+	VersionCrc = 0x68b5c2b5
 )
 
 // LcpItfHostType defines enum 'lcp_itf_host_type'.
@@ -191,6 +191,158 @@ func (m *LcpDefaultNsSetReply) Marshal(b []byte) ([]byte, error) {
 func (m *LcpDefaultNsSetReply) Unmarshal(b []byte) error {
 	buf := codec.NewBuffer(b)
 	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
+// Enable linux-cp-punt-xc for a given ethertype
+//   - ethertype - the ethertype to enable
+//
+// LcpEthertypeEnable defines message 'lcp_ethertype_enable'.
+type LcpEthertypeEnable struct {
+	Ethertype uint16 `binapi:"u16,name=ethertype" json:"ethertype,omitempty"`
+}
+
+func (m *LcpEthertypeEnable) Reset()               { *m = LcpEthertypeEnable{} }
+func (*LcpEthertypeEnable) GetMessageName() string { return "lcp_ethertype_enable" }
+func (*LcpEthertypeEnable) GetCrcString() string   { return "f893dae1" }
+func (*LcpEthertypeEnable) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *LcpEthertypeEnable) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 2 // m.Ethertype
+	return size
+}
+func (m *LcpEthertypeEnable) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint16(m.Ethertype)
+	return buf.Bytes(), nil
+}
+func (m *LcpEthertypeEnable) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Ethertype = buf.DecodeUint16()
+	return nil
+}
+
+// LcpEthertypeEnableReply defines message 'lcp_ethertype_enable_reply'.
+type LcpEthertypeEnableReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *LcpEthertypeEnableReply) Reset()               { *m = LcpEthertypeEnableReply{} }
+func (*LcpEthertypeEnableReply) GetMessageName() string { return "lcp_ethertype_enable_reply" }
+func (*LcpEthertypeEnableReply) GetCrcString() string   { return "e8d4e804" }
+func (*LcpEthertypeEnableReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *LcpEthertypeEnableReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *LcpEthertypeEnableReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *LcpEthertypeEnableReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
+// Get the enabled ethertypes for linux-cp-punt-xc
+// LcpEthertypeGet defines message 'lcp_ethertype_get'.
+type LcpEthertypeGet struct{}
+
+func (m *LcpEthertypeGet) Reset()               { *m = LcpEthertypeGet{} }
+func (*LcpEthertypeGet) GetMessageName() string { return "lcp_ethertype_get" }
+func (*LcpEthertypeGet) GetCrcString() string   { return "51077d14" }
+func (*LcpEthertypeGet) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *LcpEthertypeGet) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	return size
+}
+func (m *LcpEthertypeGet) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	return buf.Bytes(), nil
+}
+func (m *LcpEthertypeGet) Unmarshal(b []byte) error {
+	return nil
+}
+
+// Reply to get the enabled ethertypes for linux-cp-punt-xc
+//   - retval - return code for the request
+//   - count - number of enabled ethertypes
+//   - ethertypes - array of enabled ethertypes
+//
+// LcpEthertypeGetReply defines message 'lcp_ethertype_get_reply'.
+type LcpEthertypeGetReply struct {
+	Retval     int32    `binapi:"i32,name=retval" json:"retval,omitempty"`
+	Count      uint16   `binapi:"u16,name=count" json:"-"`
+	Ethertypes []uint16 `binapi:"u16[count],name=ethertypes" json:"ethertypes,omitempty"`
+}
+
+func (m *LcpEthertypeGetReply) Reset()               { *m = LcpEthertypeGetReply{} }
+func (*LcpEthertypeGetReply) GetMessageName() string { return "lcp_ethertype_get_reply" }
+func (*LcpEthertypeGetReply) GetCrcString() string   { return "db48c31e" }
+func (*LcpEthertypeGetReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *LcpEthertypeGetReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4                     // m.Retval
+	size += 2                     // m.Count
+	size += 2 * len(m.Ethertypes) // m.Ethertypes
+	return size
+}
+func (m *LcpEthertypeGetReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	buf.EncodeUint16(uint16(len(m.Ethertypes)))
+	for i := 0; i < len(m.Ethertypes); i++ {
+		var x uint16
+		if i < len(m.Ethertypes) {
+			x = uint16(m.Ethertypes[i])
+		}
+		buf.EncodeUint16(x)
+	}
+	return buf.Bytes(), nil
+}
+func (m *LcpEthertypeGetReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	m.Count = buf.DecodeUint16()
+	m.Ethertypes = make([]uint16, m.Count)
+	for i := 0; i < len(m.Ethertypes); i++ {
+		m.Ethertypes[i] = buf.DecodeUint16()
+	}
 	return nil
 }
 
@@ -797,12 +949,298 @@ func (m *LcpItfPairReplaceEndReply) Unmarshal(b []byte) error {
 	return nil
 }
 
+// Enable passthrough for a given OSI protocol
+//   - osi_proto - the OSI protocol to enable
+//
+// LcpOsiProtoEnable defines message 'lcp_osi_proto_enable'.
+type LcpOsiProtoEnable struct {
+	OsiProto uint8 `binapi:"u8,name=osi_proto" json:"osi_proto,omitempty"`
+}
+
+func (m *LcpOsiProtoEnable) Reset()               { *m = LcpOsiProtoEnable{} }
+func (*LcpOsiProtoEnable) GetMessageName() string { return "lcp_osi_proto_enable" }
+func (*LcpOsiProtoEnable) GetCrcString() string   { return "bdd70c87" }
+func (*LcpOsiProtoEnable) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *LcpOsiProtoEnable) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 1 // m.OsiProto
+	return size
+}
+func (m *LcpOsiProtoEnable) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeUint8(m.OsiProto)
+	return buf.Bytes(), nil
+}
+func (m *LcpOsiProtoEnable) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.OsiProto = buf.DecodeUint8()
+	return nil
+}
+
+// LcpOsiProtoEnableReply defines message 'lcp_osi_proto_enable_reply'.
+type LcpOsiProtoEnableReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *LcpOsiProtoEnableReply) Reset()               { *m = LcpOsiProtoEnableReply{} }
+func (*LcpOsiProtoEnableReply) GetMessageName() string { return "lcp_osi_proto_enable_reply" }
+func (*LcpOsiProtoEnableReply) GetCrcString() string   { return "e8d4e804" }
+func (*LcpOsiProtoEnableReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *LcpOsiProtoEnableReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *LcpOsiProtoEnableReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *LcpOsiProtoEnableReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
+// Get the enabled OSI protocols for passthrough
+// LcpOsiProtoGet defines message 'lcp_osi_proto_get'.
+type LcpOsiProtoGet struct{}
+
+func (m *LcpOsiProtoGet) Reset()               { *m = LcpOsiProtoGet{} }
+func (*LcpOsiProtoGet) GetMessageName() string { return "lcp_osi_proto_get" }
+func (*LcpOsiProtoGet) GetCrcString() string   { return "51077d14" }
+func (*LcpOsiProtoGet) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *LcpOsiProtoGet) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	return size
+}
+func (m *LcpOsiProtoGet) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	return buf.Bytes(), nil
+}
+func (m *LcpOsiProtoGet) Unmarshal(b []byte) error {
+	return nil
+}
+
+// Reply to get the enabled OSI protocols for passthrough
+//   - retval - return code for the request
+//   - count - number of enabled OSI protocols
+//   - osi_protos - array of enabled OSI protocols
+//
+// LcpOsiProtoGetReply defines message 'lcp_osi_proto_get_reply'.
+type LcpOsiProtoGetReply struct {
+	Retval    int32  `binapi:"i32,name=retval" json:"retval,omitempty"`
+	Count     uint8  `binapi:"u8,name=count" json:"-"`
+	OsiProtos []byte `binapi:"u8[count],name=osi_protos" json:"osi_protos,omitempty"`
+}
+
+func (m *LcpOsiProtoGetReply) Reset()               { *m = LcpOsiProtoGetReply{} }
+func (*LcpOsiProtoGetReply) GetMessageName() string { return "lcp_osi_proto_get_reply" }
+func (*LcpOsiProtoGetReply) GetCrcString() string   { return "3b19a287" }
+func (*LcpOsiProtoGetReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *LcpOsiProtoGetReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4                    // m.Retval
+	size += 1                    // m.Count
+	size += 1 * len(m.OsiProtos) // m.OsiProtos
+	return size
+}
+func (m *LcpOsiProtoGetReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	buf.EncodeUint8(uint8(len(m.OsiProtos)))
+	buf.EncodeBytes(m.OsiProtos, 0)
+	return buf.Bytes(), nil
+}
+func (m *LcpOsiProtoGetReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	m.Count = buf.DecodeUint8()
+	m.OsiProtos = make([]byte, m.Count)
+	copy(m.OsiProtos, buf.DecodeBytes(len(m.OsiProtos)))
+	return nil
+}
+
+// Get the sync-unnumbered setting
+// LcpSyncUnnumberedGet defines message 'lcp_sync_unnumbered_get'.
+type LcpSyncUnnumberedGet struct{}
+
+func (m *LcpSyncUnnumberedGet) Reset()               { *m = LcpSyncUnnumberedGet{} }
+func (*LcpSyncUnnumberedGet) GetMessageName() string { return "lcp_sync_unnumbered_get" }
+func (*LcpSyncUnnumberedGet) GetCrcString() string   { return "51077d14" }
+func (*LcpSyncUnnumberedGet) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *LcpSyncUnnumberedGet) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	return size
+}
+func (m *LcpSyncUnnumberedGet) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	return buf.Bytes(), nil
+}
+func (m *LcpSyncUnnumberedGet) Unmarshal(b []byte) error {
+	return nil
+}
+
+// Reply to get the sync-unnumbered setting
+//   - retval - return code for the request
+//   - is_enable - true if sync-unnumbered is enabled
+//
+// LcpSyncUnnumberedGetReply defines message 'lcp_sync_unnumbered_get_reply'.
+type LcpSyncUnnumberedGetReply struct {
+	Retval   int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+	IsEnable bool  `binapi:"bool,name=is_enable" json:"is_enable,omitempty"`
+}
+
+func (m *LcpSyncUnnumberedGetReply) Reset()               { *m = LcpSyncUnnumberedGetReply{} }
+func (*LcpSyncUnnumberedGetReply) GetMessageName() string { return "lcp_sync_unnumbered_get_reply" }
+func (*LcpSyncUnnumberedGetReply) GetCrcString() string   { return "f15abb16" }
+func (*LcpSyncUnnumberedGetReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *LcpSyncUnnumberedGetReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	size += 1 // m.IsEnable
+	return size
+}
+func (m *LcpSyncUnnumberedGetReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	buf.EncodeBool(m.IsEnable)
+	return buf.Bytes(), nil
+}
+func (m *LcpSyncUnnumberedGetReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	m.IsEnable = buf.DecodeBool()
+	return nil
+}
+
+// Enable or disable syncing unnumbered interface addresses to Linux
+//   - is_enable - true to enable, false to disable
+//
+// LcpSyncUnnumberedSet defines message 'lcp_sync_unnumbered_set'.
+type LcpSyncUnnumberedSet struct {
+	IsEnable bool `binapi:"bool,name=is_enable" json:"is_enable,omitempty"`
+}
+
+func (m *LcpSyncUnnumberedSet) Reset()               { *m = LcpSyncUnnumberedSet{} }
+func (*LcpSyncUnnumberedSet) GetMessageName() string { return "lcp_sync_unnumbered_set" }
+func (*LcpSyncUnnumberedSet) GetCrcString() string   { return "c264d7bf" }
+func (*LcpSyncUnnumberedSet) GetMessageType() api.MessageType {
+	return api.RequestMessage
+}
+
+func (m *LcpSyncUnnumberedSet) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 1 // m.IsEnable
+	return size
+}
+func (m *LcpSyncUnnumberedSet) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeBool(m.IsEnable)
+	return buf.Bytes(), nil
+}
+func (m *LcpSyncUnnumberedSet) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.IsEnable = buf.DecodeBool()
+	return nil
+}
+
+// LcpSyncUnnumberedSetReply defines message 'lcp_sync_unnumbered_set_reply'.
+type LcpSyncUnnumberedSetReply struct {
+	Retval int32 `binapi:"i32,name=retval" json:"retval,omitempty"`
+}
+
+func (m *LcpSyncUnnumberedSetReply) Reset()               { *m = LcpSyncUnnumberedSetReply{} }
+func (*LcpSyncUnnumberedSetReply) GetMessageName() string { return "lcp_sync_unnumbered_set_reply" }
+func (*LcpSyncUnnumberedSetReply) GetCrcString() string   { return "e8d4e804" }
+func (*LcpSyncUnnumberedSetReply) GetMessageType() api.MessageType {
+	return api.ReplyMessage
+}
+
+func (m *LcpSyncUnnumberedSetReply) Size() (size int) {
+	if m == nil {
+		return 0
+	}
+	size += 4 // m.Retval
+	return size
+}
+func (m *LcpSyncUnnumberedSetReply) Marshal(b []byte) ([]byte, error) {
+	if b == nil {
+		b = make([]byte, m.Size())
+	}
+	buf := codec.NewBuffer(b)
+	buf.EncodeInt32(m.Retval)
+	return buf.Bytes(), nil
+}
+func (m *LcpSyncUnnumberedSetReply) Unmarshal(b []byte) error {
+	buf := codec.NewBuffer(b)
+	m.Retval = buf.DecodeInt32()
+	return nil
+}
+
 func init() { file_lcp_binapi_init() }
 func file_lcp_binapi_init() {
 	api.RegisterMessage((*LcpDefaultNsGet)(nil), "lcp_default_ns_get_51077d14")
 	api.RegisterMessage((*LcpDefaultNsGetReply)(nil), "lcp_default_ns_get_reply_5102feee")
 	api.RegisterMessage((*LcpDefaultNsSet)(nil), "lcp_default_ns_set_69749409")
 	api.RegisterMessage((*LcpDefaultNsSetReply)(nil), "lcp_default_ns_set_reply_e8d4e804")
+	api.RegisterMessage((*LcpEthertypeEnable)(nil), "lcp_ethertype_enable_f893dae1")
+	api.RegisterMessage((*LcpEthertypeEnableReply)(nil), "lcp_ethertype_enable_reply_e8d4e804")
+	api.RegisterMessage((*LcpEthertypeGet)(nil), "lcp_ethertype_get_51077d14")
+	api.RegisterMessage((*LcpEthertypeGetReply)(nil), "lcp_ethertype_get_reply_db48c31e")
 	api.RegisterMessage((*LcpItfPairAddDel)(nil), "lcp_itf_pair_add_del_40482b80")
 	api.RegisterMessage((*LcpItfPairAddDelReply)(nil), "lcp_itf_pair_add_del_reply_e8d4e804")
 	api.RegisterMessage((*LcpItfPairAddDelV2)(nil), "lcp_itf_pair_add_del_v2_40482b80")
@@ -818,6 +1256,14 @@ func file_lcp_binapi_init() {
 	api.RegisterMessage((*LcpItfPairReplaceBeginReply)(nil), "lcp_itf_pair_replace_begin_reply_e8d4e804")
 	api.RegisterMessage((*LcpItfPairReplaceEnd)(nil), "lcp_itf_pair_replace_end_51077d14")
 	api.RegisterMessage((*LcpItfPairReplaceEndReply)(nil), "lcp_itf_pair_replace_end_reply_e8d4e804")
+	api.RegisterMessage((*LcpOsiProtoEnable)(nil), "lcp_osi_proto_enable_bdd70c87")
+	api.RegisterMessage((*LcpOsiProtoEnableReply)(nil), "lcp_osi_proto_enable_reply_e8d4e804")
+	api.RegisterMessage((*LcpOsiProtoGet)(nil), "lcp_osi_proto_get_51077d14")
+	api.RegisterMessage((*LcpOsiProtoGetReply)(nil), "lcp_osi_proto_get_reply_3b19a287")
+	api.RegisterMessage((*LcpSyncUnnumberedGet)(nil), "lcp_sync_unnumbered_get_51077d14")
+	api.RegisterMessage((*LcpSyncUnnumberedGetReply)(nil), "lcp_sync_unnumbered_get_reply_f15abb16")
+	api.RegisterMessage((*LcpSyncUnnumberedSet)(nil), "lcp_sync_unnumbered_set_c264d7bf")
+	api.RegisterMessage((*LcpSyncUnnumberedSetReply)(nil), "lcp_sync_unnumbered_set_reply_e8d4e804")
 }
 
 // Messages returns list of all messages in this module.
@@ -827,6 +1273,10 @@ func AllMessages() []api.Message {
 		(*LcpDefaultNsGetReply)(nil),
 		(*LcpDefaultNsSet)(nil),
 		(*LcpDefaultNsSetReply)(nil),
+		(*LcpEthertypeEnable)(nil),
+		(*LcpEthertypeEnableReply)(nil),
+		(*LcpEthertypeGet)(nil),
+		(*LcpEthertypeGetReply)(nil),
 		(*LcpItfPairAddDel)(nil),
 		(*LcpItfPairAddDelReply)(nil),
 		(*LcpItfPairAddDelV2)(nil),
@@ -842,5 +1292,13 @@ func AllMessages() []api.Message {
 		(*LcpItfPairReplaceBeginReply)(nil),
 		(*LcpItfPairReplaceEnd)(nil),
 		(*LcpItfPairReplaceEndReply)(nil),
+		(*LcpOsiProtoEnable)(nil),
+		(*LcpOsiProtoEnableReply)(nil),
+		(*LcpOsiProtoGet)(nil),
+		(*LcpOsiProtoGetReply)(nil),
+		(*LcpSyncUnnumberedGet)(nil),
+		(*LcpSyncUnnumberedGetReply)(nil),
+		(*LcpSyncUnnumberedSet)(nil),
+		(*LcpSyncUnnumberedSetReply)(nil),
 	}
 }

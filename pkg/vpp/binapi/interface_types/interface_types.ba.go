@@ -2,7 +2,7 @@
 // versions:
 //  binapi-generator: v0.13.0
 //  VPP:              unknown
-// source: interface_types.api.json
+// source: core/interface_types.api.json
 
 // Package interface_types contains generated bindings for API file interface_types.api.
 //
