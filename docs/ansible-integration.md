@@ -624,4 +624,4 @@ Batch multiple configurations in a single commit:
 - [Ansible netconf_config Module](https://docs.ansible.com/ansible/latest/collections/ansible/netcommon/netconf_config_module.html)
 - [Ansible netconf_get Module](https://docs.ansible.com/ansible/latest/collections/ansible/netcommon/netconf_get_module.html)
 - [RFC 6241: NETCONF Protocol](https://tools.ietf.org/html/rfc6241)
-- [arca-router NETCONF Implementation Plan](netconf-implementation-plan.md)
+- [NETCONF interoperability](netconf-xpath-interop.md)

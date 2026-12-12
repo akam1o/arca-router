@@ -1,57 +1,71 @@
-# Documentation Index
+# arca-router manuals
 
-This directory contains user guides, design notes, and internal drafts for `arca-router`.
+English | [日本語](README.ja.md)
 
-## Architecture (v0.5.x)
-- `SPEC.md` / `SPEC.ja.md` - Configuration specification
-- `docs/datastore-design.md` - Datastore design (SQLite/etcd)
-- `api/v1/router.proto` - gRPC API definitions
-- `internal/` - Core v0.5.x packages:
-  - `model/` - Canonical config & state types
-  - `engine/` - Diff-based config engine with 2-phase commit
-  - `southbound/vpp/` / `southbound/frr/` - Plugin implementations
-  - `northbound/grpc/` - gRPC server & client
-  - `store/` - Persistence abstraction
-  - `auth/` - Authentication/RBAC/audit
+Choose a task below. Start with a dedicated management interface and keep it separate from the ports assigned to VPP.
 
-## Setup (VPP / FRR)
-- `docs/vpp-setup-debian.md` - Debian 12 / 13
-- `docs/frr-setup-debian.md` - Debian 12 / 13
-- `docs/setup-rhel10.md` - RHEL 10 family (AlmaLinux 10 / Rocky Linux 10 / RHEL 10)
-- `docs/observability.md`
+## First installation
 
-## Usage / Automation
-- `docs/ansible-integration.md`
-- `examples/nms/` - HTTP NMS collector examples
+1. [Check platform requirements and lab evidence](reference/feature-matrix.md)
+2. [Install on Debian or EL10](getting-started/install.md)
+3. [Connect two hosts and test forwarding](getting-started/quick-start.md)
 
-## Development / Release
-- [`ROADMAP.md`](../ROADMAP.md)
-- `docs/compatibility.md`
-- `docs/development.md`
-- `docs/netconf-xpath-interop.md`
-- `docs/netconf-xpath-interop.ja.md`
-- `docs/release-process.md`
-- `docs/v0.10-release-readiness.md`
-- `docs/v0.10-release-readiness.ja.md`
-- `docs/v0.10-release-signoff.md`
-- `docs/v0.10-release-signoff.ja.md`
-- `docs/v0.10-operational-runbook.md`
-- `docs/v0.10-operational-runbook.ja.md`
-- `docs/v0.11-deferred-gates.md`
-- `docs/v0.11-deferred-gates.ja.md`
+### Platform-specific instructions
 
-## Security / Operations
-- `docs/security-model.md` (Japanese)
-- `docs/rbac-guide.md`
-- `docs/key-management.md`
+- [Debian: configure VPP](vpp-setup-debian.md)
+- [Debian: configure FRR](frr-setup-debian.md)
+- [EL10: build VPP and install the router](setup-rhel10.md)
 
-## Design Notes
-- `docs/datastore-design.md`
-- `docs/config-precedence.md`
-- `docs/govpp-compatibility.md`
-- `docs/lcp-design.md`
-- `docs/frr-vpp-route-sync.md`
-- `docs/policy-options-guide.md`
+## Configuration
 
-## Drafts (internal)
-Internal working notes are kept locally under `tmp/docs-drafts/` (gitignored).
+- [Static routes, OSPF, BFD, VRRP](configuration/routing.md)
+- [BGP peering and import policy](configuration/bgp.md)
+- [Policy reference](policy-options-guide.md)
+- [VRF / MPLS / EVPN / VXLAN / QoS](configuration/advanced.md)
+- [Configuration syntax](../SPEC.md)
+- [Configuration precedence](config-precedence.md)
+
+## Operations
+
+- [CLI, backup, restore and upgrade](operations/maintenance.md)
+- [Compatibility and upgrade requirements](compatibility.md)
+- [Troubleshoot by symptom](operations/troubleshooting.md)
+
+## Automate and monitor
+
+- [NETCONF, gRPC, Web API and Prometheus](automation/access.md)
+- [NETCONF XPath interoperability](netconf-xpath-interop.md)
+- [Metrics, SNMP and telemetry](observability.md)
+- [Ansible integration](ansible-integration.md)
+- [NMS examples](../examples/nms/README.md)
+
+## Security
+
+- [Security model (Japanese)](security-model.md)
+- [Role-based access control (RBAC)](rbac-guide.md)
+- [Key management](key-management.md)
+
+## Architecture
+
+- [Architecture overview](../README.md)
+- [Datastore](datastore-design.md)
+- [Linux Control Plane (LCP)](lcp-design.md)
+- [FRR–VPP route sync](frr-vpp-route-sync.md)
+
+## Development and releases
+
+- [Build and test](development.md)
+- [govpp and VPP compatibility](govpp-compatibility.md)
+- [JSON Schema conventions](json-schema-convention.md)
+- [Release process](release-process.md)
+- [Changelog](../CHANGELOG.md)
+- [Roadmap](../ROADMAP.md)
+
+## Historical release records
+
+For historical context only. Use the current installation and upgrade instructions above for v0.12.x.
+
+- [v0.11 Deferred checks](v0.11-deferred-gates.md)
+- [v0.10 Runbook](v0.10-operational-runbook.md)
+- [v0.10 Readiness](v0.10-release-readiness.md)
+- [v0.10 Sign-off](v0.10-release-signoff.md)

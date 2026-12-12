@@ -1,4 +1,4 @@
-# arca-router 設定仕様（v0.7.x）
+# arca-router 設定仕様（v0.12.x）
 
 このドキュメントは arca-router の設定構文とセマンティクスを定義します。
 
@@ -8,14 +8,17 @@
 
 arca-router は Junos 風の `set` コマンド構文を採用しています。設定は以下の方法で管理します。
 
-1. **統合デーモン (`arca-routerd`)**: VPP、FRR、NETCONF、gRPC、Prometheus、Web UI、SNMP を単一プロセスで処理
+1. **統合デーモン (`arca-routerd`)**: 別サービスで動作する VPP と FRR を管理し、NETCONF、gRPC、Prometheus、Web UI、SNMP を提供
 2. **対話型 CLI (`arca`)**: gRPC シンクライアントによる運用コマンドと candidate/running 設定ワークフロー
 3. **NETCONF/SSH**: NETCONF（RFC 6241）によるリモート設定。デーモンに内蔵され、同じ datastore/engine を利用
 4. **ファイルブートストラップ**: 設定済み datastore に running 設定がない場合のみ、起動時に `/etc/arca-router/arca-router.conf` を読み込み
 
-### v0.6.x / v0.7.x アーキテクチャ
+### 設定例
 
-v0.6.x は統合デーモン経路を advanced features 向けに拡張し、v0.7.x は core router parity の不足分を追加します：
+- [ルーティング設定ラボ](docs/configuration/routing.ja.md)
+- [BGP ラボ](docs/configuration/bgp.ja.md)
+
+### アーキテクチャ
 
 - **構造体ファースト設定モデル**: 設定は Go 構造体（`internal/model.RouterConfig`）で表現。テキストはシリアライズの一形式。
 - **SQLite または etcd candidate/running datastore**: single-node では SQLite が標準。clustered deployment では etcd を選択できます。
@@ -31,7 +34,10 @@ v0.6.x は統合デーモン経路を advanced features 向けに拡張し、v0.
 
 この仕様で扱うコマンド名は `arca-routerd` と `arca` のみです。廃止済みの command entrypoint はメンテナンス対象外です。
 
-> **互換性メモ**: `set` コマンド構文と NETCONF 設定モデルは維持します。自動移行ツールは v0.6.x 以降の対象外です。
+> v0.12.x は VPP 26.10 系が必須です。更新前に以下を実施してください。
+>
+> 1. [互換性を確認する](docs/compatibility.md)
+> 2. [設定をバックアップする](docs/operations/maintenance.ja.md)
 
 ---
 
@@ -1099,7 +1105,7 @@ set security rate-limit per-user 20
 
 ### FRR apply backend
 
-arca-routerd は生成した FRR configuration を `/etc/frr/frr.conf` に書き出し、`vtysh --dryrun --inputfile` で検証して `frr-reload.py --stdout --rundir <tmp> --reload` で適用します。`frr-reload.py` がインストールされていない場合のみ `vtysh -f /etc/frr/frr.conf` に fallback します。`frr-pythontools` を含む FRR 8.4 以降が必要です。
+arca-routerd は生成した FRR 設定を `/etc/frr/frr.conf` に書き出し、`vtysh --dryrun --inputfile` で検証して `frr-reload.py --stdout --rundir <tmp> --reload` で適用します。`frr-reload.py` がない場合のみ `vtysh -f /etc/frr/frr.conf` を使います。FRR 8.4 以降が必要です。`frr-reload.py` は Debian では `frr-pythontools`、EL10 では `frr` に含まれます。
 
 パッケージの systemd unit は `SupplementaryGroups=vpp frrvty frr` と、`ReadWritePaths` に `/etc/frr` を含めて service を起動します。post-install script は `arca-router` をこれらのグループに追加し、`dpkg-statoverride` で `/etc/frr` を `0770 frr:frr` に、`/etc/frr/frr.conf` を group `frr`、mode `0660` に設定します。
 

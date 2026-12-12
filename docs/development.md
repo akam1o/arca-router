@@ -21,7 +21,7 @@ This guide covers the development workflow, local build and test procedures, and
 ### Prerequisites
 
 **Required Software:**
-- **Go 1.25.5+**: [Download Go](https://go.dev/dl/)
+- **Go 1.26.12+**: [Download Go](https://go.dev/dl/)
 - **Git**: Version control
 - **Make**: Build automation (usually pre-installed on Linux/macOS)
 - **Docker** (optional): For testing packages in containers
@@ -49,7 +49,7 @@ cd arca-router
 
 ```bash
 # Check Go version
-go version  # Should be 1.25.5+
+go version  # Should be 1.26.12+
 
 # Check dependencies
 go mod download
@@ -77,9 +77,9 @@ git checkout -b feature/my-new-feature
 ### 2. Make Changes
 
 Edit code in your favorite editor. Key directories:
-- `cmd/arca-routerd/` - Unified daemon (v0.5.x)
-- `cmd/arca/` - Thin gRPC CLI client (v0.5.x)
-- `internal/` - v0.5.x core packages (model, engine, southbound, northbound, store, auth)
+- `cmd/arca-routerd/` - Unified daemon
+- `cmd/arca/` - Thin gRPC CLI client
+- `internal/` - Core packages (model, engine, southbound, northbound, store, auth)
 - `api/v1/` - gRPC proto definitions
 - `cmd/` - Application entrypoints
 - `pkg/` - Reusable packages shared by the current daemon and CLI
@@ -140,7 +140,7 @@ go tool cover -html=coverage.out
 make build
 ```
 
-This creates the current v0.5.x binaries in `build/bin/`:
+This creates two binaries in `build/bin/`:
 - `arca-routerd` - Unified daemon (VPP + FRR + NETCONF + gRPC)
 - `arca` - Thin gRPC CLI client
 
@@ -272,7 +272,7 @@ golangci-lint run --enable-all --disable lll,gocyclo
 
 ### Configuration
 
-See [.golangci.yml](.golangci.yml) for linter configuration.
+See [.golangci.yml](../.golangci.yml) for linter configuration.
 
 **Key rules:**
 - Max line length: 120 characters
@@ -358,7 +358,7 @@ arca-router uses GitHub Actions for continuous integration and deployment.
 
 **Jobs:**
 1. **build** - Build binaries, run tests
-   - Go version: 1.25.5
+   - Go version: 1.26.12
    - Runs: fmt, vet, test
    - Generates coverage report
    - Uploads binaries as artifacts
@@ -618,7 +618,7 @@ go generate ./...
 
 - **Issues**: [GitHub Issues](https://github.com/akam1o/arca-router/issues)
 - **Discussions**: [GitHub Discussions](https://github.com/akam1o/arca-router/discussions)
-- **Documentation**: [docs/](../docs/)
+- **Documentation**: [Manuals](README.md)
 
 ---
 
