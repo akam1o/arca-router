@@ -20,6 +20,9 @@ go.work
 vendor/
 
 # Build artifacts
+/site/
+/.venv-docs/
+__pycache__/
 build/bin/
 build/output/
 artifacts/

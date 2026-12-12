@@ -4,7 +4,7 @@
 **Date**: 2025-12-25
 **Status**: Design Phase
 **VPP Version**: 26.10 release series
-**FRR Version**: ≥ 8.0
+**FRR Version**: ≥ 8.4
 
 ---
 
@@ -570,7 +570,7 @@ If no issues, stay with Method A (simpler is better).
 - FRR zebra documentation: https://docs.frrouting.org/en/latest/zebra.html
 - Linux netlink programming guide
 - [lcp-design.md](lcp-design.md) - LCP interface design
-- [PHASE2.md](../PHASE2.md) - Task 2.3 requirements
+- [Troubleshoot route synchronization](operations/troubleshooting.md)
 
 ---
 

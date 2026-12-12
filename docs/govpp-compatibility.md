@@ -16,7 +16,7 @@ This document describes the compatibility between govpp (Go bindings for VPP) an
 | **VPP** | 26.10 release series | https://github.com/FDio/vpp |
 | **govpp** | v0.13.0 | https://github.com/FDio/govpp |
 | **binapi-generator** | v0.13.0 (`go.fd.io/govpp/cmd/binapi-generator`) | https://github.com/FDio/govpp |
-| **Go** | 1.25.5+ | - |
+| **Go** | 1.26.12+ | - |
 
 **Important**: The govpp module path is `go.fd.io/govpp`, NOT `github.com/FDio/govpp`.
 

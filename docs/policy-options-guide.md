@@ -615,7 +615,7 @@ vtysh -c "show ip bgp 10.100.0.0/16"
 - [FRR BGP Configuration](http://docs.frrouting.org/en/latest/bgp.html)
 - [Junos Policy Options](https://www.juniper.net/documentation/us/en/software/junos/routing-policy/index.html)
 - [arca-router SPEC.md](../SPEC.md)
-- [arca-router PHASE3-2.md](../PHASE3-2.md)
+- [BGP lab and import policy](configuration/bgp.md)
 
 ---
 

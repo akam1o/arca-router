@@ -297,8 +297,8 @@ sudo systemctl restart vpp
 After VPP is running:
 
 1. **Install FRR**: See [docs/frr-setup-debian.md](frr-setup-debian.md)
-2. **Configure arca-router**: Edit `/etc/arca-router/arca-router.conf` and `/etc/arca-router/hardware.yaml`
-3. **Start arca-router**: `sudo systemctl start arca-routerd`
+2. [Install the arca-router DEB](getting-started/install.md)
+3. [Configure the ports and test forwarding](getting-started/quick-start.md)
 
 ---
 

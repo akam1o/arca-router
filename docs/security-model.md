@@ -89,7 +89,7 @@ postinstall は上記に加えて `/etc/vpp/startup.conf` の `plugins` セク�
 
 #### systemd unit fileへの反映
 
-[build/systemd/arca-routerd.service](../build/systemd/arca-routerd.service:1):
+[build/systemd/arca-routerd.service](../build/systemd/arca-routerd.service):
 
 ```ini
 [Service]
