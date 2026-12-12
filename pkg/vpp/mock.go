@@ -27,6 +27,11 @@ type MockClient struct {
 	qosCapabilities QoSCapabilities
 	nextIfIdx       uint32
 
+	// LinuxVRFs records Linux VRF devices (name -> table ID) and
+	// LinuxVRFMasters records interface VRF membership.
+	LinuxVRFs       map[string]uint32
+	LinuxVRFMasters map[string]string
+
 	// Hooks for testing error scenarios
 	ConnectError                error
 	CreateInterfaceError        error
@@ -1402,4 +1407,38 @@ func (m *MockClient) GetVersion(ctx context.Context) (string, error) {
 
 	// Return mock VPP version
 	return "24.10-mock (build: 2024-01-01T00:00:00)", nil
+}
+
+// EnsureLinuxVRF records a Linux VRF device.
+func (m *MockClient) EnsureLinuxVRF(ctx context.Context, name string, tableID uint32) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.LinuxVRFs == nil {
+		m.LinuxVRFs = make(map[string]uint32)
+	}
+	m.LinuxVRFs[name] = tableID
+	return nil
+}
+
+// SetLinuxVRFMaster records Linux VRF membership.
+func (m *MockClient) SetLinuxVRFMaster(ctx context.Context, linuxIfName, vrfName string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.LinuxVRFMasters == nil {
+		m.LinuxVRFMasters = make(map[string]string)
+	}
+	if vrfName == "" {
+		delete(m.LinuxVRFMasters, linuxIfName)
+		return nil
+	}
+	m.LinuxVRFMasters[linuxIfName] = vrfName
+	return nil
+}
+
+// DeleteLinuxVRF removes a recorded Linux VRF device.
+func (m *MockClient) DeleteLinuxVRF(ctx context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.LinuxVRFs, name)
+	return nil
 }

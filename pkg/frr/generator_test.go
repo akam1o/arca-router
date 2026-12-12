@@ -692,3 +692,50 @@ func TestWithExplicitNodeExits(t *testing.T) {
 		t.Fatalf("withExplicitNodeExits() =\n%s\nwant\n%s", got, want)
 	}
 }
+
+func TestWithExplicitNodeExitsKeepsVRFExit(t *testing.T) {
+	in := "vrf BLUE\n exit-vrf\n!\nrouter bgp 65001 vrf BLUE\n !\n address-family ipv4 unicast\n  import vpn\n exit-address-family\n!\nline vty\n!\nend\n"
+	want := "vrf BLUE\n exit-vrf\n!\nrouter bgp 65001 vrf BLUE\n !\n address-family ipv4 unicast\n  import vpn\n exit-address-family\n!\nexit\nline vty\n!\nend\n"
+	if got := withExplicitNodeExits(in); got != want {
+		t.Fatalf("withExplicitNodeExits() =\n%s\nwant\n%s", got, want)
+	}
+}
+
+func TestGenerateFRRConfigFileAnchorsUnconfiguredInterfaces(t *testing.T) {
+	got, err := GenerateFRRConfigFile(&Config{
+		Hostname:         "r1",
+		InterfaceMapping: map[string]string{"ge-0/0/0": "ge0-0-0", "ge-0/0/1": "ge0-0-1"},
+		VRRP: &VRRPConfig{Groups: []VRRPGroup{
+			{ID: 10, Interface: "ge0-0-0", VirtualAddress: "192.0.2.254"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("GenerateFRRConfigFile() error = %v", err)
+	}
+	if strings.Count(got, "interface ge0-0-0\n") != 1 {
+		t.Fatalf("interface ge0-0-0 must appear once:\n%s", got)
+	}
+	if !strings.Contains(got, "interface ge0-0-1\nexit\n") {
+		t.Fatalf("missing empty anchor for ge0-0-1:\n%s", got)
+	}
+}
+
+func TestGenerateFRRConfigFileDefinesVRFsBeforeBGP(t *testing.T) {
+	got, err := GenerateFRRConfigFile(&Config{
+		Hostname: "r1",
+		BGP:      &BGPConfig{ASN: 65001, IPv4Unicast: true},
+		VRFs: []VRFConfig{{
+			Name: "BLUE", ASN: 65001, VNI: 5000, RouteDistinguisher: "65000:100",
+			ImportTargets: []string{"65000:100"}, ExportTargets: []string{"65000:100"},
+		}},
+	})
+	if err != nil {
+		t.Fatalf("GenerateFRRConfigFile() error = %v", err)
+	}
+	vrf := strings.Index(got, "vrf BLUE\n")
+	bgp := strings.Index(got, "router bgp 65001\n")
+	bgpVRF := strings.Index(got, "router bgp 65001 vrf BLUE\n")
+	if vrf < 0 || bgp < 0 || bgpVRF < 0 || !(vrf < bgp && bgp < bgpVRF) {
+		t.Fatalf("want vrf definition, then default BGP, then BGP VRF:\n%s", got)
+	}
+}
