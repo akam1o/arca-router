@@ -13,7 +13,7 @@ v0.13.x requires VPP **26.10** and FRR **8.4+**. The runtime column describes im
 | VRRP | `protocols vrrp` | FRR vrrpd + macvlan | Failover, preemption |
 | VRF | `routing-instances` | Separate routing tables | VRF |
 | MPLS | `protocols mpls` | VPP interface enablement | Enablement only |
-| EVPN/VXLAN | `protocols evpn` | Static VXLAN and experimental [dynamic EVPN and symmetric IRB](../vxlan-lab.md) | — |
+| EVPN/VXLAN | `protocols evpn` | Static VXLAN and [dynamic EVPN and symmetric IRB](../vxlan-lab.md) | — |
 | QoS | `class-of-service` | Intent and capability reporting only; no rate enforcement | — |
 | Management | `security`, `system services`, daemon flags | NETCONF, gRPC, Web API | ncclient, mTLS, RBAC |
 | Monitoring | `system services` | SNMP, Prometheus | SNMP, Prometheus |

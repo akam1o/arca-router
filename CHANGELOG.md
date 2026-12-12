@@ -3,8 +3,8 @@
 ## v0.13.0 - Dynamic EVPN/VXLAN and VPP recovery (current)
 
 - **VPP recovery**: `arca-routerd` detects VPP process replacement, rediscovers interfaces and reapplies committed configuration, including on routers without EVPN.
-- **Dynamic EVPN (experimental)**: omit `remote-vtep` and `multicast-group` and set an IPv4 `source-address` to synchronize remote VTEPs and MACs from FRR. A dedicated untagged `access-interface` enables kernel VNI provisioning, local MAC advertisement and duplicate suppression.
-- **Symmetric IRB (experimental)**: pair L2 and L3 VNIs in a routing instance. `gateway-address` and optional `gateway-address-v6` provision gateways and network advertisements. VPP follows installed equal-cost paths and router MACs from zebra.
+- **Dynamic EVPN**: omit `remote-vtep` and `multicast-group` and set an IPv4 `source-address` to synchronize remote VTEPs and MACs from FRR. A dedicated untagged `access-interface` enables kernel VNI provisioning, local MAC advertisement and duplicate suppression.
+- **Symmetric IRB**: pair L2 and L3 VNIs in a routing instance. `gateway-address` and optional `gateway-address-v6` provision gateways and network advertisements. VPP follows installed equal-cost paths and router MACs from zebra.
 - **Operations**: gateway settings are available through CLI, NETCONF/YANG and telemetry. Persisted startup checks ownership before adopting live forwarding state. See the [EVPN lab and limitations](docs/vxlan-lab.md).
 - **Upgrade**: VPP 26.10 and FRR 8.4+ remain required. Static endpoints retain their existing behavior. Remove the development-only `--evpn-sync` flag from launch commands. Withdraw imported routes before removing a managed L3 VNI.
 

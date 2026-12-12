@@ -13,7 +13,7 @@ v0.13.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時�
 | VRRP | `protocols vrrp` | FRR vrrpd + macvlan | 切り替え・切り戻し |
 | VRF | `routing-instances` | 経路表の分離 | VRF |
 | MPLS | `protocols mpls` | VPP ポートでの有効化 | 有効化のみ |
-| EVPN/VXLAN | `protocols evpn` | 静的 VXLAN、[動的 EVPN と Symmetric IRB](../vxlan-lab.ja.md)（実験機能） | — |
+| EVPN/VXLAN | `protocols evpn` | 静的 VXLAN、[動的 EVPN と Symmetric IRB](../vxlan-lab.ja.md) | — |
 | QoS | `class-of-service` | 設定の保持と対応機能の表示のみ。帯域制限は未適用 | — |
 | 管理 | `security`, `system services`, 起動オプション | NETCONF, gRPC, Web API | ncclient, mTLS, RBAC |
 | 監視 | `system services` | SNMP, Prometheus | SNMP, Prometheus |

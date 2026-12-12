@@ -260,4 +260,4 @@ Focus: move the dataplane from VPP 24.10 to the VPP 26.10 release series.
    exercises forwarding-state adoption, path withdrawal, recovery and drain.
 9. Exercise real daemon SIGKILL with dual-stack tenants, overlapping address
    spaces across VRFs, and long-running churn. Verify upgrades against FRR
-   and VPP releases before declaring managed IRB stable.
+   and VPP releases for managed IRB deployments.

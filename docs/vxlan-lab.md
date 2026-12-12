@@ -60,7 +60,7 @@ learning before applying the remote snapshot and replaces the Linux FDB
 entry so zebra can signal the move. An already advertised local MAC yields
 to a subsequent remote winner. Import-only VNIs retain static tunnel MACs.
 
-## Dynamic EVPN (experimental, v0.13)
+## Dynamic EVPN (v0.13)
 
 `arca-routerd` selects synchronization per VNI. A VNI with neither
 `remote-vtep` nor `multicast-group` uses dynamic synchronization and requires

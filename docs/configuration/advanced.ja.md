@@ -30,7 +30,7 @@ set protocols mpls interface ge-0/0/0
 
 ## EVPN / VXLAN
 
-以下は静的な構成例です。実験機能の FRR → VPP 同期は[動的 L2 と Symmetric IRB の検証手順](../vxlan-lab.ja.md)を参照してください。
+以下は静的な構成例です。FRR と VPP の同期については、[動的 L2 と Symmetric IRB の検証手順](../vxlan-lab.ja.md)を参照してください。
 
 > この例は VPP トンネルの作成までが対象です。FRR が VNI を学習するにはカーネルの VXLAN デバイスが必要なため、この構成では EVPN 経路を交換できません。
 

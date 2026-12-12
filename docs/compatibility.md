@@ -76,11 +76,11 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
 ## Known Limitations
 
 - **EVPN/VXLAN**: FRR discovers VNIs through kernel VXLAN devices. Static
-  VPP tunnels alone do not exchange EVPN routes. In v0.13 the experimental
+  VPP tunnels alone do not exchange EVPN routes. In v0.13 the
   [EVPN synchronization worker](vxlan-lab.md) automatically imports remote VTEPs and MACs
   from zebra. With `access-interface` it also provisions the kernel VNI
   and advertises MACs learned on that VPP port. Paired access and L3 VNIs
-  support experimental dual-stack symmetric IRB over an IPv4 underlay.
+  support dual-stack symmetric IRB over an IPv4 underlay.
 - **Class-of-service**: remains intent-only.
 
 ## Deferred Gates
