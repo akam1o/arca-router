@@ -88,7 +88,8 @@ arca-router follows a phase-based development model:
 | Phase 8 | v0.8.x | EVPN/VXLAN, streaming telemetry, NMS integration | ✅ Complete |
 | Phase 9 | v0.9.x | NETCONF/YANG maturity, operational safety | ✅ Complete |
 | Phase 10 | v0.10.x | Stabilization, compatibility, upgrade readiness | ✅ Complete |
-| Phase 11 | v0.11.x | Debian lab validation (Debian 12 / 13) | 🚧 Current |
+| Phase 11 | v0.11.x | Debian lab validation (Debian 12 / 13) | ✅ Complete |
+| Phase 12 | v0.12.x | VPP 26.10 | 🚧 Current |
 
 Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
 
@@ -362,7 +363,7 @@ wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router
 sha256sum arca-router-0.10.0-1.el9.x86_64.rpm
 curl -sL https://github.com/akam1o/arca-router/releases/download/v0.10.0/SHA256SUMS | grep rpm
 
-# Test installation (VPP 24.10 must be built from source and installed first)
+# Test installation (VPP 26.10 must be built from source and installed first)
 sudo dnf install -y ./arca-router-0.10.0-1.el9.x86_64.rpm
 ```
 

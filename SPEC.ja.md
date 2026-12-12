@@ -206,7 +206,7 @@ interfaces:
 ```
 
 **対応ドライバ**:
-- `avf`: Intel Adaptive Virtual Function（Intel NIC で推奨）
+- `avf`: Intel Adaptive Virtual Function（Intel NIC で推奨）。VF は `vfio-pci` に bind しておく必要があります。arca-routerd は VPP のデバイス基盤と `iavf` ドライバ（`dev_attach` + `dev_create_port_if`）で VF を接続します。`iavf` は Debian では `vpp-drivers` パッケージ、RHEL 10 系では `vpp-plugins` に含まれます。従来の `avf` plugin は VPP 26.10 で削除されました。
 - `rdma`: Mellanox の RDMA 対応 NIC
 - `af_packet`: 指定した PCI アドレスの NIC の kernel netdev に VPP を接続します（VM の virtio NIC など）。arca-routerd は VPP の L3 MTU を host netdev の MTU に合わせ、VPP interface と LCP tap に安定した MAC `02:fe:<host MAC の下位 4 byte>` を使い、host netdev の ARP と IPv6 アドレス自動生成を無効化します。host netdev は VPP 専用とし、管理用 NIC は使わないでください。
 
@@ -682,7 +682,7 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 
 Forwarding class queue は `0` から `7` の範囲です。Interface binding は既存の traffic-control profile と設定済み interface を参照する必要があります。
 
-`arca show class-of-service` は running forwarding classes、traffic-control profiles、interface bindings、current enforcement status を表示します。VPP scheduler / policer enforcement は、対応 VPP binapi surface が利用可能になるまで `intent-only` のままです。VPP southbound は initialization 時に class-of-service dataplane capability を検出し、metadata binding、queue scheduler enforcement、policer enforcement、operational QoS counters の対応状況を記録します。現在の bundled VPP 24.10 binapi path は metadata binding をサポートし、scheduler、policer、QoS counters は未対応 diagnostic として報告します。
+`arca show class-of-service` は running forwarding classes、traffic-control profiles、interface bindings、current enforcement status を表示します。VPP scheduler / policer enforcement は、対応 VPP binapi surface が利用可能になるまで `intent-only` のままです。VPP southbound は initialization 時に class-of-service dataplane capability を検出し、metadata binding、queue scheduler enforcement、policer enforcement、operational QoS counters の対応状況を記録します。現在の VPP 26.10 binapi path は metadata binding をサポートし、scheduler、policer、QoS counters は未対応 diagnostic として報告します。
 
 ---
 
@@ -1421,6 +1421,14 @@ sudo vppctl show interface addr
 ---
 
 ## バージョン履歴
+
+- **v0.12.x**: VPP 26.10
+  - v0.12.0: VPP 26.10 release series が必須。arca-routerd は接続時に VPP のバージョンを確認し、他の release series を拒否（24.10 はサポート対象外）
+  - パッケージは `vpp` と `vpp-plugin-core`（DEB）または `vpp-plugins`（RPM）の `>= 26.10, < 27.0` に依存。DEB は `vpp-drivers` も Recommends
+  - `pkg/vpp/binapi` の Go binapi をすべて VPP 26.10 の API ファイルから生成。govpp 同梱の binapi は使用しない
+  - VPP 26.10 で `avf` plugin が削除されたため、`avf` interface driver はデバイス基盤経由で VPP の `iavf` ドライバ（`vpp-drivers`）を使用
+  - RHEL 10 系セットアップガイドで VPP 26.10 RPM をソースからビルド
+  - 直接アップグレードは v0.10.x と v0.11.x から。v0.9.x 以前は先に v0.11.x へアップグレード
 
 - **v0.11.x**: Debian lab validation
   - Debian 12（FRR 8.4.4）と Debian 13（FRR 10.3）、VPP 24.10 で検証

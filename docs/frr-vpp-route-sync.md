@@ -3,7 +3,7 @@
 **Version**: 1.0
 **Date**: 2025-12-25
 **Status**: Design Phase
-**VPP Version**: 24.10 (Debian Bookworm)
+**VPP Version**: 26.10 release series
 **FRR Version**: ≥ 8.0
 
 ---
@@ -148,7 +148,7 @@ FRR (BGP/OSPF) → Linux Kernel FIB → arca-routerd netlink monitor → VPP API
 5. **VPP forwards packets**:
    - Incoming packet to 10.1.0.1
    - VPP FIB lookup → matches 10.1.0.0/24
-   - Forwards via sw_if_index=1 (AVF interface)
+   - Forwards via sw_if_index=1 (AVF interface, driven by VPP's iavf driver)
 
 ---
 
@@ -170,7 +170,7 @@ plugins {
 # Optional: Configure route sync (syntax may vary by VPP build)
 linux-cp {
   # Enable automatic route synchronization from kernel to VPP
-  # Note: Not all VPP 24.10 builds expose this via startup.conf
+  # Note: Not all VPP builds expose this via startup.conf
   # May need runtime CLI configuration instead
 }
 ```
@@ -419,7 +419,9 @@ ping -I ge000 10.1.0.1
 
 3. Trace packets:
    ```bash
-   vppctl trace add avf-input 10
+   # Use the input node of the interface driver (avf uses VPP's iavf driver;
+   # list input nodes with: vppctl show runtime)
+   vppctl trace add <input-node> 10
    ping -c 1 -I ge000 10.1.0.1
    vppctl show trace
    ```
@@ -564,7 +566,7 @@ If no issues, stay with Method A (simpler is better).
 
 ## References
 
-- VPP linux-cp plugin: https://fd.io/docs/vpp/v24.10/
+- VPP linux-cp plugin: https://fd.io/docs/vpp/
 - FRR zebra documentation: https://docs.frrouting.org/en/latest/zebra.html
 - Linux netlink programming guide
 - [lcp-design.md](lcp-design.md) - LCP interface design

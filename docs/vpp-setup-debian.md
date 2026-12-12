@@ -1,6 +1,6 @@
 # VPP Setup Guide for Debian 12 (Bookworm) / Debian 13 (Trixie)
 
-This guide covers VPP 24.10 installation and configuration for arca-router.
+This guide covers VPP 26.10 installation and configuration for arca-router.
 
 **Status**: VPP is **required**
 
@@ -18,51 +18,55 @@ This guide covers VPP 24.10 installation and configuration for arca-router.
 
 ### 1. Add VPP Repository
 
-VPP 24.10 is available from FD.io's packagecloud repository. FD.io publishes
-`bookworm` packages only; Debian 13 uses the same `bookworm` packages, which
-install cleanly on trixie (verified with `24.10.0-1~gb3a21b9b0~b12`).
+VPP 26.10 is available from FD.io's `fdio/2610` packagecloud repository. FD.io
+publishes `bookworm` packages only; Debian 13 uses the same `bookworm` packages.
+Use `fdio/2610` rather than `fdio/release`: Debian 13's apt rejects the
+`fdio/release` signing key.
 
 ```bash
 # Install prerequisites
 sudo apt-get update
 sudo apt-get install -y curl gnupg
 
-# Add FD.io 24.10 repository (bookworm suite on both Debian 12 and Debian 13)
-curl -fsSL https://packagecloud.io/fdio/2410/gpgkey \
-  | sudo gpg --dearmor -o /usr/share/keyrings/fdio_2410-archive-keyring.gpg
-echo "deb [signed-by=/usr/share/keyrings/fdio_2410-archive-keyring.gpg] https://packagecloud.io/fdio/2410/debian/ bookworm main" \
-  | sudo tee /etc/apt/sources.list.d/fdio_2410.list
+# Add FD.io 26.10 repository (bookworm suite on both Debian 12 and Debian 13)
+curl -fsSL https://packagecloud.io/fdio/2610/gpgkey \
+  | sudo gpg --dearmor -o /usr/share/keyrings/fdio_2610-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/fdio_2610-archive-keyring.gpg] https://packagecloud.io/fdio/2610/debian/ bookworm main" \
+  | sudo tee /etc/apt/sources.list.d/fdio_2610.list
 sudo apt-get update
 ```
 
 On Debian 12 you can use the packagecloud setup script instead
-(`curl -s https://packagecloud.io/install/repositories/fdio/2410/script.deb.sh | sudo bash`).
+(`curl -s https://packagecloud.io/install/repositories/fdio/2610/script.deb.sh | sudo bash`).
 On Debian 13 the script detects `trixie`, for which FD.io has no repository, so
 add the `bookworm` source manually as shown above.
 
 ### 2. Install VPP Packages
 
 ```bash
-# Show the available 24.10 builds
+# Show the available 26.10 builds
 apt-cache policy vpp
 
-# Install VPP core and required plugins (pin the 24.10 release build)
-VPP_VERSION=24.10.0-1~gb3a21b9b0~b12
+# Install VPP core, plugins, and drivers (pin one 26.10 build)
+VPP_VERSION=26.10.0-27~g69027bb09
 sudo apt-get install -y \
     vpp=${VPP_VERSION} \
-    vpp-plugin-core=${VPP_VERSION}
+    vpp-plugin-core=${VPP_VERSION} \
+    libvppinfra=${VPP_VERSION} \
+    vpp-drivers=${VPP_VERSION}
 
 # Verify installation (VPP starts automatically after installation)
 sudo vppctl show version
-# Expected output: vpp v24.10.0-1~gb3a21b9b0~b12 built by ...
+# Expected output: vpp v26.10.0-27~g69027bb09 built by ...
 ```
 
-The repository also carries `24.10-rc*` builds; pin the release build so
+The repository carries every 26.10 stable-branch build; pin one so
 `apt-get upgrade` does not pick an unintended version.
 
 **Required packages**:
 - `vpp`: VPP core daemon
 - `vpp-plugin-core`: Core plugins including `linux-cp` (LCP)
+- `vpp-drivers`: Device drivers, including `iavf` for the `avf` interface driver
 
 ---
 
@@ -101,7 +105,7 @@ socksvr {
   default
 }
 
-## The linux-cp and linux-nl plugins are disabled by default in VPP 24.10.
+## The linux-cp and linux-nl plugins are disabled by default in VPP 26.10.
 ## VPP's own VRRP plugin must be disabled so FRR vrrpd receives VRRP adverts.
 plugins {
   plugin linux_cp_plugin.so { enable }
@@ -130,7 +134,7 @@ cpu {
 
 **Key settings**:
 - `unix { gid vpp }` and `api-segment { gid vpp }`: Allow the `arca-router` user (member of `vpp` group) to access the API socket
-- `plugins { ... }`: Enables the `linux_cp` and `linux_nl` plugins, which VPP 24.10 ships disabled, and disables `vrrp_plugin.so`
+- `plugins { ... }`: Enables the `linux_cp` and `linux_nl` plugins, which VPP 26.10 ships disabled, and disables `vrrp_plugin.so`
 - `linux-cp { lcp-sync lcp-auto-subint }`: Enables LCP plugin for Linux kernel integration
 
 VPP's `vrrp_plugin.so` consumes VRRP adverts (IP protocol 112) and drops those
@@ -187,7 +191,7 @@ ls -l /run/vpp/api.sock
 
 # Test VPP CLI
 sudo vppctl show version
-# Expected: vpp v24.10.0-1~gb3a21b9b0~b12 ...
+# Expected: vpp v26.10.0-27~g69027bb09 ...
 
 # Verify LCP plugins are loaded
 sudo vppctl show plugins | grep -E 'linux_(cp|nl)'
@@ -203,7 +207,8 @@ sudo vppctl show plugins | grep vrrp
 arca-routerd creates VPP interfaces from `/etc/arca-router/hardware.yaml`.
 Supported drivers are `avf`, `rdma`, and `af_packet`:
 
-- `avf`: Intel Adaptive Virtual Function (SR-IOV VF)
+- `avf`: Intel Adaptive Virtual Function (SR-IOV VF), bound to `vfio-pci`.
+  VPP 26.10 drives it with the `iavf` driver from the `vpp-drivers` package
 - `rdma`: Mellanox/NVIDIA ConnectX via RDMA
 - `af_packet`: Attaches VPP to the kernel netdev of the NIC at the given PCI
   address. Useful for virtio NICs in VMs and lab hosts.

@@ -13,7 +13,7 @@ arca-router は、VPP（Vector Packet Processing）と FRR（Free Range Routing�
 
 ## ステータス
 
-arca-router v0.11.x は、v0.10.x の stabilization and compatibility フェーズに続き、実機の Debian 12 / Debian 13 ホストで初めて検証したリリースラインです。この README は
+arca-router v0.12.x は、実機の Debian 12 / Debian 13 ホストで初めて検証したリリースラインである v0.11.x に続き、データプレーンを VPP 26.10 release series へ移行したリリースラインです。この README は
 現在の統合デーモン経路を説明します。詳細なリリース履歴は
 [`CHANGELOG.md`](CHANGELOG.md)、今後の計画は [`ROADMAP.md`](ROADMAP.md) に
 集約しています。
@@ -26,7 +26,8 @@ arca-router v0.11.x は、v0.10.x の stabilization and compatibility フェー�
 - 生成した `/etc/frr/frr.conf` と `frr-reload.py` による FRR apply、BGP/policy 変更後の BGP soft refresh
 - デーモン起動時に保存済み設定を VPP と FRR へ再適用し、VPP 再起動やホスト再起動後もインターフェース、アドレス、LCP pair、経路を復旧
 - 管理サービス（NETCONF、Prometheus metrics、Web UI、SNMP）は commit ごとに `system services` / `security netconf` に追従し、デーモン再起動は不要
-- `avf`、`rdma`、`af_packet` インターフェースドライバ
+- `avf`、`rdma`、`af_packet` インターフェースドライバ（`avf` は VPP の `iavf` デバイスドライバを使用）
+- VPP 26.10 対応（Go binapi は VPP 26.10 の API ファイルから生成）
 - v0.11 で Debian 12（FRR 8.4.4）と Debian 13（FRR 10.3）のラボ検証を実施: eBGP v4/v6 と policy、OSPFv2/OSPFv3、BFD、VRRP、VRF、MPLS、再起動復旧、NETCONF、gRPC mTLS、Web/API RBAC、SNMP、Prometheus
 - clustering、VRRP、MPLS、routing instances、QoS、IPv6 parity、BFD、EVPN/VXLAN、streaming telemetry、NMS API 向け v0.6-v0.8 設定・observability 基盤
 - Prometheus、health、SNMP、Web UI、Grafana によるオブザーバビリティと認証付き Web 設定ワークフロー
@@ -50,9 +51,10 @@ arca-router v0.11.x は、v0.10.x の stabilization and compatibility フェー�
 
 ### 必要ソフトウェア
 
-- **VPP 24.10 release series**: Vector Packet Processing フレームワーク
+- **VPP 26.10 release series**: Vector Packet Processing フレームワーク
+  - arca-routerd は接続時に VPP のバージョンを確認し、他の release series では起動を拒否します
   - [VPP Setup Guide (Debian)](docs/vpp-setup-debian.md)
-  - RHEL 10 系では VPP 24.10 の RPM をソースからビルドします。[Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) を参照してください
+  - RHEL 10 系では VPP 26.10 の RPM をソースからビルドします。[Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) を参照してください
 
 - **FRR 8.4+ と `frr-pythontools`**: 動的ルーティングプロトコルのための Free Range Routing
   - [FRR Setup Guide (Debian)](docs/frr-setup-debian.md)
@@ -65,19 +67,21 @@ arca-router v0.11.x は、v0.10.x の stabilization and compatibility フェー�
 
 ## クイックスタート
 
-VPP 24.10 release series と、`frr-pythontools` を含み arca-router 標準の FRR daemon set を有効化した FRR 8.4+ が必要です。
+VPP 26.10 release series と、`frr-pythontools` を含み arca-router 標準の FRR daemon set を有効化した FRR 8.4+ が必要です。
 
 ### 1. 前提ソフトをインストール
 
 **Debian 12 / Debian 13**:
 ```bash
-# Install VPP 24.10 (FD.io publishes bookworm packages; Debian 13 uses them too)
-curl -fsSL https://packagecloud.io/fdio/2410/gpgkey \
-  | sudo gpg --dearmor -o /usr/share/keyrings/fdio_2410-archive-keyring.gpg
-echo "deb [signed-by=/usr/share/keyrings/fdio_2410-archive-keyring.gpg] https://packagecloud.io/fdio/2410/debian/ bookworm main" \
-  | sudo tee /etc/apt/sources.list.d/fdio_2410.list
+# Install VPP 26.10 (FD.io publishes bookworm packages; Debian 13 uses them too)
+curl -fsSL https://packagecloud.io/fdio/2610/gpgkey \
+  | sudo gpg --dearmor -o /usr/share/keyrings/fdio_2610-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/fdio_2610-archive-keyring.gpg] https://packagecloud.io/fdio/2610/debian/ bookworm main" \
+  | sudo tee /etc/apt/sources.list.d/fdio_2610.list
 sudo apt-get update
-sudo apt-get install -y vpp=24.10.0-1~gb3a21b9b0~b12 vpp-plugin-core=24.10.0-1~gb3a21b9b0~b12
+VPP_VERSION=26.10.0-27~g69027bb09
+sudo apt-get install -y vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
+  libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION}
 
 # Install FRR
 sudo apt-get install -y frr frr-pythontools
@@ -89,14 +93,16 @@ sudo apt-get install -y frr frr-pythontools
 
 セットアップガイドに従い、`/etc/vpp/startup.conf` で `linux_cp_plugin.so` と
 `linux_nl_plugin.so` を、`/etc/frr/daemons` で必要な daemon を有効化してください。
+`fdio/release` ではなく `fdio/2610` リポジトリを使ってください。Debian 13 の apt は
+`fdio/release` の署名鍵を拒否します。
 
-> RHEL 注: VPP 24.10 は FD.io、AlmaLinux、EPEL のいずれでも EL10 向けにパッケージ化されていないため、先に VPP の RPM をソースからビルドしてください。VPP のビルド、FRR、NetworkManager、SELinux の手順は [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) を参照してください。
+> RHEL 注: VPP 26.10 は FD.io、AlmaLinux、EPEL のいずれでも EL10 向けにパッケージ化されていないため、先に VPP の RPM をソースからビルドしてください。VPP のビルド、FRR、NetworkManager、SELinux の手順は [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) を参照してください。
 
 **RHEL 10 系（x86_64）**:
 ```bash
-# Build VPP 24.10 RPMs from source (docs/setup-rhel10.md), then install VPP + FRR
-sudo dnf install -y ./vpp-24.10.0-*.rpm ./vpp-lib-24.10.0-*.rpm \
-  ./vpp-plugins-24.10.0-*.rpm ./vpp-selinux-policy-24.10.0-*.rpm frr
+# Build VPP 26.10 RPMs from source (docs/setup-rhel10.md), then install VPP + FRR
+sudo dnf install -y ./vpp-26.10.0-*.rpm ./vpp-lib-26.10.0-*.rpm \
+  ./vpp-plugins-26.10.0-*.rpm ./vpp-selinux-policy-26.10.0-*.rpm frr
 ```
 
 ### 2. arca-router をインストール
@@ -147,6 +153,24 @@ root 以外の運用ユーザーで `arca` を使う場合は、そのログイ�
 sudo usermod -aG arca-router $USER
 ```
 
+**v0.11 からのアップグレード**: v0.12 は VPP 26.10 を必要とするため、VPP と
+arca-router を一度にアップグレードします。Debian では apt source を `fdio/2410`
+から `fdio/2610` に切り替え（手順 1 と同じ）、既存の `/etc/vpp/startup.conf` を
+残したまま両方をインストールします。
+
+```bash
+VPP_VERSION=26.10.0-27~g69027bb09
+sudo apt-get update
+sudo apt-get install -o Dpkg::Options::=--force-confold \
+  vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
+  libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
+  ./arca-router_0.12.0-*.deb
+sudo systemctl restart vpp arca-routerd
+```
+
+直接アップグレードできるのは v0.10.x と v0.11.x からです。v0.9.x 以前は先に
+v0.11.x へアップグレードしてください。
+
 ### 3. ハードウェアマッピングを設定
 
 例の設定をコピーして編集します。
@@ -171,7 +195,10 @@ interfaces:
     description: "LAN Interface"
 ```
 
-対応ドライバは `avf`、`rdma`、`af_packet` です。`af_packet` は指定した PCI
+対応ドライバは `avf`、`rdma`、`af_packet` です。`avf` は `vfio-pci` に bind した
+Intel SR-IOV VF を、VPP のデバイス基盤と `iavf` ドライバで接続します。`iavf` は
+Debian では `vpp-drivers` パッケージに含まれます（VPP 26.10 で従来の `avf`
+plugin は削除されました）。`af_packet` は指定した PCI
 アドレスの NIC の kernel netdev に VPP を接続します（VM の virtio NIC など）。
 arca-routerd は VPP の MTU を host netdev に合わせ、安定した MAC
 `02:fe:<host MAC の下位 4 byte>` を使い、host netdev の ARP と IPv6

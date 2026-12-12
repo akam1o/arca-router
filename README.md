@@ -13,7 +13,7 @@ arca-router is a software router with Junos-compatible configuration syntax, pow
 
 ## Status
 
-arca-router v0.11.x is the first release line validated on real Debian 12 and Debian 13 hosts, following the v0.10.x stabilization and compatibility phase. This README
+arca-router v0.12.x moves the dataplane to the VPP 26.10 release series, following v0.11.x, the first release line validated on real Debian 12 and Debian 13 hosts. This README
 describes the current unified daemon path; detailed release history is kept in
 [`CHANGELOG.md`](CHANGELOG.md), and future scope is tracked in
 [`ROADMAP.md`](ROADMAP.md).
@@ -26,7 +26,8 @@ Current capabilities:
 - FRR apply through a generated `/etc/frr/frr.conf` and `frr-reload.py`, with BGP soft refresh after BGP/policy changes
 - Persisted configuration re-applied to VPP and FRR at daemon startup, so VPP restarts and reboots recover interfaces, addresses, LCP pairs, and routes
 - Management services (NETCONF, Prometheus metrics, Web UI, SNMP) follow `system services` / `security netconf` on every commit without a daemon restart
-- `avf`, `rdma`, and `af_packet` interface drivers
+- `avf`, `rdma`, and `af_packet` interface drivers (`avf` uses VPP's `iavf` device driver)
+- VPP 26.10 support with Go binapi generated from the VPP 26.10 API files
 - v0.11 lab validation on Debian 12 (FRR 8.4.4) and Debian 13 (FRR 10.3): eBGP v4/v6 with policy, OSPFv2/OSPFv3, BFD, VRRP, VRF, MPLS, restart recovery, NETCONF, gRPC mTLS, Web/API RBAC, SNMP, and Prometheus
 - v0.6-v0.8 config and observability foundations for clustering, VRRP, MPLS, routing instances, QoS, IPv6 parity, BFD, EVPN/VXLAN, streaming telemetry, and NMS APIs
 - Prometheus, health, SNMP, Web UI, Grafana observability, and authenticated Web config workflow
@@ -50,9 +51,10 @@ Current capabilities:
 
 ### Required Software
 
-- **VPP 24.10 release series**: Vector Packet Processing framework
+- **VPP 26.10 release series**: Vector Packet Processing framework
+  - arca-routerd checks the VPP version at connect and refuses other release series
   - See [VPP Setup Guide (Debian)](docs/vpp-setup-debian.md)
-  - On the RHEL 10 family, build the VPP 24.10 RPMs from source; see [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md)
+  - On the RHEL 10 family, build the VPP 26.10 RPMs from source; see [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md)
 
 - **FRR 8.4+ with `frr-pythontools`**: Free Range Routing for dynamic routing protocols
   - See [FRR Setup Guide (Debian)](docs/frr-setup-debian.md)
@@ -65,19 +67,21 @@ Current capabilities:
 
 ## Quick Start
 
-Requires the VPP 24.10 release series and FRR 8.4+ with `frr-pythontools` and the standard arca-router FRR daemon set enabled.
+Requires the VPP 26.10 release series and FRR 8.4+ with `frr-pythontools` and the standard arca-router FRR daemon set enabled.
 
 ### 1. Install Prerequisites
 
 **Debian 12 / Debian 13**:
 ```bash
-# Install VPP 24.10 (FD.io publishes bookworm packages; Debian 13 uses them too)
-curl -fsSL https://packagecloud.io/fdio/2410/gpgkey \
-  | sudo gpg --dearmor -o /usr/share/keyrings/fdio_2410-archive-keyring.gpg
-echo "deb [signed-by=/usr/share/keyrings/fdio_2410-archive-keyring.gpg] https://packagecloud.io/fdio/2410/debian/ bookworm main" \
-  | sudo tee /etc/apt/sources.list.d/fdio_2410.list
+# Install VPP 26.10 (FD.io publishes bookworm packages; Debian 13 uses them too)
+curl -fsSL https://packagecloud.io/fdio/2610/gpgkey \
+  | sudo gpg --dearmor -o /usr/share/keyrings/fdio_2610-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/fdio_2610-archive-keyring.gpg] https://packagecloud.io/fdio/2610/debian/ bookworm main" \
+  | sudo tee /etc/apt/sources.list.d/fdio_2610.list
 sudo apt-get update
-sudo apt-get install -y vpp=24.10.0-1~gb3a21b9b0~b12 vpp-plugin-core=24.10.0-1~gb3a21b9b0~b12
+VPP_VERSION=26.10.0-27~g69027bb09
+sudo apt-get install -y vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
+  libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION}
 
 # Install FRR
 sudo apt-get install -y frr frr-pythontools
@@ -89,14 +93,16 @@ sudo apt-get install -y frr frr-pythontools
 
 Enable `linux_cp_plugin.so` and `linux_nl_plugin.so` in `/etc/vpp/startup.conf`
 and the required daemons in `/etc/frr/daemons` as described in the setup guides.
+Use the `fdio/2610` repository rather than `fdio/release`: Debian 13's apt
+rejects the `fdio/release` signing key.
 
-> RHEL note: VPP 24.10 is not packaged for EL10 by FD.io, AlmaLinux, or EPEL, so build the VPP RPMs from source first. See [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) for the VPP build, FRR, NetworkManager, and SELinux steps.
+> RHEL note: VPP 26.10 is not packaged for EL10 by FD.io, AlmaLinux, or EPEL, so build the VPP RPMs from source first. See [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) for the VPP build, FRR, NetworkManager, and SELinux steps.
 
 **RHEL 10 family (x86_64)**:
 ```bash
-# Build VPP 24.10 RPMs from source (docs/setup-rhel10.md), then install VPP + FRR
-sudo dnf install -y ./vpp-24.10.0-*.rpm ./vpp-lib-24.10.0-*.rpm \
-  ./vpp-plugins-24.10.0-*.rpm ./vpp-selinux-policy-24.10.0-*.rpm frr
+# Build VPP 26.10 RPMs from source (docs/setup-rhel10.md), then install VPP + FRR
+sudo dnf install -y ./vpp-26.10.0-*.rpm ./vpp-lib-26.10.0-*.rpm \
+  ./vpp-plugins-26.10.0-*.rpm ./vpp-selinux-policy-26.10.0-*.rpm frr
 ```
 
 ### 2. Install arca-router
@@ -147,6 +153,24 @@ To use `arca` as a non-root operator, add that login user to the
 sudo usermod -aG arca-router $USER
 ```
 
+**Upgrading from v0.11**: v0.12 requires VPP 26.10, so upgrade VPP and
+arca-router in one step. On Debian, switch the apt source from `fdio/2410` to
+`fdio/2610` (as in step 1), then install both and keep the existing
+`/etc/vpp/startup.conf`:
+
+```bash
+VPP_VERSION=26.10.0-27~g69027bb09
+sudo apt-get update
+sudo apt-get install -o Dpkg::Options::=--force-confold \
+  vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
+  libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
+  ./arca-router_0.12.0-*.deb
+sudo systemctl restart vpp arca-routerd
+```
+
+Direct upgrades are supported from v0.10.x and v0.11.x; upgrade v0.9.x and
+older to v0.11.x first.
+
 ### 3. Configure Hardware Mapping
 
 Copy and edit the example configuration:
@@ -171,7 +195,10 @@ interfaces:
     description: "LAN Interface"
 ```
 
-Supported drivers are `avf`, `rdma`, and `af_packet`. `af_packet` attaches VPP
+Supported drivers are `avf`, `rdma`, and `af_packet`. `avf` attaches an Intel
+SR-IOV VF bound to `vfio-pci` through VPP's device infrastructure and the
+`iavf` driver, which ships in the `vpp-drivers` package on Debian (VPP 26.10
+removed the old `avf` plugin). `af_packet` attaches VPP
 to the kernel netdev of the NIC at the given PCI address (for example virtio
 NICs in VMs); arca-routerd sets the VPP MTU from the host netdev, uses a stable
 MAC `02:fe:<last 4 bytes of the host MAC>`, and disables ARP and IPv6 address

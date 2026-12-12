@@ -216,3 +216,21 @@ dedicated lab environment.
     copy-config semantics.
   - Re-run standard XPath evidence when client libraries or XPath DoS guardrails
     change.
+
+## v0.12.x - VPP 26.10
+
+Focus: move the dataplane from VPP 24.10 to the VPP 26.10 release series.
+
+- **VPP 26.10 support**
+  - arca-routerd accepts only the VPP 26.10 release series at connect
+  - Packages depend on VPP `>= 26.10, < 27.0`; Debian installs come from the
+    FD.io `fdio/2610` repository
+- **Regenerated binapi**
+  - All Go binapi in `pkg/vpp/binapi` generated from the VPP 26.10 API files
+    with `scripts/generate-binapi.sh`; govpp's bundled binapi is no longer used
+- **AVF via iavf**
+  - The `avf` interface driver attaches the VF through VPP's device
+    infrastructure and the `iavf` driver (`vpp-drivers`), since VPP 26.10
+    removed the `avf` plugin
+- **RHEL 10 family**
+  - Setup guide builds VPP 26.10 RPMs from source

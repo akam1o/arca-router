@@ -282,7 +282,7 @@ endpoint に接続する。
 | 操作 | 必要な権限 | 実装方法 |
 |------|-----------|---------|
 | VPP API接続 | `vpp`グループ | `/run/vpp/api.sock`への接続 |
-| インターフェース作成 (AVF/RDMA) | VPP API | `avf_create`/`rdma_create_v2` |
+| インターフェース作成 (AVF/RDMA) | VPP API | `dev_attach` + `dev_create_port_if`（AVF: VPP 26.10 の `iavf` ドライバ、`vpp-drivers`）/`rdma_create_v2` |
 | LCP作成 | VPP API + `CAP_NET_ADMIN` | `lcp_itf_pair_add_del` + netlink |
 | IPアドレス設定 | VPP API | `sw_interface_add_del_address` |
 | VPP FIB操作 | VPP API | `ip_route_add_del` |
@@ -679,7 +679,7 @@ journalctl -u arca-routerd | grep "Access denied" | tail -10
 
 - [systemd Capabilities](https://www.freedesktop.org/software/systemd/man/systemd.exec.html#Capabilities)
 - [Linux Capabilities(7)](https://man7.org/linux/man-pages/man7/capabilities.7.html)
-- [VPP API Security](https://s3-docs.fd.io/vpp/24.10/gettingstarted/developers/vapi.html)
+- [VPP Documentation](https://fd.io/docs/vpp/)
 - [FRR User Guide - Security](https://docs.frrouting.org/en/latest/setup.html#security)
 - [RFC 6241 - NETCONF Protocol](https://datatracker.ietf.org/doc/html/rfc6241)
 - [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
