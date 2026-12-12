@@ -2,6 +2,7 @@ package vpp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1262,6 +1263,9 @@ func (c *govppClient) GetInterface(ctx context.Context, ifIndex uint32) (*Interf
 
 	reqCtx := c.ch.SendMultiRequest(req)
 
+	// Drain the whole dump, including its control_ping_reply, so a stale reply
+	// is not left on the channel for the next request.
+	var found *Interface
 	for {
 		// Check for context cancellation in loop
 		select {
@@ -1280,11 +1284,14 @@ func (c *govppClient) GetInterface(ctx context.Context, ifIndex uint32) (*Interf
 		}
 
 		// Check if this is the interface we're looking for
-		if uint32(msg.SwIfIndex) == ifIndex {
-			return convertToInterface(msg), nil
+		if found == nil && uint32(msg.SwIfIndex) == ifIndex {
+			found = convertToInterface(msg)
 		}
 	}
 
+	if found != nil {
+		return found, nil
+	}
 	return nil, fmt.Errorf("interface with index %d not found", ifIndex)
 }
 
@@ -1302,7 +1309,7 @@ func (c *govppClient) ListInterfaces(ctx context.Context) ([]*Interface, error) 
 
 	reqCtx := c.ch.SendMultiRequest(req)
 
-	var interfaces []*Interface
+	var details []*vppif.SwInterfaceDetails
 	for {
 		// Check for context cancellation in loop
 		select {
@@ -1319,7 +1326,13 @@ func (c *govppClient) ListInterfaces(ctx context.Context) ([]*Interface, error) 
 		if stop {
 			break
 		}
+		details = append(details, msg)
+	}
 
+	// Address dumps must start only after the interface dump has completed:
+	// replies on a single GoVPP channel cannot interleave two multi-requests.
+	var interfaces []*Interface
+	for _, msg := range details {
 		iface := convertToInterface(msg)
 
 		// Populate IP addresses for this interface
@@ -1716,33 +1729,52 @@ func (c *govppClient) GetLCPInterface(ctx context.Context, ifIndex uint32) (*LCP
 
 // ListLCPInterfaces lists all LCP pairs
 func (c *govppClient) ListLCPInterfaces(ctx context.Context) ([]*LCPInterface, error) {
-	if c.ch == nil {
+	if c.conn == nil {
 		return nil, fmt.Errorf("not connected to VPP")
 	}
 
-	// Send dump request (cursor=0xFFFFFFFF means get all)
-	req := &lcp.LcpItfPairGet{
-		Cursor: 0xFFFFFFFF,
+	// lcp_itf_pair_get is a cursor-based stream terminated by
+	// lcp_itf_pair_get_reply rather than a dump terminated by control_ping, so
+	// it must not be read through SendMultiRequest. Cursor 0 starts at the first
+	// pair; VPP answers EAGAIN with the next cursor when it stops early.
+	svc := lcp.NewServiceClient(c.conn)
+	var interfaces []*LCPInterface
+	cursor := uint32(0)
+	for {
+		stream, err := svc.LcpItfPairGet(ctx, &lcp.LcpItfPairGet{Cursor: cursor})
+		if err != nil {
+			return nil, fmt.Errorf("failed to request LCP pair details: %w", err)
+		}
+		page, reply, err := receiveLCPPairPage(ctx, stream)
+		interfaces = append(interfaces, page...)
+		if errors.Is(err, api.EAGAIN) && reply != nil {
+			cursor = reply.Cursor
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("failed to receive LCP pair details: %w", err)
+		}
+		return interfaces, nil
 	}
+}
 
-	reqCtx := c.ch.SendMultiRequest(req)
-
+func receiveLCPPairPage(ctx context.Context, stream lcp.RPCService_LcpItfPairGetClient) ([]*LCPInterface, *lcp.LcpItfPairGetReply, error) {
 	var interfaces []*LCPInterface
 	for {
 		// Check for context cancellation in loop
 		select {
 		case <-ctx.Done():
-			return nil, fmt.Errorf("operation cancelled: %w", ctx.Err())
+			_ = stream.Close()
+			return interfaces, nil, fmt.Errorf("operation cancelled: %w", ctx.Err())
 		default:
 		}
 
-		msg := &lcp.LcpItfPairDetails{}
-		stop, err := reqCtx.ReceiveReply(msg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to receive LCP pair details: %w", err)
+		msg, reply, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return interfaces, reply, nil
 		}
-		if stop {
-			break
+		if err != nil {
+			return interfaces, reply, err
 		}
 
 		// Convert to LCPInterface
@@ -1759,8 +1791,6 @@ func (c *govppClient) ListLCPInterfaces(ctx context.Context) ([]*LCPInterface, e
 			// JunosName is populated by state manager, not VPP
 		})
 	}
-
-	return interfaces, nil
 }
 
 // GetVersion retrieves VPP version information
