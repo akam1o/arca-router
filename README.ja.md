@@ -40,7 +40,10 @@ arca-router v0.11.x は、v0.10.x の stabilization and compatibility フェー�
 
 ### システム要件
 
-- **OS**: Debian 12（Bookworm）または Debian 13（Trixie）、amd64。Ubuntu 24.04 向け DEB と RHEL 系 x86_64 向け el9/el10 RPM もビルドし CI でパッケージを検査していますが、ラボ検証は未実施です。AlmaLinux 10 での検証は v0.11.1 で予定しています。
+- **OS**:
+  - Debian 12（Bookworm）または Debian 13（Trixie）、amd64
+  - RHEL 10 系（AlmaLinux 10、Rocky Linux 10、RHEL 10）、x86_64
+  - Ubuntu 24.04 向け DEB と RHEL 9 系向け el9 RPM も配布しています
 - **CPU**: x86_64（マルチコア推奨、2+ cores）
 - **メモリ**: 4GB+ RAM（VPP は hugepages を使用）
 - **NIC**: Intel（AVF）または Mellanox（RDMA）互換 NIC、または `af_packet` 経由の任意の kernel netdev（VM の virtio など）
@@ -49,10 +52,11 @@ arca-router v0.11.x は、v0.10.x の stabilization and compatibility フェー�
 
 - **VPP 24.10 release series**: Vector Packet Processing フレームワーク
   - [VPP Setup Guide (Debian)](docs/vpp-setup-debian.md)
+  - RHEL 10 系では VPP 24.10 の RPM をソースからビルドします。[Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) を参照してください
 
 - **FRR 8.4+ と `frr-pythontools`**: 動的ルーティングプロトコルのための Free Range Routing
   - [FRR Setup Guide (Debian)](docs/frr-setup-debian.md)
-  - RHEL 系ホストでは `frr-reload.py` は `frr` パッケージに含まれており、独立した `frr-pythontools` パッケージはありません
+  - RHEL 10 系では FRR は AppStream から導入し、`frr-reload.py` は `frr` パッケージに含まれています。独立した `frr-pythontools` パッケージはありません
   - `/etc/frr/daemons` で `bgpd`、`ospfd`、`ospf6d`、`vrrpd`、`bfdd` を有効化してください（`zebra` と `staticd` は常に起動します。`mgmtd` は不要です）
 
 - **Go 1.25+**: ソースからビルドする場合（任意）
@@ -86,12 +90,13 @@ sudo apt-get install -y frr frr-pythontools
 セットアップガイドに従い、`/etc/vpp/startup.conf` で `linux_cp_plugin.so` と
 `linux_nl_plugin.so` を、`/etc/frr/daemons` で必要な daemon を有効化してください。
 
-> RHEL 注: FD.io は RHEL 向けに VPP 24.10 の RPM を配布していないため、インストール前に VPP をソースからビルドする必要があります。v0.11.0 の RPM はラボ検証が未実施です。RHEL 系向けセットアップガイドは v0.11.1 で予定しています。
+> RHEL 注: VPP 24.10 は FD.io、AlmaLinux、EPEL のいずれでも EL10 向けにパッケージ化されていないため、先に VPP の RPM をソースからビルドしてください。VPP のビルド、FRR、NetworkManager、SELinux の手順は [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) を参照してください。
 
-**RHEL 系（x86_64、ラボ検証未実施）**:
+**RHEL 10 系（x86_64）**:
 ```bash
-# Build VPP 24.10 RPMs from source, then install VPP + FRR
-sudo dnf install -y /path/to/vpp-24.10-*.rpm /path/to/vpp-plugin-core-24.10-*.rpm frr
+# Build VPP 24.10 RPMs from source (docs/setup-rhel10.md), then install VPP + FRR
+sudo dnf install -y ./vpp-24.10.0-*.rpm ./vpp-lib-24.10.0-*.rpm \
+  ./vpp-plugins-24.10.0-*.rpm ./vpp-selinux-policy-24.10.0-*.rpm frr
 ```
 
 ### 2. arca-router をインストール
@@ -109,10 +114,10 @@ sudo systemctl restart vpp
 arca --version
 ```
 
-**RHEL 系（x86_64、ラボ検証未実施）**:
+**RHEL 10 系（x86_64）**:
 ```bash
 # Install RPM package (install VPP and FRR first)
-sudo dnf install -y ./arca-router-*.rpm
+sudo dnf install -y ./arca-router-*.el10.x86_64.rpm
 
 # Restart VPP so the startup.conf change made by the package takes effect
 sudo systemctl restart vpp
@@ -128,6 +133,12 @@ post-install script が `arca-router` をこれらのグループに追加して
 `frr` グループに開放（`dpkg-statoverride ... 0770`）します。また、FRR `vrrpd` が
 VRRP advert を受信できるよう `/etc/vpp/startup.conf` で VPP の `vrrp_plugin.so`
 を無効化します。手動の drop-in や権限変更は不要です。
+
+RHEL 10 系では、RPM が SELinux モジュール `arca-router-vpp` と
+`arca-router-frr` を読み込み、arca-routerd が作成するデバイス向けに
+`/etc/NetworkManager/conf.d/90-arca-router.conf` をインストールします。
+データプレーン NIC は [docs/setup-rhel10.md](docs/setup-rhel10.md) に従って
+NetworkManager の unmanaged に設定してください。
 
 root 以外の運用ユーザーで `arca` を使う場合は、そのログインユーザーを
 `arca-router` グループに追加し、ログインし直してください。
@@ -452,6 +463,7 @@ arca-router/
 - [Roadmap](ROADMAP.md) - 今後の機能計画
 - [VPP Setup Guide for Debian](docs/vpp-setup-debian.md) - Debian 向け VPP インストール
 - [FRR Setup Guide for Debian](docs/frr-setup-debian.md) - Debian 向け FRR インストール
+- [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) - AlmaLinux 10 / Rocky Linux 10 / RHEL 10 向け VPP、FRR、arca-router インストール
 - [設定仕様（日本語）](SPEC.ja.md) - 設定構文と意味
 - [Design Specification](SPEC.md) - アーキテクチャと設計判断（英語）
 - [JSON Schema Convention](docs/json-schema-convention.md) - 命名規約

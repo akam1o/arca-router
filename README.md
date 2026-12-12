@@ -40,7 +40,10 @@ Current capabilities:
 
 ### System Requirements
 
-- **OS**: Debian 12 (Bookworm) or Debian 13 (Trixie), amd64. An Ubuntu 24.04 DEB and RHEL-family x86_64 el9/el10 RPMs are also built and checked in CI but are not lab-verified; AlmaLinux 10 validation is planned for v0.11.1.
+- **OS**:
+  - Debian 12 (Bookworm) or Debian 13 (Trixie), amd64
+  - RHEL 10 family (AlmaLinux 10, Rocky Linux 10, RHEL 10), x86_64
+  - Packages are also published for Ubuntu 24.04 (DEB) and the RHEL 9 family (el9 RPM)
 - **CPU**: x86_64 with multi-core support (2+ cores recommended)
 - **Memory**: 4GB+ RAM (VPP requires hugepages)
 - **NIC**: Intel (AVF) or Mellanox (RDMA) compatible NICs, or any kernel netdev (for example virtio in VMs) through `af_packet`
@@ -49,10 +52,11 @@ Current capabilities:
 
 - **VPP 24.10 release series**: Vector Packet Processing framework
   - See [VPP Setup Guide (Debian)](docs/vpp-setup-debian.md)
+  - On the RHEL 10 family, build the VPP 24.10 RPMs from source; see [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md)
 
 - **FRR 8.4+ with `frr-pythontools`**: Free Range Routing for dynamic routing protocols
   - See [FRR Setup Guide (Debian)](docs/frr-setup-debian.md)
-  - On RHEL-family hosts, `frr-reload.py` ships in the `frr` package; there is no separate `frr-pythontools` package
+  - On the RHEL 10 family, FRR comes from AppStream and `frr-reload.py` ships in the `frr` package; there is no separate `frr-pythontools` package
   - Enable `bgpd`, `ospfd`, `ospf6d`, `vrrpd`, and `bfdd` in `/etc/frr/daemons` (`zebra` and `staticd` always run; `mgmtd` is not required)
 
 - **Go 1.25+**: For building from source (optional)
@@ -86,12 +90,13 @@ sudo apt-get install -y frr frr-pythontools
 Enable `linux_cp_plugin.so` and `linux_nl_plugin.so` in `/etc/vpp/startup.conf`
 and the required daemons in `/etc/frr/daemons` as described in the setup guides.
 
-> RHEL note: FD.io does not publish VPP 24.10 RPMs for RHEL, so VPP must be built from source before installing. The RPM is not lab-verified in v0.11.0; a RHEL-family setup guide is planned for v0.11.1.
+> RHEL note: VPP 24.10 is not packaged for EL10 by FD.io, AlmaLinux, or EPEL, so build the VPP RPMs from source first. See [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) for the VPP build, FRR, NetworkManager, and SELinux steps.
 
-**RHEL-family (x86_64, not lab-verified)**:
+**RHEL 10 family (x86_64)**:
 ```bash
-# Build VPP 24.10 RPMs from source, then install VPP + FRR
-sudo dnf install -y /path/to/vpp-24.10-*.rpm /path/to/vpp-plugin-core-24.10-*.rpm frr
+# Build VPP 24.10 RPMs from source (docs/setup-rhel10.md), then install VPP + FRR
+sudo dnf install -y ./vpp-24.10.0-*.rpm ./vpp-lib-24.10.0-*.rpm \
+  ./vpp-plugins-24.10.0-*.rpm ./vpp-selinux-policy-24.10.0-*.rpm frr
 ```
 
 ### 2. Install arca-router
@@ -109,10 +114,10 @@ sudo systemctl restart vpp
 arca --version
 ```
 
-**RHEL-family (x86_64, not lab-verified)**:
+**RHEL 10 family (x86_64)**:
 ```bash
 # Install RPM package (install VPP and FRR first)
-sudo dnf install -y ./arca-router-*.rpm
+sudo dnf install -y ./arca-router-*.el10.x86_64.rpm
 
 # Restart VPP so the startup.conf change made by the package takes effect
 sudo systemctl restart vpp
@@ -128,6 +133,12 @@ post-install script adds `arca-router` to those groups and opens `/etc/frr` to
 the `frr` group (`dpkg-statoverride ... 0770`), and it disables VPP's
 `vrrp_plugin.so` in `/etc/vpp/startup.conf` so FRR `vrrpd` receives VRRP
 adverts. No manual drop-in or permission changes are needed.
+
+On the RHEL 10 family, the RPM also loads the SELinux modules
+`arca-router-vpp` and `arca-router-frr` and installs
+`/etc/NetworkManager/conf.d/90-arca-router.conf` for the devices arca-routerd
+creates. Mark the dataplane NICs unmanaged in NetworkManager yourself, as
+described in [docs/setup-rhel10.md](docs/setup-rhel10.md).
 
 To use `arca` as a non-root operator, add that login user to the
 `arca-router` group and start a new login session:
@@ -470,6 +481,7 @@ arca-router/
 - [Roadmap](ROADMAP.md) - Planned feature scope
 - [VPP Setup Guide for Debian](docs/vpp-setup-debian.md) - VPP installation for Debian
 - [FRR Setup Guide for Debian](docs/frr-setup-debian.md) - FRR installation for Debian
+- [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md) - VPP, FRR, and arca-router installation for AlmaLinux 10 / Rocky Linux 10 / RHEL 10
 - [Design Specification](SPEC.md) - Architecture and design decisions
 - [JSON Schema Convention](docs/json-schema-convention.md) - Naming conventions
 - [Changelog](CHANGELOG.md) - Release history

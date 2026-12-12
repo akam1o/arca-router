@@ -437,7 +437,7 @@ make deb-test
 make deb-verify
 ```
 
-**RPM Package (RHEL-family, not lab-verified):**
+**RPM Package (RHEL family):**
 ```bash
 # Build RPM package
 make rpm
@@ -466,10 +466,13 @@ in a Linux amd64 environment before running `make deb-package` or
 `make rpm-package`; the package targets reject missing or non-Linux-amd64
 binaries before invoking NFPM.
 
-The RPM depends on `vpp >= 24.10, < 25.0`, `vpp-plugin-core`, and `frr >= 8.4`.
-It does not depend on `frr-pythontools` because RHEL's `frr` package ships
-`frr-reload.py` itself. FD.io does not publish VPP 24.10 RPMs for RHEL, so VPP
-must be built from source on RHEL-family hosts.
+The RPM depends on `vpp` and `vpp-plugins` (`>= 24.10, < 25.0`) and
+`frr >= 8.4`. It does not depend on `frr-pythontools` because RHEL's `frr`
+package ships `frr-reload.py` itself. VPP 24.10 is not packaged for EL10 by
+FD.io, AlmaLinux, or EPEL, so the VPP RPMs are built from source; see
+[setup-rhel10.md](setup-rhel10.md). The RPM also loads the SELinux modules
+`arca-router-vpp` and `arca-router-frr` and installs
+`/etc/NetworkManager/conf.d/90-arca-router.conf`.
 
 **Post-install scripts:**
 - Creates `arca-router` user/group

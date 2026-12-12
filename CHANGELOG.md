@@ -1,6 +1,15 @@
 # Changelog
 
-## v0.11.0 - Debian Lab Validation (current)
+## v0.11.1 - RHEL 10 Support (current)
+
+- **RHEL 10 family**: AlmaLinux 10, Rocky Linux 10, and RHEL 10 (x86_64) are supported. [docs/setup-rhel10.md](docs/setup-rhel10.md) covers building the VPP 24.10 RPMs from source for EL10, FRR from AppStream, NetworkManager, SELinux, and installing arca-router
+- **RPM dependencies**: the RPM depends on `vpp-plugins`, the plugin package of VPP's RPM spec, instead of the Debian name `vpp-plugin-core`, which made it uninstallable
+- **SELinux**: the RPM loads `arca-router-vpp` and `arca-router-frr` modules. Without them VPP hung creating af_packet interfaces and FRR vrrpd stayed in `Initialize` with SELinux enforcing
+- **NetworkManager**: the RPM installs a `conf.d` snippet that leaves LCP taps, VRRP macvlans, and VRF devices unmanaged. NetworkManager removed their addresses, and linux-cp then removed them from VPP
+- **frr-reload.py**: found in `/usr/libexec/frr` (RHEL) as well as `/usr/lib/frr` (Debian), and on FRR 10.6+ its log goes to the temporary directory; it opened `/var/log/frr/frr-reload.log` even with `--stdout`
+- **CI**: GitHub Actions moved to the Node.js 24 majors (`checkout@v5`, `setup-go@v6`, `upload-artifact@v6`, `download-artifact@v7`)
+
+## v0.11.0 - Debian Lab Validation
 
 First release validated end to end on real hosts: two KVM routers (Debian 13.8 with FRR 10.3, Debian 12.15 with FRR 8.4.4, VPP 24.10.0-1~gb3a21b9b0~b12) connected back to back through VPP. Verified: interfaces, addresses, and LCP pairs; eBGP IPv4/IPv6 with import and export policies; OSPFv2 and OSPFv3; BFD; VRRP failover and preemption; routing instances; MPLS enable; recovery after VPP, FRR, and arca-routerd restarts; NETCONF (ncclient), gRPC mTLS with role mapping, Web/NMS API RBAC, SNMP, and Prometheus.
 
