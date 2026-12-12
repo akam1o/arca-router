@@ -30,6 +30,7 @@ import (
 	govppiftypes "go.fd.io/govpp/binapi/interface_types"
 	govppiptypes "go.fd.io/govpp/binapi/ip_types"
 	govppl2 "go.fd.io/govpp/binapi/l2"
+	govppvrrp "go.fd.io/govpp/binapi/vrrp"
 	govppvxlan "go.fd.io/govpp/binapi/vxlan"
 	"go.fd.io/govpp/core"
 )
@@ -1976,6 +1977,16 @@ func receiveLCPPairPage(ctx context.Context, stream lcp.RPCService_LcpItfPairGet
 			// JunosName is populated by state manager, not VPP
 		})
 	}
+}
+
+// VRRPPluginLoaded reports whether VPP's own VRRP plugin is loaded. It
+// consumes IP protocol 112 and drops adverts for VRs it does not know, so FRR
+// vrrpd on the LCP taps never sees its peers while the plugin is loaded.
+func (c *govppClient) VRRPPluginLoaded(ctx context.Context) (bool, error) {
+	if c.ch == nil {
+		return false, fmt.Errorf("not connected to VPP")
+	}
+	return c.ch.CheckCompatiblity(&govppvrrp.VrrpVrDump{}) == nil, nil
 }
 
 // GetVersion retrieves VPP version information

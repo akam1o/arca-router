@@ -1,9 +1,11 @@
 package frr
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -117,16 +119,27 @@ func runVtyshMgmtSession(ctx context.Context, commands []string) ([]byte, error)
 	for _, command := range commands {
 		args = append(args, "-c", command)
 	}
-	cmd := exec.CommandContext(ctx, vtyshPath, args...)
-	output, err := cmd.CombinedOutput()
+	output, diagnostics, err := runVtysh(ctx, vtyshPath, args...)
 	if err != nil {
-		commandErr := commandFailureError(output, err)
-		if commandFailureLooksPermissionDenied(output, err) {
+		commandErr := commandFailureError(diagnostics, err)
+		if commandFailureLooksPermissionDenied(diagnostics, err) {
 			return output, NewPermissionDeniedError("run vtysh management command", commandErr)
 		}
 		return output, commandErr
 	}
 	return output, nil
+}
+
+// runVtysh returns vtysh's stdout separately from the combined diagnostics.
+// Under NoNewPrivileges vtysh prints a PAM account warning on stderr without
+// a trailing newline, which would otherwise corrupt JSON and config output.
+func runVtysh(ctx context.Context, vtyshPath string, args ...string) (stdout, diagnostics []byte, err error) {
+	var out, combined bytes.Buffer
+	cmd := exec.CommandContext(ctx, vtyshPath, args...)
+	cmd.Stdout = io.MultiWriter(&out, &combined)
+	cmd.Stderr = &combined
+	err = cmd.Run()
+	return out.Bytes(), combined.Bytes(), err
 }
 
 func wrapMgmtApplyError(operation string, err error) error {

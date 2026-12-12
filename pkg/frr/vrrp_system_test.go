@@ -68,7 +68,8 @@ func TestIPVRRPSystemPreparerPrepare(t *testing.T) {
 	name := vrrpMacvlanName(vrrpIPv4Family, "ge0-0-0", 10)
 	for _, want := range []string{
 		"link delete arv4-100-dead",
-		"link add " + name + " link ge0-0-0 addrgenmode random type macvlan mode bridge",
+		"link add " + name + " link ge0-0-0 type macvlan mode bridge",
+		"link set dev " + name + " addrgenmode random",
 		"link set dev " + name + " address 00:00:5e:00:01:0a",
 		"addr replace 192.0.2.254/32 dev " + name,
 		"link set dev " + name + " up",

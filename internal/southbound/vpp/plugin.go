@@ -234,6 +234,10 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
+	if diff.VRRPChanged && diff.NewVRRP != nil && len(diff.NewVRRP.Groups) > 0 {
+		p.warnIfVPPVRRPPluginLoaded(ctx)
+	}
+
 	// 5. Apply EVPN/VXLAN overlay state before interfaces are removed.
 	if diff.EVPNChanged {
 		if err := p.applyEVPNChanges(ctx, diff, &rollbackOps); err != nil {
@@ -590,6 +594,24 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 	}
 
 	return nil
+}
+
+// vrrpPluginDetector is implemented by VPP clients that can tell whether
+// VPP's own VRRP plugin is loaded.
+type vrrpPluginDetector interface {
+	VRRPPluginLoaded(ctx context.Context) (bool, error)
+}
+
+func (p *VPPPlugin) warnIfVPPVRRPPluginLoaded(ctx context.Context) {
+	detector, ok := p.client.(vrrpPluginDetector)
+	if !ok {
+		return
+	}
+	loaded, err := detector.VRRPPluginLoaded(ctx)
+	if err != nil || !loaded {
+		return
+	}
+	p.log.Warn("VPP vrrp_plugin.so is loaded and drops VRRP adverts before they reach FRR; disable it in /etc/vpp/startup.conf (plugins { plugin vrrp_plugin.so { disable } })")
 }
 
 func (p *VPPPlugin) adoptExistingInterface(ctx context.Context, name string, swIfIndex uint32) error {

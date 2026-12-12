@@ -131,11 +131,14 @@ func (p *IPVRRPSystemPreparer) deleteStaleInterfaces(ctx context.Context, desire
 
 func (p *IPVRRPSystemPreparer) ensureInterface(ctx context.Context, iface vrrpSystemInterface) error {
 	if _, err := p.run(ctx, "link", "show", "dev", iface.Name); err != nil {
-		if _, addErr := p.run(ctx, "link", "add", iface.Name, "link", iface.Parent, "addrgenmode", "random", "type", "macvlan", "mode", "bridge"); addErr != nil {
+		// Linux rejects addrgenmode in RTM_NEWLINK ("Address family not
+		// supported by protocol"), so set it once the link exists.
+		if _, addErr := p.run(ctx, "link", "add", iface.Name, "link", iface.Parent, "type", "macvlan", "mode", "bridge"); addErr != nil {
 			return NewApplyError(fmt.Sprintf("create VRRP macvlan %s", iface.Name), addErr)
 		}
 	}
 	commands := [][]string{
+		{"link", "set", "dev", iface.Name, "addrgenmode", "random"},
 		{"link", "set", "dev", iface.Name, "address", iface.MAC},
 		{"addr", "replace", iface.Address, "dev", iface.Name},
 		{"link", "set", "dev", iface.Name, "up"},

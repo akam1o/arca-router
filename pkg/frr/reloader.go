@@ -613,11 +613,10 @@ func ShowRunningConfig(ctx context.Context) (string, error) {
 	}
 
 	// Run vtysh -c 'show running-config'
-	cmd := exec.CommandContext(ctx, vtyshPath, "-c", "show running-config")
-	output, err := cmd.CombinedOutput()
+	output, diagnostics, err := runVtysh(ctx, vtyshPath, "-c", "show running-config")
 	if err != nil {
 		return "", NewApplyError(
-			fmt.Sprintf("vtysh -c 'show running-config' failed: %s", string(output)),
+			fmt.Sprintf("vtysh -c 'show running-config' failed: %s", string(diagnostics)),
 			err,
 		)
 	}
