@@ -698,3 +698,28 @@ func TestFRRReloadArgsAvoidFRROwnedPaths(t *testing.T) {
 		t.Fatalf("frrReloadArgs() = %q, want %q", args, want)
 	}
 }
+
+func TestFindFRRReloadScriptUsesFirstInstalledPath(t *testing.T) {
+	dir := t.TempDir()
+	debian := filepath.Join(dir, "lib", "frr-reload.py")
+	rhel := filepath.Join(dir, "libexec", "frr-reload.py")
+	if err := os.MkdirAll(filepath.Dir(rhel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rhel, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := frrReloadScriptPaths
+	frrReloadScriptPaths = []string{debian, rhel}
+	t.Cleanup(func() { frrReloadScriptPaths = old })
+
+	got, err := findFRRReloadScript()
+	if err != nil || got != rhel {
+		t.Fatalf("findFRRReloadScript() = %q, %v; want %q", got, err, rhel)
+	}
+
+	frrReloadScriptPaths = []string{debian}
+	if _, err := findFRRReloadScript(); !os.IsNotExist(err) {
+		t.Fatalf("findFRRReloadScript() error = %v, want not-exist", err)
+	}
+}
