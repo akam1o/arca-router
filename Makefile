@@ -1,4 +1,4 @@
-.PHONY: help build build-cli clean rpm rpm-package rpm-test rpm-verify deb deb-package deb-test deb-verify version test fmt vet check release-check release-evidence-check install-nfpm integration-test script-lint netconf-client-lint netconf-client-evidence netconf-ncclient-evidence netconf-libnetconf2-evidence netconf-evidence-verify netconf-standard-xpath-evidence netconf-standard-xpath-evidence-verify netconf-pyez-evidence security-audit package-lint package-binary-arch-check generate-binapi generate-proto all packages
+.PHONY: help build build-cli clean deb deb-package deb-test deb-verify version test fmt vet check release-check release-evidence-check install-nfpm integration-test script-lint netconf-client-lint netconf-client-evidence netconf-ncclient-evidence netconf-libnetconf2-evidence netconf-evidence-verify netconf-standard-xpath-evidence netconf-standard-xpath-evidence-verify netconf-pyez-evidence security-audit package-lint package-binary-arch-check generate-binapi generate-proto all packages
 
 # Binary names
 BINARY_NAME=arca-routerd
@@ -11,7 +11,6 @@ PYTHON ?= python3
 # Version information
 VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null || echo "0.1.0")
 DEB_RELEASE ?= 1
-RPM_RELEASE ?= 1.el9
 GIT_COMMIT=$(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 
 # Reproducible builds
@@ -99,39 +98,6 @@ install-nfpm: ## Install NFPM tool
 	go install github.com/goreleaser/nfpm/v2/cmd/nfpm@$(NFPM_VERSION)
 	@echo "NFPM installed. Verify with: nfpm --version"
 
-rpm: build rpm-package ## Build RPM package
-
-package-binary-arch-check: ## Verify package binaries match amd64/x86_64 package metadata
-	@for bin in "$(BUILD_DIR)/$(BINARY_NAME)" "$(BUILD_DIR)/$(CLI_BINARY_NAME)"; do \
-		if [ ! -f "$$bin" ]; then \
-			echo "Error: $$bin not found. Run make build in a Linux amd64 environment before packaging."; \
-			exit 1; \
-		fi; \
-		if ! file "$$bin" | grep -Eq 'ELF 64-bit.*(x86-64|x86_64|AMD x86-64)'; then \
-			echo "Error: $$bin must be a Linux amd64 ELF binary for package arch amd64/x86_64."; \
-			file "$$bin"; \
-			exit 1; \
-		fi; \
-	done
-	@echo "Package binary architecture OK"
-
-rpm-package: package-lint package-binary-arch-check ## Build RPM package (assumes binaries already built)
-	@echo "Building RPM package..."
-	@mkdir -p $(DIST_DIR)
-	@if ! command -v nfpm >/dev/null 2>&1; then \
-		echo "Error: nfpm not found. Install with: make install-nfpm"; \
-		exit 1; \
-	fi
-	@# Normalize file mtimes for reproducibility
-	@find $(BUILD_DIR) -type f -exec touch -d "@$(SOURCE_DATE_EPOCH)" {} + 2>/dev/null || true
-	@find build/systemd -type f -exec touch -d "@$(SOURCE_DATE_EPOCH)" {} + 2>/dev/null || true
-	@find build/package -type f -exec touch -d "@$(SOURCE_DATE_EPOCH)" {} + 2>/dev/null || true
-	@find examples -type f -exec touch -d "@$(SOURCE_DATE_EPOCH)" {} + 2>/dev/null || true
-	VERSION=$(VERSION) RELEASE=$(RPM_RELEASE) SOURCE_DATE_EPOCH=$(SOURCE_DATE_EPOCH) nfpm package -p rpm -f $(NFPM_CONFIG) -t $(DIST_DIR)/
-	@echo ""
-	@echo "RPM package created:"
-	@ls -lh $(DIST_DIR)/*.rpm
-
 deb: build deb-package ## Build DEB package (for Debian 12/13 and Ubuntu 24.04)
 
 deb-package: package-lint package-binary-arch-check ## Build DEB package (assumes binaries already built)
@@ -150,33 +116,6 @@ deb-package: package-lint package-binary-arch-check ## Build DEB package (assume
 	@echo ""
 	@echo "DEB package created:"
 	@ls -lh $(DIST_DIR)/*.deb
-
-rpm-test: rpm ## Build and test RPM package metadata
-	@echo "Testing RPM package..."
-	@rpm -qpi $(DIST_DIR)/arca-router-*.rpm
-	@echo ""
-	@echo "RPM contents:"
-	@rpm -qpl $(DIST_DIR)/arca-router-*.rpm
-	@rpm -qpl $(DIST_DIR)/arca-router-*.rpm | grep -q '^/usr/share/arca-router/grafana/arca-routerd-dashboard.json$$'
-
-rpm-verify: ## Verify RPM package reproducibility (requires clean dist/)
-	@echo "Verifying reproducible build..."
-	@if [ -n "$$(ls -A $(DIST_DIR) 2>/dev/null)" ]; then \
-		echo "Error: $(DIST_DIR) is not empty. Run 'make clean' first."; \
-		exit 1; \
-	fi
-	@$(MAKE) rpm
-	@mv $(DIST_DIR)/arca-router-$(VERSION)-1.x86_64.rpm $(DIST_DIR)/arca-router-$(VERSION)-1.x86_64.rpm.1
-	@$(MAKE) rpm
-	@echo "Comparing checksums..."
-	@sha256sum $(DIST_DIR)/arca-router-$(VERSION)-1.x86_64.rpm $(DIST_DIR)/arca-router-$(VERSION)-1.x86_64.rpm.1
-	@if cmp -s $(DIST_DIR)/arca-router-$(VERSION)-1.x86_64.rpm $(DIST_DIR)/arca-router-$(VERSION)-1.x86_64.rpm.1; then \
-		echo "✓ Reproducible build verified"; \
-		rm -f $(DIST_DIR)/arca-router-$(VERSION)-1.x86_64.rpm.1; \
-	else \
-		echo "✗ Build is not reproducible"; \
-		exit 1; \
-	fi
 
 deb-test: deb ## Build and test DEB package metadata
 	@echo "Testing DEB package..."
@@ -287,8 +226,8 @@ generate-binapi: ## Generate VPP binapi (Go bindings for VPP API)
 	@echo "Generating VPP binapi..."
 	@bash scripts/generate-binapi.sh
 
-all: check build rpm deb ## Run all checks, build binaries, RPM and DEB packages
+all: check build deb ## Run all checks, build binaries and the DEB package
 
-packages: rpm deb ## Build both RPM and DEB packages
+packages: deb ## Build the DEB package
 
 .DEFAULT_GOAL := help

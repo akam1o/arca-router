@@ -11,7 +11,7 @@ func TestCurrentPolicyAdvertisesV010Compatibility(t *testing.T) {
 		t.Fatalf("CurrentPolicy().Phase = %q, want %q", policy.Phase, PolicyPhase)
 	}
 	gotSources := strings.Join(policy.SupportedDirectUpgradeSources, ",")
-	for _, want := range []string{"v0.8.x", "v0.9.x"} {
+	for _, want := range []string{"v0.9.x", "v0.10.x"} {
 		if !strings.Contains(gotSources, want) {
 			t.Fatalf("supported direct upgrade sources = %q, want %s", gotSources, want)
 		}

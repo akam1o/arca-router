@@ -37,14 +37,6 @@ overrides:
       - vpp-plugin-core (<< 25.0)
       - frr (>= 8.4)
       - frr-pythontools (>= 8.4)
-  rpm:
-    depends:
-      - vpp >= 24.10
-      - vpp < 25.0
-      - vpp-plugin-core >= 24.10
-      - vpp-plugin-core < 25.0
-      - frr >= 8.4
-      - frr-pythontools >= 8.4
 
 contents:
   # Daemon binary
@@ -135,17 +127,6 @@ scripts:
   postinstall: build/package/scripts/postinstall.sh
   preremove: build/package/scripts/preuninstall.sh
   postremove: build/package/scripts/postuninstall.sh
-
-# RPM-specific settings
-rpm:
-  arch: x86_64
-  scripts:
-    posttrans: build/package/scripts/posttrans.sh
-  group: System Environment/Daemons
-  compression: xz
-  signature:
-    key_file: ""
-    key_id: ""
 
 deb:
   arch: amd64

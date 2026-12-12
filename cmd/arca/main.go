@@ -112,7 +112,7 @@ Show subcommands:
   configuration rollback <N>  Show archived configuration N commits back
   configuration interfaces    Show interface configuration
   configuration protocols     Show routing protocol configuration
-  compatibility               Show v0.10 compatibility policy
+  compatibility               Show compatibility policy
   interfaces                  Show interface status
   interfaces <name>           Show specific interface details
   routing-instances [name]    Show routing-instance table mapping
