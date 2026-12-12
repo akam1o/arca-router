@@ -31,7 +31,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v5
       with:
-        go-version: '1.26.3'
+        go-version: '1.26.12'
         cache: true
 
     - name: Get version from tag
@@ -82,7 +82,7 @@ jobs:
     - name: Set up Go
       uses: actions/setup-go@v5
       with:
-        go-version: '1.26.3'
+        go-version: '1.26.12'
         cache: true
 
     - name: Install NFPM
@@ -152,9 +152,9 @@ jobs:
               ca-certificates curl-minimal file gcc git make tar gzip xz findutils >/dev/null
             git config --global --add safe.directory /work
 
-            GO_SHA256="2b2cfc7148493da5e73981bffbf3353af381d5f93e789c82c79aff64962eb556"
+            GO_SHA256="625e6b3f7170876645a980a9c5813c1bba8b3182ba2d06f002b8dcbb599b9f1f"
             NFPM_SHA256="2861a6e417e003750c588e44b0dd116804f0f8fd68036561734f30aef89a64e2"
-            curl -fsSL "https://go.dev/dl/go1.26.3.linux-amd64.tar.gz" -o /tmp/go.tgz
+            curl -fsSL "https://go.dev/dl/go1.26.12.linux-amd64.tar.gz" -o /tmp/go.tgz
             printf "%s  /tmp/go.tgz\n" "${GO_SHA256}" | sha256sum -c -
             rm -rf /usr/local/go
             tar -C /usr/local -xzf /tmp/go.tgz
@@ -300,6 +300,10 @@ jobs:
         DEB_PKG="$(ls -1 packages/*${{ matrix.os.deb_suffix }}*.deb | head -n 1)"
         echo "Inspecting: ${DEB_PKG}"
         dpkg-deb -I "${DEB_PKG}" >/dev/null
+        # dpkg-deb -f parses the control file strictly (e.g. duplicate fields), like dpkg -i does.
+        test "$(dpkg-deb -f "${DEB_PKG}" Package)" = "arca-router"
+        test "$(dpkg-deb -f "${DEB_PKG}" Section)" = "net"
+        test "$(dpkg-deb -f "${DEB_PKG}" Priority)" = "optional"
         FILES="$(dpkg-deb -c "${DEB_PKG}" | awk '{p=$NF; sub(/^\.\//, "", p); if (p !~ /^\//) p="/" p; print p}')"
         for expected in \
           /usr/sbin/arca-routerd \

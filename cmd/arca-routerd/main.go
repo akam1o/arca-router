@@ -206,7 +206,7 @@ func parseFlags() *daemonFlags {
 	flag.StringVar(&f.snmpCommunity, "snmp-community", "",
 		"SNMPv2c read-only community (overrides system services snmp config; required when SNMP is enabled)")
 	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", string(pkgfrr.BackendModeTransactional),
-		"FRR apply backend: transactional or file")
+		"FRR apply backend: transactional or file (transactional falls back to file outside FRR 9.x)")
 
 	flag.Parse()
 	return f

@@ -690,3 +690,11 @@ func TestErrorTypes(t *testing.T) {
 
 	_ = tmpDir
 }
+
+func TestFRRReloadArgsAvoidFRROwnedPaths(t *testing.T) {
+	args := strings.Join(frrReloadArgs("/etc/frr/frr.conf"), " ")
+	want := "--stdout --rundir " + os.TempDir() + " --reload /etc/frr/frr.conf"
+	if args != want {
+		t.Fatalf("frrReloadArgs() = %q, want %q", args, want)
+	}
+}

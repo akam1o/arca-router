@@ -2,6 +2,8 @@ package frr
 
 import (
 	"context"
+	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -1083,9 +1085,9 @@ func TestBuildMgmtOperationsRejectsUnknownStaticRouteBFDProfile(t *testing.T) {
 }
 
 func TestVtyshMgmtClientApplySequence(t *testing.T) {
-	var got []string
-	client := NewVtyshMgmtClientWithRunner(func(ctx context.Context, command string) ([]byte, error) {
-		got = append(got, command)
+	var got [][]string
+	client := NewVtyshMgmtClientWithRunner(func(ctx context.Context, commands []string) ([]byte, error) {
+		got = append(got, commands)
 		return nil, nil
 	})
 
@@ -1097,21 +1099,43 @@ func TestVtyshMgmtClientApplySequence(t *testing.T) {
 		t.Fatalf("Apply() error = %v", err)
 	}
 
-	want := []string{
+	transaction := []string{
+		"configure terminal file-lock",
 		"mgmt commit abort",
 		"mgmt set-config /x 1",
 		"mgmt delete-config /y",
-		"mgmt commit check",
-		"mgmt commit apply",
-		"write memory",
 	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("commands = %#v, want %#v", got, want)
+	want := [][]string{
+		append(append([]string{}, transaction...), "mgmt commit check"),
+		append(append([]string{}, transaction...), "mgmt commit apply"),
+		{"write memory"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("sessions = %#v, want %#v", got, want)
+	}
+}
+
+func TestVtyshMgmtClientApplyStopsAfterFailedCheck(t *testing.T) {
+	var sessions int
+	client := NewVtyshMgmtClientWithRunner(func(ctx context.Context, commands []string) ([]byte, error) {
+		sessions++
+		return []byte("% Configuration failed.\n"), errors.New("exit status 1")
+	})
+
+	err := client.Apply(context.Background(), []MgmtOperation{setOp("/x", "1")})
+	if err == nil {
+		t.Fatal("Apply() error = nil, want validation error")
+	}
+	if !strings.Contains(err.Error(), "FRR management commit check failed") {
+		t.Fatalf("Apply() error = %v, want commit check failure", err)
+	}
+	if sessions != 1 {
+		t.Fatalf("vtysh sessions = %d, want 1", sessions)
 	}
 }
 
 func TestVtyshMgmtClientApplyPreservesPermissionDenied(t *testing.T) {
-	client := NewVtyshMgmtClientWithRunner(func(ctx context.Context, command string) ([]byte, error) {
+	client := NewVtyshMgmtClientWithRunner(func(ctx context.Context, commands []string) ([]byte, error) {
 		return nil, NewPermissionDeniedError("run vtysh management command", nil)
 	})
 
@@ -1122,7 +1146,7 @@ func TestVtyshMgmtClientApplyPreservesPermissionDenied(t *testing.T) {
 	if !IsPermissionDenied(err) {
 		t.Fatalf("Apply() error = %v, want FRR permission error", err)
 	}
-	if !strings.Contains(err.Error(), "abort stale FRR management candidate") {
+	if !strings.Contains(err.Error(), "FRR management commit check failed") {
 		t.Fatalf("Apply() error = %v, want operation detail", err)
 	}
 }
@@ -1137,6 +1161,12 @@ func TestCommandFailureLooksPermissionDenied(t *testing.T) {
 	}
 	if commandFailureLooksPermissionDenied([]byte("validation failed\n"), context.Canceled) {
 		t.Fatal("commandFailureLooksPermissionDenied() = true, want false")
+	}
+	debian13Output := "% Can't open configuration file /etc/frr/vtysh.conf due to 'Permission denied'.\n" +
+		"Configuration file[/etc/frr/frr.conf] processing failure: 11\n" +
+		"vtysh_pam: Failed in account validation: Authentication failure(7)% Configuration failed.\n"
+	if commandFailureLooksPermissionDenied([]byte(debian13Output), context.Canceled) {
+		t.Fatal("commandFailureLooksPermissionDenied() = true for vtysh startup warnings, want false")
 	}
 }
 

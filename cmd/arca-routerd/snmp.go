@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -150,8 +151,8 @@ func startSNMPServerWithShutdown(ctx context.Context, listenAddr, community stri
 	return errCh, shutdown, nil
 }
 
-func newSNMPServer(source metricsSource, community string) *snmpserver.SNMPServer {
-	master := snmpserver.MasterAgent{
+func newSNMPServer(source metricsSource, community string) *snmpUDPServer {
+	master := &snmpserver.MasterAgent{
 		Logger: snmpserver.NewDiscardLogger(),
 		SubAgents: []*snmpserver.SubAgent{
 			{
@@ -160,7 +161,71 @@ func newSNMPServer(source metricsSource, community string) *snmpserver.SNMPServe
 			},
 		},
 	}
-	return snmpserver.NewSNMPServer(master)
+	if err := master.ReadyForWork(); err != nil {
+		panic(err)
+	}
+	return &snmpUDPServer{master: master}
+}
+
+// snmpUDPServer serves SNMP over UDP with the GoSNMPServer agent. It replaces
+// snmpserver.SNMPServer, whose Shutdown clears the listener connection without
+// synchronization while ServeForever is still reading it.
+type snmpUDPServer struct {
+	master *snmpserver.MasterAgent
+	conn   *net.UDPConn
+}
+
+func (s *snmpUDPServer) ListenUDP(network, address string) error {
+	if s.conn != nil {
+		return errors.New("SNMP server is already listening")
+	}
+	addr, err := net.ResolveUDPAddr(network, address)
+	if err != nil {
+		return err
+	}
+	conn, err := net.ListenUDP(network, addr)
+	if err != nil {
+		return err
+	}
+	s.conn = conn
+	return nil
+}
+
+func (s *snmpUDPServer) Address() net.Addr {
+	return s.conn.LocalAddr()
+}
+
+// Shutdown closes the listener; ServeForever then returns nil.
+func (s *snmpUDPServer) Shutdown() {
+	_ = s.conn.Close()
+}
+
+func (s *snmpUDPServer) ServeForever() error {
+	var buf [4096]byte
+	for {
+		n, peer, err := s.conn.ReadFromUDP(buf[:])
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return nil
+			}
+			return fmt.Errorf("read SNMP request: %w", err)
+		}
+		if reply := s.respond(buf[:n]); len(reply) > 0 {
+			// A failed reply affects only this peer; keep serving others.
+			_, _ = s.conn.WriteToUDP(reply, peer)
+		}
+	}
+}
+
+func (s *snmpUDPServer) respond(request []byte) (reply []byte) {
+	// Malformed packets can panic inside the agent; drop them instead.
+	defer func() {
+		if recover() != nil {
+			reply = nil
+		}
+	}()
+	reply, _ = s.master.ResponseForBuffer(request)
+	return reply
 }
 
 func snmpOIDs(source metricsSource) []*snmpserver.PDUValueControlItem {

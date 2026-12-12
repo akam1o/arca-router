@@ -54,7 +54,15 @@ if command -v systemctl >/dev/null 2>&1; then
 fi
 
 # Check required FRR daemon enablement.
-if [ -f /etc/frr/daemons ] && ! grep -q '^mgmtd=yes' /etc/frr/daemons; then
+# FRR 9.0+ (e.g. Debian 13) always starts mgmtd and omits it from /etc/frr/daemons.
+# FRR 8.x (e.g. Debian 12) has no mgmtd; arca-routerd then uses the file backend.
+FRR_MGMTD_ALWAYS_ON=0
+if [ -f /usr/lib/frr/frrcommon.sh ] && grep -Fq '"$daemon" = mgmtd' /usr/lib/frr/frrcommon.sh; then
+    FRR_MGMTD_ALWAYS_ON=1
+fi
+if [ -f /etc/frr/daemons ] && [ ! -x /usr/lib/frr/mgmtd ] && [ ! -x /usr/libexec/frr/mgmtd ]; then
+    echo "NOTE: FRR mgmtd is not installed; arca-routerd will use the FRR file backend (see docs/frr-setup-debian.md)."
+elif [ -f /etc/frr/daemons ] && [ "$FRR_MGMTD_ALWAYS_ON" != "1" ] && ! grep -q '^mgmtd=yes' /etc/frr/daemons; then
     echo "WARNING: FRR mgmtd is not enabled. Set mgmtd=yes in /etc/frr/daemons for the default transactional apply backend."
 fi
 if [ -f /etc/frr/daemons ] && ! grep -q '^vrrpd=yes' /etc/frr/daemons; then
@@ -73,8 +81,23 @@ if [ -e /run/vpp/api.sock ]; then
     fi
 fi
 
-# Check if this is initial install ($1 = 1) or upgrade ($1 = 2)
-if [ "$1" = "1" ]; then
+# Check if this is initial install or upgrade.
+# RPM passes $1 = 1 (install) / 2 (upgrade); DEB passes $1 = configure with the
+# previously configured version in $2 (empty on initial install).
+INSTALL_MODE=""
+case "$1" in
+    1) INSTALL_MODE=install ;;
+    2) INSTALL_MODE=upgrade ;;
+    configure)
+        if [ -z "$2" ]; then
+            INSTALL_MODE=install
+        else
+            INSTALL_MODE=upgrade
+        fi
+        ;;
+esac
+
+if [ "$INSTALL_MODE" = "install" ]; then
     # Initial installation
     echo ""
     echo "=========================================="
@@ -109,7 +132,7 @@ if [ "$1" = "1" ]; then
     echo "   systemctl status arca-routerd"
     echo "   arca show configuration"
     echo "=========================================="
-elif [ "$1" = "2" ]; then
+elif [ "$INSTALL_MODE" = "upgrade" ]; then
     # Upgrade
     echo "=========================================="
     echo "ARCA Router has been upgraded."

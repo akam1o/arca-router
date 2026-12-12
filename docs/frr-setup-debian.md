@@ -1,16 +1,22 @@
-# FRR Setup Guide for Debian Bookworm
+# FRR Setup Guide for Debian 12 (Bookworm) / Debian 13 (Trixie)
 
-This guide covers FRR 8.0+ installation and configuration for arca-router v0.6.x.
+This guide covers FRR 8.0+ installation and configuration for arca-router.
 
-**Status**: v0.6.x - FRR is **required** for dynamic routing and VRRP-based HA.
+**Status**: FRR is **required** for dynamic routing and VRRP-based HA.
 
 ---
 
 ## Prerequisites
 
-- Debian 12 (Bookworm) x86_64
+- Debian 12 (Bookworm) or Debian 13 (Trixie) x86_64
 - VPP 24.10 already installed and running (see [vpp-setup-debian.md](vpp-setup-debian.md))
 - Root or sudo access
+
+> **Debian 12 / 13**: Debian 12 ships FRR 8.4 (no mgmtd) and Debian 13 ships
+> FRR 10.3. arca-routerd detects the FRR version at startup and uses the file
+> backend instead of the transactional backend on both, so complete
+> [File Backend Setup for Debian FRR](#file-backend-setup-for-debian-frr) after
+> the common steps below.
 
 ---
 
@@ -46,7 +52,7 @@ Edit `/etc/frr/daemons`:
 sudo vi /etc/frr/daemons
 ```
 
-**Enable the following daemons**:
+**Enable the following daemons** (FRR 8.4 on Debian 12 has no `mgmtd`; omit that line there):
 
 ```bash
 # /etc/frr/daemons - REQUIRED for arca-router v0.7+
@@ -81,6 +87,10 @@ bgpd_options="   -A 127.0.0.1"
 ospfd_options="  -A 127.0.0.1"
 staticd_options=""
 ```
+
+On FRR 9.0+ (including Debian 13's FRR 10.3), `zebra`, `staticd`, and `mgmtd`
+are always started and have no entry in `/etc/frr/daemons`; enable the other
+daemons listed above.
 
 **Key daemons for arca-router**:
 - `zebra`: Routing information base (RIB) manager
@@ -159,6 +169,51 @@ sudo vtysh -c 'show running-config'
 
 ---
 
+## File Backend Setup for Debian FRR
+
+The transactional backend needs FRR 9.x. FRR 8.x (Debian 12) has no mgmtd, and
+FRR 10's mgmtd does not accept the protocol YANG paths that the transactional
+backend generates (bgpd, ospfd, bfdd, and vrrpd are not mgmtd clients). On
+those releases arca-routerd logs a warning and applies configuration through
+the file backend even when `--frr-apply-mode=transactional` (the default) is
+set:
+
+```
+WARN FRR release does not support the transactional apply backend; using the file backend frr_version=8.4
+```
+
+Debian's `frr` package keeps `/etc/frr` closed to other users (`0750 frr:frr`
+on Debian 12; `0700 frr:frr` through `dpkg-statoverride` on Debian 13), so the
+file backend also needs directory access:
+
+```bash
+# Let members of the frr group traverse and replace files in /etc/frr
+sudo dpkg-statoverride --update --add --force-statoverride-add frr frr 0770 /etc/frr
+# Allow the frr group to update frr.conf
+sudo chown frr:frr /etc/frr/frr.conf
+sudo chmod 0660 /etc/frr/frr.conf
+
+# Add arca-router to the frr group (after installing the arca-router package)
+sudo usermod -aG frr arca-router
+
+# Grant the service the frr group and /etc/frr writes through a local drop-in
+sudo mkdir -p /etc/systemd/system/arca-routerd.service.d
+sudo tee /etc/systemd/system/arca-routerd.service.d/frr-file-backend.conf <<'EOF'
+[Service]
+SupplementaryGroups=frr
+ReadWritePaths=/etc/frr
+EOF
+sudo systemctl daemon-reload
+sudo systemctl restart arca-routerd
+```
+
+Without the `frr` group, `vtysh` run by `arca-router` also prints
+`Can't open configuration file /etc/frr/vtysh.conf due to 'Permission denied'`
+and a `vtysh_pam` account warning. These warnings do not stop the command;
+arca-routerd ignores them when classifying FRR errors.
+
+---
+
 ## Configuration Management
 
 ### FRR Apply Backend
@@ -183,7 +238,7 @@ sudo vtysh -c 'show running-config'
 
 **Validation**:
 - Transactional apply validates with FRR management `commit check`
-- File backend validates with `vtysh --check` before applying
+- File backend validates with `vtysh --dryrun --inputfile` before applying
 - Invalid configurations are rejected with detailed error messages
 
 ---
@@ -200,7 +255,7 @@ sudo tail -f /var/log/frr/frr.log
 
 **Common issues**:
 - **Daemon not enabled**: Check `/etc/frr/daemons` and ensure required daemons are set to `yes`
-- **Configuration syntax error**: Check the arca-routerd log for the failing backend command. For `--frr-apply-mode=file` or automatic file fallback, run `sudo vtysh --check /etc/frr/frr.conf` to validate the generated file.
+- **Configuration syntax error**: Check the arca-routerd log for the failing backend command. For `--frr-apply-mode=file` or automatic file fallback, run `sudo vtysh --dryrun --inputfile /etc/frr/frr.conf` to validate the generated file.
 
 ### Permission Denied on /etc/frr/frr.conf (file backend or fallback only)
 

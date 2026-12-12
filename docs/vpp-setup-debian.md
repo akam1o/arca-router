@@ -1,14 +1,14 @@
-# VPP Setup Guide for Debian Bookworm
+# VPP Setup Guide for Debian 12 (Bookworm) / Debian 13 (Trixie)
 
-This guide covers VPP 24.10 installation and configuration for arca-router v0.3.x.
+This guide covers VPP 24.10 installation and configuration for arca-router.
 
-**Status**: v0.3.x - VPP is **required**
+**Status**: VPP is **required**
 
 ---
 
 ## Prerequisites
 
-- Debian 12 (Bookworm) x86_64
+- Debian 12 (Bookworm) or Debian 13 (Trixie) x86_64
 - Root or sudo access
 - Internet connection for package installation
 
@@ -18,29 +18,47 @@ This guide covers VPP 24.10 installation and configuration for arca-router v0.3.
 
 ### 1. Add VPP Repository
 
-VPP 24.10 is available from FD.io's packagecloud repository:
+VPP 24.10 is available from FD.io's packagecloud repository. FD.io publishes
+`bookworm` packages only; Debian 13 uses the same `bookworm` packages, which
+install cleanly on trixie (verified with `24.10.0-1~gb3a21b9b0~b12`).
 
 ```bash
 # Install prerequisites
 sudo apt-get update
-sudo apt-get install -y curl gnupg2
+sudo apt-get install -y curl gnupg
 
-# Add FD.io 24.10 repository
-curl -s https://packagecloud.io/install/repositories/fdio/2410/script.deb.sh | sudo bash
+# Add FD.io 24.10 repository (bookworm suite on both Debian 12 and Debian 13)
+curl -fsSL https://packagecloud.io/fdio/2410/gpgkey \
+  | sudo gpg --dearmor -o /usr/share/keyrings/fdio_2410-archive-keyring.gpg
+echo "deb [signed-by=/usr/share/keyrings/fdio_2410-archive-keyring.gpg] https://packagecloud.io/fdio/2410/debian/ bookworm main" \
+  | sudo tee /etc/apt/sources.list.d/fdio_2410.list
+sudo apt-get update
 ```
+
+On Debian 12 you can use the packagecloud setup script instead
+(`curl -s https://packagecloud.io/install/repositories/fdio/2410/script.deb.sh | sudo bash`).
+On Debian 13 the script detects `trixie`, for which FD.io has no repository, so
+add the `bookworm` source manually as shown above.
 
 ### 2. Install VPP Packages
 
 ```bash
-# Install VPP core and required plugins
-sudo apt-get install -y \
-    vpp=24.10-release \
-    vpp-plugin-core=24.10-release
+# Show the available 24.10 builds
+apt-cache policy vpp
 
-# Verify installation
-vpp -version
-# Expected output: vpp v24.10-release built by ...
+# Install VPP core and required plugins (pin the 24.10 release build)
+VPP_VERSION=24.10.0-1~gb3a21b9b0~b12
+sudo apt-get install -y \
+    vpp=${VPP_VERSION} \
+    vpp-plugin-core=${VPP_VERSION}
+
+# Verify installation (VPP starts automatically after installation)
+sudo vppctl show version
+# Expected output: vpp v24.10.0-1~gb3a21b9b0~b12 built by ...
 ```
+
+The repository also carries `24.10-rc*` builds; pin the release build so
+`apt-get upgrade` does not pick an unintended version.
 
 **Required packages**:
 - `vpp`: VPP core daemon
@@ -66,16 +84,27 @@ unix {
   log /var/log/vpp/vpp.log
   full-coredump
   cli-listen /run/vpp/cli.sock
-
-  ## API socket configuration
-  ## IMPORTANT: arca-router requires group 'vpp' for API socket access
-  api-segment {
-    gid vpp
-  }
+  gid vpp
 }
 
 api-trace {
   on
+}
+
+## API socket configuration
+## IMPORTANT: arca-router requires group 'vpp' for API socket access
+api-segment {
+  gid vpp
+}
+
+socksvr {
+  default
+}
+
+## The linux-cp and linux-nl plugins are disabled by default in VPP 24.10
+plugins {
+  plugin linux_cp_plugin.so { enable }
+  plugin linux_nl_plugin.so { enable }
 }
 
 ## Linux Control Plane (LCP) plugin configuration
@@ -98,8 +127,16 @@ cpu {
 ```
 
 **Key settings**:
-- `api-segment { gid vpp }`: Allows `arca-router` user (member of `vpp` group) to access API socket
+- `unix { gid vpp }` and `api-segment { gid vpp }`: Allow the `arca-router` user (member of `vpp` group) to access the API socket
+- `plugins { ... }`: Enables the `linux_cp` and `linux_nl` plugins, which VPP 24.10 ships disabled
 - `linux-cp { lcp-sync lcp-auto-subint }`: Enables LCP plugin for Linux kernel integration
+
+The packaged `startup.conf` logs to `/var/log/vpp/vpp.log`, but the package
+does not create that directory. Create it before restarting VPP:
+
+```bash
+sudo mkdir -p /var/log/vpp
+```
 
 ### 4. Create VPP Group and Add User
 
@@ -135,12 +172,19 @@ ls -l /run/vpp/api.sock
 
 # Test VPP CLI
 sudo vppctl show version
-# Expected: vpp v24.10-release ...
+# Expected: vpp v24.10.0-1~gb3a21b9b0~b12 ...
 
-# Verify LCP plugin is loaded
-sudo vppctl show plugins | grep linux-cp
-# Expected: linux-cp_plugin.so
+# Verify LCP plugins are loaded
+sudo vppctl show plugins | grep -E 'linux_(cp|nl)'
+# Expected: linux_cp_plugin.so and linux_nl_plugin.so
 ```
+
+### Debian 13 Notes
+
+- The VPP package installs `/etc/sysctl.d/80-vpp.conf`, which sets
+  `vm.max_map_count = 3096`. This lowers Debian 13's default of `1048576`.
+  If other workloads on the host need the larger value, override it in a
+  later-sorting file such as `/etc/sysctl.d/90-max-map-count.conf`.
 
 ---
 
@@ -174,7 +218,7 @@ sudo systemctl restart vpp
 
 ### LCP Plugin Not Loaded
 
-**Symptom**: `vppctl show plugins | grep linux-cp` returns nothing
+**Symptom**: `vppctl show plugins | grep linux_cp` returns nothing
 
 **Solution**:
 ```bash
@@ -182,9 +226,10 @@ sudo systemctl restart vpp
 dpkg -l | grep vpp-plugin-core
 
 # If not installed:
-sudo apt-get install vpp-plugin-core=24.10-release
+sudo apt-get install vpp-plugin-core=${VPP_VERSION}
 
-# Restart VPP
+# Make sure /etc/vpp/startup.conf enables linux_cp_plugin.so and
+# linux_nl_plugin.so in the plugins section, then restart VPP
 sudo systemctl restart vpp
 ```
 

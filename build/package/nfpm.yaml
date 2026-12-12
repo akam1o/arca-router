@@ -7,6 +7,8 @@ license: Apache-2.0
 vendor: akam1o
 maintainer: akam1o <akam1o@ark-networks.net>
 homepage: https://github.com/akam1o/arca-router
+section: net
+priority: optional
 description: |
   ARCA Router - Unified VPP-based Network Router Daemon
 
@@ -144,6 +146,3 @@ rpm:
 
 deb:
   arch: amd64
-  fields:
-    Priority: optional
-    Section: net

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"golang.org/x/crypto/ssh"
@@ -437,6 +438,10 @@ func TestCascadeDeletion(t *testing.T) {
 
 // Cleanup temporary files after tests
 func TestMain(m *testing.M) {
+	// Debian 13 login sessions default to umask 0002, which makes t.TempDir()
+	// group-writable and trips the datastore directory permission check.
+	syscall.Umask(0o022)
+
 	// Run tests
 	code := m.Run()
 

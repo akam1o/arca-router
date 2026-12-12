@@ -68,7 +68,9 @@ check_systemd_unit() {
   done
 
   local caps
+  # systemd 257+ (Debian 13) reports capability names in lower case.
   caps="$(systemd_value AmbientCapabilities || true)"
+  caps="${caps^^}"
   for cap in CAP_NET_ADMIN CAP_NET_BIND_SERVICE; do
     if [[ "$caps" == *"$cap"* ]]; then
       pass "$UNIT has $cap"
@@ -80,10 +82,13 @@ check_systemd_unit() {
     fail "$UNIT grants CAP_SYS_ADMIN"
   fi
 
-  local rw_paths
+  local rw_paths fragment
   rw_paths="$(systemd_value ReadWritePaths || true)"
-  if [[ "$rw_paths" == *"/etc/frr"* ]]; then
+  fragment="$(systemd_value FragmentPath || true)"
+  if [[ -n "$fragment" && -r "$fragment" ]] && grep -Eq '^[[:space:]]*ReadWritePaths=.*/etc/frr' "$fragment"; then
     fail "$UNIT grants default /etc/frr writes; use a local drop-in only for file backend"
+  elif [[ "$rw_paths" == *"/etc/frr"* ]]; then
+    pass "$UNIT grants /etc/frr writes through a local drop-in for the file backend"
   else
     pass "$UNIT does not grant default /etc/frr writes"
   fi
@@ -188,10 +193,18 @@ check_frr_runtime() {
     if [[ "$group" != "frr" ]]; then
       warn "/etc/frr/frr.conf group is $group, want frr for file backend"
     fi
-    if (( (8#$mode & 0020) == 0 )); then
-      warn "/etc/frr/frr.conf is not group-writable; file backend will be unavailable"
+    # The file backend replaces frr.conf through a temp file and rename, so it
+    # needs group write and search access on /etc/frr itself.
+    local dir_group dir_mode
+    dir_group="$(stat_field /etc/frr '%G')"
+    dir_mode="$(stat_field /etc/frr '%a')"
+    if [[ "$dir_group" != "frr" ]] || (( (8#$dir_mode & 0030) != 0030 )); then
+      warn "/etc/frr is $dir_group mode $dir_mode; file backend needs group frr with group write/search access"
     else
-      pass "/etc/frr/frr.conf is group-writable for file backend"
+      pass "/etc/frr is group-writable for file backend"
+    fi
+    if (( (8#$mode & 0040) == 0 )); then
+      warn "/etc/frr/frr.conf is not group-readable"
     fi
   else
     warn "/etc/frr/frr.conf not found; skipping file backend permission check"
