@@ -6,7 +6,9 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -74,7 +76,41 @@ func DialTCP(address string, opts TLSClientOptions) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("dial arca-routerd at %s: %w", address, err)
 	}
-	return clientFromConn(ctx, conn, address)
+	client, err := clientFromConn(ctx, conn, address)
+	if err != nil {
+		// gRPC only reports the timeout; surface the TLS failure behind it.
+		if tlsErr := probeTLS(address, tlsConfig); tlsErr != nil {
+			return nil, fmt.Errorf("dial arca-routerd at %s: %w", address, tlsErr)
+		}
+		return nil, err
+	}
+	return client, nil
+}
+
+// probeTLS makes one direct TLS connection with the gRPC client settings and
+// returns why it fails, including a client certificate the server rejects
+// (TLS 1.3 reports that only after the handshake, on the first read).
+func probeTLS(address string, cfg *tls.Config) error {
+	probeCfg := cfg.Clone()
+	probeCfg.NextProtos = []string{"h2"}
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+	conn, err := tls.DialWithDialer(dialer, "tcp", address, probeCfg)
+	if err != nil {
+		return fmt.Errorf("TLS: %w", err)
+	}
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := conn.Read(make([]byte, 1)); err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return nil
+		}
+		if errors.Is(err, io.EOF) {
+			return fmt.Errorf("TLS: server closed the connection; check the client certificate")
+		}
+		return fmt.Errorf("TLS: %w", err)
+	}
+	return nil
 }
 
 func buildClientTLSConfig(opts TLSClientOptions) (*tls.Config, error) {
