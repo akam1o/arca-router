@@ -1416,6 +1416,7 @@ sudo vppctl show interface addr
 - [Security Model](docs/security-model.md)
 - [VPP Setup Guide](docs/vpp-setup-debian.md)
 - [FRR Setup Guide](docs/frr-setup-debian.md)
+- [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md)
 
 ---
 
@@ -1426,7 +1427,8 @@ sudo vppctl show interface addr
   - `frr.conf` と `frr-reload.py` による FRR apply。mgmtd transactional backend は削除
   - `af_packet` interface driver、保存済み設定の起動時再適用、routing instance 向け Linux VRF device
   - 管理サービスが commit 時に `system services` / `security netconf` に追従
-  - Debian 12/13 でラボ検証。RHEL 系向け el9/el10 RPM は引き続きビルド（AlmaLinux 10 での検証は v0.11.1 で予定）
+  - Debian 12/13 でラボ検証。RHEL 系向け el9/el10 RPM は引き続きビルド
+  - v0.11.1: RHEL 10 系（AlmaLinux 10 / Rocky Linux 10 / RHEL 10）をサポート。VPP 24.10 RPM のビルド手順を含むセットアップガイド、RPM への SELinux モジュールと NetworkManager 連携の追加
 
 - **v0.6.x**: Advanced feature foundations
   - clustering、MPLS、VRRP、routing instances、class of service、Web UI の management-plane config model

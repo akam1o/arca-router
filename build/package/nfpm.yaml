@@ -41,8 +41,9 @@ overrides:
     depends:
       - vpp >= 24.10
       - vpp < 25.0
-      - vpp-plugin-core >= 24.10
-      - vpp-plugin-core < 25.0
+      # FD.io's RPM spec ships all plugins in vpp-plugins.
+      - vpp-plugins >= 24.10
+      - vpp-plugins < 25.0
       - frr >= 8.4
 
 contents:
@@ -123,6 +124,30 @@ contents:
   # Grafana dashboard for the optional Prometheus endpoint
   - src: observability/grafana/arca-routerd-dashboard.json
     dst: /usr/share/arca-router/grafana/arca-routerd-dashboard.json
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+
+  # SELinux and NetworkManager integration for RHEL-family hosts
+  - src: build/package/selinux/arca-router-vpp.cil
+    dst: /usr/share/arca-router/selinux/arca-router-vpp.cil
+    packager: rpm
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+  - src: build/package/selinux/arca-router-frr.cil
+    dst: /usr/share/arca-router/selinux/arca-router-frr.cil
+    packager: rpm
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+  - src: build/package/networkmanager/90-arca-router.conf
+    dst: /etc/NetworkManager/conf.d/90-arca-router.conf
+    type: config
+    packager: rpm
     file_info:
       mode: 0644
       owner: root

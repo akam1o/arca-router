@@ -176,8 +176,8 @@ Focus: validate arca-router on real Debian hosts and fix what the lab exposed.
     VPP/FRR/arca-routerd, NETCONF (ncclient), gRPC mTLS role mapping, Web/API
     RBAC, SNMP, and Prometheus
 - **Platform**
-  - Debian 12 and Debian 13 lab-verified; the RHEL-family x86_64 el9/el10 RPMs
-    are still built and checked in CI but not lab-verified
+  - Debian 12 and Debian 13 (amd64); RHEL-family x86_64 el9/el10 RPMs are
+    also published
   - FRR applied through `frr.conf` and `frr-reload.py`; the mgmtd transactional
     backend was removed because FRR mgmtd cannot apply BGP, OSPF, BFD, or VRRP
   - Package configures FRR group and `/etc/frr` access and disables VPP's
@@ -193,9 +193,10 @@ Focus: validate arca-router on real Debian hosts and fix what the lab exposed.
 - **Future work**
   - EVPN end-to-end: FRR learns VNIs only from kernel VXLAN devices, so EVPN
     routes are not exchanged with VPP VXLAN tunnels yet
-- **v0.11.1 (planned)**
-  - AlmaLinux 10 lab validation of the RHEL-family RPM
-  - RHEL-family setup guide (VPP 24.10 built from source, FRR)
+- **v0.11.1**
+  - RHEL 10 family support (AlmaLinux 10 / Rocky Linux 10 / RHEL 10): setup
+    guide with VPP 24.10 RPM build, SELinux modules and NetworkManager
+    integration in the RPM
 
 ## v0.11.x - Deferred Lab Compatibility Gates
 

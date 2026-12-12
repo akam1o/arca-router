@@ -12,8 +12,8 @@ This guide covers FRR 8.4+ installation and configuration for arca-router.
 - VPP 24.10 already installed and running (see [vpp-setup-debian.md](vpp-setup-debian.md))
 - Root or sudo access
 
-arca-router has been lab-verified with the distribution FRR packages: FRR 8.4.4
-on Debian 12 and FRR 10.3 on Debian 13. FRR 8.4 or later is required.
+arca-router supports the distribution FRR packages: FRR 8.4 on Debian 12 and
+FRR 10.3 on Debian 13. FRR 8.4 or later is required.
 
 ---
 

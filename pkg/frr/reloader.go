@@ -1,6 +1,7 @@
 package frr
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -19,14 +20,34 @@ const (
 	// DefaultConfigMode is the default file mode for FRR config
 	DefaultConfigMode = 0640 // root:frr read/write
 
-	// FRRReloadScript is the path to frr-reload.py
-	FRRReloadScript = "/usr/lib/frr/frr-reload.py"
-
 	// BackupExtension is the extension for backup files
 	BackupExtension = ".bak"
 
 	maxFRRBackupPathAttempts = 100
 )
+
+// frrReloadScriptPaths lists where distributions install frr-reload.py:
+// Debian's frr-pythontools uses /usr/lib/frr, RHEL's frr uses /usr/libexec/frr.
+var frrReloadScriptPaths = []string{
+	"/usr/lib/frr/frr-reload.py",
+	"/usr/libexec/frr/frr-reload.py",
+}
+
+// findFRRReloadScript returns the first installed frr-reload.py. When none is
+// installed it returns the stat error of the first candidate.
+func findFRRReloadScript() (string, error) {
+	var firstErr error
+	for _, path := range frrReloadScriptPaths {
+		_, err := os.Stat(path)
+		if err == nil {
+			return path, nil
+		}
+		if firstErr == nil || (os.IsNotExist(firstErr) && !os.IsNotExist(err)) {
+			firstErr = err
+		}
+	}
+	return "", firstErr
+}
 
 // ApplyMode defines how to apply FRR configuration
 type ApplyMode string
@@ -461,8 +482,8 @@ func (r *Reloader) applyConfigInternal(ctx context.Context) error {
 
 // applyWithFRRReload applies config using frr-reload.py script.
 func (r *Reloader) applyWithFRRReload(ctx context.Context) error {
-	// Check if frr-reload.py exists
-	if _, err := os.Stat(FRRReloadScript); err != nil {
+	script, err := findFRRReloadScript()
+	if err != nil {
 		if os.IsNotExist(err) {
 			return NewToolNotFoundError("frr-reload.py")
 		}
@@ -475,7 +496,7 @@ func (r *Reloader) applyWithFRRReload(ctx context.Context) error {
 	// Run frr-reload.py --reload <config>. By default it logs to
 	// /var/log/frr/frr-reload.log and writes its temp file under /var/run/frr,
 	// neither of which the hardened arca-routerd service can write.
-	cmd := exec.CommandContext(ctx, FRRReloadScript, frrReloadArgs(r.ConfigPath)...)
+	cmd := exec.CommandContext(ctx, script, frrReloadArgs(r.ConfigPath, frrReloadSupportsLogfile(script))...)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		commandErr := commandFailureError(output, err)
@@ -491,8 +512,20 @@ func (r *Reloader) applyWithFRRReload(ctx context.Context) error {
 	return nil
 }
 
-func frrReloadArgs(configPath string) []string {
-	return []string{"--stdout", "--rundir", os.TempDir(), "--reload", configPath}
+func frrReloadArgs(configPath string, logfile bool) []string {
+	args := []string{"--stdout", "--rundir", os.TempDir()}
+	if logfile {
+		// FRR 10.6+ opens the reload log even with --stdout.
+		args = append(args, "--logfile", filepath.Join(os.TempDir(), "frr-reload.log"))
+	}
+	return append(args, "--reload", configPath)
+}
+
+// frrReloadSupportsLogfile reports whether frr-reload.py accepts --logfile,
+// which FRR 10.6 added; older versions reject unknown options.
+func frrReloadSupportsLogfile(script string) bool {
+	content, err := os.ReadFile(script)
+	return err == nil && bytes.Contains(content, []byte(`"--logfile"`))
 }
 
 // applyWithVtysh applies config using vtysh -f command.
@@ -547,7 +580,7 @@ func GetApplyMethodInfo() map[ApplyMode]bool {
 
 // isFRRReloadAvailable checks if frr-reload.py is available.
 func isFRRReloadAvailable() bool {
-	_, err := os.Stat(FRRReloadScript)
+	_, err := findFRRReloadScript()
 	return err == nil
 }
 

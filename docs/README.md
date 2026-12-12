@@ -14,10 +14,10 @@ This directory contains user guides, design notes, and internal drafts for `arca
   - `store/` - Persistence abstraction
   - `auth/` - Authentication/RBAC/audit
 
-## Setup (VPP / FRR, Debian 12 / 13)
-- `docs/vpp-setup-debian.md`
-- `docs/frr-setup-debian.md`
-- RHEL-family setup guide: planned for v0.11.1 (the RPM is built and checked in CI but not lab-verified in v0.11.0)
+## Setup (VPP / FRR)
+- `docs/vpp-setup-debian.md` - Debian 12 / 13
+- `docs/frr-setup-debian.md` - Debian 12 / 13
+- `docs/setup-rhel10.md` - RHEL 10 family (AlmaLinux 10 / Rocky Linux 10 / RHEL 10)
 - `docs/observability.md`
 
 ## Usage / Automation

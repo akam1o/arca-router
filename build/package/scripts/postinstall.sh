@@ -56,7 +56,7 @@ if command -v systemctl >/dev/null 2>&1; then
     if ! systemctl list-unit-files 2>/dev/null | grep -q vpp.service; then
         echo "WARNING: VPP service not found. arca-router requires the VPP 24.10 release series"
         echo "Install VPP (Debian): https://packagecloud.io/fdio/2410"
-        echo "Install VPP (RHEL): sudo dnf install vpp vpp-plugin-core"
+        echo "Install VPP (RHEL): build VPP 24.10 RPMs from source, then sudo dnf install vpp vpp-plugins"
     fi
     if ! systemctl list-unit-files 2>/dev/null | grep -q frr.service; then
         echo "WARNING: FRR service not found. arca-router requires FRR 8.4+"
@@ -93,6 +93,24 @@ if [ -f "$VPP_STARTUP_CONF" ]; then
     if [ "${VPP_STARTUP_CHANGED:-0}" = "1" ]; then
         echo "NOTE: disabled VPP vrrp_plugin.so in $VPP_STARTUP_CONF for FRR VRRP; restart VPP (systemctl restart vpp) to apply it."
     fi
+fi
+
+# SELinux (RHEL family): load the permissions that the VPP and FRR policies
+# lack for af_packet interfaces and VRRP. Each module needs its policy (vpp_t
+# from vpp-selinux-policy, frr_t from the base policy) to be installed.
+if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled && command -v semodule >/dev/null 2>&1; then
+    for cil in /usr/share/arca-router/selinux/arca-router-*.cil; do
+        [ -f "$cil" ] || continue
+        if ! semodule -i "$cil" >/dev/null 2>&1; then
+            echo "WARNING: could not load SELinux module $cil; once its VPP/FRR policy is installed, run: semodule -i $cil"
+        fi
+    done
+fi
+
+# NetworkManager must not manage the dataplane NICs either.
+if [ -f /etc/NetworkManager/conf.d/90-arca-router.conf ] && command -v nmcli >/dev/null 2>&1; then
+    systemctl reload NetworkManager >/dev/null 2>&1 || true
+    echo "NOTE: add the NICs in /etc/arca-router/hardware.yaml to NetworkManager's unmanaged-devices (see /etc/NetworkManager/conf.d/90-arca-router.conf)."
 fi
 
 # Check required FRR daemon enablement.
@@ -141,7 +159,7 @@ if [ "$INSTALL_MODE" = "install" ]; then
     echo ""
     echo "Prerequisites:"
     echo "- VPP 24.10 release series with linux-cp plugin enabled"
-    echo "- FRR 8.4+ with frr-pythontools (bgpd, ospfd, ospf6d, vrrpd, bfdd enabled)"
+    echo "- FRR 8.4+ (bgpd, ospfd, ospf6d, vrrpd, bfdd enabled; frr-pythontools on Debian)"
     echo ""
     echo "Next steps:"
     echo "1. Copy example configs:"

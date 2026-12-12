@@ -173,9 +173,10 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
 - [ ] **Package testing**: Verify on all supported distros
   - Debian 12 (Bookworm)
   - Debian 13 (Trixie)
-  - Ubuntu 24.04 LTS (package install only; not lab-verified)
-  - Rocky Linux 9 (el9/el10 RPM checks only; not lab-verified; AlmaLinux 10
-    lab validation is planned for v0.11.1)
+  - Ubuntu 24.04 LTS (package install)
+  - Rocky Linux 9 container (el9/el10 RPM checks)
+  - RHEL 10 family (AlmaLinux 10 / Rocky Linux 10 / RHEL 10) per
+    [setup-rhel10.md](setup-rhel10.md)
 
 ### 3. Documentation
 
@@ -352,7 +353,7 @@ docker run --rm -it debian:12 bash
 # ... install and verify
 ```
 
-**RHEL-family (not lab-verified):**
+**RHEL family:**
 ```bash
 # Download RPM package (use the el10 RPM on EL10 hosts)
 wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router-0.10.0-1.el9.x86_64.rpm
@@ -396,7 +397,7 @@ wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router
 sudo apt-get install -y ./arca-router_0.10.0-1~debian12_amd64.deb
 ```
 
-**RHEL-family (not lab-verified):**
+**RHEL family:**
 ```bash
 # Use arca-router-0.10.0-1.el10.x86_64.rpm on EL10 hosts
 wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router-0.10.0-1.el9.x86_64.rpm
@@ -524,7 +525,7 @@ Each release includes:
   - `/etc/arca-router/*.yaml.example`
   - `/usr/share/arca-router/grafana/arca-routerd-dashboard.json`
 
-**RPM Package** (RHEL-family, not lab-verified):
+**RPM Package** (RHEL family):
 - **Filename**: `arca-router-<version>-1.el9.x86_64.rpm` and `arca-router-<version>-1.el10.x86_64.rpm`
 - **Architecture**: x86_64
 - **Size**: ~15-20 MB

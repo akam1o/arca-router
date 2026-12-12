@@ -1349,6 +1349,7 @@ sudo vppctl show interface addr
 - [Security Model](docs/security-model.md)
 - [VPP Setup Guide](docs/vpp-setup-debian.md)
 - [FRR Setup Guide](docs/frr-setup-debian.md)
+- [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md)
 
 ---
 
@@ -1359,7 +1360,8 @@ sudo vppctl show interface addr
   - FRR apply through `frr.conf` and `frr-reload.py`; mgmtd transactional backend removed
   - `af_packet` interface driver, startup re-apply of persisted configuration, Linux VRF devices for routing instances
   - Management services follow `system services` / `security netconf` on commit
-  - Debian 12/13 lab validation; RHEL-family el9/el10 RPMs still built (AlmaLinux 10 validation planned for v0.11.1)
+  - Debian 12/13 lab validation; RHEL-family el9/el10 RPMs still built
+  - v0.11.1: RHEL 10 family support (AlmaLinux 10 / Rocky Linux 10 / RHEL 10): setup guide with VPP 24.10 RPM build, SELinux modules and NetworkManager integration in the RPM
 
 - **v0.6.x**: Advanced feature foundations
   - Management-plane config model for clustering, MPLS, VRRP, routing instances, class of service, and Web UI

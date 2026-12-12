@@ -18,10 +18,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.26.12'
         cache: true
@@ -43,7 +43,7 @@ jobs:
 
     - name: Upload ncclient evidence
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: netconf-client-ncclient-evidence
         path: artifacts/netconf-clients/ncclient
@@ -55,10 +55,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.26.12'
         cache: true
@@ -79,7 +79,7 @@ jobs:
 
     - name: Upload libnetconf2 evidence
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: netconf-client-libnetconf2-evidence
         path: artifacts/netconf-clients/libnetconf2
@@ -92,16 +92,16 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Download ncclient evidence
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         name: netconf-client-ncclient-evidence
         path: artifacts/netconf-clients/ncclient
 
     - name: Download libnetconf2 evidence
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         name: netconf-client-libnetconf2-evidence
         path: artifacts/netconf-clients/libnetconf2
@@ -115,10 +115,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.26.12'
         cache: true
@@ -140,7 +140,7 @@ jobs:
 
     - name: Upload ncclient standard XPath evidence
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: netconf-client-ncclient-standard-xpath-evidence
         path: artifacts/netconf-clients/standard-xpath/ncclient
@@ -152,10 +152,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.26.12'
         cache: true
@@ -176,7 +176,7 @@ jobs:
 
     - name: Upload libnetconf2 standard XPath evidence
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: netconf-client-libnetconf2-standard-xpath-evidence
         path: artifacts/netconf-clients/standard-xpath/libnetconf2
@@ -189,16 +189,16 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Download ncclient standard XPath evidence
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         name: netconf-client-ncclient-standard-xpath-evidence
         path: artifacts/netconf-clients/standard-xpath/ncclient
 
     - name: Download libnetconf2 standard XPath evidence
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         name: netconf-client-libnetconf2-standard-xpath-evidence
         path: artifacts/netconf-clients/standard-xpath/libnetconf2
@@ -213,10 +213,10 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.26.12'
         cache: true
@@ -238,7 +238,7 @@ jobs:
 
     - name: Upload Junos PyEZ evidence
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: netconf-client-junos-eznc-evidence
         path: artifacts/netconf-clients/junos-eznc

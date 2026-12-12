@@ -3,7 +3,7 @@
 package compat
 
 const (
-	PolicyPhase               = "v0.11.x Debian lab validation"
+	PolicyPhase               = "v0.11.x Debian and RHEL 10 support"
 	CurrentSQLiteSchema       = 2
 	TelemetryEventSchema      = "arca.telemetry.v1"
 	NMSOperationalSchema      = "arca.nms.operational.v1"
@@ -52,14 +52,14 @@ func ComponentMatrix() []ComponentSupport {
 	return []ComponentSupport{
 		{
 			Component: "Operating system",
-			Supported: "Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL-family x86_64 RPM",
+			Supported: "Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL 10 family (AlmaLinux 10, Rocky Linux 10, RHEL 10), x86_64",
 			Required:  "systemd, dpkg or rpm",
-			Notes:     "lab-verified on Debian 12.15 and 13.8; the Ubuntu 24.04 DEB and the el9/el10 RPMs are built but not lab-verified",
+			Notes:     "packages are also published for Ubuntu 24.04 and the RHEL 9 family (el9)",
 		},
 		{
 			Component: "VPP",
 			Supported: "24.10 release series",
-			Required:  "vpp, vpp-plugin-core, linux-cp plugin",
+			Required:  "vpp, vpp-plugin-core (DEB) or vpp-plugins (RPM), linux-cp plugin",
 			Notes:     "certified against the 24.10 binapi surface; newer VPP release series require regenerated binapi and compatibility evidence before support",
 		},
 		{

@@ -24,12 +24,12 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
       with:
         fetch-depth: 0
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.26.12'
         cache: true
@@ -75,12 +75,12 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
       with:
         fetch-depth: 0
 
     - name: Set up Go
-      uses: actions/setup-go@v5
+      uses: actions/setup-go@v6
       with:
         go-version: '1.26.12'
         cache: true
@@ -98,7 +98,7 @@ jobs:
         make deb-package
 
     - name: Upload DEB package
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: ${{ matrix.artifact_name }}
         path: dist/*.deb
@@ -124,7 +124,7 @@ jobs:
 
     steps:
     - name: Checkout code
-      uses: actions/checkout@v4
+      uses: actions/checkout@v5
       with:
         fetch-depth: 0
 
@@ -170,7 +170,7 @@ jobs:
           '
 
     - name: Upload RPM artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: ${{ matrix.artifact_name }}
         path: |
@@ -187,7 +187,7 @@ jobs:
 
     steps:
     - name: Download packages
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         path: dist
         merge-multiple: true
@@ -204,7 +204,7 @@ jobs:
         cat SHA256SUMS
 
     - name: Upload bundled artifacts
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: bundle-${{ needs.prepare.outputs.version }}
         path: |
@@ -224,7 +224,7 @@ jobs:
 
     steps:
     - name: Download bundled artifacts
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         name: bundle-${{ needs.prepare.outputs.version }}
         path: dist
@@ -250,7 +250,7 @@ jobs:
 
     steps:
     - name: Download bundled artifacts
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         name: bundle-${{ needs.prepare.outputs.version }}
         path: dist
@@ -294,7 +294,7 @@ jobs:
 
     steps:
     - name: Download release artifacts
-      uses: actions/download-artifact@v4
+      uses: actions/download-artifact@v7
       with:
         name: bundle-${{ needs.prepare.outputs.version }}
         path: ./packages
