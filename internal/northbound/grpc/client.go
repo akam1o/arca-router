@@ -243,7 +243,7 @@ func (c *Client) ReplaceCandidateWithBase(ctx context.Context, sessionID, config
 
 // Commit commits the candidate configuration.
 func (c *Client) Commit(ctx context.Context, sessionID, user, message string) (commitID string, version uint64, err error) {
-	ctx, cancel := contextWithDefaultTimeout(ctx)
+	ctx, cancel := contextWithApplyTimeout(ctx)
 	defer cancel()
 	resp, err := c.config.Commit(ctx, &apiv1.CommitRequest{
 		SessionId: sessionID,
@@ -274,7 +274,7 @@ func (c *Client) Discard(ctx context.Context, sessionID string) error {
 
 // Rollback rolls back running configuration to a previous commit.
 func (c *Client) Rollback(ctx context.Context, sessionID, commitID, user, message string) (newCommitID string, version uint64, err error) {
-	ctx, cancel := contextWithDefaultTimeout(ctx)
+	ctx, cancel := contextWithApplyTimeout(ctx)
 	defer cancel()
 	resp, err := c.config.Rollback(ctx, &apiv1.RollbackRequest{
 		SessionId: sessionID,
@@ -785,6 +785,15 @@ func (s *TelemetryStream) Recv() (*TelemetryEvent, error) {
 		}
 	}
 	return event, nil
+}
+
+// Configuration writes may renegotiate several LACP links in sequence.
+// Preserve explicit caller deadlines, including shorter automation limits.
+func contextWithApplyTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, 2*time.Minute)
 }
 
 func contextWithDefaultTimeout(ctx context.Context) (context.Context, context.CancelFunc) {

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
@@ -74,7 +75,7 @@ func checkEthernetChange(diff *engine.ConfigDiff) error {
 // Verify every affected bond before detaching anything, then release moved
 // members before attaching them to their new aggregate.
 func (p *VPPPlugin) changeMembers(ctx context.Context, old, next *model.RouterConfig, undo *[]func(context.Context) error) error {
-	var detach, attach []func(context.Context) error
+	var rolling, detach, attach []func(context.Context) error
 	for _, name := range slices.Sorted(maps.Keys(next.Interfaces)) {
 		before, after := old.Interfaces[name], next.Interfaces[name]
 		if before == nil || !before.LACP || !after.LACP {
@@ -104,6 +105,14 @@ func (p *VPPPlugin) changeMembers(ctx context.Context, old, next *model.RouterCo
 		}
 		if idx == 0 || idx != p.ifaceIndex[name] {
 			return fmt.Errorf("bond %s changed outside arca", name)
+		}
+		// A pure mode change need not take all healthy links out at once.
+		// Wait for each renegotiated link before touching the next one.
+		if modeChanged && len(indices) > 1 && slices.Equal(prev, ports) {
+			rolling = append(rolling, func(ctx context.Context) error {
+				return rollLACP(ctx, c, idx, indices, after.LACPPassive, undo)
+			})
+			continue
 		}
 		for _, port := range prev {
 			if !modeChanged && slices.Contains(ports, port) {
@@ -142,12 +151,77 @@ func (p *VPPPlugin) changeMembers(ctx context.Context, old, next *model.RouterCo
 			return nil
 		})
 	}
-	for _, op := range append(detach, attach...) {
+	for _, op := range slices.Concat(rolling, detach, attach) {
 		if err := op(ctx); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+func rollLACP(ctx context.Context, c pkgvpp.LACPClient, idx uint32, members []uint32, passive bool, undo *[]func(context.Context) error) error {
+	state, err := c.LACPState(ctx)
+	if err != nil {
+		return err
+	}
+	// Try non-forwarding members first. Do not wait on a link that was
+	// already down before the change.
+	slices.SortStableFunc(members, func(a, b uint32) int {
+		if (state[a] == "distributing") == (state[b] == "distributing") {
+			return 0
+		}
+		if state[a] == "distributing" {
+			return 1
+		}
+		return -1
+	})
+	for _, member := range members {
+		if err := c.DetachLACP(ctx, member); err != nil {
+			return err
+		}
+		*undo = append(*undo, func(ctx context.Context) error {
+			return c.AttachLACP(ctx, idx, member, !passive)
+		})
+		if err := c.AttachLACP(ctx, idx, member, passive); err != nil {
+			return err
+		}
+		*undo = append(*undo, func(ctx context.Context) error { return c.DetachLACP(ctx, member) })
+		if state[member] == "distributing" {
+			if err := waitLACP(ctx, c, member); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func waitLACP(ctx context.Context, c pkgvpp.LACPClient, member uint32) error {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	// A partner can briefly report the previous collecting/distributing
+	// state while its mux is still transitioning. Require stable samples.
+	stable := 0
+	for {
+		state, err := c.LACPState(ctx)
+		if err != nil {
+			return err
+		}
+		if state[member] == "distributing" {
+			stable++
+			if stable >= 4 {
+				return nil
+			}
+		} else {
+			stable = 0
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("LACP member %d did not resume distributing; check peer activity: %w", member, ctx.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
 // Expand only the VPP view. Each tagged unit becomes its own address and
@@ -166,8 +240,52 @@ func expandUnits(cfg *model.RouterConfig) *model.RouterConfig {
 	return out
 }
 
-// VPP cannot edit an exact-match VLAN in place. Retire all old tags before
-// creating replacements so two units can exchange tags in one transaction.
+// Prepare unused target tags while the old units are still forwarding.
+// Leave the new subinterfaces down until policy has been attached. Tags
+// currently held by another unit (e.g. a swap) require the normal path.
+func (p *VPPPlugin) stageTags(ctx context.Context, old, next *model.RouterConfig, undo *[]func(context.Context) error) (map[string]uint32, error) {
+	staged := map[string]uint32{}
+	for name, iface := range old.Interfaces {
+		parent, suffix, tagged := strings.Cut(name, ".")
+		if !tagged || next.Interfaces[name] == nil {
+			continue
+		}
+		n, err := strconv.Atoi(suffix)
+		if err != nil || iface.Units[n] == nil || next.Interfaces[name].Units[n] == nil {
+			return nil, fmt.Errorf("invalid VLAN unit %s", name)
+		}
+		tag := next.Interfaces[name].Units[n].VLANID
+		if tag == iface.Units[n].VLANID {
+			continue
+		}
+		busy := false
+		for other, port := range old.Interfaces {
+			if strings.HasPrefix(other, parent+".") {
+				for _, u := range port.Units {
+					busy = busy || u.VLANID == tag
+				}
+			}
+		}
+		if busy {
+			continue
+		}
+		c, ok := p.client.(routedClient)
+		if !ok {
+			return nil, fmt.Errorf("routed VLANs unavailable")
+		}
+		v := pkgvpp.AccessVLAN{Parent: p.ifaceIndex[parent], Outer: uint16(tag)}
+		idx, err := c.CreateAccessVLAN(ctx, v, "arca:l3:"+name)
+		if err != nil {
+			return nil, fmt.Errorf("stage %s VLAN %d: %w", name, tag, err)
+		}
+		staged[name] = idx
+		*undo = append(*undo, func(ctx context.Context) error { return c.DeleteAccessVLAN(ctx, idx) })
+	}
+	return staged, nil
+}
+
+// VPP cannot edit an exact-match VLAN in place. Retire old tags before
+// activating replacements so two units can exchange tags in one transaction.
 // Keep the tables themselves until the normal VRF cleanup phase.
 func (p *VPPPlugin) retireUnits(ctx context.Context, old, next *model.RouterConfig, undo *[]func(context.Context) error, snapshots filterSnapshots) (*model.RouterConfig, error) {
 	var interim *model.RouterConfig

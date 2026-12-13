@@ -276,8 +276,17 @@ set firewall family inet6 filter EDGE term rest then accept
 	passive := active.Clone()
 	passive.Interfaces["ae0"].LACPPassive = true
 	mode := engine.ComputeDiff(active, passive)
+	// Measure a planned mode change separately from a failed link.
+	stream := exec.CommandContext(ctx, "ping", "-q", "-i", "0.05", "-W", "1", "198.51.100.2")
+	var transition bytes.Buffer
+	stream.Stdout, stream.Stderr = &transition, &transition
+	must(stream.Start())
+	time.Sleep(300 * time.Millisecond)
 	must(p.ApplyChanges(ctx, mode))
 	wait(2)
+	must(stream.Process.Signal(os.Interrupt))
+	must(stream.Wait())
+	t.Logf("rolling active to passive: %s", transition.String())
 	probe(true)
 	one := passive.Clone()
 	one.Interfaces["ge-0/0/0"].Aggregate = ""
@@ -317,6 +326,20 @@ set firewall family inet6 filter EDGE term rest then accept
 	retag := blue.Clone()
 	retag.Interfaces["ae0"].Units[7].VLANID = 21
 	tagChange := engine.ComputeDiff(blue, retag)
+	// A busy target tag must fail before the old unit or its ACL is retired.
+	oldIndex, oldACL := p.ifaceIndex["ae0.7"], p.filters["ae0.7"][0].Index
+	vc := c.(routedClient)
+	occupied, err := vc.CreateAccessVLAN(ctx, pkgvpp.AccessVLAN{Parent: p.ifaceIndex["ae0"], Outer: 21}, "other")
+	must(err)
+	if err := p.ApplyChanges(ctx, tagChange); err == nil || !strings.Contains(err.Error(), "stage ae0.7") {
+		t.Fatalf("expected target VLAN collision: %v", err)
+	}
+	must(p.RollbackChanges(ctx, tagChange))
+	if p.ifaceIndex["ae0.7"] != oldIndex || p.filters["ae0.7"][0].Index != oldACL {
+		t.Fatal("target collision disturbed the running unit")
+	}
+	run("ping -I blue -c 3 -W 1 192.0.2.1")
+	must(vc.DeleteAccessVLAN(ctx, occupied))
 	must(p.ApplyChanges(ctx, tagChange))
 	verifyTable(table)
 	run("ip link add link bond0 name green type vlan id 21")

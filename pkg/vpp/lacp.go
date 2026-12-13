@@ -148,6 +148,9 @@ func (c *govppClient) LACPState(ctx context.Context) (map[uint32]string, error) 
 		}
 		// IEEE 802.1AX actor state: synchronized, collecting, distributing.
 		state := "negotiating"
+		if row.ActorState&1 == 0 && row.PartnerState&1 == 0 {
+			state = "passive-wait"
+		}
 		if row.ActorState&0x38 == 0x38 && row.PartnerState&0x38 == 0x38 {
 			state = "distributing"
 		}

@@ -218,11 +218,11 @@ set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
                 run(*args, "show", "interfaces", "ae0").count("distributing") == 2 and
                 "input/inet/EDGE/deny" in run(*args, "show", "interfaces", "ae0.7"))
 
-    def forwarding():
-        def hits():
-            state = run(*args, "show", "interfaces", "ae0.7")
-            return int(re.search(r"input/inet/EDGE/deny: (\d+) packets", state)[1])
+    def hits():
+        state = run(*args, "show", "interfaces", "ae0.7")
+        return int(re.search(r"input/inet/EDGE/deny: (\d+) packets", state)[1])
 
+    def forwarding():
         before = hits() if proc.poll() is None else None
         run("ping", "-I", "192.0.2.2", "-c", "3", "-i", "0.2", "-W", "1", "192.0.2.1")
         deny = sp.run(["ping", "-I", "192.0.2.3", "-c", "1", "-W", "1", "192.0.2.1"],
@@ -276,24 +276,53 @@ delete interfaces ge-0/0/0 ether-options""")
     wait(proc, restored)
     forwarding()
     print("PASS: CLI retag, mode and member change, rollback 1", flush=True)
+    before_kill = hits()
+    if before_kill != 2:
+        raise RuntimeError(f"lost counter after rollback: {before_kill}")
     proc.kill()
     proc.wait()
     forwarding()
     proc = start()
     wait(proc, ready)
     wait(proc, restored)
+    if hits() != before_kill + 1:
+        raise RuntimeError("daemon restart lost or double-counted live ACL hits")
     forwarding()
     print("PASS: daemon SIGKILL, LACP/VLAN/ACL adoption", flush=True)
+    saved = hits()
+    def persisted():
+        path = Path("config.db.acl-counters.json")
+        if not path.exists():
+            return False
+        return json.loads(path.read_text())["ports"]["ae0.7"]["input/inet/EDGE/deny"]["total"] == saved
+    wait(proc, persisted)
     vpp.terminate()
     vpp.wait(timeout=8)
     started = time.monotonic()
     vpp = dataplane(True)
     wait(proc, restored)
+    if hits() != saved:
+        raise RuntimeError("VPP restart lost checkpointed hits")
     forwarding()
+    print(f"PASS: ACL counter continuity through daemon and VPP replacement: {hits()} hits", flush=True)
     print(f"PASS: replacement VPP, changed indices, LACP/VLAN/ACL replay and forwarding in {time.monotonic()-started:.2f}s", flush=True)
+    saved = hits()
     proc.terminate()
     if proc.wait(timeout=10):
         raise RuntimeError("failed to stop daemon")
+    vpp.terminate()
+    vpp.wait(timeout=8)
+    vpp = dataplane()
+    proc = start()
+    wait(proc, ready)
+    wait(proc, restored)
+    if hits() != saved:
+        raise RuntimeError("cold start failed to restore the shutdown checkpoint")
+    forwarding()
+    print(f"PASS: both processes restarted, counter advanced to {hits()}", flush=True)
+    proc.terminate()
+    if proc.wait(timeout=10):
+        raise RuntimeError("failed to stop daemon after cold start")
 
 
 if __name__ == "__main__":

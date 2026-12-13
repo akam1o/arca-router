@@ -33,10 +33,12 @@ type VPPPlugin struct {
 	log        *slog.Logger
 
 	// ifaceIndex maps Junos interface name → VPP sw_if_index
-	ifaceIndex map[string]uint32
-	etherUndo  []func(context.Context) error
-	filters    map[string][]pkgvpp.AppliedFilter
-	bonds      map[string][]string
+	ifaceIndex  map[string]uint32
+	etherUndo   []func(context.Context) error
+	filters     map[string][]pkgvpp.AppliedFilter
+	counterPath string
+	checkpoint  counterCheckpoint
+	bonds       map[string][]string
 
 	// vxlanIfIndex maps EVPN VNI → VPP VXLAN tunnel sw_if_index
 	vxlanIfIndex       map[int]uint32
@@ -153,6 +155,9 @@ func (p *VPPPlugin) Close() error {
 	defer p.mu.Unlock()
 	ctx := context.Background()
 	probeErr := p.checkProcess(ctx)
+	if probeErr == nil {
+		p.checkpointCounters(ctx)
+	}
 	err := probeErr
 	retain := make(map[string]bool)
 	for _, v := range p.evpnSync {
@@ -262,12 +267,7 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		if err := checkEthernetChange(diff); err != nil {
 			return p.rollbackApplyError(ctx, err, nil)
 		}
-		next := expandUnits(diff.NewConfig)
-		old, err := p.retireUnits(ctx, expandUnits(diff.OldConfig), next, &rollbackOps, snapshots)
-		if err != nil {
-			return p.rollbackApplyError(ctx, err, rollbackOps)
-		}
-		diff = engine.ComputeDiff(old, next)
+		diff = engine.ComputeDiff(expandUnits(diff.OldConfig), expandUnits(diff.NewConfig))
 	}
 
 	// 1. Create new interfaces
@@ -282,11 +282,31 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 	if ether {
+		staged, err := p.stageTags(ctx, diff.OldConfig, diff.NewConfig, &rollbackOps)
+		if err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
 		if err := p.changeMembers(ctx, diff.OldConfig, diff.NewConfig, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, err, rollbackOps)
 		}
+		old, err := p.retireUnits(ctx, diff.OldConfig, diff.NewConfig, &rollbackOps, snapshots)
+		if err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+		if old != diff.OldConfig {
+			diff = engine.ComputeDiff(old, diff.NewConfig)
+			added = portOrder(diff.InterfacesAdded, false)
+		}
 		for _, name := range added {
 			iface := diff.InterfacesAdded[name]
+			if idx, ok := staged[name]; ok {
+				p.ifaceIndex[name] = idx
+				rollbackOps = append(rollbackOps, func(ctx context.Context) error {
+					delete(p.ifaceIndex, name)
+					return p.client.SetInterfaceDown(ctx, idx)
+				})
+				continue
+			}
 			if portKind(name, iface) != 0 {
 				if err := p.createPort(ctx, name, iface, diff.NewConfig, &rollbackOps); err != nil {
 					return p.rollbackApplyError(ctx, fmt.Errorf("create interface %s: %w", name, err), rollbackOps)
@@ -382,6 +402,7 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 
 	if ether {
 		p.etherUndo = rollbackOps
+		p.checkpointCounters(ctx)
 	}
 	p.updateLCPReconciliationLocked(ctx)
 	return nil
@@ -394,6 +415,7 @@ func (p *VPPPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 
 	if p.applyFailureRolledBack {
 		p.applyFailureRolledBack = false
+		p.checkpointCounters(ctx)
 		p.updateLCPReconciliationLocked(ctx)
 		return nil
 	}
@@ -404,6 +426,9 @@ func (p *VPPPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 		ops := p.etherUndo
 		p.etherUndo = nil
 		err := p.executeRollback(ctx, ops)
+		if err == nil {
+			p.checkpointCounters(ctx)
+		}
 		p.updateLCPReconciliationLocked(ctx)
 		return err
 	}
@@ -1640,7 +1665,11 @@ func (p *VPPPlugin) executeRollback(ctx context.Context, ops []func(context.Cont
 }
 
 func (p *VPPPlugin) rollbackApplyError(ctx context.Context, operationErr error, rollbackOps []func(context.Context) error) error {
-	rollbackErr := p.executeRollback(ctx, rollbackOps)
+	// A caller can time out during LACP convergence. The undo still needs
+	// a live context to reattach the member and remove staged VLANs.
+	undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	rollbackErr := p.executeRollback(undoCtx, rollbackOps)
 	if rollbackErr == nil {
 		p.applyFailureRolledBack = true
 	}
