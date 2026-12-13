@@ -14,6 +14,7 @@ type ConfigDiff struct {
 	FirewallChanged bool
 	IPFIXChanged    bool
 	NAT44Changed    bool
+	NAT64Changed    bool
 	OldConfig       *model.RouterConfig
 	NewConfig       *model.RouterConfig
 
@@ -99,7 +100,7 @@ type UnitAddress struct {
 
 // HasChanges returns true if any changes exist.
 func (d *ConfigDiff) HasChanges() bool {
-	return d.NAT44Changed || d.IPFIXChanged || d.FirewallChanged || len(d.InterfacesAdded) > 0 ||
+	return d.NAT64Changed || d.NAT44Changed || d.IPFIXChanged || d.FirewallChanged || len(d.InterfacesAdded) > 0 ||
 		len(d.InterfacesRemoved) > 0 ||
 		len(d.InterfacesChanged) > 0 ||
 		d.BFDChanged ||
@@ -145,6 +146,7 @@ func ComputeDiff(old, new *model.RouterConfig) *ConfigDiff {
 	diff.FirewallChanged = !reflect.DeepEqual(old.Firewall, new.Firewall)
 	diff.IPFIXChanged = !reflect.DeepEqual(old.IPFIX, new.IPFIX)
 	diff.NAT44Changed = !reflect.DeepEqual(old.NAT44, new.NAT44)
+	diff.NAT64Changed = !reflect.DeepEqual(old.NAT64, new.NAT64)
 
 	computeInterfaceDiff(old, new, diff)
 	computeProtocolDiff(old, new, diff)

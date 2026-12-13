@@ -18,6 +18,7 @@ import (
 type RouterConfig struct {
 	IPFIX            *config.IPFIX               `json:"ipfix,omitempty"`
 	NAT44            *config.NAT44               `json:"nat44,omitempty"`
+	NAT64            *config.NAT64               `json:"nat64,omitempty"`
 	Firewall         config.Firewall             `json:"firewall,omitempty"`
 	System           *SystemConfig               `json:"system,omitempty"`
 	Chassis          *ChassisConfig              `json:"chassis,omitempty"`

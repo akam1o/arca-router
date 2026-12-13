@@ -337,6 +337,30 @@ type stateServiceAdapter struct {
 	server *Server
 }
 
+func (a *stateServiceAdapter) GetNAT64(ctx context.Context, req *apiv1.GetNAT64Request) (*apiv1.GetNAT64Response, error) {
+	source, ok := a.server.stateCollector.(interface {
+		NAT64State(context.Context, bool) (pkgvpp.NAT64State, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.Unavailable, "NAT64 state unavailable")
+	}
+	s, err := source.NAT64State(ctx, req.GetIncludeSessions())
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, stateStatusError(err)
+		}
+		return nil, status.Error(codes.Unavailable, "VPP NAT64 state unavailable")
+	}
+	out := &apiv1.GetNAT64Response{UdpTimeout: s.UDPTimeout, Truncated: s.Truncated}
+	for _, p := range s.Pool {
+		out.Pool = append(out.Pool, &apiv1.NAT64PoolAddress{Address: p.Address, Bindings: p.Bindings, Sessions: p.Sessions})
+	}
+	for _, r := range s.Sessions {
+		out.Sessions = append(out.Sessions, &apiv1.NAT64Session{Inside: r.Inside, Translated: r.Translated, RemoteAddress: r.Remote, Protocol: r.Protocol})
+	}
+	return out, nil
+}
+
 func (a *stateServiceAdapter) GetNAT44(ctx context.Context, req *apiv1.GetNAT44Request) (*apiv1.GetNAT44Response, error) {
 	source, ok := a.server.stateCollector.(interface {
 		NAT44State(context.Context, bool) (pkgvpp.NAT44State, error)

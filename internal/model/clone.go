@@ -9,6 +9,7 @@ func (c *RouterConfig) Clone() *RouterConfig {
 	clone.Firewall = c.Firewall.Clone()
 	clone.IPFIX = c.IPFIX.Clone()
 	clone.NAT44 = c.NAT44.Clone()
+	clone.NAT64 = c.NAT64.Clone()
 	if c.System != nil {
 		clone.System = c.System.Clone()
 	}

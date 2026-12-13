@@ -63,7 +63,7 @@ func ConfigToXML(cfg *config.Config, filter *Filter) ([]byte, error) {
 		}
 	}
 
-	if (cfg.IPFIX != nil || cfg.NAT44 != nil) && (filter == nil || filterMatches(filter, "forwarding-options")) {
+	if (cfg.IPFIX != nil || cfg.NAT44 != nil || cfg.NAT64 != nil) && (filter == nil || filterMatches(filter, "forwarding-options")) {
 		var value *xmlIPFIX
 		if cfg.IPFIX != nil {
 			value = &xmlIPFIX{IPFIX: cfg.IPFIX}
@@ -79,9 +79,10 @@ func ConfigToXML(cfg *config.Config, filter *Filter) ([]byte, error) {
 		data, err := xml.Marshal(struct {
 			IPFIX   *xmlIPFIX     `xml:"ipfix,omitempty"`
 			NAT44   *config.NAT44 `xml:"nat44,omitempty"`
+			NAT64   *config.NAT64 `xml:"nat64,omitempty"`
 			XMLName xml.Name      `xml:"forwarding-options"`
 			NS      string        `xml:"xmlns,attr"`
-		}{IPFIX: value, NAT44: cfg.NAT44, NS: ArcaConfigNS})
+		}{IPFIX: value, NAT44: cfg.NAT44, NAT64: cfg.NAT64, NS: ArcaConfigNS})
 		if err != nil {
 			return nil, err
 		}
@@ -1756,6 +1757,12 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 			Sessions   *uint32  `xml:"session-limit"`
 			UDPTimeout *uint32  `xml:"udp-timeout"`
 		} `xml:"forwarding-options>nat44"`
+		NAT64 *struct {
+			Inside     string   `xml:"inside-interface"`
+			Outside    string   `xml:"outside-interface"`
+			Pool       []string `xml:"pool-address"`
+			UDPTimeout *uint32  `xml:"udp-timeout"`
+		} `xml:"forwarding-options>nat64"`
 		IPFIX *struct {
 			Source       string           `xml:"source-address"`
 			Collector    string           `xml:"collector-address"`
@@ -1943,6 +1950,15 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 	}
 
 	// Interfaces
+	if n := root.NAT64; n != nil {
+		cfg.NAT64 = &config.NAT64{Inside: n.Inside, Outside: n.Outside, Pool: n.Pool}
+		if n.UDPTimeout != nil {
+			if *n.UDPTimeout == 0 || *n.UDPTimeout > 86400 {
+				return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "invalid NAT64 udp-timeout")
+			}
+			cfg.NAT64.UDPTimeout = *n.UDPTimeout
+		}
+	}
 	if n := root.NAT44; n != nil {
 		cfg.NAT44 = &config.NAT44{Inside: n.Inside, Outside: n.Outside, Pool: n.Pool}
 		if n.Sessions != nil {
@@ -2203,6 +2219,11 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/interfaces/interface/unit/family/output":     {},
 	"config/forwarding-options":                          {},
 	"config/forwarding-options/nat44":                    {},
+	"config/forwarding-options/nat64":                    {},
+	"config/forwarding-options/nat64/inside-interface":   {},
+	"config/forwarding-options/nat64/outside-interface":  {},
+	"config/forwarding-options/nat64/pool-address":       {},
+	"config/forwarding-options/nat64/udp-timeout":        {},
 	"config/forwarding-options/nat44/inside-interface":   {},
 	"config/forwarding-options/nat44/outside-interface":  {},
 	"config/forwarding-options/nat44/pool-address":       {},
@@ -2428,6 +2449,10 @@ var configTextContentPaths = map[string]struct{}{
 	"config/forwarding-options/nat44/session-limit":      {},
 	"config/forwarding-options/nat44/udp-timeout":        {},
 	"config/forwarding-options/ipfix/interface":          {},
+	"config/forwarding-options/nat64/inside-interface":   {},
+	"config/forwarding-options/nat64/outside-interface":  {},
+	"config/forwarding-options/nat64/pool-address":       {},
+	"config/forwarding-options/nat64/udp-timeout":        {},
 	"config/forwarding-options/ipfix/observation/name":   {},
 	"config/forwarding-options/ipfix/observation/family": {},
 	"config/forwarding-options/ipfix/source-address":     {},
@@ -2797,6 +2822,7 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 	merged := *existing
 	merged.IPFIX = existing.IPFIX.Clone()
 	merged.NAT44 = existing.NAT44.Clone()
+	merged.NAT64 = existing.NAT64.Clone()
 	if existing.Protocols != nil && edit.Protocols != nil && edit.Protocols.BGP != nil {
 		protocols := *existing.Protocols
 		if protocols.BGP != nil {
@@ -2842,6 +2868,26 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 
 // mergeConfigs merges edit into existing
 func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
+	if n := edit.NAT64; n != nil {
+		if existing.NAT64 == nil {
+			existing.NAT64 = &config.NAT64{}
+		}
+		dst := existing.NAT64
+		if n.Inside != "" {
+			dst.Inside = n.Inside
+		}
+		if n.Outside != "" {
+			dst.Outside = n.Outside
+		}
+		if n.UDPTimeout != 0 {
+			dst.UDPTimeout = n.UDPTimeout
+		}
+		for _, addr := range n.Pool {
+			if !slices.Contains(dst.Pool, addr) {
+				dst.Pool = append(dst.Pool, addr)
+			}
+		}
+	}
 	if n := edit.NAT44; n != nil {
 		if existing.NAT44 == nil {
 			existing.NAT44 = &config.NAT44{}
@@ -3241,6 +3287,9 @@ func replaceConfigs(existing, edit *config.Config) (*config.Config, error) {
 	if edit.ClassOfService != nil {
 		existing.ClassOfService = edit.ClassOfService
 	}
+	if edit.NAT64 != nil {
+		existing.NAT64 = edit.NAT64.Clone()
+	}
 	if edit.NAT44 != nil {
 		existing.NAT44 = edit.NAT44.Clone()
 	}
@@ -3355,7 +3404,7 @@ func calculateConfigDepth(cfg *config.Config) int {
 		}
 	}
 
-	if cfg.NAT44 != nil {
+	if cfg.NAT44 != nil || cfg.NAT64 != nil {
 		maxDepth = max(maxDepth, 3)
 	}
 	if cfg.IPFIX != nil {
@@ -3725,6 +3774,9 @@ func countConfigElements(cfg *config.Config) int {
 		}
 	}
 
+	if cfg.NAT64 != nil {
+		count += 5 + len(cfg.NAT64.Pool)
+	}
 	if cfg.NAT44 != nil {
 		count += 6 + len(cfg.NAT44.Pool)
 	}

@@ -24,6 +24,11 @@ set forwarding-options nat44 pool-address 192.0.2.10
 set forwarding-options nat44 pool-address 192.0.2.11
 set forwarding-options nat44 udp-timeout 60
 set forwarding-options nat44 session-limit 128
+set interfaces ge-0/0/5 unit 0 family inet address 198.51.100.1/24
+set forwarding-options nat64 inside-interface ge-0/0/3
+set forwarding-options nat64 outside-interface ge-0/0/5
+set forwarding-options nat64 pool-address 198.51.100.10
+set forwarding-options nat64 udp-timeout 60
 set class-of-service traffic-control-profile WAN policing-rate 1000000
 set class-of-service traffic-control-profile WAN burst-size 16000
 set class-of-service traffic-control-profile WAN mark-dscp 0

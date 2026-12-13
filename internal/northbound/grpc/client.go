@@ -364,6 +364,13 @@ func (c *Client) ReleaseLock(ctx context.Context, sessionID string) error {
 // --- State queries ---
 
 type NAT44Info = apiv1.GetNAT44Response
+type NAT64Info = apiv1.GetNAT64Response
+
+func (c *Client) GetNAT64(ctx context.Context, detail bool) (*NAT64Info, error) {
+	ctx, cancel := contextWithDefaultTimeout(ctx)
+	defer cancel()
+	return c.state.GetNAT64(ctx, &apiv1.GetNAT64Request{IncludeSessions: detail})
+}
 
 func (c *Client) GetNAT44(ctx context.Context, detail bool) (*NAT44Info, error) {
 	ctx, cancel := contextWithDefaultTimeout(ctx)

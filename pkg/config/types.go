@@ -4,6 +4,7 @@ package config
 type Config struct {
 	IPFIX    *IPFIX   `json:"ipfix,omitempty"`
 	NAT44    *NAT44   `json:"nat44,omitempty"`
+	NAT64    *NAT64   `json:"nat64,omitempty"`
 	Firewall Firewall `json:"firewall,omitempty"`
 	// System holds system-level configuration
 	System *SystemConfig `json:"system,omitempty"`

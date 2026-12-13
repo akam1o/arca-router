@@ -117,6 +117,7 @@ Show subcommands:
                               Rank IPFIX sources by ingress and VRF
   interfaces                  Show interface status
   nat44 pool|sessions         Show active NAT44 translations and per-address totals
+  nat64 pool|sessions         Show NAT64 bindings and IPv6-to-IPv4 sessions
   interfaces <name>           Show specific interface details
   routing-instances [name]    Show routing-instance table mapping
   routes [prefix <cidr>] [protocol <proto>] Show route status
@@ -353,6 +354,12 @@ func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFl
 		fmt.Println(text)
 		return ExitSuccess
 
+	case "nat64":
+		if err := showNAT64(ctx, client, args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			return ExitOperationError
+		}
+		return ExitSuccess
 	case "nat44":
 		if err := showNAT44(ctx, client, args[1:]); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)

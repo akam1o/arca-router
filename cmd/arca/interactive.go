@@ -63,6 +63,7 @@ type interactiveClient interface {
 
 type showClient interface {
 	GetNAT44(context.Context, bool) (*grpcclient.NAT44Info, error)
+	GetNAT64(context.Context, bool) (*grpcclient.NAT64Info, error)
 	GetRunning(context.Context) (string, uint64, error)
 	ListHistory(context.Context, int, int) ([]grpcclient.CommitInfo, error)
 	GetCommit(context.Context, string) (grpcclient.CommitInfo, error)
@@ -416,6 +417,11 @@ func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
 		printCompatibilityPolicy()
 		return nil
 
+	case "nat64":
+		if sh.mode == modeConfiguration {
+			return fmt.Errorf("'show nat64' not available in configuration mode")
+		}
+		return showNAT64(ctx, sh.client, args[1:])
 	case "nat44":
 		if sh.mode == modeConfiguration {
 			return fmt.Errorf("'show nat44' not available in configuration mode")

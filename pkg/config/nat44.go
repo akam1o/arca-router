@@ -71,30 +71,38 @@ func (c *Config) ValidateNAT44() error {
 	if n == nil {
 		return nil
 	}
-	if n.Inside == "" || n.Outside == "" || n.Inside == n.Outside {
-		return fmt.Errorf("NAT44 requires distinct inside and outside interfaces")
-	}
 	if n.Sessions > 65536 || n.UDPTimeout > 86400 {
 		return fmt.Errorf("NAT44 session-limit maximum is 65536 and udp-timeout maximum is 86400 seconds")
 	}
-	if len(n.Pool) == 0 || len(n.Pool) > 64 {
-		return fmt.Errorf("NAT44 requires 1-64 pool addresses")
+	return c.validateNAT("NAT44", n.Inside, n.Outside, "inet", n.Pool)
+}
+
+func (c *Config) validateNAT(kind, inside, outside, insideFamily string, pool []string) error {
+	if inside == "" || outside == "" || inside == outside {
+		return fmt.Errorf("%s requires distinct inside and outside interfaces", kind)
 	}
-	for _, name := range []string{n.Inside, n.Outside} {
+	if len(pool) == 0 || len(pool) > 64 {
+		return fmt.Errorf("%s requires 1-64 pool addresses", kind)
+	}
+	for _, name := range []string{inside, outside} {
+		family := "inet"
+		if name == inside {
+			family = insideFamily
+		}
 		i := c.Interfaces[name]
-		if i == nil || i.Aggregate != "" || i.Units[0] == nil || i.Units[0].VLANID != 0 || i.Units[0].Family["inet"] == nil || len(i.Units[0].Family["inet"].Addresses) == 0 {
-			return fmt.Errorf("NAT44 requires untagged unit 0 with an IPv4 address on %s", name)
+		if i == nil || i.Aggregate != "" || i.Units[0] == nil || i.Units[0].VLANID != 0 || i.Units[0].Family[family] == nil || len(i.Units[0].Family[family].Addresses) == 0 {
+			return fmt.Errorf("%s requires untagged unit 0 with an %s address on %s", kind, family, name)
 		}
 		for _, vrf := range c.RoutingInstances {
 			if vrf != nil && (slices.Contains(vrf.Interfaces, name) || slices.Contains(vrf.Interfaces, name+".0")) {
-				return fmt.Errorf("NAT44 requires default table interface %s", name)
+				return fmt.Errorf("%s requires default table interface %s", kind, name)
 			}
 		}
 	}
-	for j, raw := range n.Pool {
+	for j, raw := range pool {
 		a, err := netip.ParseAddr(raw)
-		if err != nil || !a.Is4() || !a.IsGlobalUnicast() || slices.Contains(n.Pool[:j], raw) {
-			return fmt.Errorf("invalid or duplicate NAT44 pool address %q", raw)
+		if err != nil || !a.Is4() || !a.IsGlobalUnicast() || slices.Contains(pool[:j], raw) {
+			return fmt.Errorf("invalid or duplicate %s pool address %q", kind, raw)
 		}
 		connected := false
 		for name, i := range c.Interfaces {
@@ -110,18 +118,18 @@ func (c *Config) ValidateNAT44() error {
 					if err != nil || !p.Contains(a) {
 						continue
 					}
-					if p.Addr() == a || name != n.Outside || unit != 0 {
-						return fmt.Errorf("NAT44 pool address %s conflicts with %s", raw, name)
+					if p.Addr() == a || name != outside || unit != 0 {
+						return fmt.Errorf("%s pool address %s conflicts with %s", kind, raw, name)
 					}
 					if p.Bits() < 31 && (a == p.Masked().Addr() || !p.Contains(a.Next())) {
-						return fmt.Errorf("NAT44 pool address %s is network or broadcast", raw)
+						return fmt.Errorf("%s pool address %s is network or broadcast", kind, raw)
 					}
 					connected = true
 				}
 			}
 		}
 		if !connected {
-			return fmt.Errorf("NAT44 pool address %s must be on the outside subnet", raw)
+			return fmt.Errorf("%s pool address %s must be on the outside subnet", kind, raw)
 		}
 	}
 	return nil

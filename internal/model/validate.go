@@ -60,6 +60,9 @@ func (c *RouterConfig) Validate() error {
 			return err
 		}
 	}
+	if err := legacy.ValidateNAT64(); err != nil {
+		return err
+	}
 	if err := legacy.ValidateNAT44(); err != nil {
 		return err
 	}

@@ -41,6 +41,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	// Validate system configuration
+	if err := c.ValidateNAT64(); err != nil {
+		return err
+	}
 	if err := c.ValidateNAT44(); err != nil {
 		return err
 	}

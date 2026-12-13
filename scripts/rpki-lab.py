@@ -1,4 +1,4 @@
-"""TestRPKILab, --flowspec or --nat44 in private mount/PID/net namespaces."""
+"""TestRPKILab, --flowspec, --nat44 or --nat64 in private mount/PID/net namespaces."""
 
 import contextlib
 import grp
@@ -98,6 +98,8 @@ def start_router(stack):
     sp.run(["mount", "-t", "tmpfs", "tmpfs", "/tmp"], check=True)
     sp.run(["mount", "-t", "sysfs", "sysfs", "/sys"], check=True)
     extra = "plugin nat_plugin.so { enable }" if nat44 else ""
+    if nat64:
+        extra = "plugin nat64_plugin.so { enable }"
     (root / "startup.conf").write_text(f"""unix {{ nodaemon nosyslog runtime-dir {root} cli-listen {root}/cli pidfile {root}/vpp.pid }}
 api-segment {{ prefix {root.name} }}
 socksvr {{ socket-name {root}/pending }}
@@ -105,7 +107,7 @@ statseg {{ socket-name {root}/stats }}
 buffers {{ buffers-per-numa 4096 page-size 4K }}
 plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} plugin policer_plugin.so {{ enable }} {extra} }}
 """)
-    taps = ["spare", "external"] if nat44 else ["spare"]
+    taps = ["spare", "external"] if nat44 or nat64 else ["spare"]
     (root / "hardware.yaml").write_text("interfaces:\n" + "".join(
         f"  - {{ name: ge-0/0/{i}, pci: '0000:00:0{i+1}.0', driver: af_packet }}\n" for i in range(len(taps))))
     (root / "router.conf").write_text("set routing-options router-id 192.0.2.1\n")
@@ -398,7 +400,7 @@ exit
         print("PASS FlowSpec", change, "allowed", allowed, "static denies", denied, flush=True)
 
 
-def exercise_nat44(stack, cli, restart):
+def exercise_nat(stack, cli, restart):
     def commit(commands):
         result = sp.run(cli, input=f"configure\n{commands}\ncommit and-quit\nexit\n",
                         capture_output=True, text=True, timeout=25)
@@ -406,11 +408,19 @@ def exercise_nat44(stack, cli, restart):
             raise RuntimeError((result.stdout, result.stderr))
 
     def show(name):
-        out = sp.check_output(cli + ["show", "nat44", name], text=True, stderr=sp.STDOUT)
+        out = sp.check_output(cli + ["show", "nat64" if nat64 else "nat44", name], text=True, stderr=sp.STDOUT)
         print(out, flush=True)
         return out
 
-    commit("""set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.1/24
+    if nat64:
+        commit("""set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:64::1/64
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set forwarding-options nat64 inside-interface ge-0/0/0
+set forwarding-options nat64 outside-interface ge-0/0/1
+set forwarding-options nat64 pool-address 198.51.100.10
+set forwarding-options nat64 udp-timeout 8""")
+    else:
+        commit("""set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.1/24
 set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
 set forwarding-options nat44 inside-interface ge-0/0/0
 set forwarding-options nat44 outside-interface ge-0/0/1
@@ -418,17 +428,27 @@ set forwarding-options nat44 pool-address 198.51.100.10
 set forwarding-options nat44 session-limit 64
 set forwarding-options nat44 udp-timeout 8""")
     hosts = []
-    for dev, addr in [("spare", "10.0.0.2"), ("external", "198.51.100.2")]:
+    for _ in range(2):
         proc = stack.enter_context(process(["unshare", "-n", "cat"], stdin=sp.PIPE, stdout=sp.PIPE))
         proc.stdin.write(b"ready\n")
         proc.stdin.flush()
         assert proc.stdout.readline() == b"ready\n"
-        sp.run(["ip", "link", "set", dev, "netns", str(proc.pid)], check=True)
-        ns = ["nsenter", "-t", str(proc.pid), "-n"]
-        hosts.append(ns)
-        sp.run(ns + ["ip", "link", "set", dev, "up"], check=True)
-        sp.run(ns + ["ip", "addr", "add", addr + "/24", "dev", dev], check=True)
-    sp.run(hosts[0] + ["ip", "route", "add", "default", "via", "10.0.0.1"], check=True)
+        hosts.append(["nsenter", "-t", str(proc.pid), "-n"])
+
+    def attach():
+        for ns, dev, addr in [(hosts[0], "spare", "2001:db8:64::2" if nat64 else "10.0.0.2"),
+                              (hosts[1], "external", "198.51.100.2")]:
+            sp.run(["ip", "link", "set", dev, "netns", ns[2]], check=True)
+            sp.run(ns + ["ip", "link", "set", dev, "up"], check=True)
+            if ":" in addr:
+                sp.run(ns + ["ip", "addr", "add", addr + "/64", "dev", dev, "nodad"], check=True)
+            else:
+                sp.run(ns + ["ip", "addr", "add", addr + "/24", "dev", dev], check=True)
+        if nat64:
+            sp.run(hosts[0] + ["ip", "-6", "route", "add", "64:ff9b::/96", "via", "2001:db8:64::1"], check=True)
+        else:
+            sp.run(hosts[0] + ["ip", "route", "add", "default", "via", "10.0.0.1"], check=True)
+    attach()
     server = stack.enter_context(process(hosts[1] + [sys.executable, "-u", "-c", """
 import socket
 s = socket.socket(type=socket.SOCK_DGRAM)
@@ -440,6 +460,9 @@ while True:
     s.sendto(msg, peer)
 """], stdout=sp.PIPE))
     assert server.stdout.readline() == b"ready\n"
+    if nat64:
+        exercise_nat64(hosts[0], cli, restart, commit, show, attach)
+        return
     sp.run(hosts[0] + [sys.executable, "-c", """
 import socket
 s = socket.socket(type=socket.SOCK_DGRAM)
@@ -531,6 +554,76 @@ assert probe("10.0.0.2",8000)
     print("PASS NAT44 translation, reply, counters, restart, expiry, limit, rollback, VPP replay and removal")
 
 
+def exercise_nat64(ns, cli, restart, commit, show, attach):
+    probe = """
+import socket
+def echo(port):
+    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as s:
+        s.bind(("2001:db8:64::2", port))
+        s.settimeout(0.5)
+        for _ in range(4):
+            s.sendto(b"nat64", ("64:ff9b::c633:6402", 9000))
+            try:
+                data, peer = s.recvfrom(1024)
+                assert data == b"nat64" and peer[:2] == ("64:ff9b::c633:6402", 9000), peer
+                return True
+            except TimeoutError:
+                continue
+        return False
+"""
+    def run(code):
+        sp.run(ns + [sys.executable, "-c", probe + code], check=True, timeout=150)
+
+    run("assert echo(8000)")
+    assert re.search(r"198\.51\.100\.10\s+1 1", show("pool"))
+    state = show("sessions")
+    assert "[2001:db8:64::2]:8000" in state and "198.51.100.2" in state
+    restart("daemon")
+    assert state == show("sessions")
+    run("assert echo(8000)")
+    # VPP's expiration process walks the session table every ten seconds.
+    time.sleep(20)
+    assert re.search(r"198\.51\.100\.10\s+0 0", show("pool"))
+    assert "[2001:db8:64::2]" not in show("sessions")
+    commit("set forwarding-options nat64 udp-timeout 300")
+    assert "timeout 300s" in show("pool")
+    run("assert echo(8000)")
+    if "--exhaust" in sys.argv:
+        run("""for port in range(1024, 65535):
+    assert echo(port), port
+assert not echo(65535)
+assert echo(8000)
+""")
+        assert re.search(r"198\.51\.100\.10\s+64511 64511", show("pool"))
+        detail = sp.check_output(cli + ["show", "nat64", "sessions"], text=True)
+        assert detail.count("[2001:db8:64::2]") == 256 and "Showing first 256" in detail
+        print("PASS NAT64 port exhaustion and existing translation")
+    result = sp.run(cli, input="configure\nrollback 1\nexit\nexit\n", text=True,
+                    capture_output=True, timeout=25)
+    assert "rollback complete" in result.stdout, result
+    assert "timeout 8s" in show("pool")
+    run("assert echo(8000)")
+    restart("vpp")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        try:
+            if re.search(r"198\.51\.100\.10\s+0 0", show("pool")):
+                break
+        except sp.CalledProcessError as exc:
+            if "VPP NAT64 state unavailable" not in exc.output:
+                raise
+        time.sleep(1)
+    else:
+        raise TimeoutError("NAT64 configuration not restored")
+    attach()
+    run("assert echo(8000)")
+    assert re.search(r"198\.51\.100\.10\s+1 1", show("pool"))
+    commit("delete forwarding-options nat64")
+    assert "not configured" in show("pool")
+    print("PASS NAT64 translation, reply, stats, restart, expiry, change, rollback, VPP replay and removal")
+
+
+nat64 = "--nat64" in sys.argv[1:]
 nat44 = "--nat44" in sys.argv[1:]
 flow = "--flowspec" in sys.argv[1:]
 if "--peer" in sys.argv[1:]:
@@ -598,7 +691,7 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
         time.sleep(0.05)
     args = ["/usr/lib/frr/bgpd", "-S", "-z", zapi, "-P", "0", "--vty_socket", directory,
             "-i", str(path / "bgpd.pid"), "-f", "/dev/null"]
-    if not flow and not nat44:
+    if not flow and not nat44 and not nat64:
         args += ["-M", "rpki"]
     if os.getenv("FRR_MODULE_DIR"):
         args[1:1] = ["--moduledir", os.environ["FRR_MODULE_DIR"]]
@@ -610,8 +703,8 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
                     raise TimeoutError("bgpd not ready")
                 time.sleep(0.05)
             cli, restart = start_router(stack) if os.getenv("ARCA_RPKI_DAEMON") else (None, None)
-            if nat44:
-                exercise_nat44(stack, cli, restart)
+            if nat44 or nat64:
+                exercise_nat(stack, cli, restart)
             elif flow:
                 exercise_flow(client, cli, restart)
             else:

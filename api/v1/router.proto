@@ -65,6 +65,7 @@ service StateService {
   // GetInterfaces returns interface operational state.
   rpc GetInterfaces(GetInterfacesRequest) returns (GetInterfacesResponse);
   rpc GetNAT44(GetNAT44Request) returns (GetNAT44Response);
+  rpc GetNAT64(GetNAT64Request) returns (GetNAT64Response);
 
   // GetRoutes returns the routing table.
   rpc GetRoutes(GetRoutesRequest) returns (GetRoutesResponse);
@@ -681,4 +682,23 @@ message CommitDetail {
   string message = 4;
   bool is_rollback = 5;
   string config_text = 6;
+}
+
+message GetNAT64Request { bool include_sessions = 1; }
+message GetNAT64Response {
+  uint32 udp_timeout = 1;
+  repeated NAT64PoolAddress pool = 2;
+  repeated NAT64Session sessions = 3;
+  bool truncated = 4;
+}
+message NAT64PoolAddress {
+  string address = 1;
+  uint64 bindings = 2;
+  uint64 sessions = 3;
+}
+message NAT64Session {
+  uint32 protocol = 1;
+  string inside = 2;
+  string translated = 3;
+  string remote_address = 4;
 }

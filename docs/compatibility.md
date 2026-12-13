@@ -74,6 +74,37 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
+## NAT64 lab (v0.16 development)
+
+On Debian 13 with VPP `26.10.0-27~g69027bb09`, an IPv6-only client
+sent UDP from `[2001:db8:64::2]:8000` to `[64:ff9b::c633:6402]:9000`.
+An IPv4 server at `198.51.100.2:9000` checked the translated source
+address `198.51.100.10` and echoed the payload. The client checked the
+IPv6 reply source and payload. The CLI reported one binding and one
+session, retaining translated port 63327 across `arca-routerd` SIGKILL
+and SQLite recovery. The port is allocated dynamically.
+
+With an eight-second UDP timeout, both counts reached zero within 20
+seconds. The lab changed the timeout to 300 seconds, tested translation
+again, rolled back and verified the original timeout. Replacing VPP
+restored the pool with an empty session table. After reattaching the
+TAPs, a fresh UDP exchange succeeded and both counts returned to one.
+Deleting the configuration removed the pool.
+
+Run on a disposable Linux host with the binaries outside `/tmp`:
+
+```bash
+sudo env ARCA_RPKI_DAEMON="$(command -v arca-routerd)" ARCA_RPKI_CLI="$(command -v arca)" \
+  unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
+  python3 scripts/rpki-lab.py --nat64 --exhaust
+```
+
+With `--exhaust`, one VPP thread and one IPv4 pool address, 64,511
+distinct UDP source ports received replies. A new binding timed out
+while an existing binding still carried replies. The CLI reported
+64,511 bindings and 64,511 sessions, limiting detail to 256 rows.
+Omit `--exhaust` for the shorter test.
+
 ## NAT44-ED lab (v0.16 development)
 
 On Debian 13 with VPP `26.10.0-27~g69027bb09`, two isolated Linux

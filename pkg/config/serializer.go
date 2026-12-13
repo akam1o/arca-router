@@ -115,6 +115,20 @@ func toSetCommandsWithError(cfg *Config, opts serializeOptions) (string, error) 
 	writeChassis(&b, cfg.Chassis)
 	writeInterfaces(&b, cfg.Interfaces)
 	cfg.Firewall.write(&b)
+	if n := cfg.NAT64; n != nil {
+		if n.Inside != "" {
+			writeLine(&b, "set forwarding-options nat64 inside-interface %s", n.Inside)
+		}
+		if n.Outside != "" {
+			writeLine(&b, "set forwarding-options nat64 outside-interface %s", n.Outside)
+		}
+		for _, a := range n.Pool {
+			writeLine(&b, "set forwarding-options nat64 pool-address %s", a)
+		}
+		if n.UDPTimeout != 0 {
+			writeLine(&b, "set forwarding-options nat64 udp-timeout %d", n.UDPTimeout)
+		}
+	}
 	if n := cfg.NAT44; n != nil {
 		if n.Inside != "" {
 			writeLine(&b, "set forwarding-options nat44 inside-interface %s", n.Inside)

@@ -18,9 +18,9 @@ working dataplane behavior.
 
 ### v0.16.0 - Internet Edge
 
-- Add NAT64 with session and address-pool statistics.
-- **Verify:** Test bidirectional NAT64 translation, including pool exhaustion and
-  session expiry.
+- **Verify:** Exercise RPKI cache expiry and the five-minute inbound
+  refresh timer without invoking the refresh helper. Check IPv4 and
+  IPv6 forwarding through VPP as origin validation changes.
 
 ### v0.17.0 - Service Provider Routing
 
