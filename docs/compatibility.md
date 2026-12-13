@@ -194,22 +194,52 @@ checked the current validation state, per-peer routes, Linux FIB and ICMP.
 | Commit an explicit permit for invalid paths | invalid | Accepted, reachable |
 | `rollback 1` | invalid | Filtered, unreachable |
 
-The cache advertises a two-second retry timer. The lab exercises a short
-disconnect, not expiry of stale records. It calls the inbound refresh helper
-directly after record withdrawal rather than waiting five minutes. VPP runs
-on a private socket in daemon mode; the test traffic traverses Linux veth
-links, not VPP. Run on a disposable Linux host with Python 3.11+, FRR,
+Both Debian hosts passed all seven rows using VPP `26.10.0-27~g69027bb09`
+with Linux forwarding disabled after every commit and rollback. For each
+family, accepted paths appeared in both FIBs and carried traffic; rejected
+paths remained in the received view but disappeared from both FIBs.
+
+The fast test invokes the inbound refresh helper after record withdrawal.
+It also checks reachability during an RTR disconnect with a two-second
+retry interval. By default the traffic uses a Linux veth pair.
+
+Set `ARCA_RPKI_VPP=1` to put the BGP speaker and a dual-stack probe
+host on separate VPP TAPs. Linux forwarding is disabled on the router.
+The lab uses `linux_cp_plugin.so`, `linux_nl_plugin.so` and `lcp-sync`
+to import routes from zebra, checks both VPP FIBs and sends end-to-end
+ICMP probes. Run on a disposable Linux host with Python 3.11+, FRR,
 `frr-reload.py`, the RPKI module and VPP 26.10:
 
 ```sh
 go test -c -o ./rpki.test ./pkg/frr
-sudo env ARCA_RPKI_LAB="$PWD/scripts/rpki-lab.py" \
+sudo env ARCA_RPKI_LAB="$PWD/scripts/rpki-lab.py" ARCA_RPKI_VPP=1 \
   ARCA_RPKI_DAEMON="$(command -v arca-routerd)" ARCA_RPKI_CLI="$(command -v arca)" \
   ./rpki.test -test.run '^TestRPKILab$' -test.v
 ```
 
-Keep the executables outside `/tmp`. Omit both binary variables to run
-the FRR file applier directly without the CLI change and rollback steps.
+Keep the executables outside `/tmp`. Omit `ARCA_RPKI_VPP` and both
+binary variables to run the FRR file applier directly without the
+CLI change and rollback steps.
+
+For the long tests, add one of these environment variables to the
+`sudo env` command and pass `-test.timeout 20m` to `rpki.test`:
+
+- `ARCA_RPKI_LONG=timer` withdraws the covering records and waits for
+  the daemon's five-minute timer instead of calling the helper.
+- `ARCA_RPKI_LONG=expiry` closes the RTR listener after changing the
+  authorized origin. The RTR v1 End of Data advertises a 300-second
+  refresh, two-second retry and 600-second expiry. Keep the listener
+  offline until the third five-minute refresh, then check for a Reset
+  Query before returning a new full table.
+
+The peer sends BGP keepalives throughout. A private mount records the
+daemon's `vtysh` arguments and timestamps while executing the real
+binary. Neither test changes the system clock.
+
+On Debian 13 / FRR 10.3, the timer test recorded both IPv4 and IPv6
+`clear bgp … soft in` calls at the first five-minute tick. With no new
+BGP announcements, both retained paths were accepted as `unknown`
+after VRP withdrawal and changed to `valid` when the VRPs returned.
 
 ## Traffic management lab (v0.15 development)
 

@@ -99,6 +99,13 @@ re-evaluation on peers with a validation match. This reprocesses their
 retained routes without resetting sessions. Allow for the CPU cost on
 large tables.
 
+The five-minute timer is independent of the RTR expiration interval.
+During a cache outage, previously synchronized records can still affect
+import decisions until they expire. After expiry a route without a
+covering record can match `unknown` on re-evaluation. The example above
+permits such routes. Check the cache connection and the accepted or
+filtered paths separately when investigating an outage.
+
 ## IPv4 FlowSpec discard and rate limiting
 
 Choose one trusted IPv4 BGP neighbor and an ingress with a static `inet`

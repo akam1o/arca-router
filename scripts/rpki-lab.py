@@ -1,10 +1,15 @@
-"""TestRPKILab, --flowspec, --nat44 or --nat64 in private mount/PID/net namespaces."""
+"""TestRPKILab, --flowspec, --nat44 or --nat64 in private mount/PID/net namespaces.
+
+For TestRPKILab, ARCA_RPKI_VPP=1 adds routed TAPs. ARCA_RPKI_LONG
+selects a real five-minute refresh (timer) or a prolonged outage (expiry).
+"""
 
 import contextlib
 import grp
 import json
 import os
 import re
+import shutil
 from pathlib import Path
 import socket
 import struct
@@ -37,7 +42,8 @@ def rtr(conn, serial, changes):
                             socket.inet_aton("203.0.113.0"), origin)
         data += struct.pack("!BBHIBBBB16sI", version, 6, 0, 32, announce, 48, 48, 0,
                             socket.inet_pton(socket.AF_INET6, "2001:db8:2::"), origin)
-    timers = struct.pack("!III", 3600, 2, 7200) if version else b""
+    intervals = (300, 2, 600) if long_test == "expiry" else (3600, 2, 7200)
+    timers = struct.pack("!III", *intervals) if version else b""
     conn.sendall(data + struct.pack("!BBHII", version, 7, 1, 12 + len(timers), serial) + timers)
     return version
 
@@ -94,12 +100,28 @@ def helper(**env):
 def start_router(stack):
     """Exercise real commits against private VPP, FRR and SQLite instances."""
     root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/run")))
-    sp.run(["mount", "-t", "tmpfs", "tmpfs", "/dev/shm"], check=True)
     sp.run(["mount", "-t", "tmpfs", "tmpfs", "/tmp"], check=True)
+    if long_test:
+        # Record real vtysh calls in this mount namespace, without changing
+        # the daemon's clock or calling its inbound refresh helper.
+        binary = Path(shutil.which("vtysh")).resolve()
+        shutil.copy2(binary, "/tmp/vtysh.real")
+        wrapper = Path("/tmp/vtysh")
+        wrapper.write_text(f"""#!/bin/sh
+case "$*" in
+  *"clear bgp "*" soft in") echo "$(cut -d' ' -f1 /proc/uptime) $*" >> {root}/refresh ;;
+esac
+exec /tmp/vtysh.real "$@"
+""")
+        wrapper.chmod(0o755)
+        sp.run(["mount", "--bind", wrapper, binary], check=True)
+    sp.run(["mount", "-t", "tmpfs", "tmpfs", "/dev/shm"], check=True)
     sp.run(["mount", "-t", "sysfs", "sysfs", "/sys"], check=True)
     extra = "plugin nat_plugin.so { enable }" if nat44 else ""
     if nat64:
         extra = "plugin nat64_plugin.so { enable }"
+    if routed:
+        extra = "plugin linux_nl_plugin.so { enable }"
     (root / "startup.conf").write_text(f"""unix {{ nodaemon nosyslog runtime-dir {root} cli-listen {root}/cli pidfile {root}/vpp.pid }}
 api-segment {{ prefix {root.name} }}
 socksvr {{ socket-name {root}/pending }}
@@ -107,7 +129,10 @@ statseg {{ socket-name {root}/stats }}
 buffers {{ buffers-per-numa 4096 page-size 4K }}
 plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} plugin policer_plugin.so {{ enable }} {extra} }}
 """)
-    taps = ["spare", "external"] if nat44 or nat64 else ["spare"]
+    if routed:
+        with (root / "startup.conf").open("a") as conf:
+            conf.write("linux-cp { lcp-sync }\n")
+    taps = ["spare", "external"] if nat44 or nat64 or routed else ["spare"]
     (root / "hardware.yaml").write_text("interfaces:\n" + "".join(
         f"  - {{ name: ge-0/0/{i}, pci: '0000:00:0{i+1}.0', driver: af_packet }}\n" for i in range(len(taps))))
     (root / "router.conf").write_text("set routing-options router-id 192.0.2.1\n")
@@ -162,18 +187,77 @@ plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugi
     return [os.environ["ARCA_RPKI_CLI"], "--socket", root / "grpc"], restart
 
 
-def exercise(cache, daemon, peer, cli):
+def routed_hosts(stack, peer):
+    """Put the BGP speaker and a dual-stack probe host on opposite TAPs."""
+    host = stack.enter_context(process(["unshare", "-n", "cat"], stdin=sp.PIPE, stdout=sp.PIPE))
+    host.stdin.write(b"ready\n")
+    host.stdin.flush()
+    assert host.stdout.readline() == b"ready\n"
+    for proc, dev, v4, v6, dst4, dst6 in [
+            (peer, "external", "192.0.2", "2001:db8:1", "198.51.100.0/24", "2001:db8:3::/64"),
+            (host, "spare", "198.51.100", "2001:db8:3", "203.0.113.0/24", "2001:db8:2::/48")]:
+        sp.run(["ip", "link", "set", dev, "netns", str(proc.pid)], check=True)
+        ns = ["nsenter", "-t", str(proc.pid), "-n"]
+
+        def ip(*args):
+            sp.run(ns + ["ip", *args], check=True)
+
+        ip("link", "set", dev, "up")
+        ip("addr", "add", v4 + ".2/24", "dev", dev)
+        ip("addr", "add", v6 + "::2/64", "dev", dev, "nodad")
+        ip("route", "add", dst4, "via", v4 + ".1")
+        ip("-6", "route", "add", dst6, "via", v6 + "::1")
+        if proc == peer:
+            ip("addr", "add", "203.0.113.1/32", "dev", dev)
+            ip("addr", "add", "2001:db8:2::1/128", "dev", dev, "nodad")
+    return ["nsenter", "-t", str(host.pid), "-n"]
+
+
+def exercise(cache, daemon, peer, cli, probe):
+    started = time.monotonic()
+
     def configure(commands, expected):
         result = sp.run(cli, input="configure\n" + commands + "\nexit\n", text=True,
                         capture_output=True, timeout=25)
         if result.returncode or expected not in result.stdout or "Error:" in result.stderr:
             raise RuntimeError((result.stdout, result.stderr))
+        if routed:
+            # A reload (including rollback) can re-enable Linux forwarding.
+            for setting in ("net.ipv4.ip_forward", "net.ipv6.conf.all.forwarding"):
+                sp.run(["sysctl", "-w", setting + "=0"], check=True)
 
     def show(command):
         return sp.check_output(["vtysh", "-d", "bgpd", "-c", command],
                                text=True, timeout=4)
 
-    def verify_family(state, rejected, family, address, prefix, target):
+    def forwarding(prefix, target, rejected):
+        if routed:
+            setting = "net.ipv6.conf.all.forwarding" if ":" in prefix else "net.ipv4.ip_forward"
+            assert sp.check_output(["sysctl", "-n", setting], text=True).strip() == "0", setting
+            cmd = ["vppctl", "-s", cli[-1].parent / "cli", "show",
+                   "ip6" if ":" in prefix else "ip", "fib", prefix]
+            deadline = time.monotonic() + 8
+            while True:
+                fib = sp.check_output(cmd, text=True)
+                if (prefix in fib) != rejected:
+                    break
+                if time.monotonic() > deadline:
+                    raise RuntimeError((prefix, fib))
+                time.sleep(0.2)
+        for _ in range(1 if rejected else 4):
+            ping = sp.run(probe + ["ping", "-c1", "-W1", target], capture_output=True, text=True)
+            if ping.returncode == 0:
+                break
+        if rejected and not routed:
+            # A local sender with no BGP route gets ENETUNREACH; a host
+            # behind the TAP still has its own route to the VPP gateway.
+            assert ping.returncode != 0, ping
+        else:
+            assert ping.returncode == int(rejected), (ping, fib if routed else "")
+        if routed:
+            print("PASS VPP", prefix, "blocked" if rejected else "forwarded", flush=True)
+
+    def verify_family(state, rejected, family, address, prefix, target, offline):
         base = f"show bgp {family} unicast neighbors {address} "
         end = time.monotonic() + 15
         while time.monotonic() < end:
@@ -184,12 +268,12 @@ def exercise(cache, daemon, peer, cli):
             if (prefix in received and (rejected or any(prefix in line and line.lstrip().startswith(state) for line in accepted.splitlines()))
                     and (prefix in filtered) == rejected and (prefix in accepted) != rejected
                     and ("proto bgp" in route) != rejected):
-                ping = sp.run(["ping", "-c1", "-W1", target], capture_output=True)
-                assert (ping.returncode == 0) != rejected
+                forwarding(prefix, target, rejected)
                 expected = {"I": "invalid", "V": "valid", "N": "unknown"}[state]
                 if cli:
-                    result = sp.check_output(cli + ["show", "bgp", "validation", prefix, "65002"], text=True)
-                    assert result.strip() == f"{prefix} AS65002: {expected}", result
+                    if not offline:
+                        result = sp.check_output(cli + ["show", "bgp", "validation", prefix, "65002"], text=True)
+                        assert result.strip() == f"{prefix} AS65002: {expected}", result
                     view = "filtered-routes" if rejected else "routes"
                     assert prefix in sp.check_output(cli + ["show", "bgp", "neighbor", address, view], text=True)
                 else:
@@ -199,10 +283,10 @@ def exercise(cache, daemon, peer, cli):
             time.sleep(0.25)
         raise RuntimeError((received, filtered, accepted, route, show("show rpki cache-connection")))
 
-    def verify(state, allow_invalid=False):
+    def verify(state, allow_invalid=False, offline=False):
         rejected = state == "I" and not allow_invalid
-        verify_family(state, rejected, "ipv4", "192.0.2.2", "203.0.113.0/24", "203.0.113.1")
-        verify_family(state, rejected, "ipv6", "2001:db8:1::2", "2001:db8:2::/48", "2001:db8:2::1")
+        verify_family(state, rejected, "ipv4", "192.0.2.2", "203.0.113.0/24", "203.0.113.1", offline)
+        verify_family(state, rejected, "ipv6", "2001:db8:1::2", "2001:db8:2::/48", "2001:db8:2::1", offline)
 
     def sync(count):
         end = time.monotonic() + 12
@@ -218,9 +302,49 @@ def exercise(cache, daemon, peer, cli):
             time.sleep(0.1)
         raise TimeoutError(f"VRP update not visible: {raw}")
 
+    def check_refresh(tick=1):
+        log = cli[-1].parent / "refresh"
+        calls = log.read_text().splitlines() if log.exists() else []
+        for family, addr in (("ipv4", "192.0.2.2"), ("ipv6", "2001:db8:1::2")):
+            assert any(line.endswith(f"clear bgp {family} unicast {addr} soft in")
+                       and abs(float(line.split()[0]) - started - tick * 300) < 15 for line in calls), calls
+        print("PASS scheduled soft-in", calls, flush=True)
+
+    def expiry(last):
+        # Refuse all reconnects until after the RFC 8210 expiry interval.
+        cache.close()
+        for offset in (310, 585):
+            time.sleep(max(0, last + offset - time.monotonic()))
+            verify("I", offline=True)
+            print("PASS invalid paths remain filtered during outage at", offset, flush=True)
+        check_refresh()
+        # The second timer may precede expiry: the RTR records were
+        # delivered after the daemon started. Leave the cache offline
+        # until the first full revalidation after the 600-second expiry.
+        time.sleep(max(0, started + 908 - time.monotonic()))
+        check_refresh(2)
+        check_refresh(3)
+        verify("N", offline=True)
+        with socket.create_server(("127.0.0.1", 3323)) as resumed:
+            resumed.settimeout(45)
+            with resumed.accept()[0] as new:
+                new.settimeout(10)
+                header = new.recv(8, socket.MSG_PEEK | socket.MSG_WAITALL)
+                assert len(header) == 8 and header[1] == 2, header  # Reset Query, not Serial Query
+                print("PASS expired VRPs: Reset Query after", time.monotonic() - last, flush=True)
+                rtr(new, 1, [(1, 65002)])
+                sync(1)
+                verify("V")
+                print("PASS cache recovery after expiry", flush=True)
+
     cache.settimeout(12)
     if cli:
-        configure(sys.stdin.read() + "commit and-quit", "commit complete")
+        ports = """set interfaces ge-0/0/0 unit 0 family inet address 198.51.100.1/24
+set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:3::1/64
+set interfaces ge-0/0/1 unit 0 family inet address 192.0.2.1/24
+set interfaces ge-0/0/1 unit 0 family inet6 address 2001:db8:1::1/64
+""" if routed else ""
+        configure(sys.stdin.read() + ports + "commit and-quit", "commit complete")
     else:
         helper(ARCA_RPKI_ACTION="apply")
     servers = json.loads(show("show rpki cache-server json"))["servers"]
@@ -228,6 +352,8 @@ def exercise(cache, daemon, peer, cli):
     with cache.accept()[0] as conn:
         conn.settimeout(10)
         version = rtr(conn, 1, [(1, 65002)])
+        if long_test:
+            assert version == 1 and cli
         sync(1)
         deadline = time.monotonic() + 10
         while "192.0.2.2" not in show("show bgp summary"):
@@ -241,18 +367,28 @@ def exercise(cache, daemon, peer, cli):
                                        (3, [(0, 65003)], "N"), (4, [(1, 65002)], "V")]:
             conn.sendall(struct.pack("!BBHII", version, 0, 1, 12, serial))
             rtr(conn, serial, changes)
+            last = time.monotonic()
             if state == "N":
-                # Exercise the daemon's periodic soft-in pass after withdrawal
-                # of the only covering VRP, without waiting five minutes.
+                # Only the fast path invokes the soft-in helper directly.
                 sync(0)
-                helper(ARCA_RPKI_ACTION="refresh")
+                if long_test == "timer":
+                    time.sleep(max(0, started + 308 - time.monotonic()))
+                    check_refresh()
+                else:
+                    helper(ARCA_RPKI_ACTION="refresh")
             verify(state)
+            if long_test == "expiry":
+                conn.close()
+                expiry(last)
+                return
+        if long_test == "timer":
+            return
     with cache.accept()[0] as conn:
         conn.settimeout(10)
         # The retry has reached the cache, but no new data has been sent.
         # The original VRPs have not expired during this short interruption.
         for target in ("203.0.113.1", "2001:db8:2::1"):
-            sp.run(["ping", "-c1", "-W1", target], check=True, capture_output=True)
+            sp.run(probe + ["ping", "-c1", "-W1", target], check=True, capture_output=True)
         print("PASS IPv4/IPv6 reachability before RTR resync", flush=True)
         rtr(conn, 1, [(1, 65003)])
         verify("I")
@@ -623,6 +759,8 @@ assert echo(8000)
     print("PASS NAT64 translation, reply, stats, restart, expiry, change, rollback, VPP replay and removal")
 
 
+long_test = os.getenv("ARCA_RPKI_LONG", "")
+routed = os.getenv("ARCA_RPKI_VPP") == "1"
 nat64 = "--nat64" in sys.argv[1:]
 nat44 = "--nat44" in sys.argv[1:]
 flow = "--flowspec" in sys.argv[1:]
@@ -630,6 +768,7 @@ if "--peer" in sys.argv[1:]:
     print("ready", flush=True)
     assert sys.stdin.readline() == "start\n"
     with contextlib.ExitStack() as peers:
+        sessions = []
         for family in ([socket.AF_INET] if flow else [socket.AF_INET, socket.AF_INET6]):
             deadline = time.monotonic() + 10
             while True:
@@ -637,17 +776,28 @@ if "--peer" in sys.argv[1:]:
                 sock.settimeout(10)
                 try:
                     bgp(sock)
+                    sessions.append(sock)
                     break
                 except (ConnectionResetError, ConnectionRefusedError, BrokenPipeError):
                     sock.close()
                     if time.monotonic() > deadline:
                         raise
                     time.sleep(0.25)
+        if long_test:
+            while True:
+                time.sleep(30)
+                for session in sessions:
+                    session.sendall(b"\xff" * 16 + struct.pack("!HB", 19, 4))
         sys.stdin.read()
     sys.exit(0)
 
 if os.getpid() != 1:
     sys.exit("Run via TestRPKILab only")
+if long_test not in ("", "timer", "expiry"):
+    sys.exit("ARCA_RPKI_LONG must be timer or expiry")
+if long_test or routed:
+    if flow or nat44 or nat64 or not all(os.getenv(k) for k in ("ARCA_RPKI_DAEMON", "ARCA_RPKI_CLI")):
+        sys.exit("Routed and long RPKI tests require TestRPKILab with both daemon and CLI")
 
 with socket.socket() as listener, contextlib.ExitStack() as stack:
     for directory in ("/run/frr", "/etc/frr", "/var/log/frr", "/var/tmp/frr"):
@@ -664,19 +814,21 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
     os.chown(log, 0, grp.getgrnam("frr").gr_gid)
     log.chmod(0o660)
     sp.run(["ip", "link", "set", "lo", "up"], check=True)
-    sp.run(["ip", "link", "add", "wan", "type", "veth", "peer", "name", "remote"], check=True)
-    sp.run(["ip", "addr", "add", "192.0.2.1/24", "dev", "wan"], check=True)
-    sp.run(["ip", "-6", "addr", "add", "2001:db8:1::1/64", "dev", "wan", "nodad"], check=True)
-    sp.run(["ip", "link", "set", "wan", "up"], check=True)
     client = stack.enter_context(process(["unshare", "-n", sys.executable, __file__, "--peer"] +
                                          (["--flowspec"] if flow else []),
                                          stdin=sp.PIPE, stdout=sp.PIPE))
     assert client.stdout.readline() == b"ready\n"
-    sp.run(["ip", "link", "set", "remote", "netns", str(client.pid)], check=True)
-    ns = ["nsenter", "-t", str(client.pid), "-n", "ip"]
-    for addr in ("192.0.2.2/24", "203.0.113.1/32", "2001:db8:1::2/64", "2001:db8:2::1/128"):
-        sp.run(ns + ["addr", "add", addr, "dev", "remote"] + (["nodad"] if ":" in addr else []), check=True)
-    sp.run(ns + ["link", "set", "remote", "up"], check=True)
+    if not routed:
+        sp.run(["ip", "link", "add", "wan", "type", "veth", "peer", "name", "remote"], check=True)
+        sp.run(["ip", "addr", "add", "192.0.2.1/24", "dev", "wan"], check=True)
+        sp.run(["ip", "-6", "addr", "add", "2001:db8:1::1/64", "dev", "wan", "nodad"], check=True)
+        sp.run(["ip", "link", "set", "wan", "up"], check=True)
+        sp.run(["ip", "link", "set", "remote", "netns", str(client.pid)], check=True)
+        ns = ["nsenter", "-t", str(client.pid), "-n", "ip"]
+        for addr in ("192.0.2.2/24", "203.0.113.1/32", "2001:db8:1::2/64", "2001:db8:2::1/128"):
+            sp.run(ns + ["addr", "add", addr, "dev", "remote"] + (["nodad"] if ":" in addr else []), check=True)
+        sp.run(ns + ["link", "set", "remote", "up"], check=True)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     listener.bind(("127.0.0.1", 3323))
     listener.listen()
     directory = "/run/frr"
@@ -708,7 +860,7 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
             elif flow:
                 exercise_flow(client, cli, restart)
             else:
-                exercise(listener, proc, client, cli)
+                exercise(listener, proc, client, cli, routed_hosts(stack, client) if routed else [])
         except Exception:
             if Path("/var/log/frr/frr.log").exists():
                 print(Path("/var/log/frr/frr.log").read_text()[-1800:])

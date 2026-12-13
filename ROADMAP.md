@@ -18,9 +18,8 @@ working dataplane behavior.
 
 ### v0.16.0 - Internet Edge
 
-- **Verify:** Exercise RPKI cache expiry and the five-minute inbound
-  refresh timer without invoking the refresh helper. Check IPv4 and
-  IPv6 forwarding through VPP as origin validation changes.
+- **Verify:** Keep the RTR cache offline through VRP expiry and confirm
+  IPv4 and IPv6 forwarding after revalidation and cache recovery.
 
 ### v0.17.0 - Service Provider Routing
 
