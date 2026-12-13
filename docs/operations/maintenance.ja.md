@@ -49,10 +49,10 @@ commit check
 commit comment "Restore known good configuration" and-quit
 ```
 
-## v0.12.x への更新
+## v0.13.x への更新
 
-1. 直接更新できるのは v0.10.x と v0.11.x です。それ以前はまず v0.11.x に更新します。通信断を見込んで作業時間とコンソール接続を確保します。
-2. バックアップ後、OS に合わせて準備し、VPP と arca-router を同時に更新します。
+1. 直接更新できるのは v0.10.x、v0.11.x、v0.12.x です。それ以前はまず v0.11.x に更新します。通信断を見込んで作業時間とコンソール接続を確保します。
+2. バックアップ後、arca-router を更新します。VPP 24.10 を使用中の場合は、同時に VPP 26.10 に更新します。
     - Debian：[パッケージ更新手順](../compatibility.md)に従い、`fdio/2410` から `fdio/2610` に切り替えて `startup.conf` を保持します。
     - EL10：[パッチ適用済み RPM](../setup-rhel10.md) を準備します。
 3. VPP と arca-routerd を再起動し、`arca show lcp`、`arca show routes`、隣接状態、端点間の疎通を更新前と比較します。

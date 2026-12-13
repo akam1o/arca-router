@@ -404,6 +404,9 @@ type telemetryEVPNVNIPayload struct {
 	SourceAddress      string   `json:"source_address,omitempty"`
 	MulticastGroup     string   `json:"multicast_group,omitempty"`
 	RemoteVTEP         string   `json:"remote_vtep,omitempty"`
+	AccessInterface    string   `json:"access_interface,omitempty"`
+	GatewayAddress     string   `json:"gateway_address,omitempty"`
+	GatewayAddressV6   string   `json:"gateway_address_v6,omitempty"`
 }
 
 func buildTelemetryPathSet(paths []string) map[string]struct{} {
@@ -712,6 +715,9 @@ func (s *Server) telemetryEVPNPayload() telemetryEVPNPayload {
 			SourceAddress:      vni.SourceAddress,
 			MulticastGroup:     vni.MulticastGroup,
 			RemoteVTEP:         vni.RemoteVTEP,
+			AccessInterface:    vni.AccessInterface,
+			GatewayAddress:     vni.GatewayAddress,
+			GatewayAddressV6:   vni.GatewayAddressV6,
 		})
 	}
 	return payload

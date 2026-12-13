@@ -22,6 +22,7 @@ import (
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip_types"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/l2"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/lcp"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/memclnt"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/mpls"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/rdma"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vpe"
@@ -128,6 +129,13 @@ func (c *govppClient) Connect(ctx context.Context) error {
 	var lastErr error
 
 	for attempt := 1; attempt <= maxRetries; attempt++ {
+		if attempt > 1 {
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("connect cancelled: %w", ctx.Err())
+			case <-time.After(retryBackoff << (attempt - 2)):
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("connect cancelled: %w", ctx.Err())
@@ -142,13 +150,7 @@ func (c *govppClient) Connect(ctx context.Context) error {
 				lastErr = fmt.Errorf("VPP socket stat error: %w", err)
 			}
 
-			// Retry with exponential backoff
-			if attempt < maxRetries {
-				backoff := retryBackoff * time.Duration(1<<uint(attempt-1))
-				time.Sleep(backoff)
-				continue
-			}
-			break
+			continue
 		}
 
 		// Check socket permissions
@@ -157,90 +159,40 @@ func (c *govppClient) Connect(ctx context.Context) error {
 				"(ensure user is in vpp group)", err)
 		}
 
-		// Create adapter
-		adapter := socketclient.NewVppClient(c.socketPath)
-
-		// Connect to VPP with timeout (disable internal retries, handle externally)
-		connCh := make(chan *core.Connection, 1) // Buffered to prevent goroutine leak
-		errCh := make(chan error, 1)             // Buffered to prevent goroutine leak
-
-		go func() {
-			// Disable AsyncConnect internal retries (we handle retries externally)
-			conn, connEvent, err := core.AsyncConnect(adapter, 0, 0) // maxAttempts=0 disables retry
-			if err != nil {
-				select {
-				case errCh <- err:
-				default:
-				}
-				return
-			}
-
-			// Wait for connection event with timeout
-			select {
-			case e := <-connEvent:
-				if e.State != core.Connected {
-					select {
-					case errCh <- fmt.Errorf("connection failed (state: %v)", e.State):
-					default:
-					}
-					if conn != nil {
-						conn.Disconnect()
-					}
-					return
-				}
-				select {
-				case connCh <- conn:
-				default:
-				}
-			case <-time.After(connectTimeout):
-				select {
-				case errCh <- fmt.Errorf("connection timeout"):
-				default:
-				}
-				if conn != nil {
-					conn.Disconnect()
-				}
-			}
-		}()
-
-		// Wait for connection or timeout
-		select {
-		case conn := <-connCh:
-			c.conn = conn
-
-			// Create API channel with timeout
-			ch, err := conn.NewAPIChannelBuffered(128, 128)
-			if err != nil {
-				conn.Disconnect()
-				return fmt.Errorf("failed to create API channel: %w", err)
-			}
-
-			// Set reply timeout for API calls
-			ch.SetReplyTimeout(apiTimeout)
-			c.ch = ch
-
-			// Check VPP API version compatibility
-			if err := c.checkVersionCompatibility(); err != nil {
-				ch.Close()
-				conn.Disconnect()
-				return err
-			}
-
-			return nil
-
-		case err := <-errCh:
+		// AsyncConnect returns immediately. Keep ownership of the handle
+		// until success so cancelled recovery attempts cannot leak clients.
+		conn, events, err := core.AsyncConnect(socketclient.NewVppClient(c.socketPath), 0, 0)
+		if err != nil {
 			lastErr = err
-
-			// Retry with exponential backoff
-			if attempt < maxRetries {
-				backoff := retryBackoff * time.Duration(1<<uint(attempt-1))
-				time.Sleep(backoff)
+			continue
+		}
+		select {
+		case event := <-events:
+			if event.State != core.Connected {
+				lastErr = fmt.Errorf("connection failed (state: %v)", event.State)
+				conn.Disconnect()
 				continue
 			}
-
+		case <-time.After(connectTimeout):
+			conn.Disconnect()
+			lastErr = fmt.Errorf("connection timeout")
+			continue
 		case <-ctx.Done():
+			conn.Disconnect()
 			return fmt.Errorf("connect cancelled: %w", ctx.Err())
 		}
+		ch, err := conn.NewAPIChannelBuffered(128, 128)
+		if err != nil {
+			conn.Disconnect()
+			return fmt.Errorf("failed to create API channel: %w", err)
+		}
+		ch.SetReplyTimeout(apiTimeout)
+		c.conn, c.ch = conn, ch
+		if err := c.checkVersionCompatibility(); err != nil {
+			_ = c.Close()
+			return err
+		}
+		return nil
 	}
 
 	return fmt.Errorf("failed to connect to VPP after %d attempts: %w", maxRetries, lastErr)
@@ -317,6 +269,24 @@ func supportedVPPVersionList() string {
 		versions = append(versions, fmt.Sprintf("%d.%d.x", supported.Major, supported.Minor))
 	}
 	return strings.Join(versions, ", ")
+}
+
+// ProcessID probes the current API peer, including after a transparent
+// GoVPP reconnect. A successful version check alone cannot detect a restart.
+func (c *govppClient) ProcessID(ctx context.Context) (uint32, error) {
+	if c.conn == nil {
+		return 0, fmt.Errorf("not connected to VPP")
+	}
+	probe, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	reply, err := memclnt.NewServiceClient(c.conn).ControlPing(probe, &memclnt.ControlPing{})
+	if err != nil {
+		return 0, err
+	}
+	if reply.VpePID == 0 {
+		return 0, fmt.Errorf("control ping returned no VPP process ID")
+	}
+	return reply.VpePID, nil
 }
 
 // Close closes the VPP connection
@@ -1091,6 +1061,7 @@ func (c *govppClient) AddBridgeDomain(ctx context.Context, bridge BridgeDomain) 
 		UuFlood: bridge.UUFlood,
 		Forward: bridge.Forward,
 		Learn:   bridge.Learn,
+		MacAge:  bridge.AgeMinutes,
 		BdTag:   bridge.Tag,
 		IsAdd:   true,
 	})
@@ -1197,6 +1168,10 @@ func vxlanMulticastInterfaceIndex(req VXLANRequest) uint32 {
 
 // SetInterfaceL2Bridge attaches or detaches an interface to a VPP bridge domain.
 func (c *govppClient) SetInterfaceL2Bridge(ctx context.Context, ifIndex uint32, bridgeID uint32, enable bool) error {
+	return c.setL2Bridge(ctx, ifIndex, bridgeID, enable, 0)
+}
+
+func (c *govppClient) setL2Bridge(ctx context.Context, ifIndex, bridgeID uint32, enable bool, shg uint8) error {
 	if c.conn == nil {
 		return fmt.Errorf("not connected to VPP")
 	}
@@ -1213,6 +1188,7 @@ func (c *govppClient) SetInterfaceL2Bridge(ctx context.Context, ifIndex uint32, 
 		RxSwIfIndex: interface_types.InterfaceIndex(ifIndex),
 		BdID:        bridgeID,
 		PortType:    l2.L2_API_PORT_TYPE_NORMAL,
+		Shg:         shg,
 		Enable:      enable,
 	})
 	if err != nil {
@@ -1223,6 +1199,62 @@ func (c *govppClient) SetInterfaceL2Bridge(ctx context.Context, ifIndex uint32, 
 		return fmt.Errorf("%s interface %d to bridge domain %d: %w", action, ifIndex, bridgeID, err)
 	}
 	return nil
+}
+
+func (c *govppClient) AttachEVPNTunnel(ctx context.Context, ifIndex, bridgeID uint32) error {
+	if err := c.setL2Bridge(ctx, ifIndex, bridgeID, true, 1); err != nil {
+		return err
+	}
+	_, err := l2.NewServiceClient(c.conn).L2Flags(ctx, &l2.L2Flags{
+		SwIfIndex:     interface_types.InterfaceIndex(ifIndex),
+		FeatureBitmap: uint32(l2.L2_INTF_FEAT_LEARN),
+		IsSet:         false,
+	})
+	return err
+}
+
+func (c *govppClient) LearnedMACs(ctx context.Context, ifIndex, bridgeID uint32) (map[[6]byte]bool, error) {
+	if c.conn == nil || bridgeID == 0 {
+		return nil, fmt.Errorf("missing VPP connection or bridge domain")
+	}
+	stream, err := l2.NewServiceClient(c.conn).L2FibTableDump(ctx, &l2.L2FibTableDump{BdID: bridgeID})
+	if err != nil {
+		return nil, err
+	}
+	macs := make(map[[6]byte]bool)
+	for {
+		entry, err := stream.Recv()
+		if err == io.EOF {
+			return macs, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if entry.BdID == bridgeID && uint32(entry.SwIfIndex) == ifIndex &&
+			!entry.StaticMac && !entry.FilterMac && !entry.BviMac &&
+			entry.Mac != [6]byte{} && entry.Mac[0]&1 == 0 {
+			macs[entry.Mac] = true
+		}
+	}
+}
+
+func (c *govppClient) SetEVPNMAC(ctx context.Context, ifIndex, bridgeID uint32, mac [6]byte, add, movable bool) error {
+	if c.conn == nil {
+		return fmt.Errorf("not connected to VPP")
+	}
+	if bridgeID == 0 || mac == [6]byte{} || mac[0]&1 != 0 {
+		return fmt.Errorf("invalid EVPN MAC or bridge domain")
+	}
+	_, err := l2.NewServiceClient(c.conn).L2fibAddDel(ctx, &l2.L2fibAddDel{
+		SwIfIndex: interface_types.InterfaceIndex(ifIndex),
+		BdID:      bridgeID,
+		Mac:       mac,
+		// VPP exempts API-provisioned entries from aging independently of
+		// STATIC. STATIC also drops a source seen on a different port.
+		StaticMac: !movable,
+		IsAdd:     add,
+	})
+	return err
 }
 
 func validateVXLANRequest(req VXLANRequest) error {

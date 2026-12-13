@@ -337,7 +337,7 @@ func (c *RouterConfig) validateEVPN(evpn *EVPNConfig) error {
 			return err
 		}
 	}
-	return nil
+	return evpnToLegacy(evpn).ValidateGateways()
 }
 
 func (c *RouterConfig) validateEVPNVNI(id int, vni *EVPNVNI) error {
@@ -359,8 +359,8 @@ func (c *RouterConfig) validateEVPNVNI(id int, vni *EVPNVNI) error {
 		if strings.TrimSpace(vni.BridgeDomain) == "" {
 			return fmt.Errorf("%s: bridge-domain is required for L2 VNI", context)
 		}
-		if vni.RoutingInstance != "" {
-			return fmt.Errorf("%s: routing-instance is only valid for L3 VNI", context)
+		if vni.RoutingInstance != "" && vni.GatewayAddress == "" {
+			return fmt.Errorf("%s: routing-instance requires gateway-address on an L2 VNI", context)
 		}
 	case "l3":
 		if strings.TrimSpace(vni.RoutingInstance) == "" {
@@ -395,6 +395,12 @@ func (c *RouterConfig) validateEVPNVNI(id int, vni *EVPNVNI) error {
 	for _, target := range vni.VRFTargetExport {
 		if err := validateVRFTargetValue(fmt.Sprintf("%s vrf-target export", context), target); err != nil {
 			return err
+		}
+	}
+	if name := vni.AccessInterface; name != "" {
+		if vni.Type != "l2" || vni.RemoteVTEP != "" || vni.MulticastGroup != "" || name == vni.SourceInterface ||
+			vni.VLANID != 0 || c.Interfaces[name] == nil || len(c.Interfaces[name].Units) != 0 {
+			return fmt.Errorf("%s: access-interface requires a separate configured port without units on a dynamic L2 VNI", context)
 		}
 	}
 	if vni.SourceInterface != "" {

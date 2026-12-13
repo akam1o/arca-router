@@ -69,6 +69,7 @@ nav:
       - frr-vpp-route-sync.md
   - Development:
       - development.md
+      - vxlan-lab.md
       - govpp-compatibility.md
       - json-schema-convention.md
       - release-process.md

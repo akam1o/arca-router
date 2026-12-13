@@ -1,0 +1,94 @@
+"""Run three disposable VPP/FRR leaves on one Linux host, with a private underlay."""
+
+import argparse
+import contextlib
+import os
+from pathlib import Path
+import runpy
+import subprocess as sp
+import sys
+import time
+
+
+def run(*args):
+    sp.run(args, check=True)
+
+
+def leaf(binary, index):
+    for path in ("/run/vpp", "/run/frr", "/run/netns"):
+        run("mount", "-t", "tmpfs", "tmpfs", path)
+    run("chown", "frr:frr", "/run/frr")
+    run("ip", "link", "set", "lo", "up")
+    run("ip", "link", "set", "uplink", "up")
+    conf = Path("/run/vpp/startup.conf")
+    conf.write_text(f"""unix {{ nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli.sock pidfile /run/vpp/lab.pid }}
+api-segment {{ prefix irb{index} }}
+socksvr {{ socket-name /run/vpp/api.sock }}
+statseg {{ socket-name /run/vpp/stats.sock }}
+buffers {{ buffers-per-numa 4096 page-size 4K }}
+plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin af_packet_plugin.so {{ enable }} plugin vxlan_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} }}
+""")
+    vpp = sp.Popen(["nice", "-n", "10", "vpp", "-c", conf], stdin=sp.DEVNULL, stdout=sys.stderr)
+    try:
+        limit = time.monotonic() + 10
+        while not Path("/run/vpp/api.sock").exists():
+            if vpp.poll() is not None or time.monotonic() > limit:
+                raise RuntimeError("private VPP did not start")
+            time.sleep(0.1)
+        run("vppctl", "create", "host-interface", "name", "uplink")
+        run("vppctl", "set", "interface", "state", "host-uplink", "up")
+        run("vppctl", "set", "interface", "ip", "address", "host-uplink", f"10.97.0.{index}/24")
+        os.environ.update(LC_ALL="C", ARCA_VXLAN_LAB="1", ARCA_EVPN_LAB="1", ARCA_EVPN_IRB="1",
+                          LOCAL_VTEP=f"10.97.0.{index}", LAB_VTEPS="10.97.0.1,10.97.0.2,10.97.0.3",
+                          VPP_PORT="host-uplink")
+        run(binary, "-test.v", "-test.run", "^TestVXLANLab$", "-test.timeout", "5m")
+    finally:
+        vpp.terminate()
+        vpp.wait(timeout=5)
+
+
+def fabric(binary, stability, mobility):
+    run("mount", "-t", "tmpfs", "tmpfs", "/run")
+    run("mount", "-t", "tmpfs", "tmpfs", "/var/tmp")
+    run("mount", "-t", "tmpfs", "tmpfs", "/etc/frr")
+    run("mount", "-t", "tmpfs", "tmpfs", "/dev/shm")
+    for path in ("/run/vpp", "/run/frr", "/run/netns"):
+        Path(path).mkdir()
+    run("ip", "link", "add", "fabric", "type", "bridge")
+    run("ip", "link", "set", "fabric", "up")
+    os.environ.update(ARCA_EVPN_STABILITY=str(int(stability)), ARCA_EVPN_MOBILITY=str(int(mobility)))
+    peers = {}
+    with contextlib.ExitStack() as stack:
+        for i in range(1, 4):
+            ns = f"leaf{i}"
+            run("ip", "netns", "add", ns)
+            run("ip", "link", "add", ns, "type", "veth", "peer", "name", "uplink", "netns", ns)
+            run("ip", "link", "set", ns, "master", "fabric", "up")
+            proc = stack.enter_context(sp.Popen(
+                ["ip", "netns", "exec", ns, "unshare", "--mount", "--propagation", "private",
+                 sys.executable, "-c", "import runpy,sys; runpy.run_path(sys.argv[1])['leaf'](sys.argv[2],int(sys.argv[3]))",
+                 __file__, binary, str(i)], stdin=sp.PIPE, stdout=sp.PIPE))
+            peers[ns] = proc
+        opts = argparse.Namespace(evpn=True, irb=True, third=True, mobility=mobility, stability=stability)
+        try:
+            runpy.run_path(str(Path(__file__).with_name("vxlan-lab.py")))["synchronize"](opts, peers)
+        finally:
+            for proc in peers.values():
+                proc.stdin.close()
+            for name, proc in peers.items():
+                for line in proc.stdout:
+                    print(name, line.decode().rstrip(), flush=True)
+        if any(proc.wait() for proc in peers.values()):
+            raise SystemExit("IRB lab failed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("binary", type=Path)
+    parser.add_argument("--stability", action="store_true")
+    parser.add_argument("--mobility", action="store_true")
+    args = parser.parse_args()
+    run("unshare", "--mount", "--propagation", "private", "--pid", "--fork", "--kill-child",
+        "--mount-proc", "--net", sys.executable, "-c",
+        "import runpy,sys; runpy.run_path(sys.argv[1])['fabric'](sys.argv[2],sys.argv[3]=='1',sys.argv[4]=='1')",
+        __file__, args.binary.resolve(), str(int(args.stability)), str(int(args.mobility)))

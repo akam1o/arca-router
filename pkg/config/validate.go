@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
@@ -922,6 +923,56 @@ func (e *EVPNConfig) Validate(cfg *Config) error {
 			return err
 		}
 	}
+	return e.ValidateGateways()
+}
+
+// ValidateGateways is shared by CLI, model validation and FRR generation.
+func (e *EVPNConfig) ValidateGateways() error {
+	networks := make(map[string][]netip.Prefix)
+	for id, v := range e.VNIs {
+		if v != nil && v.GatewayAddressV6 != "" {
+			ip6, err := netip.ParsePrefix(v.GatewayAddressV6)
+			if err != nil || v.GatewayAddress == "" || !ip6.Addr().Is6() || ip6.Addr().Is4In6() || !ip6.Addr().IsGlobalUnicast() || ip6.Bits() != 64 || ip6.Masked() == ip6 || ip6.String() != v.GatewayAddressV6 {
+				return fmt.Errorf("EVPN VNI %d: gateway-address-v6 requires a canonical IPv6 host /64 and gateway-address", id)
+			}
+			for _, other := range networks[v.RoutingInstance] {
+				if other.Overlaps(ip6) {
+					return fmt.Errorf("EVPN VNI %d: overlapping IPv6 gateway networks", id)
+				}
+			}
+			networks[v.RoutingInstance] = append(networks[v.RoutingInstance], ip6)
+		}
+		if v == nil || v.GatewayAddress == "" {
+			continue
+		}
+		prefix, err := netip.ParsePrefix(v.GatewayAddress)
+		if err != nil || !prefix.Addr().Is4() || !prefix.Addr().IsGlobalUnicast() ||
+			prefix.Bits() < 1 || prefix.Bits() > 30 || prefix.Addr() == prefix.Masked().Addr() || !prefix.Contains(prefix.Addr().Next()) {
+			return fmt.Errorf("EVPN VNI %d: gateway-address must be a usable IPv4 host CIDR (/1 through /30)", id)
+		}
+		if v.Type != "l2" || v.AccessInterface == "" || v.RoutingInstance == "" || v.SourceInterface == "" || v.SourceAddress == "" || v.RemoteVTEP != "" || v.MulticastGroup != "" {
+			return fmt.Errorf("EVPN VNI %d: gateway-address requires dynamic L2 access and routing-instance", id)
+		}
+		matches := 0
+		for _, l3 := range e.VNIs {
+			if l3 == nil || l3.Type != "l3" || l3.RoutingInstance != v.RoutingInstance {
+				continue
+			}
+			if l3.SourceAddress != v.SourceAddress || l3.SourceInterface != v.SourceInterface || l3.RemoteVTEP != "" || l3.MulticastGroup != "" {
+				return fmt.Errorf("EVPN VNI %d: gateway requires the same dynamic VTEP as the L3 VNI", id)
+			}
+			matches++
+		}
+		if matches != 1 {
+			return fmt.Errorf("EVPN VNI %d: gateway requires exactly one L3 VNI for %s", id, v.RoutingInstance)
+		}
+		for _, other := range networks[v.RoutingInstance] {
+			if other.Overlaps(prefix) {
+				return fmt.Errorf("EVPN VNI %d: overlapping gateway networks in %s", id, v.RoutingInstance)
+			}
+		}
+		networks[v.RoutingInstance] = append(networks[v.RoutingInstance], prefix)
+	}
 	return nil
 }
 
@@ -944,8 +995,8 @@ func validateEVPNVNI(cfg *Config, id int, vni *EVPNVNI) error {
 		if strings.TrimSpace(vni.BridgeDomain) == "" {
 			return errors.New(errors.ErrCodeConfigValidation, fmt.Sprintf("%s is missing bridge-domain", context), "L2 EVPN VNIs require a bridge-domain", fmt.Sprintf("Set 'protocols evpn vni %d bridge-domain <name>'", id))
 		}
-		if vni.RoutingInstance != "" {
-			return errors.New(errors.ErrCodeConfigValidation, fmt.Sprintf("%s has routing-instance on an L2 VNI", context), "routing-instance is only valid for L3 EVPN VNIs", "Remove routing-instance or set type l3")
+		if vni.RoutingInstance != "" && vni.GatewayAddress == "" {
+			return errors.New(errors.ErrCodeConfigValidation, fmt.Sprintf("%s has routing-instance on an L2 VNI", context), "L2 routing-instance requires a gateway", "Set gateway-address on a managed access VNI or remove routing-instance")
 		}
 	case "l3":
 		if strings.TrimSpace(vni.RoutingInstance) == "" {
@@ -979,6 +1030,15 @@ func validateEVPNVNI(cfg *Config, id int, vni *EVPNVNI) error {
 	}
 	for _, target := range vni.VRFTargetExport {
 		if err := validateVRFTargetValue(fmt.Sprintf("%s vrf-target export", context), target); err != nil {
+			return err
+		}
+	}
+	if name := vni.AccessInterface; name != "" {
+		if vni.Type != "l2" || vni.RemoteVTEP != "" || vni.MulticastGroup != "" || name == vni.SourceInterface ||
+			vni.VLANID != 0 || cfg == nil || cfg.Interfaces[name] == nil || len(cfg.Interfaces[name].Units) != 0 {
+			return errors.New(errors.ErrCodeConfigValidation, context+": invalid access-interface", "Requires a separate port on a dynamic L2 VNI", "Use an unnumbered access port")
+		}
+		if err := validateConfiguredInterfaceReference(cfg, context, name); err != nil {
 			return err
 		}
 	}

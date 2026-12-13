@@ -1,4 +1,4 @@
-# arca-router Configuration Specification (v0.12.x)
+# arca-router Configuration Specification (v0.13.x)
 
 This document specifies the configuration syntax and semantics for arca-router.
 
@@ -34,7 +34,7 @@ arca-router uses Junos-like configuration syntax via `set` commands. Configurati
 
 Only the current command names are part of this specification: `arca-routerd` and `arca`. Obsolete command entrypoints are not maintained.
 
-> v0.12.x requires VPP 26.10. Before upgrading:
+> v0.13.x requires VPP 26.10. Before upgrading:
 >
 > 1. [Check compatibility](docs/compatibility.md)
 > 2. [Back up the configuration](docs/operations/maintenance.md)
@@ -627,9 +627,11 @@ set protocols evpn vni 20010 source-interface ge-0/0/0
 set protocols evpn vni 20010 remote-vtep 198.51.100.20
 ```
 
-VNI values must be between `1` and `16777215`. `type l2` requires `bridge-domain` and may include `vlan-id`; `type l3` requires `routing-instance` and must reference a configured routing instance. Route distinguishers use `<asn>:<number>`, route targets use `target:<asn>:<number>`, source interfaces must reference configured interfaces, multicast groups must be valid multicast IPv4 or IPv6 addresses, and remote VTEPs must be valid unicast IPv4 or IPv6 addresses. `multicast-group` and `remote-vtep` are mutually exclusive. For current VPP dataplane apply, L2 and L3 VNIs require `source-interface` plus either `multicast-group` or `remote-vtep`; `source-address` may be omitted when it can be derived from a configured source-interface address in the same address family as the VXLAN destination. L3 VNIs use the referenced routing-instance table for VXLAN encapsulation and tunnel interface table binding. FRR EVPN generation currently maps route-target intent; FRR derives EVPN route distinguishers from local EVPN state.
+VNI values must be between `1` and `16777215`. `type l2` requires `bridge-domain` and may include `vlan-id`; `type l3` requires `routing-instance` and must reference a configured routing instance. Route distinguishers use `<asn>:<number>`, route targets use `target:<asn>:<number>`, source interfaces must reference configured interfaces, multicast groups must be valid multicast IPv4 or IPv6 addresses, and remote VTEPs must be valid unicast IPv4 or IPv6 addresses. `multicast-group` and `remote-vtep` are mutually exclusive. All VNIs require `source-interface`. Static VNIs also require either `multicast-group` or `remote-vtep`; `source-address` may be omitted when it can be derived from a configured source-interface address in the same address family as the VXLAN destination. Static L3 VNIs use the referenced routing-instance table for VXLAN encapsulation and tunnel interface table binding. FRR EVPN generation currently maps route-target intent; FRR derives EVPN route distinguishers from local EVPN state.
 
-**Known limitation (v0.11)**: EVPN/VXLAN configuration is applied to VPP (VXLAN tunnel and bridge domain) and rendered into the FRR configuration, but FRR EVPN learns VNIs only from kernel VXLAN devices, so it does not see the VPP VXLAN tunnels and EVPN routes are not exchanged. EVPN is not functional end-to-end in v0.11.
+**Dynamic VNIs**: Omit both static endpoints and specify an IPv4 `source-address` to synchronize the VNI automatically. On a dynamic L2 VNI the daemon imports VTEPs and MACs from zebra. Set `access-interface` to a dedicated untagged port without logical units to provision the Linux VNI, attach the VPP port and advertise learned local MACs with timed duplicate suppression. Otherwise supply the kernel VNI externally.
+
+Pair dynamic L2 and L3 VNIs using the same `routing-instance` and IPv4 VTEP. Setting `gateway-address` on the access VNI provisions kernel VNIs, VPP BVIs and Type 5 network statements. Add `gateway-address-v6` for dual stack. The worker manages remote router MACs and equal-cost paths per tenant. Without a gateway, an L3 VNI imports IPv4 routes from an externally provisioned Linux VNI. See the [EVPN lab](docs/vxlan-lab.md).
 
 ---
 
@@ -1360,6 +1362,8 @@ sudo vppctl show interface addr
 ---
 
 ## Version History
+
+- **v0.13.x**: Automatic VPP recovery and dynamic EVPN/VXLAN with dual-stack symmetric IRB
 
 - **v0.12.x**: VPP 26.10
   - v0.12.0: requires the VPP 26.10 release series; arca-routerd checks the VPP version at connect and refuses other release series (24.10 is no longer supported)

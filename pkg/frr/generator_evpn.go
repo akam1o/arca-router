@@ -34,6 +34,11 @@ func GenerateEVPNConfig(cfg *EVPNConfig, neighbors []BGPNeighbor) (string, error
 		fmt.Fprintf(&b, "  neighbor %s activate\n", neighbor.IP)
 	}
 	b.WriteString("  advertise-all-vni\n")
+	if cfg.FreezeDuplicates {
+		// Keep the RFC 7432 detection window and enable timed recovery.
+		b.WriteString("  dup-addr-detection max-moves 5 time 180\n")
+		b.WriteString("  dup-addr-detection freeze 30\n")
+	}
 	for _, vni := range sortedEVPNVNIs(cfg.VNIs) {
 		if vni.Type != "l2" || !evpnVNIHasRouteTargets(vni) {
 			continue
@@ -59,6 +64,9 @@ func convertEVPNConfig(cfg *config.Config, ifaceMapping map[string]string) (*EVP
 		return nil, fmt.Errorf("EVPN requires autonomous-system to be configured in routing-options")
 	}
 
+	if err := cfg.Protocols.EVPN.ValidateGateways(); err != nil {
+		return nil, err
+	}
 	ids := make([]int, 0, len(cfg.Protocols.EVPN.VNIs))
 	for id := range cfg.Protocols.EVPN.VNIs {
 		ids = append(ids, id)
@@ -79,6 +87,9 @@ func convertEVPNConfig(cfg *config.Config, ifaceMapping map[string]string) (*EVP
 			vniID = arcaVNI.VNI
 		}
 		importTargets, exportTargets := evpnRouteTargets(arcaVNI)
+		if arcaVNI.AccessInterface != "" {
+			evpnConfig.FreezeDuplicates = true
+		}
 		sourceInterface := arcaVNI.SourceInterface
 		if mapped, ok := ifaceMapping[sourceInterface]; ok {
 			sourceInterface = mapped
@@ -89,6 +100,8 @@ func convertEVPNConfig(cfg *config.Config, ifaceMapping map[string]string) (*EVP
 			BridgeDomain:       arcaVNI.BridgeDomain,
 			VLANID:             arcaVNI.VLANID,
 			RoutingInstance:    arcaVNI.RoutingInstance,
+			GatewayAddress:     arcaVNI.GatewayAddress,
+			GatewayAddressV6:   arcaVNI.GatewayAddressV6,
 			RouteDistinguisher: arcaVNI.RouteDistinguisher,
 			ImportTargets:      importTargets,
 			ExportTargets:      exportTargets,
@@ -164,6 +177,22 @@ func applyEVPNToVRFs(evpn *EVPNConfig, vrfs []VRFConfig) ([]VRFConfig, error) {
 			AdvertiseIPv4Unicast: true,
 			AdvertiseIPv6Unicast: true,
 		}
+		for _, access := range evpn.VNIs {
+			if access.RoutingInstance == vrf.Name && access.GatewayAddress != "" {
+				_, network, err := net.ParseCIDR(access.GatewayAddress)
+				if err != nil {
+					return nil, err
+				}
+				vrf.EVPN.IPv4Networks = append(vrf.EVPN.IPv4Networks, network.String())
+				if access.GatewayAddressV6 != "" {
+					_, network6, err := net.ParseCIDR(access.GatewayAddressV6)
+					if err != nil {
+						return nil, err
+					}
+					vrf.EVPN.IPv6Networks = append(vrf.EVPN.IPv6Networks, network6.String())
+				}
+			}
+		}
 	}
 	return updated, nil
 }
@@ -186,8 +215,8 @@ func validateEVPNConfig(cfg *EVPNConfig) error {
 			if strings.TrimSpace(vni.BridgeDomain) == "" {
 				return NewInvalidConfigError(fmt.Sprintf("EVPN VNI %d: bridge-domain is required for L2 VNI", vni.VNI))
 			}
-			if vni.RoutingInstance != "" {
-				return NewInvalidConfigError(fmt.Sprintf("EVPN VNI %d: routing-instance is only valid for L3 VNI", vni.VNI))
+			if vni.RoutingInstance != "" && vni.GatewayAddress == "" {
+				return NewInvalidConfigError(fmt.Sprintf("EVPN VNI %d: routing-instance requires gateway-address on an L2 VNI", vni.VNI))
 			}
 		case "l3":
 			if strings.TrimSpace(vni.RoutingInstance) == "" {

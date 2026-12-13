@@ -17,7 +17,7 @@ arca-router は、高速パケット転送を担う VPP（Vector Packet Processi
 - [既存のルータをアップグレードする](docs/operations/maintenance.ja.md)
 - [マニュアル一覧](docs/README.ja.md)
 
-> **v0.12.x** — VPP **26.10 系** が必須です。`arca-routerd` は接続時にほかの系列を拒否します。VPP と arca-router を同時に更新してください。
+> **v0.13.x** — VPP **26.10 系** が必須です。`arca-routerd` は接続時にほかの系列を拒否します。[動的 EVPN/VXLAN の検証手順](docs/vxlan-lab.ja.md)を参照してください。
 
 ## 主な機能
 

@@ -4,7 +4,7 @@ English | [日本語](install.ja.md)
 
 Use a fresh x86_64 lab host with systemd, at least 4 GB RAM and two dedicated NICs in addition to management. For an existing router, start with [backup and upgrade](../operations/maintenance.md).
 
-Download the matching v0.12.x package from [Releases](https://github.com/akam1o/arca-router/releases) into an empty directory. Run the package commands there.
+Download the matching v0.13.x package from [Releases](https://github.com/akam1o/arca-router/releases) into an empty directory. Run the package commands there.
 
 ## Debian 12 / 13
 

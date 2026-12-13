@@ -36,7 +36,13 @@ type VPPPlugin struct {
 	ifaceIndex map[string]uint32
 
 	// vxlanIfIndex maps EVPN VNI → VPP VXLAN tunnel sw_if_index
-	vxlanIfIndex map[int]uint32
+	vxlanIfIndex       map[int]uint32
+	evpnSync           map[int]*dynamicVNI
+	evpnCommand        func(context.Context, string, ...string) ([]byte, error)
+	stopReconciliation func()
+	vppPID             uint32
+	replayAccess       map[int]*evpnAccess
+	resumeEVPN         bool
 
 	// appliedAddrs tracks addresses applied per interface for rollback
 	appliedAddrs map[uint32][]*net.IPNet
@@ -83,6 +89,7 @@ func NewVPPPlugin(client pkgvpp.Client, hwConfig *device.HardwareConfig, log *sl
 		log:               log.With("plugin", "vpp"),
 		ifaceIndex:        make(map[string]uint32),
 		vxlanIfIndex:      make(map[int]uint32),
+		evpnSync:          make(map[int]*dynamicVNI),
 		appliedAddrs:      make(map[uint32][]*net.IPNet),
 		removedInterfaces: make(map[string]uint32),
 	}
@@ -94,7 +101,21 @@ func (p *VPPPlugin) Init(ctx context.Context) error {
 	if err := p.client.Connect(ctx); err != nil {
 		return fmt.Errorf("vpp connect: %w", err)
 	}
+	if probe, ok := p.client.(processProbe); ok {
+		pid, err := probe.ProcessID(ctx)
+		if err != nil {
+			_ = p.client.Close()
+			return fmt.Errorf("identify VPP: %w", err)
+		}
+		p.vppPID = pid
+	}
+	if err := p.discoverInterfaces(ctx); err != nil {
+		p.log.Warn("Failed to list existing interfaces", slog.Any("error", err))
+	}
+	return nil
+}
 
+func (p *VPPPlugin) discoverInterfaces(ctx context.Context) error {
 	// Sync LCP state from VPP
 	if err := p.lcpManager.Sync(ctx); err != nil {
 		p.log.Warn("LCP state sync failed, continuing", slog.Any("error", err))
@@ -103,42 +124,77 @@ func (p *VPPPlugin) Init(ctx context.Context) error {
 
 	// Build interface index from existing VPP interfaces
 	existing, err := p.client.ListInterfaces(ctx)
-	if err != nil {
-		p.log.Warn("Failed to list existing interfaces", slog.Any("error", err))
-	} else {
-		for _, iface := range existing {
-			if iface.PCIAddress != "" {
-				// Map PCI back to Junos name via hardware config
-				for _, hw := range p.hwConfig.Interfaces {
-					if hw.PCI == iface.PCIAddress {
-						p.ifaceIndex[hw.Name] = iface.SwIfIndex
-						break
-					}
-				}
+	for _, iface := range existing {
+		if iface.PCIAddress == "" {
+			continue
+		}
+		for _, hw := range p.hwConfig.Interfaces {
+			if hw.PCI == iface.PCIAddress {
+				p.ifaceIndex[hw.Name] = iface.SwIfIndex
+				break
 			}
 		}
 	}
 
 	p.updateLCPReconciliation(ctx)
-
-	return nil
+	return err
 }
 
 func (p *VPPPlugin) Close() error {
-	return p.client.Close()
+	if p.stopReconciliation != nil {
+		p.stopReconciliation()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	ctx := context.Background()
+	probeErr := p.checkProcess(ctx)
+	err := probeErr
+	retain := make(map[string]bool)
+	for _, v := range p.evpnSync {
+		if v.plan.managedL3 && len(v.irb.routes) > 0 {
+			retain[v.plan.routingInstance] = true
+			p.log.Info("Retaining live EVPN tenant for startup recovery", "vrf", v.plan.routingInstance)
+		}
+	}
+	for _, v := range p.evpnSync {
+		if retain[v.plan.routingInstance] {
+			continue
+		}
+		if p.resumeEVPN && v.resumed {
+			continue // a later startup step failed; leave inherited state intact
+		}
+		if probeErr != nil {
+			// The old indices may now belong to unrelated interfaces.
+			if v.access != nil {
+				v.access.attached = false
+				v.access.bvi, v.access.address, v.access.address6 = 0, nil, nil
+				err = errors.Join(err, p.removeAccess(ctx, v))
+			}
+			continue
+		}
+		err = errors.Join(err, p.removeDynamicVNI(ctx, v))
+	}
+	return errors.Join(err, p.client.Close())
 }
 
 func (p *VPPPlugin) HealthCheck(ctx context.Context) error {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if p.vppPID != 0 {
+		return p.checkProcess(ctx)
+	}
 	_, err := p.client.GetVersion(ctx)
 	return err
 }
 
 // ValidateChanges checks if the proposed interface changes are feasible.
 func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff) error {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	if diff == nil {
 		return nil
 	}
-	if err := validateEVPNChanges(diff); err != nil {
+	if err := p.validateEVPNChanges(diff); err != nil {
 		return err
 	}
 	// Validate added interfaces exist in hardware config
@@ -175,6 +231,14 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if err := p.checkProcess(ctx); err != nil {
+		p.applyFailureRolledBack = true
+		return fmt.Errorf("VPP unavailable for apply: %w", err)
+	}
+	if err := p.checkIRBDrain(diff); err != nil {
+		p.applyFailureRolledBack = true
+		return err
+	}
 
 	// Track changes for potential rollback
 	var rollbackOps []func(context.Context) error
@@ -239,7 +303,7 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	}
 
 	// 5. Apply EVPN/VXLAN overlay state before interfaces are removed.
-	if diff.EVPNChanged {
+	if evpnPlansChanged(diff) {
 		if err := p.applyEVPNChanges(ctx, diff, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("update EVPN/VXLAN dataplane: %w", err), rollbackOps)
 		}
@@ -271,6 +335,9 @@ func (p *VPPPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 		p.applyFailureRolledBack = false
 		p.updateLCPReconciliationLocked(ctx)
 		return nil
+	}
+	if err := p.checkProcess(ctx); err != nil {
+		return fmt.Errorf("cannot roll back on a different VPP instance: %w", err)
 	}
 
 	var rollbackErr error
@@ -304,7 +371,7 @@ func (p *VPPPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 		}
 	}
 
-	if diff.EVPNChanged {
+	if evpnPlansChanged(diff) {
 		if err := p.applyEVPNChanges(ctx, reverseEVPNDiff(diff), nil); err != nil {
 			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("restore EVPN/VXLAN dataplane: %w", err))
 		}
@@ -386,6 +453,11 @@ func (p *VPPPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 
 // CollectState gathers live interface state from VPP.
 func (p *VPPPlugin) CollectState(ctx context.Context) (map[string]*model.InterfaceState, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if err := p.checkProcess(ctx); err != nil {
+		return nil, err
+	}
 	interfaces, err := p.client.ListInterfaces(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list interfaces: %w", err)

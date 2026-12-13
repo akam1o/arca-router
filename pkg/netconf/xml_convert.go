@@ -1053,6 +1053,27 @@ func writeEVPNXML(buf *bytes.Buffer, evpn *config.EVPNConfig) error {
 			buf.WriteString(`</multicast-group>`)
 			buf.WriteString("\n")
 		}
+		if entry.AccessInterface != "" {
+			buf.WriteString(`        <access-interface>`)
+			if err := xml.EscapeText(buf, []byte(entry.AccessInterface)); err != nil {
+				return err
+			}
+			buf.WriteString("</access-interface>\n")
+		}
+		if entry.GatewayAddress != "" {
+			buf.WriteString("        <gateway-address>")
+			if err := xml.EscapeText(buf, []byte(entry.GatewayAddress)); err != nil {
+				return err
+			}
+			buf.WriteString("</gateway-address>\n")
+		}
+		if entry.GatewayAddressV6 != "" {
+			buf.WriteString("        <gateway-address-v6>")
+			if err := xml.EscapeText(buf, []byte(entry.GatewayAddressV6)); err != nil {
+				return err
+			}
+			buf.WriteString("</gateway-address-v6>\n")
+		}
 		if entry.RemoteVTEP != "" {
 			buf.WriteString(`        <remote-vtep>`)
 			if err := xml.EscapeText(buf, []byte(entry.RemoteVTEP)); err != nil {
@@ -1421,6 +1442,9 @@ type xmlEVPNProtocol struct {
 		SourceAddress      string   `xml:"source-address"`
 		MulticastGroup     string   `xml:"multicast-group"`
 		RemoteVTEP         string   `xml:"remote-vtep"`
+		AccessInterface    string   `xml:"access-interface"`
+		GatewayAddress     string   `xml:"gateway-address"`
+		GatewayAddressV6   string   `xml:"gateway-address-v6"`
 	} `xml:"vni"`
 }
 
@@ -1481,6 +1505,9 @@ func evpnConfigFromXML(evpn *xmlEVPNProtocol) *config.EVPNConfig {
 			SourceAddress:      vni.SourceAddress,
 			MulticastGroup:     vni.MulticastGroup,
 			RemoteVTEP:         vni.RemoteVTEP,
+			AccessInterface:    vni.AccessInterface,
+			GatewayAddress:     vni.GatewayAddress,
+			GatewayAddressV6:   vni.GatewayAddressV6,
 		}
 	}
 	return cfgEVPN
@@ -2046,6 +2073,9 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/evpn/vni/source-address":          {},
 	"config/protocols/evpn/vni/multicast-group":         {},
 	"config/protocols/evpn/vni/remote-vtep":             {},
+	"config/protocols/evpn/vni/access-interface":        {},
+	"config/protocols/evpn/vni/gateway-address":         {},
+	"config/protocols/evpn/vni/gateway-address-v6":      {},
 	"config/protocols/ospf":                             {},
 	"config/protocols/ospf/router-id":                   {},
 	"config/protocols/ospf/area":                        {},
@@ -2191,6 +2221,9 @@ var configTextContentPaths = map[string]struct{}{
 	"config/protocols/evpn/vni/source-address":      {},
 	"config/protocols/evpn/vni/multicast-group":     {},
 	"config/protocols/evpn/vni/remote-vtep":         {},
+	"config/protocols/evpn/vni/access-interface":    {},
+	"config/protocols/evpn/vni/gateway-address":     {},
+	"config/protocols/evpn/vni/gateway-address-v6":  {},
 
 	"config/protocols/ospf/router-id":                   {},
 	"config/protocols/ospf/area/name":                   {},

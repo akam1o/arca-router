@@ -50,12 +50,16 @@ func TestGenerateBGPConfigWithEVPN(t *testing.T) {
 	if strings.Contains(got, "vni 20010") {
 		t.Fatalf("global BGP EVPN config should not render L3 VNI route-target block:\n%s", got)
 	}
+	if strings.Contains(got, "dup-addr-detection") {
+		t.Fatal("unexpected global freeze without managed access")
+	}
 }
 
 func TestGenerateFRRConfigConvertsEVPNVNIs(t *testing.T) {
 	cfg := &config.Config{
 		Interfaces: map[string]*config.Interface{
 			"ge-0/0/0": {Units: map[int]*config.Unit{}},
+			"ge-0/0/1": {},
 		},
 		RoutingOptions: &config.RoutingOptions{AutonomousSystem: 65000, RouterID: "192.0.2.1"},
 		Protocols: &config.ProtocolConfig{
@@ -66,6 +70,8 @@ func TestGenerateFRRConfigConvertsEVPNVNIs(t *testing.T) {
 					BridgeDomain:    "BD-10",
 					VRFTarget:       "target:65000:10010",
 					SourceInterface: "ge-0/0/0",
+					SourceAddress:   "192.0.2.1",
+					AccessInterface: "ge-0/0/1",
 				},
 				20010: {
 					VNI:             20010,
@@ -103,6 +109,8 @@ func TestGenerateFRRConfigConvertsEVPNVNIs(t *testing.T) {
 		"router bgp 65000",
 		" address-family l2vpn evpn",
 		"  advertise-all-vni",
+		"  dup-addr-detection max-moves 5 time 180",
+		"  dup-addr-detection freeze 30",
 		"  vni 10010",
 		"   route-target import 65000:10010",
 		"   route-target export 65000:10010",

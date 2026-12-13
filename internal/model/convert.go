@@ -398,6 +398,9 @@ func evpnFromLegacy(old *config.EVPNConfig) *EVPNConfig {
 				SourceAddress:      vni.SourceAddress,
 				MulticastGroup:     vni.MulticastGroup,
 				RemoteVTEP:         vni.RemoteVTEP,
+				AccessInterface:    vni.AccessInterface,
+				GatewayAddress:     vni.GatewayAddress,
+				GatewayAddressV6:   vni.GatewayAddressV6,
 			}
 		}
 	}
@@ -713,6 +716,9 @@ func evpnToLegacy(c *EVPNConfig) *config.EVPNConfig {
 				SourceAddress:      vni.SourceAddress,
 				MulticastGroup:     vni.MulticastGroup,
 				RemoteVTEP:         vni.RemoteVTEP,
+				AccessInterface:    vni.AccessInterface,
+				GatewayAddress:     vni.GatewayAddress,
+				GatewayAddressV6:   vni.GatewayAddressV6,
 			}
 		}
 	}

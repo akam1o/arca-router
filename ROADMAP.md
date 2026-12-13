@@ -234,3 +234,30 @@ Focus: move the dataplane from VPP 24.10 to the VPP 26.10 release series.
     removed the `avf` plugin
 - **RHEL 10 family**
   - Setup guide builds VPP 26.10 RPMs from source
+
+## EVPN/VXLAN milestones
+
+1. Establish a repeatable two-host L2 dataplane test. Verify static VXLAN
+   forwarding, MAC learning, the effective MTU and cleanup using VPP 26.10.
+2. Isolate the control plane. Test VNI discovery, Type 3 (IMET) routes and
+   Type 2 MAC advertisement and withdrawal between two FRR versions.
+3. Connect the planes. Dynamic VNIs automatically import remote
+   VTEPs and MACs into VPP and removes them on withdrawal.
+4. With `access-interface` the plugin provisions the Linux VNI and exports
+   local VPP MACs. The [three-router lab](docs/vxlan-lab.md) verifies full-mesh
+   forwarding, selective withdrawal and rejoining after a VNI config change.
+5. With or without EVPN, the daemon detects VPP replacement and replays committed
+   state with rediscovered interface indices. The isolated restart lab
+   verifies automatic tunnel and MAC recovery.
+6. Persisted startup resumes matching dynamic VNIs after daemon SIGKILL.
+   The three-router lab checks BUM replication, split horizon, withdrawal
+   before a MAC move and an overlapping move triggered by tenant traffic.
+7. The mobility lab exercises repeated moves, per-MAC suppression and timed
+   recovery. IPv4 symmetric IRB passes six-direction forwarding and selective
+   Type 5 withdrawal and restoration using a dedicated L3 VNI.
+8. Managed IRB provisions Linux VNIs and access gateways, originates dual-stack
+   networks and reconciles equal-cost paths. The disposable three-leaf lab
+   exercises forwarding-state adoption, path withdrawal, recovery and drain.
+9. Exercise real daemon SIGKILL with dual-stack tenants, overlapping address
+   spaces across VRFs, and long-running churn. Verify upgrades against FRR
+   and VPP releases for managed IRB deployments.

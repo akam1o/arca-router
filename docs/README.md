@@ -55,6 +55,7 @@ Choose a task below. Start with a dedicated management interface and keep it sep
 ## Development and releases
 
 - [Build and test](development.md)
+- [VXLAN and EVPN lab with two or three routers](vxlan-lab.md)
 - [govpp and VPP compatibility](govpp-compatibility.md)
 - [JSON Schema conventions](json-schema-convention.md)
 - [Release process](release-process.md)
@@ -63,7 +64,7 @@ Choose a task below. Start with a dedicated management interface and keep it sep
 
 ## Historical release records
 
-For historical context only. Use the current installation and upgrade instructions above for v0.12.x.
+For historical context only. Use the current installation and upgrade instructions above for v0.13.x.
 
 - [v0.11 Deferred checks](v0.11-deferred-gates.md)
 - [v0.10 Runbook](v0.10-operational-runbook.md)

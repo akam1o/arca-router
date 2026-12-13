@@ -1,15 +1,16 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.12.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.13.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.12 supports direct, preflighted upgrades from:
+v0.13 supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
+- v0.12.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.12.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.13.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -18,7 +19,7 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.12 requires VPP 26.10, so upgrade VPP and arca-router in one step. On
+v0.13 retains VPP 26.10 from v0.12. If upgrading from VPP 24.10, upgrade VPP and arca-router in one step. On
 Debian, switch the apt source from `fdio/2410` to `fdio/2610` (see
 `docs/vpp-setup-debian.md`), then keep the existing `/etc/vpp/startup.conf`:
 
@@ -28,7 +29,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.12.0-*.deb
+  ./arca-router_0.13.0-*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -74,10 +75,12 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
 
 ## Known Limitations
 
-- **EVPN/VXLAN**: EVPN/VXLAN configuration is applied to VPP (VXLAN tunnel and
-  bridge domain) and rendered into the FRR configuration, but FRR EVPN learns
-  VNIs only from kernel VXLAN devices, so EVPN routes are not exchanged. EVPN is
-  not functional end-to-end in v0.11.
+- **EVPN/VXLAN**: FRR discovers VNIs through kernel VXLAN devices. Static
+  VPP tunnels alone do not exchange EVPN routes. In v0.13 the
+  [EVPN synchronization worker](vxlan-lab.md) automatically imports remote VTEPs and MACs
+  from zebra. With `access-interface` it also provisions the kernel VNI
+  and advertises MACs learned on that VPP port. Paired access and L3 VNIs
+  support dual-stack symmetric IRB over an IPv4 underlay.
 - **Class-of-service**: remains intent-only.
 
 ## Deferred Gates

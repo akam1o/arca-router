@@ -86,6 +86,16 @@ type Client interface {
 	// SetInterfaceL2Bridge attaches or detaches an interface to a bridge domain.
 	SetInterfaceL2Bridge(ctx context.Context, ifIndex uint32, bridgeID uint32, enable bool) error
 
+	// AttachEVPNTunnel uses a shared split-horizon group and disables data-plane learning.
+	AttachEVPNTunnel(ctx context.Context, ifIndex, bridgeID uint32) error
+
+	// SetEVPNMAC provisions or withdraws a tunnel MAC. Movable entries
+	// allow a learning access port to take over the source MAC.
+	SetEVPNMAC(ctx context.Context, ifIndex, bridgeID uint32, mac [6]byte, add, movable bool) error
+
+	// LearnedMACs returns dynamic unicast entries learned on one access port.
+	LearnedMACs(ctx context.Context, ifIndex, bridgeID uint32) (map[[6]byte]bool, error)
+
 	// ListInterfaceCounters returns packet and byte counters by VPP interface index.
 	ListInterfaceCounters(ctx context.Context) (map[uint32]InterfaceCounters, error)
 
@@ -207,12 +217,13 @@ type QoSCapabilities struct {
 
 // BridgeDomain represents a VPP bridge-domain.
 type BridgeDomain struct {
-	ID      uint32
-	Tag     string
-	Flood   bool
-	UUFlood bool
-	Forward bool
-	Learn   bool
+	AgeMinutes uint8
+	ID         uint32
+	Tag        string
+	Flood      bool
+	UUFlood    bool
+	Forward    bool
+	Learn      bool
 }
 
 // VXLANRequest represents the parameters for one VXLAN tunnel.

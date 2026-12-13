@@ -1,4 +1,4 @@
-# arca-router 設定仕様（v0.12.x）
+# arca-router 設定仕様（v0.13.x）
 
 このドキュメントは arca-router の設定構文とセマンティクスを定義します。
 
@@ -34,7 +34,7 @@ arca-router は Junos 風の `set` コマンド構文を採用しています。
 
 この仕様で扱うコマンド名は `arca-routerd` と `arca` のみです。廃止済みの command entrypoint はメンテナンス対象外です。
 
-> v0.12.x は VPP 26.10 系が必須です。更新前に以下を実施してください。
+> v0.13.x は VPP 26.10 系が必須です。更新前に以下を実施してください。
 >
 > 1. [互換性を確認する](docs/compatibility.md)
 > 2. [設定をバックアップする](docs/operations/maintenance.ja.md)
@@ -715,9 +715,11 @@ set protocols evpn vni 20010 source-interface ge-0/0/0
 set protocols evpn vni 20010 remote-vtep 198.51.100.20
 ```
 
-VNI は `1` から `16777215` の範囲です。`type l2` は `bridge-domain` が必須で、必要に応じて `vlan-id` を設定できます。`type l3` は `routing-instance` が必須で、設定済み routing instance を参照する必要があります。Route distinguisher は `<asn>:<number>`、route target は `target:<asn>:<number>` 形式です。`source-interface` は設定済み interface を参照し、`multicast-group` は multicast IPv4 / IPv6 address、`remote-vtep` は unicast IPv4 / IPv6 address である必要があります。`multicast-group` と `remote-vtep` は同時に指定できません。現在の VPP dataplane apply では L2 / L3 VNI に `source-interface` と、`multicast-group` または `remote-vtep` のどちらかが必要です。`source-address` は省略可能で、省略時は VXLAN destination と同じ address family の設定済み source-interface address から導出します。L3 VNI は参照先 routing-instance table を VXLAN encapsulation と tunnel interface table binding に使用します。FRR EVPN 生成では route-target intent を反映し、EVPN route distinguisher は FRR が local EVPN state から導出します。
+VNI は `1` から `16777215` の範囲です。`type l2` は `bridge-domain` が必須で、必要に応じて `vlan-id` を設定できます。`type l3` は `routing-instance` が必須で、設定済み routing instance を参照する必要があります。Route distinguisher は `<asn>:<number>`、route target は `target:<asn>:<number>` 形式です。`source-interface` は設定済み interface を参照し、`multicast-group` は multicast IPv4 / IPv6 address、`remote-vtep` は unicast IPv4 / IPv6 address である必要があります。`multicast-group` と `remote-vtep` は同時に指定できません。すべての VNI に `source-interface` が必要です。静的 VNI では `multicast-group` または `remote-vtep` のどちらかを指定します。`source-address` は省略可能で、省略時は VXLAN destination と同じ address family の設定済み source-interface address から導出します。静的 L3 VNI は参照先 routing-instance table を VXLAN encapsulation と tunnel interface table binding に使用します。FRR EVPN 生成では route-target intent を反映し、EVPN route distinguisher は FRR が local EVPN state から導出します。
 
-**既知の制限（v0.11）**: EVPN/VXLAN configuration は VPP（VXLAN tunnel と bridge domain）に適用され、FRR configuration にも反映されますが、FRR の EVPN は kernel の VXLAN device からしか VNI を学習しないため、VPP の VXLAN tunnel を認識できず EVPN route は交換されません。v0.11 では EVPN は end-to-end で機能しません。
+**動的 VNI**：静的な宛先を両方省略して IPv4 の `source-address` を指定すると、その VNI を自動的に同期します。動的 L2 VNI では zebra から VTEP と MAC を取り込みます。`access-interface` に論理ユニットのないタグなし専用ポートを指定すると、Linux VNI の作成、VPP ポートの接続、学習したローカル MAC の広告、重複時の一時抑制を自動化します。省略時は Linux VNI を別途用意します。
+
+同じ `routing-instance` と IPv4 VTEP を持つ動的 L3 VNI と L2 VNI を設定し、L2 側に `gateway-address` を指定すると、Linux VNI、VPP の BVI、Type 5 用のネットワーク広告を自動構成します。`gateway-address-v6` でデュアルスタックにできます。同期処理は対向ルーター MAC と等コスト経路をテナント単位で管理します。ゲートウェイを指定しない L3 VNI は外部管理の Linux VNI から IPv4 経路を取り込みます。[EVPN の検証手順](docs/vxlan-lab.ja.md)を参照してください。
 
 ---
 
@@ -1427,6 +1429,8 @@ sudo vppctl show interface addr
 ---
 
 ## バージョン履歴
+
+- **v0.13.x**: VPP の自動復旧、デュアルスタック Symmetric IRB に対応した動的 EVPN/VXLAN
 
 - **v0.12.x**: VPP 26.10
   - v0.12.0: VPP 26.10 release series が必須。arca-routerd は接続時に VPP のバージョンを確認し、他の release series を拒否（24.10 はサポート対象外）
