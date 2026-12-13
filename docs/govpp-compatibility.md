@@ -58,7 +58,7 @@ widening the package metadata.
 ### Generated binapi Modules
 
 `scripts/generate-binapi.sh` generates these APIs, plus the type modules they
-import (`ethernet_types`, `fib_types`, `interface_types`, `ip_types`,
+import (`acl_types`, `ethernet_types`, `fib_types`, `interface_types`, `ip_types`,
 `mfib_types`, `vpe_types`):
 
 - `vpe` - VPP control plane (version, CLI)
@@ -67,6 +67,9 @@ import (`ethernet_types`, `fib_types`, `interface_types`, `ip_types`,
 - `ip` - IP address and route management
 - `mpls` - MPLS
 - `l2` - L2 bridging
+- `bond` - Ethernet aggregation and member configuration
+- `lacp` - LACP actor and partner state
+- `acl` - Stateless firewall rules, interface bindings and counter activation
 - `af_packet` - Host netdev (`af_packet`) interfaces
 - `dev` - VPP device infrastructure (`dev_attach`, `dev_create_port_if`), used for the `avf` driver through VPP's `iavf` driver
 - `rdma` - Mellanox RDMA driver
