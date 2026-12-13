@@ -55,3 +55,29 @@ set protocols bgp group WAN import LAB-IN
 ```
 
 受信プレフィックスと実際に選択された経路を比較します。FRR に `(Policy)` が出る場合は両側の入出力ポリシーを確認します。iBGP では両側を同一 AS にし `type internal` を指定します。条件の詳細は[ポリシー設定](../policy-options-guide.md)を参照してください。
+
+## RPKI による経路起点の検証
+
+信頼できる RTR キャッシュを用意します。この例では FRR 10.3 と、既定経路表から IPv4 TCP で接続できるキャッシュ 1 台を使います。Debian 13 では `frr-rpki-rtrlib` を導入し、`/etc/frr/daemons` の既存の `bgpd_options` に `-M rpki` を追加します。メンテナンス時に FRR を再起動し、コミット前に `vtysh -c 'show rpki configuration'` が成功することを確認してください。FRR 8.4 はキャッシュの構文が異なり、この例の `rpki cache tcp` には対応していません。
+
+```text
+set protocols bgp rpki-cache 127.0.0.1:3323
+set policy-options policy-statement ROV term BAD from validation-state invalid
+set policy-options policy-statement ROV term BAD then reject
+set policy-options policy-statement ROV term REST then accept
+set protocols bgp group WAN import ROV
+```
+
+この例はグループの受信ポリシーを置き換えます。既存の制限を維持する場合は、現在の許可条件より前に拒否条件を追加してください。上の例では `invalid` だけを拒否し、`valid` と `unknown`（FRR の `notfound`）を許可します。`validation-state` は BGP の受信ポリシー専用です。再検証のため対象ピアから受信した適用前の経路を保持するのでメモリー使用量が増えます。
+
+```sh
+vtysh -c 'show rpki cache-connection'
+arca show bgp neighbor 192.0.2.2 received-routes
+arca show bgp neighbor 192.0.2.2 filtered-routes
+arca show bgp neighbor 192.0.2.2 routes
+arca show bgp validation 203.0.113.0/24 65002
+```
+
+`routes` は受理した経路、`filtered-routes` は拒否した経路です。拒否理由は RPKI とは限りません。最後のコマンドは、経路のプレフィックスと起点 AS を現在のキャッシュ全体と照合します。拒否時点の履歴ではありません。同期していないキャッシュは `unknown` と区別し、エラーを返します。
+
+FRR 10.3 では、あるプレフィックスへの全経路が拒否されていると、キャッシュの差分更新だけでは再評価されない場合があります。デーモンは 5 分ごとに検証条件を持つピアだけに `soft in` を実行し、セッションを維持したまま保存済みの受信経路を再評価します。経路数が多い場合は CPU 負荷を考慮してください。

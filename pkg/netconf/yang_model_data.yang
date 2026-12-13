@@ -344,6 +344,10 @@ module arca-router {
     }
 
     container bgp {
+      leaf rpki-cache {
+        type string;
+        description "Default routing table RTR cache, IPv4 address:TCP port.";
+      }
       description "BGP protocol configuration";
 
       list group {

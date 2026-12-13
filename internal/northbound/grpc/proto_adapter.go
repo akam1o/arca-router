@@ -466,8 +466,16 @@ func (a *stateServiceAdapter) GetBGPSummaryText(ctx context.Context, _ *apiv1.Ge
 	return &apiv1.GetBGPSummaryTextResponse{Output: output}, nil
 }
 
+func (a *stateServiceAdapter) GetOriginValidation(ctx context.Context, req *apiv1.GetOriginValidationRequest) (*apiv1.GetOriginValidationResponse, error) {
+	state, err := a.server.GetOriginValidation(ctx, req.GetPrefix(), req.GetOriginAs())
+	if err != nil {
+		return nil, err
+	}
+	return &apiv1.GetOriginValidationResponse{ValidationState: state}, nil
+}
+
 func (a *stateServiceAdapter) GetBGPNeighborText(ctx context.Context, req *apiv1.GetBGPNeighborTextRequest) (*apiv1.GetBGPNeighborTextResponse, error) {
-	output, err := a.server.GetBGPNeighborText(ctx, req.GetPeerAddress())
+	output, err := a.server.GetBGPRoutesText(ctx, req.GetPeerAddress(), req.GetRouteView())
 	if err != nil {
 		return nil, stateStatusError(err)
 	}

@@ -74,6 +74,27 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
+## RPKI origin validation lab (v0.16 development)
+
+On Debian 13 with FRR 10.3 and `frr-rpki-rtrlib`, isolated `bgpd` and
+`zebra` processes received one announcement for `203.0.113.0/24` from
+AS 65002. A test RTR cache changed the authorized origin from 65002 to
+65003, removed the record, then restored 65002. Three consecutive runs
+passed all four states: valid, invalid, unknown, valid. The invalid path
+appeared in `filtered-routes` and disappeared from the Linux FIB. ICMP
+reached the remote namespace only in the three accepted states.
+
+The lab calls the daemon's inbound refresh helper directly after VRP
+withdrawal instead of waiting for the five-minute timer. It tests generated
+configuration, the live cache reader and Linux forwarding, not VPP forwarding
+or an installed daemon upgrade. Run on a disposable Linux host with Python
+3.12+, FRR and the RPKI module:
+
+```sh
+go test -c -o ./rpki.test ./pkg/frr
+sudo env ARCA_RPKI_LAB="$PWD/scripts/rpki-lab.py" ./rpki.test -test.run '^TestRPKILab$' -test.v
+```
+
 ## Traffic management lab (v0.15 development)
 
 Three isolated VPP routers per host ran `scripts/irb-lab.py` with `--ipfix`.

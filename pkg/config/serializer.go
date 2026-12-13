@@ -550,6 +550,9 @@ func writeBGP(b *strings.Builder, bgp *BGPConfig) {
 	if bgp == nil {
 		return
 	}
+	if bgp.RPKICache != "" {
+		writeLine(b, "set protocols bgp rpki-cache %s", bgp.RPKICache)
+	}
 	for _, groupName := range sortedKeys(bgp.Groups) {
 		group := bgp.Groups[groupName]
 		if group == nil {
@@ -679,6 +682,9 @@ func writePolicyTerm(b *strings.Builder, policyName string, term *PolicyTerm) {
 		}
 		if term.From.Neighbor != "" {
 			writeLine(b, "%s from neighbor %s", base, term.From.Neighbor)
+		}
+		if term.From.ValidationState != "" {
+			writeLine(b, "%s from validation-state %s", base, term.From.ValidationState)
 		}
 		if term.From.ASPath != "" {
 			writeLine(b, "%s from as-path %s", base, EscapeValue(term.From.ASPath))

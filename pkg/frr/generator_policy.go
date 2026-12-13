@@ -181,6 +181,7 @@ func convertPolicyStatementsWithMapping(policyStatementsMap map[string]*config.P
 
 			// Convert match conditions
 			if term.From != nil {
+				entry.ValidationState = term.From.ValidationState
 				if len(term.From.PrefixLists) > 0 {
 					// Expand prefix-list references to include IPv6 variants if they exist
 					expandedLists := make([]string, 0, len(term.From.PrefixLists)*2)
@@ -453,6 +454,15 @@ func GenerateRouteMapConfig(routeMaps []RouteMap, prefixLists []PrefixList) (str
 				fmt.Fprintf(&b, " match peer %s\n", entry.MatchNeighbor)
 			}
 
+			if state := entry.ValidationState; state != "" {
+				if !config.ValidOriginState(state) {
+					return "", fmt.Errorf("invalid RPKI validation state %q", state)
+				}
+				if state == "unknown" {
+					state = "notfound"
+				}
+				fmt.Fprintf(&b, " match rpki %s\n", state)
+			}
 			if entry.MatchASPath != "" {
 				fmt.Fprintf(&b, " match as-path %s\n", entry.MatchASPath)
 			}

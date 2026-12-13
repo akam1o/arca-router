@@ -2,8 +2,39 @@ package frr
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/netip"
 )
+
+// RefreshOriginPolicies replays retained Adj-RIB-In entries without
+// resetting sessions or refreshing unrelated peers and outbound policies.
+func RefreshOriginPolicies(ctx context.Context, cfg *Config) error {
+	if cfg == nil || cfg.BGP == nil || cfg.BGP.RPKICache == "" {
+		return nil
+	}
+	var failures []error
+	for _, peer := range cfg.BGP.Neighbors {
+		if !peer.SoftReconfigurationInbound {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		addr, err := netip.ParseAddr(peer.IP)
+		if err != nil || addr.Zone() != "" {
+			return fmt.Errorf("invalid RPKI peer %q", peer.IP)
+		}
+		family := "ipv4"
+		if addr.Is6() {
+			family = "ipv6"
+		}
+		if _, err := runVtyshCommand(ctx, fmt.Sprintf("clear bgp %s unicast %s soft in", family, addr)); err != nil {
+			failures = append(failures, fmt.Errorf("revalidate %s: %w", addr, err))
+		}
+	}
+	return errors.Join(failures...)
+}
 
 // SoftRefreshBGP asks every BGP peer to resend its routes and re-advertises
 // ours, so import and export policy changes take effect immediately as they do
@@ -66,6 +97,13 @@ func NewFileApplierWithPreparer(reloader *Reloader, preparer VRRPSystemPreparer)
 
 // ApplyConfig writes, validates, and reloads the generated FRR config file.
 func (a *FileApplier) ApplyConfig(ctx context.Context, configContent string, cfg *Config) error {
+	// vtysh's offline syntax check knows RPKI commands even when bgpd
+	// has not loaded the optional module. Check before overwriting frr.conf.
+	if cfg != nil && cfg.BGP != nil && cfg.BGP.RPKICache != "" {
+		if _, err := runVtyshCommand(ctx, "show rpki configuration"); err != nil {
+			return fmt.Errorf("RPKI unavailable: enable the bgpd rpki module (-M rpki): %w", err)
+		}
+	}
 	if err := prepareVRRPSystem(ctx, a.vrrpPreparer, cfg); err != nil {
 		return err
 	}

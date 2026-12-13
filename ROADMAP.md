@@ -18,12 +18,12 @@ working dataplane behavior.
 
 ### v0.16.0 - Internet Edge
 
-- Add RPKI origin validation to BGP import policy and expose validation
-  state for accepted and rejected routes.
+- Verify RPKI import policy through live daemon reloads, IPv6 forwarding,
+  cache outages and recovery. Check compatibility with FRR 8.4 cache syntax.
 - Map BGP FlowSpec rules to VPP filters and policers. Remove the associated
   dataplane rules on withdrawal.
 - Add NAT44 and NAT64 with session and address-pool statistics.
-- **Verify:** Exercise origin-state changes, FlowSpec withdrawal and
+- **Verify:** Exercise FlowSpec withdrawal and
   bidirectional translation, including pool exhaustion and session expiry.
 
 ### v0.17.0 - Service Provider Routing

@@ -253,6 +253,10 @@ func (f *fakeInteractiveClient) GetRouteText(ctx context.Context, protoFilter, a
 	return f.routeText, nil
 }
 
+func (f *fakeInteractiveClient) GetOriginValidation(context.Context, string, uint32) (string, error) {
+	return "valid", nil
+}
+
 func (f *fakeInteractiveClient) GetBGPSummaryText(ctx context.Context) (string, error) {
 	if f.bgpSummaryText == "" {
 		return "bgp summary output\n", nil
@@ -260,7 +264,7 @@ func (f *fakeInteractiveClient) GetBGPSummaryText(ctx context.Context) (string, 
 	return f.bgpSummaryText, nil
 }
 
-func (f *fakeInteractiveClient) GetBGPNeighborText(ctx context.Context, peerAddress string) (string, error) {
+func (f *fakeInteractiveClient) GetBGPRoutesText(ctx context.Context, peerAddress, view string) (string, error) {
 	if f.bgpNeighborText == "" {
 		return "bgp neighbor output\n", nil
 	}

@@ -330,6 +330,7 @@ type VRRPGroup struct {
 
 // BGPConfig represents BGP protocol configuration
 type BGPConfig struct {
+	RPKICache string `json:"rpki-cache,omitempty"`
 	// Groups holds BGP group configurations
 	Groups map[string]*BGPGroup `json:"groups,omitempty"`
 }
@@ -453,6 +454,7 @@ type PolicyTerm struct {
 
 // PolicyMatchConditions represents match conditions in a policy term
 type PolicyMatchConditions struct {
+	ValidationState string `json:"validation-state,omitempty"`
 	// PrefixLists holds prefix-list names to match
 	PrefixLists []string `json:"prefix-lists,omitempty"`
 

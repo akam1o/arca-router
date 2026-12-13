@@ -141,6 +141,7 @@ service DiagnosticService {
 
   // GetBGPNeighborText returns FRR BGP neighbor detail output for diagnostic display.
   rpc GetBGPNeighborText(GetBGPNeighborTextRequest) returns (GetBGPNeighborTextResponse);
+  rpc GetOriginValidation(GetOriginValidationRequest) returns (GetOriginValidationResponse);
 
   // GetOSPFNeighborsText returns FRR OSPF neighbor output for diagnostic display.
   rpc GetOSPFNeighborsText(GetOSPFNeighborsTextRequest) returns (GetOSPFNeighborsTextResponse);
@@ -398,10 +399,21 @@ message GetBGPSummaryTextResponse {
 
 message GetBGPNeighborTextRequest {
   string peer_address = 1;
+  // Empty for neighbor detail, or routes, received-routes, filtered-routes.
+  string route_view = 2;
 }
 
 message GetBGPNeighborTextResponse {
   string output = 1;
+}
+
+message GetOriginValidationRequest {
+  string prefix = 1;
+  uint32 origin_as = 2;
+}
+
+message GetOriginValidationResponse {
+  string validation_state = 1;
 }
 
 message GetOSPFNeighborsTextRequest {

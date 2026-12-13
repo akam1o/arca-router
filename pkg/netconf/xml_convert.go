@@ -902,6 +902,13 @@ func writeBGPXML(buf *bytes.Buffer, bgp *config.BGPConfig) error {
 	buf.WriteString(`    <bgp>`)
 	buf.WriteString("\n")
 
+	if bgp.RPKICache != "" {
+		buf.WriteString("      <rpki-cache>")
+		if err := xml.EscapeText(buf, []byte(bgp.RPKICache)); err != nil {
+			return err
+		}
+		buf.WriteString("</rpki-cache>\n")
+	}
 	if len(bgp.Groups) > 0 {
 		for _, groupName := range sortedStringKeys(bgp.Groups) {
 			group := bgp.Groups[groupName]
@@ -1778,7 +1785,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 		Protocols *struct {
 			BFD *xmlBFDProtocol `xml:"bfd"`
 			BGP *struct {
-				Groups []struct {
+				RPKICache string `xml:"rpki-cache"`
+				Groups    []struct {
 					Name      string `xml:"name"`
 					Type      string `xml:"type"`
 					Import    string `xml:"import"`
@@ -2011,7 +2019,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 		// BGP
 		if root.Protocols.BGP != nil {
 			cfg.Protocols.BGP = &config.BGPConfig{
-				Groups: make(map[string]*config.BGPGroup),
+				RPKICache: root.Protocols.BGP.RPKICache,
+				Groups:    make(map[string]*config.BGPGroup),
 			}
 
 			for _, group := range root.Protocols.BGP.Groups {
@@ -2260,6 +2269,7 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/bfd/peer/passive-mode":            {},
 	"config/protocols/bfd/peer/shutdown":                {},
 	"config/protocols/bgp":                              {},
+	"config/protocols/bgp/rpki-cache":                   {},
 	"config/protocols/bgp/group":                        {},
 	"config/protocols/bgp/group/name":                   {},
 	"config/protocols/bgp/group/type":                   {},
@@ -2356,6 +2366,7 @@ var allowedConfigElementPaths = map[string]struct{}{
 }
 
 var configTextContentPaths = map[string]struct{}{
+	"config/protocols/bgp/rpki-cache":                    {},
 	"config/interfaces/interface/aggregate":              {},
 	"config/interfaces/interface/lacp":                   {},
 	"config/interfaces/interface/unit/vlan-id":           {},
@@ -2730,6 +2741,15 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 	// Create a copy of existing to avoid mutating original
 	merged := *existing
 	merged.IPFIX = existing.IPFIX.Clone()
+	if existing.Protocols != nil && edit.Protocols != nil && edit.Protocols.BGP != nil {
+		protocols := *existing.Protocols
+		if protocols.BGP != nil {
+			bgp := *protocols.BGP
+			bgp.Groups = maps.Clone(bgp.Groups)
+			protocols.BGP = &bgp
+		}
+		merged.Protocols = &protocols
+	}
 	if cos := existing.ClassOfService; cos != nil && edit.ClassOfService != nil {
 		copy := *cos
 		copy.ForwardingClasses = maps.Clone(cos.ForwardingClasses)
@@ -2942,6 +2962,9 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 				existing.Protocols.BGP = &config.BGPConfig{
 					Groups: make(map[string]*config.BGPGroup),
 				}
+			}
+			if edit.Protocols.BGP.RPKICache != "" {
+				existing.Protocols.BGP.RPKICache = edit.Protocols.BGP.RPKICache
 			}
 			if existing.Protocols.BGP.Groups == nil {
 				existing.Protocols.BGP.Groups = make(map[string]*config.BGPGroup)
@@ -3449,6 +3472,9 @@ func countConfigElements(cfg *config.Config) int {
 		}
 		if cfg.Protocols.BGP != nil {
 			count++ // <bgp>
+			if cfg.Protocols.BGP.RPKICache != "" {
+				count++
+			}
 			for _, group := range cfg.Protocols.BGP.Groups {
 				count += 2 // <group> + <name>
 				if group.Type != "" {

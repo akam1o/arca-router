@@ -122,6 +122,8 @@ Show subcommands:
   bgp neighbors               Show BGP neighbor status
   bgp summary                 Show raw BGP summary
   bgp neighbor <ip>           Show raw BGP neighbor details
+  bgp neighbor <ip> routes|received-routes|filtered-routes
+  bgp validation <prefix> <asn>  Check current RPKI origin state
   ospf neighbor               Show OSPFv2 neighbors
   ospf3 neighbor              Show OSPFv3 neighbors
   vrrp                        Show VRRP status
@@ -393,10 +395,16 @@ func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFl
 
 	case "bgp":
 		if len(args) < 2 {
-			fmt.Fprintf(os.Stderr, "Error: 'show bgp' requires a subcommand (neighbors, summary, or neighbor)\n")
+			fmt.Fprintf(os.Stderr, "Error: 'show bgp' requires a subcommand (neighbors, summary, neighbor, or validation)\n")
 			return ExitUsageError
 		}
 		switch args[1] {
+		case "validation":
+			if err := showOriginValidation(ctx, client, args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				return ExitOperationError
+			}
+			return ExitSuccess
 		case "neighbors":
 			if len(args) > 2 {
 				fmt.Fprintf(os.Stderr, "Error: 'show bgp neighbors' does not accept extra arguments\n")
@@ -418,11 +426,15 @@ func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFl
 			printCommandOutput(output)
 			return ExitSuccess
 		case "neighbor":
-			if len(args) < 3 {
-				fmt.Fprintf(os.Stderr, "Error: 'show bgp neighbor' requires an IP address\n")
+			if len(args) < 3 || len(args) > 4 {
+				fmt.Fprintf(os.Stderr, "Error: show bgp neighbor <ip> [routes|received-routes|filtered-routes]\n")
 				return ExitUsageError
 			}
-			output, err := client.GetBGPNeighborText(ctx, args[2])
+			view := ""
+			if len(args) == 4 {
+				view = args[3]
+			}
+			output, err := client.GetBGPRoutesText(ctx, args[2], view)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				return ExitOperationError

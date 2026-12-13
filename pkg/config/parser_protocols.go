@@ -453,6 +453,13 @@ func (p *Parser) parseBGP(pc *ProtocolConfig) error {
 	p.nextToken()
 
 	switch param {
+	case "rpki-cache":
+		if p.current.Type != TokenWord {
+			return p.error("expected RTR cache IP:port")
+		}
+		pc.BGP.RPKICache = p.current.Value
+		p.nextToken()
+		return nil
 	case "group":
 		return p.parseBGPGroup(pc.BGP)
 	default:

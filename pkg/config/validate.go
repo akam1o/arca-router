@@ -34,6 +34,9 @@ func (c *Config) Validate() error {
 		)
 	}
 
+	if err := c.ValidateRPKI(); err != nil {
+		return err
+	}
 	// Validate system configuration
 	if err := c.ValidateIPFIX(); err != nil {
 		return err

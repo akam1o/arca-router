@@ -201,7 +201,8 @@ type VRRPGroup struct {
 
 // BGPConfig represents BGP configuration.
 type BGPConfig struct {
-	Groups map[string]*BGPGroup `json:"groups,omitempty"`
+	RPKICache string               `json:"rpki-cache,omitempty"`
+	Groups    map[string]*BGPGroup `json:"groups,omitempty"`
 }
 
 // BGPGroup represents a BGP peer group.
@@ -296,10 +297,11 @@ type PolicyTerm struct {
 
 // PolicyMatchConditions represents match conditions.
 type PolicyMatchConditions struct {
-	PrefixLists []string `json:"prefix-lists,omitempty"`
-	Protocol    string   `json:"protocol,omitempty"`
-	Neighbor    string   `json:"neighbor,omitempty"`
-	ASPath      string   `json:"as-path,omitempty"`
+	PrefixLists     []string `json:"prefix-lists,omitempty"`
+	Protocol        string   `json:"protocol,omitempty"`
+	Neighbor        string   `json:"neighbor,omitempty"`
+	ASPath          string   `json:"as-path,omitempty"`
+	ValidationState string   `json:"validation-state,omitempty"`
 }
 
 // PolicyActions represents policy actions.

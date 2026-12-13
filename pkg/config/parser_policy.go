@@ -214,6 +214,16 @@ func (p *Parser) parsePolicyMatchConditions(term *PolicyTerm) error {
 		term.From.Neighbor = neighbor
 		return nil
 
+	case "validation-state":
+		if p.current.Type != TokenWord || !ValidOriginState(p.current.Value) {
+			return p.error("expected valid, invalid or unknown")
+		}
+		if term.From == nil {
+			term.From = &PolicyMatchConditions{}
+		}
+		term.From.ValidationState = p.current.Value
+		p.nextToken()
+		return nil
 	case "as-path":
 		// Expect AS path regex
 		if p.current.Type != TokenWord && p.current.Type != TokenString {

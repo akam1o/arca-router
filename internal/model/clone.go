@@ -296,7 +296,7 @@ func (c *BGPConfig) Clone() *BGPConfig {
 	if c == nil {
 		return nil
 	}
-	clone := &BGPConfig{}
+	clone := &BGPConfig{RPKICache: c.RPKICache}
 	if c.Groups != nil {
 		clone.Groups = make(map[string]*BGPGroup, len(c.Groups))
 		for name, group := range c.Groups {
@@ -467,10 +467,11 @@ func (p *PolicyMatchConditions) Clone() *PolicyMatchConditions {
 		return nil
 	}
 	return &PolicyMatchConditions{
-		PrefixLists: append([]string(nil), p.PrefixLists...),
-		Protocol:    p.Protocol,
-		Neighbor:    p.Neighbor,
-		ASPath:      p.ASPath,
+		PrefixLists:     append([]string(nil), p.PrefixLists...),
+		Protocol:        p.Protocol,
+		Neighbor:        p.Neighbor,
+		ASPath:          p.ASPath,
+		ValidationState: p.ValidationState,
 	}
 }
 

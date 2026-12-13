@@ -18,6 +18,9 @@ func GenerateFRRConfig(cfg *config.Config) (*Config, error) {
 		return nil, fmt.Errorf("config is nil")
 	}
 
+	if err := cfg.ValidateRPKI(); err != nil {
+		return nil, err
+	}
 	// Get hostname from system config (may be empty if system is not configured)
 	hostname := ""
 	if cfg.System != nil {
@@ -446,6 +449,7 @@ func convertBGPConfig(cfg *config.Config, ifaceMapping map[string]string) (*BGPC
 	}
 
 	frrBGP := &BGPConfig{
+		RPKICache:   arcaBGP.RPKICache,
 		ASN:         asn,
 		RouterID:    cfg.RoutingOptions.RouterID,
 		Neighbors:   make([]BGPNeighbor, 0),
@@ -508,6 +512,7 @@ func convertBGPConfig(cfg *config.Config, ifaceMapping map[string]string) (*BGPC
 					return nil, fmt.Errorf("BGP group references import policy '%s' but policy-statement does not exist", group.Import)
 				}
 				frrNeighbor.RouteMapIn = group.Import
+				frrNeighbor.SoftReconfigurationInbound = cfg.PolicyOptions.PolicyStatements[group.Import].UsesRPKI()
 			}
 			if group.Export != "" {
 				if cfg.PolicyOptions == nil || cfg.PolicyOptions.PolicyStatements == nil {

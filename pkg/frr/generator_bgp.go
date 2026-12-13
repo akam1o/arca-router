@@ -5,6 +5,8 @@ import (
 	"net"
 	"sort"
 	"strings"
+
+	"github.com/akam1o/arca-router/pkg/config"
 )
 
 // GenerateBGPConfig generates FRR BGP configuration from BGPConfig.
@@ -19,6 +21,13 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 
 	var b strings.Builder
 
+	if cfg.RPKICache != "" {
+		addr, err := config.ParseRPKICache(cfg.RPKICache)
+		if err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "rpki\n rpki cache tcp %s %d preference 1\nexit\n!\n", addr.Addr(), addr.Port())
+	}
 	// Router BGP section
 	b.WriteString("!\n")
 	fmt.Fprintf(&b, "router bgp %d\n", cfg.ASN)
@@ -65,6 +74,9 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 		for _, n := range neighbors {
 			if !n.IsIPv6 {
 				fmt.Fprintf(&b, "  neighbor %s activate\n", n.IP)
+				if n.SoftReconfigurationInbound {
+					fmt.Fprintf(&b, "  neighbor %s soft-reconfiguration inbound\n", n.IP)
+				}
 
 				// Apply route-maps (import/export policies)
 				if n.RouteMapIn != "" {
@@ -87,6 +99,9 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 		for _, n := range neighbors {
 			if n.IsIPv6 {
 				fmt.Fprintf(&b, "  neighbor %s activate\n", n.IP)
+				if n.SoftReconfigurationInbound {
+					fmt.Fprintf(&b, "  neighbor %s soft-reconfiguration inbound\n", n.IP)
+				}
 
 				// Apply route-maps (import/export policies)
 				if n.RouteMapIn != "" {
