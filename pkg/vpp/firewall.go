@@ -28,6 +28,7 @@ type FilterPolicy struct {
 }
 type Filters [2][2]FilterPolicy // input/output, inet/inet6
 type AppliedFilter struct {
+	Offset    map[string]uint64
 	Index     uint32
 	Labels    []string
 	Direction int
@@ -239,7 +240,7 @@ func (c *govppClient) FilterCounters(filters []AppliedFilter) (map[string]uint64
 			if label == "" {
 				continue
 			}
-			result[label] = 0
+			result[label] = filter.Offset[label]
 			for _, worker := range stats {
 				if i < len(worker) {
 					result[label] += worker[i].Packets()

@@ -257,23 +257,51 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	p.applyFailureRolledBack = false
 	p.etherUndo = nil
 	ether := hasEthernet(diff.OldConfig) || hasEthernet(diff.NewConfig)
+	snapshots := filterSnapshots{}
 	if ether {
 		if err := checkEthernetChange(diff); err != nil {
 			return p.rollbackApplyError(ctx, err, nil)
 		}
-		diff = engine.ComputeDiff(expandUnits(diff.OldConfig), expandUnits(diff.NewConfig))
+		next := expandUnits(diff.NewConfig)
+		old, err := p.retireUnits(ctx, expandUnits(diff.OldConfig), next, &rollbackOps, snapshots)
+		if err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+		diff = engine.ComputeDiff(old, next)
 	}
 
 	// 1. Create new interfaces
-	for _, name := range portOrder(diff.InterfacesAdded, false) {
+	added := portOrder(diff.InterfacesAdded, false)
+	for _, name := range added {
 		ifaceCfg := diff.InterfacesAdded[name]
+		if portKind(name, ifaceCfg) != 0 {
+			continue
+		}
 		if err := p.createPort(ctx, name, ifaceCfg, diff.NewConfig, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("create interface %s: %w", name, err), rollbackOps)
 		}
 	}
 	if ether {
-		if err := p.updateFilters(ctx, diff, &rollbackOps, false); err != nil {
+		if err := p.changeMembers(ctx, diff.OldConfig, diff.NewConfig, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+		for _, name := range added {
+			iface := diff.InterfacesAdded[name]
+			if portKind(name, iface) != 0 {
+				if err := p.createPort(ctx, name, iface, diff.NewConfig, &rollbackOps); err != nil {
+					return p.rollbackApplyError(ctx, fmt.Errorf("create interface %s: %w", name, err), rollbackOps)
+				}
+			}
+		}
+		if err := p.updateFilters(ctx, diff, &rollbackOps, false, snapshots); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+		for _, name := range added {
+			if portKind(name, diff.InterfacesAdded[name]) == 2 {
+				if err := p.client.SetInterfaceUp(ctx, p.ifaceIndex[name]); err != nil {
+					return p.rollbackApplyError(ctx, err, rollbackOps)
+				}
+			}
 		}
 	}
 
@@ -342,7 +370,7 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 
 	// 6. Remove interfaces (remove addresses, LCP, then disable)
 	if ether {
-		if err := p.updateFilters(ctx, diff, &rollbackOps, true); err != nil {
+		if err := p.updateFilters(ctx, diff, &rollbackOps, true, snapshots); err != nil {
 			return p.rollbackApplyError(ctx, err, rollbackOps)
 		}
 	}
@@ -1180,6 +1208,9 @@ func (p *VPPPlugin) ensureLinuxVRF(ctx context.Context, plan routingInstancePlan
 // setLinuxVRFMaster moves the LCP tap of an interface into the Linux VRF of
 // its routing instance, or back to the default VRF when vrfName is empty.
 func (p *VPPPlugin) setLinuxVRFMaster(ctx context.Context, name, vrfName string) error {
+	if strings.Contains(name, ".") {
+		return nil // Routed units are VPP-only; the parent LCP stays in its VRF.
+	}
 	manager, ok := p.client.(linuxVRFManager)
 	if !ok {
 		return nil

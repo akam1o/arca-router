@@ -95,6 +95,7 @@ type EtcdSyncConfig struct {
 type InterfaceConfig struct {
 	Aggregate   string        `json:"aggregate,omitempty"`
 	LACP        bool          `json:"lacp,omitempty"`
+	LACPPassive bool          `json:"lacp-passive,omitempty"`
 	Description string        `json:"description,omitempty"`
 	Units       map[int]*Unit `json:"units,omitempty"`
 }

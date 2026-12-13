@@ -776,6 +776,9 @@ func validateRoutingInstance(cfg *Config, name string, instance *RoutingInstance
 		exportTargetCount++
 	}
 	for _, ifName := range instance.Interfaces {
+		if strings.Contains(ifName, ".") {
+			continue // ValidateEthernet checks the parent and tagged unit.
+		}
 		if err := validateConfiguredInterfaceReference(cfg, fmt.Sprintf("Routing instance %s", name), ifName); err != nil {
 			return err
 		}

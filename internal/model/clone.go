@@ -156,7 +156,7 @@ func (c *InterfaceConfig) Clone() *InterfaceConfig {
 	if c == nil {
 		return nil
 	}
-	clone := &InterfaceConfig{Description: c.Description, Aggregate: c.Aggregate, LACP: c.LACP}
+	clone := &InterfaceConfig{Description: c.Description, Aggregate: c.Aggregate, LACP: c.LACP, LACPPassive: c.LACPPassive}
 	if c.Units != nil {
 		clone.Units = make(map[int]*Unit, len(c.Units))
 		for unitNum, unit := range c.Units {

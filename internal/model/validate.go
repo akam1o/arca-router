@@ -220,6 +220,9 @@ func (c *RouterConfig) validateRoutingInstances() error {
 			exportTargetCount++
 		}
 		for _, ifName := range instance.Interfaces {
+			if strings.Contains(ifName, ".") {
+				continue // ValidateEthernet checks the parent and tagged unit.
+			}
 			if err := c.validateInterfaceReference(fmt.Sprintf("routing-instance %s", name), ifName); err != nil {
 				return err
 			}

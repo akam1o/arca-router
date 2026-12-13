@@ -789,7 +789,7 @@ module arca-router {
     // Instead, we rely on the IETF model's description leaf
 
     leaf aggregate { type string; }
-    leaf lacp { type enumeration { enum active; } }
+    leaf lacp { type enumeration { enum active; enum passive; } }
     container units {
       description "Logical units (sub-interfaces) for this interface";
 

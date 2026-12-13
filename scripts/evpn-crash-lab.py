@@ -167,6 +167,7 @@ set protocols evpn vni 10020 access-interface ge-0/0/1
 def ethernet_upgrade(root, previous, client, cli, start):
     # Keep readline history and the test configuration in this mount namespace.
     run("mount", "-t", "tmpfs", "tmpfs", "/tmp")
+    run("mount", "-t", "sysfs", "sysfs", "/sys")
     os.environ["HOME"] = str(root)
     Path("router.conf").write_text("""set system host-name upgrade-test
 set interfaces ge-0/0/0 description member0
@@ -243,24 +244,38 @@ set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
     if run(*args, "show", "configuration") != before or "198.51.100.1/24" not in cli("show", "interface", "address"):
         raise RuntimeError("v0.13 configuration changed")
     print("PASS: v0.13 SQLite upgrade without source configuration", flush=True)
-    commands = """configure
+    def commit(lines):
+        commands = f"configure\n{lines}\ncommit and-quit\nexit\n"
+        result = sp.run(args, input=commands, capture_output=True, text=True, timeout=20)
+        if "commit complete" not in result.stdout or "Error:" in result.stderr:
+            raise RuntimeError((result.stdout, result.stderr))
+
+    commit("""
 set interfaces ge-0/0/0 ether-options 802.3ad ae0
 set interfaces ge-0/0/1 ether-options 802.3ad ae0
-set interfaces ae0 aggregated-ether-options lacp active
+set interfaces ae0 aggregated-ether-options lacp passive
 set interfaces ae0 unit 7 vlan-id 20
+set routing-instances BLUE instance-type vrf
+set routing-instances BLUE interface ae0.7
 set interfaces ae0 unit 7 family inet address 192.0.2.1/24
 set firewall family inet filter EDGE term deny from source-address 192.0.2.3/32
 set firewall family inet filter EDGE term deny then discard
 set firewall family inet filter EDGE term rest then accept
-set interfaces ae0 unit 7 family inet filter input EDGE
-commit and-quit
-exit
-"""
-    result = sp.run(args, input=commands, capture_output=True, text=True, timeout=20)
-    if "commit complete" not in result.stdout:
+set interfaces ae0 unit 7 family inet filter input EDGE""")
+    wait(proc, restored)
+    forwarding()
+    commit("""set interfaces ae0 unit 7 vlan-id 21
+set interfaces ae0 aggregated-ether-options lacp active
+delete interfaces ge-0/0/0 ether-options""")
+    if "BondEthernet0.21" not in cli("show", "interface", "address"):
+        raise RuntimeError("missing replacement VLAN")
+    result = sp.run(args, input="configure\nrollback 1\n",
+                    capture_output=True, text=True, timeout=20)
+    if "rollback complete" not in result.stdout or "Error:" in result.stderr:
         raise RuntimeError((result.stdout, result.stderr))
     wait(proc, restored)
     forwarding()
+    print("PASS: CLI retag, mode and member change, rollback 1", flush=True)
     proc.kill()
     proc.wait()
     forwarding()

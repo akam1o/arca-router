@@ -7,6 +7,10 @@ import (
 
 func TestRejectInvalidEthernet(t *testing.T) {
 	for _, text := range []string{
+		"set interfaces ae0 aggregated-ether-options lacp auto",
+		"set interfaces ge-0/0/1 unit 7 family inet address 192.0.2.1/24\nset routing-instances BLUE interface ge-0/0/1.7",
+		"set interfaces ge-0/0/1 unit 7 vlan-id 20\nset interfaces ge-0/0/1 unit 7 family inet address 192.0.2.1/24\nset routing-instances BLUE interface ge-0/0/1.20",
+		"set interfaces ge-0/0/1 unit 7 vlan-id 20\nset interfaces ge-0/0/1 unit 7 family inet address 192.0.2.1/24\nset routing-instances BLUE interface ge-0/0/1.7\nset routing-instances RED interface ge-0/0/1.7",
 		"set interfaces ge-0/0/1 ether-options 802.3ad ae0",
 		"set interfaces ae0 aggregated-ether-options lacp active",
 		"set interfaces ge-0/0/1 unit 1 vlan-id 4095",

@@ -308,7 +308,7 @@ func writeInterfacesXML(buf *bytes.Buffer, interfaces map[string]*config.Interfa
 			fmt.Fprintf(buf, "      <aggregate>%s</aggregate>\n", escapeXML(iface.Aggregate))
 		}
 		if iface.LACP {
-			buf.WriteString("      <lacp>active</lacp>\n")
+			fmt.Fprintf(buf, "      <lacp>%s</lacp>\n", iface.LACPMode())
 		}
 		// Units (sub-interfaces)
 		if len(iface.Units) > 0 {
@@ -1855,10 +1855,11 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 	for _, iface := range root.Interfaces {
 		cfgIface := cfg.GetOrCreateInterface(iface.Name)
 		cfgIface.Description = iface.Description
-		if iface.LACP != "" && iface.LACP != "active" {
-			return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "expected lacp active")
+		if iface.LACP != "" && iface.LACP != "active" && iface.LACP != "passive" {
+			return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "expected lacp active or passive")
 		}
-		cfgIface.LACP, cfgIface.Aggregate = iface.LACP == "active", iface.Aggregate
+		cfgIface.LACP, cfgIface.Aggregate = iface.LACP != "", iface.Aggregate
+		cfgIface.LACPPassive = iface.LACP == "passive"
 
 		for _, unit := range iface.Units {
 			cfgUnit := cfgIface.GetOrCreateUnit(unit.Name)
@@ -2664,6 +2665,7 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 			}
 			if editIface.LACP {
 				existingIface.LACP = true
+				existingIface.LACPPassive = editIface.LACPPassive
 			}
 
 			if editIface.Description != "" {

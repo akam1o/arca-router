@@ -58,13 +58,93 @@ func checkEthernetChange(diff *engine.ConfigDiff) error {
 	}
 	for name, i := range next.Interfaces {
 		prev := old.Interfaces[name]
-		if prev != nil && (prev.LACP != i.LACP || i.LACP && !slices.Equal(members(old, name), members(next, name))) {
-			return fmt.Errorf("%s: remove the aggregate before changing its member set", name)
+		if prev != nil && prev.LACP != i.LACP {
+			return fmt.Errorf("%s: cannot convert between physical and aggregate interfaces", name)
 		}
 		for n, u := range i.Units {
-			if prev != nil && prev.Units[n] != nil && prev.Units[n].VLANID != u.VLANID {
-				return fmt.Errorf("%s unit %d: remove the unit before changing vlan-id", name, n)
+			if prev != nil && prev.Units[n] != nil && (prev.Units[n].VLANID == 0) != (u.VLANID == 0) {
+				return fmt.Errorf("%s unit %d: remove the unit before switching between tagged and untagged", name, n)
 			}
+		}
+	}
+	return nil
+}
+
+// Change members on the existing bond, preserving its index and child VLANs.
+// Verify every affected bond before detaching anything, then release moved
+// members before attaching them to their new aggregate.
+func (p *VPPPlugin) changeMembers(ctx context.Context, old, next *model.RouterConfig, undo *[]func(context.Context) error) error {
+	var detach, attach []func(context.Context) error
+	for _, name := range slices.Sorted(maps.Keys(next.Interfaces)) {
+		before, after := old.Interfaces[name], next.Interfaces[name]
+		if before == nil || !before.LACP || !after.LACP {
+			continue
+		}
+		prev, ports := members(old, name), members(next, name)
+		modeChanged := before.LACPPassive != after.LACPPassive
+		if !modeChanged && slices.Equal(prev, ports) {
+			continue
+		}
+		c, ok := p.client.(pkgvpp.LACPClient)
+		if !ok {
+			return fmt.Errorf("LACP unavailable")
+		}
+		var indices []uint32
+		for _, port := range prev {
+			indices = append(indices, p.ifaceIndex[port])
+		}
+		slices.Sort(indices)
+		id, err := strconv.ParseUint(strings.TrimPrefix(name, "ae"), 10, 32)
+		if err != nil {
+			return err
+		}
+		idx, err := c.CheckLACP(ctx, uint32(id), indices, before.LACPPassive)
+		if err != nil {
+			return err
+		}
+		if idx == 0 || idx != p.ifaceIndex[name] {
+			return fmt.Errorf("bond %s changed outside arca", name)
+		}
+		for _, port := range prev {
+			if !modeChanged && slices.Contains(ports, port) {
+				continue
+			}
+			member := p.ifaceIndex[port]
+			detach = append(detach, func(ctx context.Context) error {
+				if err := c.DetachLACP(ctx, member); err != nil {
+					return err
+				}
+				*undo = append(*undo, func(ctx context.Context) error {
+					return c.AttachLACP(ctx, idx, member, before.LACPPassive)
+				})
+				return nil
+			})
+		}
+		for _, port := range ports {
+			if !modeChanged && slices.Contains(prev, port) {
+				continue
+			}
+			member := p.ifaceIndex[port]
+			if member == 0 {
+				return fmt.Errorf("missing member %s", port)
+			}
+			attach = append(attach, func(ctx context.Context) error {
+				if err := c.AttachLACP(ctx, idx, member, after.LACPPassive); err != nil {
+					return err
+				}
+				*undo = append(*undo, func(ctx context.Context) error { return c.DetachLACP(ctx, member) })
+				return nil
+			})
+		}
+		attach = append(attach, func(context.Context) error {
+			p.bonds[name] = ports
+			*undo = append(*undo, func(context.Context) error { p.bonds[name] = prev; return nil })
+			return nil
+		})
+	}
+	for _, op := range append(detach, attach...) {
+		if err := op(ctx); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -84,6 +164,80 @@ func expandUnits(cfg *model.RouterConfig) *model.RouterConfig {
 		}
 	}
 	return out
+}
+
+// VPP cannot edit an exact-match VLAN in place. Retire all old tags before
+// creating replacements so two units can exchange tags in one transaction.
+// Keep the tables themselves until the normal VRF cleanup phase.
+func (p *VPPPlugin) retireUnits(ctx context.Context, old, next *model.RouterConfig, undo *[]func(context.Context) error, snapshots filterSnapshots) (*model.RouterConfig, error) {
+	var interim *model.RouterConfig
+	for name, iface := range old.Interfaces {
+		parent, suffix, tagged := strings.Cut(name, ".")
+		if !tagged {
+			continue
+		}
+		n, err := strconv.Atoi(suffix)
+		if err != nil || iface.Units[n] == nil {
+			return nil, fmt.Errorf("invalid VLAN unit %s", name)
+		}
+		tag := iface.Units[n].VLANID
+		if other := next.Interfaces[name]; other != nil && other.Units[n] != nil && other.Units[n].VLANID == tag {
+			continue
+		}
+		c, ok := p.client.(routedClient)
+		if !ok {
+			return nil, fmt.Errorf("routed VLANs unavailable")
+		}
+		idx, err := c.FindRoutedVLAN(ctx, pkgvpp.AccessVLAN{Parent: p.ifaceIndex[parent], Outer: uint16(tag)}, "arca:l3:"+name)
+		if err != nil {
+			return nil, err
+		}
+		if idx == 0 || idx != p.ifaceIndex[name] {
+			return nil, fmt.Errorf("VLAN %s changed outside arca", name)
+		}
+		if interim == nil {
+			interim = old.Clone()
+		}
+		delete(interim.Interfaces, name)
+		for _, ri := range interim.RoutingInstances {
+			ri.Interfaces = slices.DeleteFunc(ri.Interfaces, func(s string) bool { return s == name })
+		}
+		if err := p.client.SetInterfaceDown(ctx, idx); err != nil {
+			return nil, err
+		}
+		*undo = append(*undo, func(ctx context.Context) error { return p.client.SetInterfaceUp(ctx, p.ifaceIndex[name]) })
+	}
+	if interim == nil {
+		return old, nil
+	}
+	retire := engine.ComputeDiff(old, interim)
+	if err := p.updateFilters(ctx, retire, undo, true, snapshots); err != nil {
+		return nil, err
+	}
+	plans, err := routingInstancePlanMap(old.RoutingInstances)
+	if err != nil {
+		return nil, err
+	}
+	tables := routingInterfaceBindings(plans)
+	for _, name := range retire.InterfacesRemoved {
+		if err := p.deleteVirtual(ctx, name, 2); err != nil {
+			return nil, err
+		}
+		*undo = append(*undo, func(ctx context.Context) error {
+			var ops []func(context.Context) error
+			iface := old.Interfaces[name]
+			if err := p.createPort(ctx, name, iface, old, &ops); err != nil {
+				return err
+			}
+			if table := tables[name]; table != 0 {
+				if err := p.setInterfaceTablePair(ctx, name, table, 0); err != nil {
+					return err
+				}
+			}
+			return p.applyAddresses(ctx, p.ifaceIndex[name], iface, &ops)
+		})
+	}
+	return interim, nil
 }
 
 func portKind(name string, i *model.InterfaceConfig) int {
@@ -148,7 +302,7 @@ func (p *VPPPlugin) createPort(ctx context.Context, name string, i *model.Interf
 		if err != nil {
 			return err
 		}
-		idx, created, err = c.EnsureLACP(ctx, uint32(id), indices)
+		idx, created, err = c.EnsureLACP(ctx, uint32(id), indices, i.LACPPassive)
 		if err != nil {
 			return err
 		}
@@ -186,9 +340,6 @@ func (p *VPPPlugin) createPort(ctx context.Context, name string, i *model.Interf
 		delete(p.bonds, name)
 		return nil
 	})
-	if kind == 2 && created {
-		err = p.client.SetInterfaceUp(ctx, idx)
-	}
 	return err
 }
 
@@ -247,7 +398,12 @@ func portFilters(cfg *model.RouterConfig, name string) (out pkgvpp.Filters) {
 	return out
 }
 
-func (p *VPPPlugin) updateFilters(ctx context.Context, diff *engine.ConfigDiff, undo *[]func(context.Context) error, removed bool) error {
+// Snapshots live for one transaction and its undo. Offsets for surviving
+// terms move into the installed filter; adopted directions still have their
+// live VPP counters, so only their previous offsets should be retained.
+type filterSnapshots map[string]map[string]uint64
+
+func (p *VPPPlugin) updateFilters(ctx context.Context, diff *engine.ConfigDiff, undo *[]func(context.Context) error, removed bool, snapshots filterSnapshots) error {
 	names := slices.Sorted(maps.Keys(diff.NewConfig.Interfaces))
 	if removed {
 		names = diff.InterfacesRemoved
@@ -266,7 +422,33 @@ func (p *VPPPlugin) updateFilters(ctx context.Context, diff *engine.ConfigDiff, 
 			if idx == 0 {
 				return nil, fmt.Errorf("missing firewall interface %s", name)
 			}
+			current := p.filters[name]
+			if len(current) > 0 {
+				counts, err := c.FilterCounters(current)
+				if err != nil {
+					p.log.Warn("cannot preserve ACL counters", "interface", name, "error", err)
+				} else {
+					if snapshots[name] == nil {
+						snapshots[name] = map[string]uint64{}
+					}
+					maps.Copy(snapshots[name], counts)
+				}
+			}
 			filters, err := c.SetFilters(ctx, idx, name, old, next)
+			for k, f := range filters {
+				if f.Adopted {
+					for _, prev := range current {
+						if prev.Index == f.Index {
+							filters[k].Offset = prev.Offset
+						}
+					}
+					continue
+				}
+				filters[k].Offset = make(map[string]uint64)
+				for _, label := range f.Labels {
+					filters[k].Offset[label] = snapshots[name][label]
+				}
+			}
 			if filters != nil {
 				if len(filters) == 0 {
 					delete(p.filters, name)

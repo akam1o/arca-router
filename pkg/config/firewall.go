@@ -146,6 +146,13 @@ func (t FilterTerm) Validate(family string) error {
 	return nil
 }
 
+func (i *Interface) LACPMode() string {
+	if i.LACPPassive {
+		return "passive"
+	}
+	return "active"
+}
+
 func (c *Config) ValidateEthernet() error {
 	for key, terms := range c.Firewall {
 		family, name, _ := strings.Cut(key, "/")
@@ -209,11 +216,24 @@ func (c *Config) ValidateEthernet() error {
 			return fmt.Errorf("%s: LACP requires ae0..ae9999 with members", name)
 		}
 	}
+	bound := map[string]string{}
 	for vrf, instance := range c.RoutingInstances {
 		if instance == nil {
 			continue
 		}
 		for _, name := range instance.Interfaces {
+			if owner, ok := bound[name]; ok && owner != vrf {
+				return fmt.Errorf("interface %s belongs to both %s and %s", name, owner, vrf)
+			}
+			bound[name] = vrf
+			if parent, suffix, ok := strings.Cut(name, "."); ok {
+				n, err := strconv.Atoi(suffix)
+				i := c.Interfaces[parent]
+				if err != nil || n < 0 || strconv.Itoa(n) != suffix || i == nil || i.Units[n] == nil || i.Units[n].VLANID == 0 {
+					return fmt.Errorf("routing-instance %s: %s is not a configured tagged unit", vrf, name)
+				}
+				continue
+			}
 			i := c.Interfaces[name]
 			if i == nil {
 				continue

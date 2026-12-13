@@ -74,7 +74,7 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 	// Interfaces
 	for name, iface := range old.Interfaces {
 		ic := &InterfaceConfig{
-			Aggregate: iface.Aggregate, LACP: iface.LACP,
+			Aggregate: iface.Aggregate, LACP: iface.LACP, LACPPassive: iface.LACPPassive,
 			Description: iface.Description,
 			Units:       make(map[int]*Unit),
 		}
@@ -483,6 +483,7 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 		iface := old.GetOrCreateInterface(name)
 		iface.Description = ic.Description
 		iface.Aggregate, iface.LACP = ic.Aggregate, ic.LACP
+		iface.LACPPassive = ic.LACPPassive
 		for unitNum, u := range ic.Units {
 			unit := iface.GetOrCreateUnit(unitNum)
 			unit.VLANID = u.VLANID

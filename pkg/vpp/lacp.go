@@ -15,17 +15,20 @@ import (
 )
 
 type LACPClient interface {
-	EnsureLACP(context.Context, uint32, []uint32) (uint32, bool, error)
+	EnsureLACP(context.Context, uint32, []uint32, bool) (uint32, bool, error)
+	CheckLACP(context.Context, uint32, []uint32, bool) (uint32, error)
+	AttachLACP(context.Context, uint32, uint32, bool) error
+	DetachLACP(context.Context, uint32) error
 	DeleteLACP(context.Context, uint32) error
 	LACPState(context.Context) (map[uint32]string, error)
 }
 
-func (c *govppClient) EnsureLACP(ctx context.Context, id uint32, members []uint32) (uint32, bool, error) {
+func (c *govppClient) CheckLACP(ctx context.Context, id uint32, members []uint32, passive bool) (uint32, error) {
 	svc := bond.NewServiceClient(c.conn)
 	tag := fmt.Sprintf("arca:ae%d", id)
 	dump, err := svc.SwBondInterfaceDump(ctx, &bond.SwBondInterfaceDump{SwIfIndex: math.MaxUint32})
 	if err != nil {
-		return 0, false, err
+		return 0, err
 	}
 	var idx uint32
 	for {
@@ -34,31 +37,31 @@ func (c *govppClient) EnsureLACP(ctx context.Context, id uint32, members []uint3
 			break
 		}
 		if err != nil {
-			return 0, false, err
+			return 0, err
 		}
 		if row.ID != id {
 			continue
 		}
 		if row.Mode != bond.BOND_API_MODE_LACP || row.Lb != bond.BOND_API_LB_ALGO_L34 {
-			return 0, false, fmt.Errorf("incompatible existing bond %d", id)
+			return 0, fmt.Errorf("incompatible existing bond %d", id)
 		}
 		idx = uint32(row.SwIfIndex)
 	}
 	if idx != 0 {
 		info, err := vppif.NewServiceClient(c.conn).SwInterfaceDump(ctx, &vppif.SwInterfaceDump{SwIfIndex: it.InterfaceIndex(idx)})
 		if err != nil {
-			return 0, false, err
+			return 0, err
 		}
 		row, err := info.Recv()
 		if err != nil {
-			return 0, false, err
+			return 0, err
 		}
 		if _, err = info.Recv(); err != io.EOF || row.Tag != tag {
-			return 0, false, fmt.Errorf("cannot verify ownership of bond %d", id)
+			return 0, fmt.Errorf("cannot verify ownership of bond %d", id)
 		}
 		list, err := svc.SwMemberInterfaceDump(ctx, &bond.SwMemberInterfaceDump{SwIfIndex: it.InterfaceIndex(idx)})
 		if err != nil {
-			return 0, false, err
+			return 0, err
 		}
 		var got []uint32
 		for {
@@ -67,30 +70,53 @@ func (c *govppClient) EnsureLACP(ctx context.Context, id uint32, members []uint3
 				break
 			}
 			if err != nil {
-				return 0, false, err
+				return 0, err
 			}
-			if m.IsPassive || m.IsLongTimeout {
-				return 0, false, fmt.Errorf("unexpected LACP settings on %s", m.InterfaceName)
+			if m.IsPassive != passive || m.IsLongTimeout {
+				return 0, fmt.Errorf("unexpected LACP settings on %s", m.InterfaceName)
 			}
 			got = append(got, uint32(m.SwIfIndex))
 		}
 		slices.Sort(got)
 		if !slices.Equal(got, members) {
-			return 0, false, fmt.Errorf("bond %d member mismatch", id)
+			return 0, fmt.Errorf("bond %d member mismatch", id)
 		}
+	}
+	return idx, nil
+}
+
+func (c *govppClient) AttachLACP(ctx context.Context, idx, member uint32, passive bool) error {
+	_, err := bond.NewServiceClient(c.conn).BondAddMember(ctx, &bond.BondAddMember{
+		BondSwIfIndex: it.InterfaceIndex(idx), SwIfIndex: it.InterfaceIndex(member), IsPassive: passive,
+	})
+	return err
+}
+
+func (c *govppClient) DetachLACP(ctx context.Context, member uint32) error {
+	_, err := bond.NewServiceClient(c.conn).BondDetachMember(ctx, &bond.BondDetachMember{SwIfIndex: it.InterfaceIndex(member)})
+	return err
+}
+
+func (c *govppClient) EnsureLACP(ctx context.Context, id uint32, members []uint32, passive bool) (uint32, bool, error) {
+	idx, err := c.CheckLACP(ctx, id, members, passive)
+	if err != nil {
+		return 0, false, err
+	}
+	if idx != 0 {
 		return idx, false, c.SetInterfaceUp(ctx, idx)
 	}
+	svc := bond.NewServiceClient(c.conn)
 	reply, err := svc.BondCreate2(ctx, &bond.BondCreate2{ID: id, Mode: bond.BOND_API_MODE_LACP, Lb: bond.BOND_API_LB_ALGO_L34})
 	if err != nil {
 		return 0, false, err
 	}
 	idx = uint32(reply.SwIfIndex)
-	err = c.setInterfaceTag(ctx, idx, tag)
+	err = c.setInterfaceTag(ctx, idx, fmt.Sprintf("arca:ae%d", id))
 	for _, member := range members {
 		if err != nil {
 			break
 		}
-		_, err = svc.BondAddMember(ctx, &bond.BondAddMember{BondSwIfIndex: reply.SwIfIndex, SwIfIndex: it.InterfaceIndex(member)})
+		err = c.AttachLACP(ctx, idx, member, passive)
 	}
 	if err == nil {
 		err = c.SetInterfaceUp(ctx, idx)

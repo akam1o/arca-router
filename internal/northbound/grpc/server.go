@@ -1715,7 +1715,7 @@ func replacementPrefixes(path []string) []string {
 	if len(path) == 6 && path[0] == "interfaces" && path[4] == "vlan-id" {
 		return prefix(5)
 	}
-	if len(path) == 5 && path[0] == "interfaces" && path[2] == "ether-options" {
+	if len(path) == 5 && path[0] == "interfaces" && (path[2] == "ether-options" || path[2] == "aggregated-ether-options") {
 		return prefix(4)
 	}
 	if len(path) >= 3 && path[0] == "routing-options" {

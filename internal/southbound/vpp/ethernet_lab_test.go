@@ -133,10 +133,13 @@ set firewall family inet6 filter EDGE term rest then accept
 		}
 	}
 	wait(2)
-	// Resolve ARP and ND on the destination segment before measuring loss.
-	for _, dst := range []string{"198.51.100.2", "2001:db8:2::2"} {
-		run("ping -c 4 -i 0.5 -W 1 " + dst)
+	// Recreating a unit or changing its table invalidates ARP and ND.
+	resolve := func() {
+		for _, dst := range []string{"198.51.100.2", "2001:db8:2::2"} {
+			run("ping -c 4 -i 0.5 -W 1 " + dst)
+		}
 	}
+	resolve()
 	probe := func(permit bool) {
 		t.Helper()
 		for _, dst := range []string{"198.51.100.2", "2001:db8:2::2"} {
@@ -171,6 +174,12 @@ set firewall family inet6 filter EDGE term rest then accept
 	}
 	probe(true)
 	t.Log("dual-stack forwarding after member failure")
+	readCounts := func() map[string]uint64 {
+		state, err := p.CollectState(ctx)
+		must(err)
+		return state["ae0.7"].FilterPackets
+	}
+	initial := readCounts()
 	blocked := active.Clone()
 	for _, terms := range blocked.Firewall {
 		terms[0].Action = "discard"
@@ -183,12 +192,20 @@ set firewall family inet6 filter EDGE term rest then accept
 	counts := states["ae0.7"].FilterPackets
 	t.Logf("members=%v counters=%v", states["ae0"].LACPMembers, counts)
 	for _, family := range []string{"inet", "inet6"} {
-		if counts["input/"+family+"/EDGE/probe"] != 3 {
+		key := "input/" + family + "/EDGE/probe"
+		if initial[key] == 0 || counts[key] != initial[key]+3 {
 			t.Fatalf("missing discard hits: %v %s", counts, run("vppctl show acl-plugin acl"))
 		}
 	}
 	must(p.RollbackChanges(ctx, change))
 	probe(true)
+	restored := readCounts()
+	for _, family := range []string{"inet", "inet6"} {
+		key := "input/" + family + "/EDGE/probe"
+		if restored[key] != counts[key]+3 {
+			t.Fatalf("counter discontinuity after rollback: %v -> %v", counts, restored)
+		}
+	}
 	t.Log("dual-stack forwarding after filter rollback")
 	run("ip link set ethlab0 up")
 	wait(2)
@@ -227,6 +244,19 @@ set firewall family inet6 filter EDGE term rest then accept
 	}
 	must(p.RollbackChanges(ctx, conflict))
 	probe(true)
+	// Fail after replacing the VLAN and changing membership. The original
+	// ACL, addresses and members must be usable without a second commit.
+	conflicting := egress.Clone()
+	conflicting.Interfaces["ae0"].Units[7].VLANID = 21
+	conflicting.Interfaces["ge-0/0/0"].Aggregate = ""
+	failed := engine.ComputeDiff(active, conflicting)
+	if err := p.ApplyChanges(ctx, failed); err == nil || !strings.Contains(err.Error(), "foreign ACL") || strings.Contains(err.Error(), "rollback failed") {
+		t.Fatalf("expected clean rollback after retag: %v", err)
+	}
+	must(p.RollbackChanges(ctx, failed))
+	wait(2)
+	resolve()
+	probe(true)
 	_, err = fw.SetFilters(ctx, target, "other", other, pkgvpp.Filters{})
 	must(err)
 	output := active.Clone()
@@ -242,6 +272,69 @@ set firewall family inet6 filter EDGE term rest then accept
 	probe(true)
 	t.Log("foreign ACL preserved, partial apply reversed, output filters rolled back")
 	testTransportFilters(t, p, active, probe)
+	// A Linux active partner also negotiates with a passive VPP bond.
+	passive := active.Clone()
+	passive.Interfaces["ae0"].LACPPassive = true
+	mode := engine.ComputeDiff(active, passive)
+	must(p.ApplyChanges(ctx, mode))
+	wait(2)
+	probe(true)
+	one := passive.Clone()
+	one.Interfaces["ge-0/0/0"].Aggregate = ""
+	memberChange := engine.ComputeDiff(passive, one)
+	run("ip link set ethlab0 down")
+	must(p.ApplyChanges(ctx, memberChange))
+	wait(1)
+	probe(true)
+	must(p.RollbackChanges(ctx, memberChange))
+	run("ip link set ethlab0 up")
+	wait(2)
+	probe(true)
+	must(p.ApplyChanges(ctx, engine.ComputeDiff(passive, active)))
+	wait(2)
+	probe(true)
+	t.Log("passive LACP, live member removal, reattachment and active mode passed")
+
+	blue := active.Clone()
+	blue.RoutingInstances = map[string]*model.RoutingInstance{"BLUE": {InstanceType: "vrf", Interfaces: []string{"ae0.7"}}}
+	must(blue.Validate())
+	table, _, err := model.RoutingInstanceTableID("BLUE", blue.RoutingInstances["BLUE"])
+	must(err)
+	verifyTable := func(want uint32) {
+		t.Helper()
+		for _, v6 := range []bool{false, true} {
+			got, err := c.GetInterfaceTable(ctx, p.ifaceIndex["ae0.7"], v6)
+			must(err)
+			if got != want {
+				t.Fatalf("ae0.7 IPv6=%v table %d, want %d", v6, got, want)
+			}
+		}
+	}
+	must(p.ApplyChanges(ctx, engine.ComputeDiff(active, blue)))
+	verifyTable(table)
+	run("ping -c 3 -W 1 192.0.2.1")
+	probe(false)
+	retag := blue.Clone()
+	retag.Interfaces["ae0"].Units[7].VLANID = 21
+	tagChange := engine.ComputeDiff(blue, retag)
+	must(p.ApplyChanges(ctx, tagChange))
+	verifyTable(table)
+	run("ip link add link bond0 name green type vlan id 21")
+	run("ip link set green up")
+	run("ip addr add 192.0.2.4/24 dev green")
+	// Keep the reverse path on VLAN 21 while both peer VLANs share a
+	// subnet. EL10 uses strict reverse-path validation by default.
+	run("ip route add 192.0.2.1/32 dev green src 192.0.2.4")
+	run("ping -I green -c 3 -W 1 192.0.2.1")
+	run("ip link del green")
+	must(p.RollbackChanges(ctx, tagChange))
+	verifyTable(table)
+	run("ping -I blue -c 3 -W 1 192.0.2.1")
+	must(p.ApplyChanges(ctx, engine.ComputeDiff(blue, active)))
+	verifyTable(0)
+	resolve()
+	probe(true)
+	t.Log("VRF isolation, VLAN retag and rollback with dual-stack table binding passed")
 	must(p.ApplyChanges(ctx, engine.ComputeDiff(active, old)))
 	if strings.Contains(run("vppctl show interface"), "BondEthernet") || strings.Contains(run("vppctl show acl-plugin acl"), "arca:") {
 		t.Fatal("managed resources leaked")

@@ -10,7 +10,9 @@ import (
 func TestEthernetXMLRoundTrip(t *testing.T) {
 	original, err := config.NewParser(strings.NewReader(`
 set interfaces ge-0/0/1 ether-options 802.3ad ae1
-set interfaces ae1 aggregated-ether-options lacp active
+set interfaces ae1 aggregated-ether-options lacp passive
+set routing-instances BLUE instance-type vrf
+set routing-instances BLUE interface ae1.10
 set interfaces ae1 unit 10 vlan-id 101
 set interfaces ae1 unit 10 family inet6 address 2001:db8::1/64
 set interfaces ae1 unit 10 family inet6 filter output CLIENT

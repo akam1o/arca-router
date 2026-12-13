@@ -106,8 +106,9 @@ type EtcdSyncConfig struct {
 
 // Interface represents a logical interface configuration
 type Interface struct {
-	Aggregate string `json:"aggregate,omitempty"`
-	LACP      bool   `json:"lacp,omitempty"`
+	Aggregate   string `json:"aggregate,omitempty"`
+	LACP        bool   `json:"lacp,omitempty"`
+	LACPPassive bool   `json:"lacp-passive,omitempty"`
 	// Description is a human-readable description
 	Description string `json:"description,omitempty"`
 

@@ -447,9 +447,14 @@ func (p *Parser) parseInterfaces(config *Config) error {
 		}
 		return p.readScalar(&iface.Aggregate)
 	case "aggregated-ether-options":
-		if !p.take("lacp") || !p.take("active") {
-			return p.error("expected lacp active")
+		if !p.take("lacp") {
+			return p.error("expected lacp")
 		}
+		passive := p.take("passive")
+		if !passive && !p.take("active") {
+			return p.error("expected lacp active or passive")
+		}
+		iface.LACPPassive = passive
 		iface.LACP = true
 		return nil
 	case "unit":

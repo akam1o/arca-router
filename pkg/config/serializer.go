@@ -235,7 +235,7 @@ func writeInterfaces(b *strings.Builder, interfaces map[string]*Interface) {
 			writeLine(b, "set interfaces %s ether-options 802.3ad %s", name, iface.Aggregate)
 		}
 		if iface.LACP {
-			writeLine(b, "set interfaces %s aggregated-ether-options lacp active", name)
+			writeLine(b, "set interfaces %s aggregated-ether-options lacp %s", name, iface.LACPMode())
 		}
 		for _, unitNum := range sortedInts(iface.Units) {
 			unit := iface.Units[unitNum]
