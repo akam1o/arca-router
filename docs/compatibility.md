@@ -76,24 +76,38 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 
 ## RPKI origin validation lab (v0.16 development)
 
-On Debian 13 with FRR 10.3 and `frr-rpki-rtrlib`, isolated `bgpd` and
-`zebra` processes received one announcement for `203.0.113.0/24` from
-AS 65002. A test RTR cache changed the authorized origin from 65002 to
-65003, removed the record, then restored 65002. Three consecutive runs
-passed all four states: valid, invalid, unknown, valid. The invalid path
-appeared in `filtered-routes` and disappeared from the Linux FIB. ICMP
-reached the remote namespace only in the three accepted states.
+Debian 12 (FRR 8.4.4) and Debian 13 (FRR 10.3) passed the same test
+with `frr-rpki-rtrlib`, isolated `zebra` and `bgpd`, and the real
+`arca-routerd` and `arca` binaries. Each peer advertised its prefix once:
+`203.0.113.0/24` and `2001:db8:2::/48`, both from AS 65002. The lab
+checked the current validation state, per-peer routes, Linux FIB and ICMP.
 
-The lab calls the daemon's inbound refresh helper directly after VRP
-withdrawal instead of waiting for the five-minute timer. It tests generated
-configuration, the live cache reader and Linux forwarding, not VPP forwarding
-or an installed daemon upgrade. Run on a disposable Linux host with Python
-3.12+, FRR and the RPKI module:
+| Change | State | IPv4 and IPv6 |
+| --- | --- | --- |
+| Authorize AS 65002 | valid | Accepted, reachable |
+| Replace with AS 65003 | invalid | Filtered, unreachable |
+| Withdraw both records and refresh inbound routes | unknown | Accepted, reachable |
+| Restore AS 65002 | valid | Accepted, reachable |
+| Reconnect and resync with AS 65003 | invalid | Filtered, unreachable |
+| Commit an explicit permit for invalid paths | invalid | Accepted, reachable |
+| `rollback 1` | invalid | Filtered, unreachable |
+
+The cache advertises a two-second retry timer. The lab exercises a short
+disconnect, not expiry of stale records. It calls the inbound refresh helper
+directly after record withdrawal rather than waiting five minutes. VPP runs
+on a private socket in daemon mode; the test traffic traverses Linux veth
+links, not VPP. Run on a disposable Linux host with Python 3.11+, FRR,
+`frr-reload.py`, the RPKI module and VPP 26.10:
 
 ```sh
 go test -c -o ./rpki.test ./pkg/frr
-sudo env ARCA_RPKI_LAB="$PWD/scripts/rpki-lab.py" ./rpki.test -test.run '^TestRPKILab$' -test.v
+sudo env ARCA_RPKI_LAB="$PWD/scripts/rpki-lab.py" \
+  ARCA_RPKI_DAEMON="$(command -v arca-routerd)" ARCA_RPKI_CLI="$(command -v arca)" \
+  ./rpki.test -test.run '^TestRPKILab$' -test.v
 ```
+
+Keep the executables outside `/tmp`. Omit both binary variables to run
+the FRR file applier directly without the CLI change and rollback steps.
 
 ## Traffic management lab (v0.15 development)
 

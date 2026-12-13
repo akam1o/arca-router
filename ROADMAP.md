@@ -18,8 +18,6 @@ working dataplane behavior.
 
 ### v0.16.0 - Internet Edge
 
-- Verify RPKI import policy through live daemon reloads, IPv6 forwarding,
-  cache outages and recovery. Check compatibility with FRR 8.4 cache syntax.
 - Map BGP FlowSpec rules to VPP filters and policers. Remove the associated
   dataplane rules on withdrawal.
 - Add NAT44 and NAT64 with session and address-pool statistics.

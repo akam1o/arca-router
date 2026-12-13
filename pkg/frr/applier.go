@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strings"
 )
 
 // RefreshOriginPolicies replays retained Adj-RIB-In entries without
@@ -97,17 +98,45 @@ func NewFileApplierWithPreparer(reloader *Reloader, preparer VRRPSystemPreparer)
 
 // ApplyConfig writes, validates, and reloads the generated FRR config file.
 func (a *FileApplier) ApplyConfig(ctx context.Context, configContent string, cfg *Config) error {
+	legacyRPKI := false
 	// vtysh's offline syntax check knows RPKI commands even when bgpd
 	// has not loaded the optional module. Check before overwriting frr.conf.
 	if cfg != nil && cfg.BGP != nil && cfg.BGP.RPKICache != "" {
-		if _, err := runVtyshCommand(ctx, "show rpki configuration"); err != nil {
+		if _, err := runVtyshCommand(ctx, "show rpki cache-server json"); err != nil {
 			return fmt.Errorf("RPKI unavailable: enable the bgpd rpki module (-M rpki): %w", err)
 		}
+		version, err := runVtyshCommand(ctx, "show version")
+		if err != nil {
+			return fmt.Errorf("detect FRR cache syntax: %w", err)
+		}
+		adapted := adaptRPKICacheSyntax(configContent, string(version))
+		legacyRPKI = adapted != configContent
+		configContent = adapted
 	}
 	if err := prepareVRRPSystem(ctx, a.vrrpPreparer, cfg); err != nil {
 		return err
 	}
-	return a.reloader.ApplyConfig(ctx, configContent)
+	if err := a.reloader.ApplyConfig(ctx, configContent); err != nil {
+		return err
+	}
+	// FRR 8.4 can install the cache without firing the node-exit
+	// callback. "rpki start" is a no-op if already running.
+	if legacyRPKI {
+		if _, err := runVtyshCommand(ctx, "rpki start"); err != nil {
+			return fmt.Errorf("start FRR RPKI client: %w", err)
+		}
+	}
+	return nil
+}
+
+// FRR 8.4 predates the explicit TCP transport keyword. Keep the canonical
+// generated config intact so rollback uses the same runtime adaptation.
+func adaptRPKICacheSyntax(content, version string) string {
+	fields := strings.Fields(version)
+	if len(fields) >= 2 && fields[0] == "FRRouting" && (fields[1] == "8.4" || strings.HasPrefix(fields[1], "8.4.")) {
+		return strings.Replace(content, "\nrpki\n rpki cache tcp ", "\nrpki\n rpki cache ", 1)
+	}
+	return content
 }
 
 func prepareVRRPSystem(ctx context.Context, preparer VRRPSystemPreparer, cfg *Config) error {

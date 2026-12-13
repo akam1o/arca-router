@@ -58,12 +58,13 @@ Compare the received prefix with the installed route. Check both peers’ import
 
 ## RPKI origin validation
 
-Use an RTR cache you trust. This example uses FRR 10.3, one IPv4 TCP
-cache in the default table and a peer that advertises IPv4 unicast routes.
-On Debian 13 install `frr-rpki-rtrlib`, append `-M rpki` to the existing
+Use one trusted IPv4 TCP RTR cache in the default table for both IPv4
+and IPv6 unicast routes. On Debian 12 or 13 install `frr-rpki-rtrlib`,
+append `-M rpki` to the existing
 `bgpd_options` in `/etc/frr/daemons` and restart FRR during maintenance.
-Check `vtysh -c 'show rpki configuration'` before committing. FRR 8.4 uses
-different cache syntax; this example requires the `rpki cache tcp` form.
+Check `vtysh -c 'show rpki cache-server json'` before committing. The
+daemon detects FRR 8.4, omits the `tcp` keyword and issues `rpki start`
+after reload. FRR 10.3 uses `rpki cache tcp`. Both use the same arca syntax.
 
 ```text
 set protocols bgp rpki-cache 127.0.0.1:3323

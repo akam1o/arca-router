@@ -58,7 +58,9 @@ set protocols bgp group WAN import LAB-IN
 
 ## RPKI による経路起点の検証
 
-信頼できる RTR キャッシュを用意します。この例では FRR 10.3 と、既定経路表から IPv4 TCP で接続できるキャッシュ 1 台を使います。Debian 13 では `frr-rpki-rtrlib` を導入し、`/etc/frr/daemons` の既存の `bgpd_options` に `-M rpki` を追加します。メンテナンス時に FRR を再起動し、コミット前に `vtysh -c 'show rpki configuration'` が成功することを確認してください。FRR 8.4 はキャッシュの構文が異なり、この例の `rpki cache tcp` には対応していません。
+IPv4・IPv6 のユニキャスト経路を検証するため、既定経路表から IPv4 TCP で接続できる信頼済みの RTR キャッシュを 1 台用意します。Debian 12・13 では `frr-rpki-rtrlib` を導入し、`/etc/frr/daemons` の既存の `bgpd_options` に `-M rpki` を追加します。メンテナンス時に FRR を再起動し、コミット前に `vtysh -c 'show rpki cache-server json'` が成功することを確認してください。
+
+arca の設定は両 OS で共通です。FRR 8.4 ではデーモンが `tcp` キーワードを省略し、再読み込み後に `rpki start` を実行します。FRR 10.3 では `rpki cache tcp` を使います。
 
 ```text
 set protocols bgp rpki-cache 127.0.0.1:3323

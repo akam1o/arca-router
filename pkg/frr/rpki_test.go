@@ -17,6 +17,7 @@ set routing-options autonomous-system 65001
 set protocols bgp rpki-cache 127.0.0.1:3323
 set protocols bgp group TRANSIT type external
 set protocols bgp group TRANSIT neighbor 192.0.2.2 peer-as 65002
+set protocols bgp group TRANSIT neighbor 2001:db8:1::2 peer-as 65002
 set protocols bgp group TRANSIT import ROV
 set policy-options policy-statement ROV term BAD from validation-state invalid
 set policy-options policy-statement ROV term BAD then reject
@@ -79,7 +80,7 @@ func TestRPKILab(t *testing.T) {
 	if path == "" {
 		t.Skip("set ARCA_RPKI_LAB to scripts/rpki-lab.py on a Linux FRR host")
 	}
-	if os.Getenv("ARCA_RPKI_REFRESH") == "1" {
+	if action := os.Getenv("ARCA_RPKI_ACTION"); action != "" {
 		c, err := config.NewParser(strings.NewReader(edge)).Parse()
 		if err != nil {
 			t.Fatal(err)
@@ -88,13 +89,30 @@ func TestRPKILab(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := frr.RefreshOriginPolicies(t.Context(), f); err != nil {
-			t.Fatal(err)
+		switch action {
+		case "apply":
+			// Never write the host configuration from this helper.
+			if _, err := os.Stat("/run/frr/arca-rpki-lab"); err != nil {
+				t.Fatal(err)
+			}
+			content, err := frr.GenerateFRRConfigFile(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := frr.NewFileApplier(nil).ApplyConfig(t.Context(), content, f); err != nil {
+				t.Fatal(err)
+			}
+		case "refresh":
+			if err := frr.RefreshOriginPolicies(t.Context(), f); err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Fatal("unknown lab action")
 		}
 		return
 	}
 	if want := os.Getenv("ARCA_RPKI_EXPECT"); want != "" {
-		got, err := frr.OriginValidation(t.Context(), "203.0.113.0/24", 65002)
+		got, err := frr.OriginValidation(t.Context(), os.Getenv("ARCA_RPKI_PREFIX"), 65002)
 		if err != nil || got != want {
 			t.Fatalf("validation = %s, %v; want %s", got, err, want)
 		}
@@ -104,8 +122,8 @@ func TestRPKILab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command("unshare", "-n", "python3", path, bin)
-	cmd.Stdin = strings.NewReader(renderEdge(t))
+	cmd := exec.Command("unshare", "--net", "--mount", "--propagation", "private", "--pid", "--fork", "--kill-child", "--mount-proc", "python3", path, bin)
+	cmd.Stdin = strings.NewReader(edge)
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {

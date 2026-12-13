@@ -1,7 +1,8 @@
-"""Run via TestRPKILab in a fresh network namespace with FRR 10.3."""
+"""Run via TestRPKILab in private mount, PID and network namespaces."""
 
 import contextlib
 import grp
+import json
 import os
 from pathlib import Path
 import socket
@@ -21,6 +22,11 @@ def read(sock, size):
 
 def rtr(conn, serial, changes):
     version, kind, _, size = struct.unpack("!BBHI", read(conn, 8))
+    if serial == 1 and kind == 1:
+        # Cache restart: the old session is gone, request a full sync.
+        read(conn, 4)
+        conn.sendall(struct.pack("!BBHI", version, 8, 0, 8))
+        version, kind, _, size = struct.unpack("!BBHI", read(conn, 8))
     assert kind == (2 if serial == 1 else 1)
     if kind == 1:
         assert size == 12 and read(conn, 4) == struct.pack("!I", serial - 1)
@@ -28,7 +34,9 @@ def rtr(conn, serial, changes):
     for announce, origin in changes:
         data += struct.pack("!BBHIBBBB4sI", version, 4, 0, 20, announce, 24, 24, 0,
                             socket.inet_aton("203.0.113.0"), origin)
-    timers = struct.pack("!III", 3600, 600, 7200) if version else b""
+        data += struct.pack("!BBHIBBBB16sI", version, 6, 0, 32, announce, 48, 48, 0,
+                            socket.inet_pton(socket.AF_INET6, "2001:db8:2::"), origin)
+    timers = struct.pack("!III", 3600, 2, 7200) if version else b""
     conn.sendall(data + struct.pack("!BBHII", version, 7, 1, 12 + len(timers), serial) + timers)
     return version
 
@@ -42,55 +50,145 @@ def bgp(peer):
         payload = read(peer, int.from_bytes(header[16:18], "big") - 19)
         assert header[-1] == kind, (header, payload)
 
-    peer.bind(("192.0.2.2", 0))
-    peer.connect(("192.0.2.1", 179))
-    send(1, struct.pack("!BHH4sB", 4, 65002, 180, socket.inet_aton("192.0.2.2"), 0))
+    ipv6 = peer.family == socket.AF_INET6
+    peer.bind(("2001:db8:1::2" if ipv6 else "192.0.2.2", 0))
+    peer.connect(("2001:db8:1::1" if ipv6 else "192.0.2.1", 179))
+    caps = bytes.fromhex("0206010400020001") if ipv6 else b""
+    send(1, struct.pack("!BHH4sB", 4, 65002, 180, socket.inet_aton("192.0.2.2"), len(caps)) + caps)
     receive(1)
     send(4)
     receive(4)
-    # ORIGIN, AS_SEQUENCE, NEXT_HOP; advertise the /24 exactly once.
-    attrs = bytes.fromhex("40010100 4002040201fdea 400304c0000202")
-    send(2, struct.pack("!HH", 0, len(attrs)) + attrs + bytes.fromhex("18cb0071"))
+    attrs = bytes.fromhex("40010100 4002040201fdea")
+    nlri = bytes.fromhex("18cb0071")
+    if ipv6:
+        reach = bytes.fromhex("00020110") + socket.inet_pton(socket.AF_INET6, "2001:db8:1::2")
+        reach += bytes.fromhex("00 3020010db80002")
+        attrs += bytes([128, 14, len(reach)]) + reach
+        nlri = b""
+    else:
+        attrs += bytes.fromhex("400304c0000202")
+    send(2, struct.pack("!HH", 0, len(attrs)) + attrs + nlri)
 
 
-def exercise(tmp, cache, daemon, peer):
+def helper(**env):
+    sp.run([sys.argv[1], "-test.run", "^TestRPKILab$"], check=True,
+           env=dict(os.environ, **env), timeout=30)
+
+
+def start_router(stack):
+    """Exercise real commits against private VPP, FRR and SQLite instances."""
+    root = Path(stack.enter_context(tempfile.TemporaryDirectory(dir="/run")))
+    sp.run(["mount", "-t", "tmpfs", "tmpfs", "/dev/shm"], check=True)
+    sp.run(["mount", "-t", "tmpfs", "tmpfs", "/tmp"], check=True)
+    sp.run(["mount", "-t", "sysfs", "sysfs", "/sys"], check=True)
+    (root / "startup.conf").write_text(f"""unix {{ nodaemon nosyslog runtime-dir {root} cli-listen {root}/cli pidfile {root}/vpp.pid }}
+api-segment {{ prefix {root.name} }}
+socksvr {{ socket-name {root}/api }}
+statseg {{ socket-name {root}/stats }}
+buffers {{ buffers-per-numa 4096 page-size 4K }}
+plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} }}
+""")
+    (root / "hardware.yaml").write_text("interfaces:\n  - { name: ge-0/0/0, pci: '0000:00:01.0', driver: af_packet }\n")
+    (root / "router.conf").write_text("set routing-options router-id 192.0.2.1\n")
+
+    def wait(proc, socket_name):
+        deadline = time.monotonic() + 15
+        while not (root / socket_name).is_socket():
+            if proc.poll() is not None or time.monotonic() > deadline:
+                raise RuntimeError(f"{socket_name} unavailable")
+            time.sleep(0.1)
+
+    vpp = stack.enter_context(process(["vpp", "-c", root / "startup.conf"], stderr=sp.DEVNULL))
+    wait(vpp, "api")
+    wait(vpp, "cli")
+    vppctl = ["vppctl", "-s", root / "cli"]
+    tap = sp.check_output(vppctl + ["create", "tap", "host-if-name", "spare"], text=True).strip()
+    sp.run(vppctl + ["set", "interface", "tag", tap, "pci=0000:00:01.0"], check=True)
+    daemon = stack.enter_context(process([
+        os.environ["ARCA_RPKI_DAEMON"], "--vpp-api-socket", root / "api",
+        "--vpp-stats-socket", root / "stats", "--grpc-socket", root / "grpc",
+        "--hardware", root / "hardware.yaml", "--config", root / "router.conf",
+        "--datastore", root / "config.db", "--user-db", root / "users.db",
+        "--host-key", root / "hostkey"], cwd=root))
+    wait(daemon, "grpc")
+    return [os.environ["ARCA_RPKI_CLI"], "--socket", root / "grpc"]
+
+
+def exercise(cache, daemon, peer, cli):
+    def configure(commands, expected):
+        result = sp.run(cli, input="configure\n" + commands + "\nexit\n", text=True,
+                        capture_output=True, timeout=25)
+        if result.returncode or expected not in result.stdout or "Error:" in result.stderr:
+            raise RuntimeError((result.stdout, result.stderr))
+
     def show(command):
-        return sp.check_output(["vtysh", "--vty_socket", tmp, "-d", "bgpd", "-c", command],
+        return sp.check_output(["vtysh", "-d", "bgpd", "-c", command],
                                text=True, timeout=4)
 
-    def verify(state, rejected):
+    def verify_family(state, rejected, family, address, prefix, target):
+        base = f"show bgp {family} unicast neighbors {address} "
         end = time.monotonic() + 15
         while time.monotonic() < end:
-            received = show("show bgp ipv4 unicast neighbors 192.0.2.2 received-routes")
-            filtered = show("show bgp ipv4 unicast neighbors 192.0.2.2 filtered-routes")
-            accepted = show("show bgp ipv4 unicast neighbors 192.0.2.2 routes")
-            prefix = "203.0.113.0/24"
-            route = sp.check_output(["ip", "route", "show", prefix], text=True)
+            received = show(base + "received-routes")
+            filtered = show(base + "filtered-routes")
+            accepted = show(base + "routes")
+            route = sp.check_output(["ip", "-" + family[-1], "route", "show", prefix], text=True)
             if (prefix in received and (rejected or any(prefix in line and line.lstrip().startswith(state) for line in accepted.splitlines()))
                     and (prefix in filtered) == rejected and (prefix in accepted) != rejected
-                    and ("via 192.0.2.2" in route) != rejected):
-                ping = sp.run(["ping", "-c1", "-W1", "203.0.113.1"], capture_output=True)
+                    and ("proto bgp" in route) != rejected):
+                ping = sp.run(["ping", "-c1", "-W1", target], capture_output=True)
                 assert (ping.returncode == 0) != rejected
                 expected = {"I": "invalid", "V": "valid", "N": "unknown"}[state]
-                sp.run([sys.argv[1], "-test.run", "^TestRPKILab$"], check=True,
-                       env=dict(os.environ, ARCA_RPKI_EXPECT=expected), timeout=20)
-                print("PASS", expected, "rejected" if rejected else "accepted", flush=True)
+                if cli:
+                    result = sp.check_output(cli + ["show", "bgp", "validation", prefix, "65002"], text=True)
+                    assert result.strip() == f"{prefix} AS65002: {expected}", result
+                    view = "filtered-routes" if rejected else "routes"
+                    assert prefix in sp.check_output(cli + ["show", "bgp", "neighbor", address, view], text=True)
+                else:
+                    helper(ARCA_RPKI_EXPECT=expected, ARCA_RPKI_PREFIX=prefix)
+                print("PASS", family, expected, "rejected" if rejected else "accepted", flush=True)
                 return
             time.sleep(0.25)
         raise RuntimeError((received, filtered, accepted, route, show("show rpki cache-connection")))
 
+    def verify(state, allow_invalid=False):
+        rejected = state == "I" and not allow_invalid
+        verify_family(state, rejected, "ipv4", "192.0.2.2", "203.0.113.0/24", "203.0.113.1")
+        verify_family(state, rejected, "ipv6", "2001:db8:1::2", "2001:db8:2::/48", "2001:db8:2::1")
+
+    def sync(count):
+        end = time.monotonic() + 12
+        while time.monotonic() < end:
+            # 8.4 can return an empty response and 10.3 a warning before sync.
+            try:
+                raw = show("show rpki prefix-table json")
+            except sp.CalledProcessError as exc:
+                raw = exc.output
+            table = json.loads(raw) if raw.lstrip().startswith("{") else {}
+            if table.get("ipv4PrefixCount") == table.get("ipv6PrefixCount") == count:
+                return
+            time.sleep(0.1)
+        raise TimeoutError(f"VRP update not visible: {raw}")
+
     cache.settimeout(12)
+    if cli:
+        configure(sys.stdin.read() + "commit and-quit", "commit complete")
+    else:
+        helper(ARCA_RPKI_ACTION="apply")
+    servers = json.loads(show("show rpki cache-server json"))["servers"]
+    assert len(servers) == 1 and servers[0]["host"] == "127.0.0.1" and int(servers[0]["port"]) == 3323, servers
     with cache.accept()[0] as conn:
         conn.settimeout(10)
-        peer.settimeout(10)
         version = rtr(conn, 1, [(1, 65002)])
+        sync(1)
         deadline = time.monotonic() + 10
         while "192.0.2.2" not in show("show bgp summary"):
             if time.monotonic() >= deadline:
                 raise TimeoutError("bgpd not ready")
             time.sleep(0.1)
-        bgp(peer)
-        verify("V", False)
+        peer.stdin.write(b"start\n")
+        peer.stdin.flush()
+        verify("V")
         for serial, changes, state in [(2, [(0, 65002), (1, 65003)], "I"),
                                        (3, [(0, 65003)], "N"), (4, [(1, 65002)], "V")]:
             conn.sendall(struct.pack("!BBHII", version, 0, 1, 12, serial))
@@ -98,54 +196,87 @@ def exercise(tmp, cache, daemon, peer):
             if state == "N":
                 # Exercise the daemon's periodic soft-in pass after withdrawal
                 # of the only covering VRP, without waiting five minutes.
-                end = time.monotonic() + 10
-                while '"ipv4PrefixCount":0' not in show("show rpki prefix-table json").replace(" ", ""):
-                    if time.monotonic() > end:
-                        raise TimeoutError("VRP withdrawal not visible")
-                    time.sleep(0.1)
-                sp.run([sys.argv[1], "-test.run", "^TestRPKILab$"], check=True,
-                       env=dict(os.environ, ARCA_RPKI_REFRESH="1"), timeout=15)
-            verify(state, state == "I")
-        assert daemon.poll() is None
+                sync(0)
+                helper(ARCA_RPKI_ACTION="refresh")
+            verify(state)
+    with cache.accept()[0] as conn:
+        conn.settimeout(10)
+        # The retry has reached the cache, but no new data has been sent.
+        # The original VRPs have not expired during this short interruption.
+        for target in ("203.0.113.1", "2001:db8:2::1"):
+            sp.run(["ping", "-c1", "-W1", target], check=True, capture_output=True)
+        print("PASS IPv4/IPv6 reachability before RTR resync", flush=True)
+        rtr(conn, 1, [(1, 65003)])
+        verify("I")
+        assert daemon.poll() is None and peer.poll() is None
+        print("PASS RTR reconnect with changed origin", flush=True)
+        if cli:
+            configure("set policy-options policy-statement ROV term BAD then accept\ncommit and-quit",
+                      "commit complete")
+            verify("I", allow_invalid=True)
+            configure("rollback 1", "rollback complete")
+            verify("I")
+            print("PASS live policy change and rollback", flush=True)
 
 
 @contextlib.contextmanager
-def process(args):
-    with sp.Popen(args) as proc:
+def process(args, **kwargs):
+    with sp.Popen(args, **kwargs) as proc:
         try:
             yield proc
         finally:
             proc.terminate()
 
 
-with tempfile.TemporaryDirectory() as directory, socket.socket() as listener, contextlib.ExitStack() as stack:
-    os.unshare(os.CLONE_NEWNS)
-    sp.run(["mount", "--make-rprivate", "/"], check=True)
-    sp.run(["mount", "-t", "tmpfs", "tmpfs", "/run/frr"], check=True)
+if sys.argv[1:] == ["--peer"]:
+    print("ready", flush=True)
+    assert sys.stdin.readline() == "start\n"
+    with contextlib.ExitStack() as peers:
+        for family in (socket.AF_INET, socket.AF_INET6):
+            deadline = time.monotonic() + 10
+            while True:
+                sock = peers.enter_context(socket.socket(family))
+                sock.settimeout(10)
+                try:
+                    bgp(sock)
+                    break
+                except (ConnectionResetError, ConnectionRefusedError):
+                    sock.close()
+                    if time.monotonic() > deadline:
+                        raise
+                    time.sleep(0.25)
+        sys.stdin.read()
+    sys.exit(0)
+
+if os.getpid() != 1:
+    sys.exit("Run via TestRPKILab only")
+
+with socket.socket() as listener, contextlib.ExitStack() as stack:
+    for directory in ("/run/frr", "/etc/frr", "/var/log/frr", "/var/tmp/frr"):
+        if directory == "/var/tmp/frr" and not Path(directory).is_dir():
+            continue
+        sp.run(["mount", "-t", "tmpfs", "tmpfs", directory], check=True)
+        os.chown(directory, 0, grp.getgrnam("frr").gr_gid)
+        os.chmod(directory, 0o770)
+    Path("/run/frr/arca-rpki-lab").touch()
+    Path("/etc/frr/vtysh.conf").touch()
     sp.run(["ip", "link", "set", "lo", "up"], check=True)
     sp.run(["ip", "link", "add", "wan", "type", "veth", "peer", "name", "remote"], check=True)
     sp.run(["ip", "addr", "add", "192.0.2.1/24", "dev", "wan"], check=True)
+    sp.run(["ip", "-6", "addr", "add", "2001:db8:1::1/64", "dev", "wan", "nodad"], check=True)
     sp.run(["ip", "link", "set", "wan", "up"], check=True)
-    with open("/proc/self/ns/net", "rb") as original:
-        os.unshare(os.CLONE_NEWNET)
-        holder = stack.enter_context(process(["sleep", "120"]))
-        os.setns(original.fileno())
-        sp.run(["ip", "link", "set", "remote", "netns", str(holder.pid)], check=True)
-        with open(f"/proc/{holder.pid}/ns/net", "rb") as other:
-            os.setns(other.fileno())
-        sp.run(["ip", "addr", "add", "192.0.2.2/24", "dev", "remote"], check=True)
-        sp.run(["ip", "addr", "add", "203.0.113.1/32", "dev", "remote"], check=True)
-        sp.run(["ip", "link", "set", "remote", "up"], check=True)
-        client = stack.enter_context(socket.socket())
-        os.setns(original.fileno())
+    client = stack.enter_context(process(["unshare", "-n", sys.executable, __file__, "--peer"],
+                                         stdin=sp.PIPE, stdout=sp.PIPE))
+    assert client.stdout.readline() == b"ready\n"
+    sp.run(["ip", "link", "set", "remote", "netns", str(client.pid)], check=True)
+    ns = ["nsenter", "-t", str(client.pid), "-n", "ip"]
+    for addr in ("192.0.2.2/24", "203.0.113.1/32", "2001:db8:1::2/64", "2001:db8:2::1/128"):
+        sp.run(ns + ["addr", "add", addr, "dev", "remote"] + (["nodad"] if ":" in addr else []), check=True)
+    sp.run(ns + ["link", "set", "remote", "up"], check=True)
     listener.bind(("127.0.0.1", 3323))
     listener.listen()
+    directory = "/run/frr"
     path = Path(directory)
-    Path("/run/frr/bgpd.vty").symlink_to(path / "bgpd.vty")
-    config = sys.stdin.read().replace("/var/log/frr/frr.log", str(path / "bgpd.log"))
-    (path / "bgpd.conf").write_text(config)
-    os.chown(directory, 0, grp.getgrnam("frr").gr_gid)
-    os.chmod(directory, 0o770)
     zapi = str(path / "zserv.api")
     stack.enter_context(process(["/usr/lib/frr/zebra", "-P", "0", "--vty_socket", directory,
                                  "-i", str(path / "zebra.pid"), "-z", zapi, "-f", "/dev/null"]))
@@ -155,13 +286,19 @@ with tempfile.TemporaryDirectory() as directory, socket.socket() as listener, co
             raise TimeoutError("zebra not ready")
         time.sleep(0.05)
     args = ["/usr/lib/frr/bgpd", "-S", "-z", zapi, "-P", "0", "--vty_socket", directory,
-            "-i", str(path / "bgpd.pid"), "-f", str(path / "bgpd.conf"), "-M", "rpki"]
+            "-i", str(path / "bgpd.pid"), "-f", "/dev/null", "-M", "rpki"]
     if os.getenv("FRR_MODULE_DIR"):
         args[1:1] = ["--moduledir", os.environ["FRR_MODULE_DIR"]]
     with process(args) as proc:
         try:
-            exercise(directory, listener, proc, client)
+            deadline = time.monotonic() + 5
+            while not (path / "bgpd.vty").exists():
+                if time.monotonic() > deadline:
+                    raise TimeoutError("bgpd not ready")
+                time.sleep(0.05)
+            cli = start_router(stack) if os.getenv("ARCA_RPKI_DAEMON") else None
+            exercise(listener, proc, client, cli)
         except Exception:
-            if (path / "bgpd.log").exists():
-                print((path / "bgpd.log").read_text()[-1800:])
+            if Path("/var/log/frr/frr.log").exists():
+                print(Path("/var/log/frr/frr.log").read_text()[-1800:])
             raise
