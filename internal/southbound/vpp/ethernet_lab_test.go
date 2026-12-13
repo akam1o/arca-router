@@ -3,6 +3,7 @@
 package vpp
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -146,8 +147,28 @@ set firewall family inet6 filter EDGE term rest then accept
 		}
 	}
 	probe(true)
+	// Start both streams before taking down the Linux member. Count losses
+	// through the transition separately from steady-state forwarding.
+	var streams []*exec.Cmd
+	var stats [2]bytes.Buffer
+	for i, dst := range []string{"198.51.100.2", "2001:db8:2::2"} {
+		cmd := exec.CommandContext(ctx, "ping", "-q", "-c", "140", "-i", "0.05", "-W", "1", dst)
+		cmd.Stdout, cmd.Stderr = &stats[i], &stats[i]
+		must(cmd.Start())
+		streams = append(streams, cmd)
+	}
+	time.Sleep(time.Second)
+	start := time.Now()
 	run("ip link set ethlab0 down")
 	wait(1)
+	t.Logf("LACP 2->1 observed after %s (200 ms polling)", time.Since(start).Round(time.Millisecond))
+	for i, cmd := range streams {
+		must(cmd.Wait())
+		if !strings.Contains(stats[i].String(), "140 packets transmitted") {
+			t.Fatalf("incomplete stream: %s", stats[i].String())
+		}
+		t.Logf("during failure %s: %s", cmd.Args[len(cmd.Args)-1], stats[i].String())
+	}
 	probe(true)
 	t.Log("dual-stack forwarding after member failure")
 	blocked := active.Clone()
@@ -220,9 +241,105 @@ set firewall family inet6 filter EDGE term rest then accept
 	must(p.RollbackChanges(ctx, outDiff))
 	probe(true)
 	t.Log("foreign ACL preserved, partial apply reversed, output filters rolled back")
+	testTransportFilters(t, p, active, probe)
 	must(p.ApplyChanges(ctx, engine.ComputeDiff(active, old)))
 	if strings.Contains(run("vppctl show interface"), "BondEthernet") || strings.Contains(run("vppctl show acl-plugin acl"), "arca:") {
 		t.Fatal("managed resources leaked")
 	}
 	t.Log("rollback, member recovery and teardown passed")
+}
+
+func testTransportFilters(t *testing.T, p *VPPPlugin, active *model.RouterConfig, probe func(bool)) {
+	t.Helper()
+	ctx := t.Context()
+	candidate := active.Clone()
+	for _, family := range []string{"inet", "inet6"} {
+		terms := []config.FilterTerm{}
+		if family == "inet6" {
+			terms = append(terms, config.FilterTerm{Name: "nd", Protocol: "icmp6", Action: "accept"})
+		}
+		candidate.Firewall[family+"/EDGE"] = append(terms,
+			config.FilterTerm{Name: "tcp-ok", Protocol: "tcp", DestinationPort: "18443", Action: "accept"},
+			config.FilterTerm{Name: "tcp-deny", Protocol: "tcp", Action: "discard"},
+			config.FilterTerm{Name: "udp-ok", Protocol: "udp", SourcePort: "18500", DestinationPort: "18501", Action: "accept"})
+	}
+	diff := engine.ComputeDiff(active, candidate)
+	if err := p.ApplyChanges(ctx, diff); err != nil {
+		t.Fatal(err)
+	}
+	// Both TCP ports have listeners. A refused connection must not be
+	// mistaken for a discard. A wrong UDP source only hits implicit deny.
+	const server = `
+import socket,sys,select
+addr=sys.argv[1]
+af=socket.AF_INET6 if ':' in addr else socket.AF_INET
+ports=[]
+for port in (18443,18444,18501):
+    s=socket.socket(af,socket.SOCK_DGRAM if port==18501 else socket.SOCK_STREAM)
+    s.bind((addr,port))
+    if port!=18501: s.listen()
+    ports.append(s)
+print("ready",flush=True)
+while True:
+    for s in select.select(ports,[],[],8)[0]:
+        if s is ports[2]:
+            data,peer=s.recvfrom(32)
+            s.sendto(data,peer)
+        else:
+            conn,_=s.accept()
+            conn.sendall(b"ok")
+            conn.close()
+`
+	const client = `
+import socket,sys
+addr=sys.argv[1]
+af=socket.AF_INET6 if ':' in addr else socket.AF_INET
+for port,source,allow in [(18443,0,True),(18444,0,False),(18501,18500,True),(18501,18502,False)]:
+    with socket.socket(af,socket.SOCK_DGRAM if source else socket.SOCK_STREAM) as s:
+        s.settimeout(.7)
+        try:
+            if source: s.bind(("",source))
+            s.connect((addr,port))
+            if source: s.send(b"ok")
+            if s.recv(32)!=b"ok" or not allow: raise RuntimeError((addr,port,source))
+        except socket.timeout:
+            if allow: raise
+`
+	for _, dst := range []string{"198.51.100.2", "2001:db8:2::2"} {
+		cmd := exec.CommandContext(ctx, "ip", "netns", "exec", "destination", "python3", "-c", server, dst)
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fmt.Fscanln(out, new(string)); err != nil {
+			t.Fatal(err)
+		}
+		data, err := exec.CommandContext(ctx, "python3", "-c", client, dst).CombinedOutput()
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if err != nil {
+			t.Fatalf("transport %s: %v %s", dst, err, data)
+		}
+	}
+	states, err := p.CollectState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counts := states["ae0.7"].FilterPackets
+	for _, family := range []string{"inet", "inet6"} {
+		for _, term := range []string{"tcp-ok", "tcp-deny", "udp-ok"} {
+			if counts["input/"+family+"/EDGE/"+term] == 0 {
+				t.Fatalf("missing match: %v", counts)
+			}
+		}
+	}
+	if err := p.RollbackChanges(ctx, diff); err != nil {
+		t.Fatal(err)
+	}
+	probe(true)
+	t.Logf("TCP ordering, UDP ports and implicit discard passed: %v", counts)
 }

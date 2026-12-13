@@ -21,12 +21,20 @@ def leaf(binary, index):
     run("ip", "link", "set", "lo", "up")
     run("ip", "link", "set", "uplink", "up")
     conf = Path("/run/vpp/startup.conf")
+    # Exercise the packaged feature graph for routed filters. The EL10
+    # 26.10 build faults in ip6-punt-acl with the reduced EVPN plugin set.
+    ethernet = os.environ.get("ARCA_ETHERNET_LAB") == "1"
+    plugins = ("plugin dpdk_plugin.so { disable } plugin vrrp_plugin.so { disable } "
+               "plugin linux_nl_plugin.so { enable }" if ethernet else
+               "plugin default { disable } plugin ping_plugin.so { enable } "
+               "plugin af_packet_plugin.so { enable } plugin vxlan_plugin.so { enable } "
+               "plugin tap_plugin.so { enable }")
     conf.write_text(f"""unix {{ nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli.sock pidfile /run/vpp/lab.pid }}
 api-segment {{ prefix irb{index} }}
 socksvr {{ socket-name /run/vpp/api.sock }}
 statseg {{ socket-name /run/vpp/stats.sock }}
 buffers {{ buffers-per-numa 4096 page-size 4K }}
-plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin af_packet_plugin.so {{ enable }} plugin vxlan_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} plugin lacp_plugin.so {{ enable }} }}
+plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} plugin lacp_plugin.so {{ enable }} }}
 """)
     vpp = sp.Popen(["nice", "-n", "10", "vpp", "-c", conf], stdin=sp.DEVNULL, stdout=sys.stderr)
     try:
@@ -41,7 +49,7 @@ plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugi
         os.environ.update(LC_ALL="C", ARCA_VXLAN_LAB="1", ARCA_EVPN_LAB="1", ARCA_EVPN_IRB="1",
                           LOCAL_VTEP=f"10.97.0.{index}", LAB_VTEPS="10.97.0.1,10.97.0.2,10.97.0.3",
                           VPP_PORT="host-uplink")
-        test = "TestEthernetLab" if os.environ.get("ARCA_ETHERNET_LAB") == "1" else "TestVXLANLab"
+        test = "TestEthernetLab" if ethernet else "TestVXLANLab"
         run(binary, "-test.v", "-test.run", f"^{test}$", "-test.timeout", "5m")
     finally:
         vpp.terminate()
