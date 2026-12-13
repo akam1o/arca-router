@@ -112,6 +112,18 @@ sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-router
 
 隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、VRF 内の VLAN ID・LACP モード・メンバーの一括変更と `rollback 1`、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。
 
+## IPFIX の上位送信元
+
+IPFIX v10 を UDP で送信する機器がある場合、収集ホストで次のコマンドを実行します。`--listen` は収集ホストのローカルアドレスです。テンプレートとデータの両方が届く長さの集計時間を指定してください。
+
+```bash
+arca show top-talkers --listen 192.0.2.2:4739 --exporter 192.0.2.1 --duration 30s --limit 10 --bind-vrf 2=BLUE
+```
+
+観測ドメイン、受信インターフェース番号、VRF ごとに送信元をバイト数の多い順に表示します。レコードの `ingressVRFID` が優先されます。この項目がない VPP flowprobe では `--bind-vrf` を複数指定して受信番号と VRF を対応付けられます。未指定は `unknown` です。VPP 再起動後は番号を再確認してください。
+
+1 回の実行で 1 組の送信元 IP・UDP ポートから受信します。固定長テンプレートの IPv4・IPv6 送信元、受信番号、パケット数・バイト数の差分を集計します。集計対象は期間中に届いたレコードで、UDP の損失やサンプリングの影響を受けます。送信側は別途設定してください。使い捨ての検証環境では `scripts/irb-lab.py <test-binary> --ipfix` で隔離した 3 台の VPP にバイナリー API 経由で flowprobe を設定し、IPv4 転送時のカウンターと照合できます。
+
 ## QoS
 
 ```text

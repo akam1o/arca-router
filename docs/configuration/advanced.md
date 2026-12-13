@@ -159,6 +159,29 @@ checks configuration recovery without the original file, a single CLI commit
 changing the VLAN ID, LACP mode and membership in a VRF, `rollback 1`,
 daemon SIGKILL and replacement of VPP with changed interface indices.
 
+## IPFIX top talkers
+
+On the collector host, run the one-shot CLI against an existing IPFIX v10
+UDP exporter. Use the collector's local address and a window long enough
+to receive both templates and data:
+
+```bash
+arca show top-talkers --listen 192.0.2.2:4739 --exporter 192.0.2.1 --duration 30s --limit 10 --bind-vrf 2=BLUE
+```
+
+The command ranks source addresses by octets within each observation
+domain, ingress index and VRF. `ingressVRFID` takes precedence. For VPP
+flowprobe records without that field, repeat `--bind-vrf` for known ingress
+indices; unmapped indices show `unknown`. Check mappings after VPP restarts.
+
+The collector accepts one UDP source address and port per invocation.
+It reads fixed-width templates with IPv4 or IPv6 source, ingress interface,
+packet and octet deltas. Counts cover records received during the window;
+UDP loss and sampling can affect totals. This command does not configure
+the exporter. In a disposable lab, `scripts/irb-lab.py <test-binary> --ipfix`
+configures VPP flowprobe via the binary API and compares exported counts
+with routed IPv4 traffic on three isolated routers.
+
 ## QoS
 
 ```text

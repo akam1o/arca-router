@@ -113,6 +113,8 @@ Show subcommands:
   configuration interfaces    Show interface configuration
   configuration protocols     Show routing protocol configuration
   compatibility               Show compatibility policy
+  top-talkers --listen IP:port --exporter IP [--duration 30s] [--limit 10]
+                              Rank IPFIX sources by ingress and VRF
   interfaces                  Show interface status
   interfaces <name>           Show specific interface details
   routing-instances [name]    Show routing-instance table mapping
@@ -203,6 +205,9 @@ func parseRollbackNumber(raw string) (int, error) {
 // --- One-shot command ---
 
 func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
+	if len(args) >= 2 && args[0] == "show" && args[1] == "top-talkers" {
+		return showTopTalkers(ctx, args[2:])
+	}
 	if handled, code := runLocalOneShotCommand(args); handled {
 		return code
 	}
