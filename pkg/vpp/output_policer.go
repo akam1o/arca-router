@@ -8,9 +8,11 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/akam1o/arca-router/pkg/config"
+	cl "github.com/akam1o/arca-router/pkg/vpp/binapi/classify"
 	it "github.com/akam1o/arca-router/pkg/vpp/binapi/interface_types"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/policer"
 	pt "github.com/akam1o/arca-router/pkg/vpp/binapi/policer_types"
@@ -31,8 +33,17 @@ func policerInfo(p config.OutputPolicer) pt.PolicerConfig {
 	return info
 }
 
-// The API exposes policers but not a dump of output attachments. Require
-// exclusive use rather than replacing an unknown interface's policer.
+func policerConfig(row *policer.PolicerDetails) pt.PolicerConfig {
+	return pt.PolicerConfig{Cir: row.Cir, Eir: row.Eir, Cb: row.Cb, Eb: row.Eb, Type: row.Type, ColorAware: row.ColorAware, RateType: row.RateType, RoundType: row.RoundType, ConformAction: row.ConformAction, ExceedAction: row.ExceedAction, ViolateAction: row.ViolateAction}
+}
+
+type outputAPI struct {
+	policer.RPCService
+	classifier rateAPI
+}
+
+// Output attachments cannot be dumped. Exempt only independently verified
+// ingress classifiers, never a policer merely bearing a reserved name.
 func checkPolicers(ctx context.Context, api policer.RPCService, expected OutputPolicies, allowMissing bool) (OutputPolicies, error) {
 	names := make(map[string]uint32, len(expected))
 	for index := range expected {
@@ -43,6 +54,8 @@ func checkPolicers(ctx context.Context, api policer.RPCService, expected OutputP
 		return nil, err
 	}
 	live := OutputPolicies{}
+	output, canVerifyIngress := api.(outputAPI)
+	ingress := map[uint32]map[string]bool{}
 	var conflict error
 	for {
 		row, err := stream.Recv()
@@ -54,7 +67,17 @@ func checkPolicers(ctx context.Context, api policer.RPCService, expected OutputP
 		}
 		index, ok := names[row.Name]
 		want := expected[index]
-		got := pt.PolicerConfig{Cir: row.Cir, Eir: row.Eir, Cb: row.Cb, Eb: row.Eb, Type: row.Type, ColorAware: row.ColorAware, RateType: row.RateType, RoundType: row.RoundType, ConformAction: row.ConformAction, ExceedAction: row.ExceedAction, ViolateAction: row.ViolateAction}
+		if canVerifyIngress && strings.HasPrefix(row.Name, "arca:fs:") {
+			var idx uint32
+			if _, err := fmt.Sscanf(row.Name, "arca:fs:%d:", &idx); err == nil && idx != 0 {
+				if ingress[idx] == nil {
+					ingress[idx] = map[string]bool{}
+				}
+				ingress[idx][row.Name] = true
+				continue
+			}
+		}
+		got := policerConfig(row)
 		if !ok || got != policerInfo(want) {
 			conflict = fmt.Errorf("unmanaged or changed VPP policer %q", row.Name)
 			continue
@@ -65,6 +88,18 @@ func checkPolicers(ctx context.Context, api policer.RPCService, expected OutputP
 	if conflict != nil {
 		return nil, conflict
 	}
+	for idx, pending := range ingress {
+		chain, err := output.classifier.live(ctx, idx)
+		if err != nil {
+			return nil, err
+		}
+		for _, e := range chain {
+			delete(pending, e.name(idx, e.table))
+		}
+		if len(pending) > 0 {
+			return nil, fmt.Errorf("unverified ingress policers on %d", idx)
+		}
+	}
 	if !allowMissing && len(names) > 0 {
 		return nil, fmt.Errorf("missing output policers: %v", slices.Sorted(maps.Keys(names)))
 	}
@@ -72,7 +107,8 @@ func checkPolicers(ctx context.Context, api policer.RPCService, expected OutputP
 }
 
 func (c *govppClient) ChangePolicers(ctx context.Context, old, next OutputPolicies, adopt bool) (func(context.Context) error, error) {
-	return changePolicers(ctx, policer.NewServiceClient(c.conn), old, next, adopt)
+	pol := policer.NewServiceClient(c.conn)
+	return changePolicers(ctx, outputAPI{pol, rateAPI{cl.NewServiceClient(c.conn), pol}}, old, next, adopt)
 }
 
 func changePolicers(ctx context.Context, api policer.RPCService, old, next OutputPolicies, adopt bool) (func(context.Context) error, error) {

@@ -1,6 +1,7 @@
 package frr
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -14,12 +15,17 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 )
 
+type FlowSpec struct {
+	Discards []config.FilterTerm
+	Rates    []config.FlowRate
+}
+
 // ReadFlowSpec uses one atomic view of the selected path, peer and action.
 // "detail json" instead returns unrelated arrays without path selection.
-func ReadFlowSpec(ctx context.Context, peer string) ([]config.FilterTerm, error) {
+func ReadFlowSpec(ctx context.Context, peer string) (FlowSpec, error) {
 	raw, err := runVtyshCommand(ctx, "show bgp ipv4 flowspec json detail")
 	if err != nil {
-		return nil, err
+		return FlowSpec{}, err
 	}
 	return decodeFlowSpec(raw, peer)
 }
@@ -31,35 +37,75 @@ type flowPath struct {
 	ExtendedCommunity struct{ String string }
 }
 
-func decodeFlowSpec(raw []byte, peer string) ([]config.FilterTerm, error) {
+func decodeFlowSpec(raw []byte, peer string) (FlowSpec, error) {
 	var table struct {
 		VRFName     string
 		TotalRoutes *int
 		Routes      map[string]struct{ Paths []flowPath }
 	}
 	if err := json.Unmarshal(raw, &table); err != nil {
-		return nil, err
+		return FlowSpec{}, err
 	}
 	if table.VRFName != "default" || table.Routes == nil || table.TotalRoutes == nil || *table.TotalRoutes != len(table.Routes) || len(table.Routes) > 1024 {
-		return nil, fmt.Errorf("incomplete, unexpected or oversized IPv4 FlowSpec table")
+		return FlowSpec{}, fmt.Errorf("incomplete, unexpected or oversized IPv4 FlowSpec table")
 	}
-	var terms []config.FilterTerm
+	var result FlowSpec
 	for _, key := range slices.Sorted(maps.Keys(table.Routes)) {
 		paths := table.Routes[key].Paths
 		if len(paths) == 0 {
-			return nil, fmt.Errorf("missing FlowSpec path")
+			return FlowSpec{}, fmt.Errorf("missing FlowSpec path")
 		}
 		for _, p := range paths {
-			if !p.Valid || !p.BestPath.Overall || p.Peer.PeerID != peer || p.ExtendedCommunity.String != "FS:rate 0.000000" {
+			if !p.Valid || !p.BestPath.Overall || p.Peer.PeerID != peer {
 				continue
 			}
 			if t, ok := flowTerm(key); ok {
-				terms = append(terms, t)
+				if p.ExtendedCommunity.String == "FS:rate 0.000000" {
+					result.Discards = append(result.Discards, t)
+				} else if kbps := flowKbps(p.ExtendedCommunity.String); kbps != 0 {
+					t.Action = ""
+					result.Rates = append(result.Rates, config.FlowRate{Match: t, Kbps: kbps})
+				}
 			}
 			break
 		}
 	}
-	return terms, nil
+	if len(result.Rates) > config.MaxFlowRates {
+		return FlowSpec{}, fmt.Errorf("too many IPv4 FlowSpec policers (maximum %d)", config.MaxFlowRates)
+	}
+	// A classifier chain stops on the first hit. Prefer more specific
+	// destinations, sources, then exact protocol and port components.
+	slices.SortStableFunc(result.Rates, func(a, b config.FlowRate) int {
+		return cmp.Compare(flowSpecificity(b.Match), flowSpecificity(a.Match))
+	})
+	return result, nil
+}
+
+func flowSpecificity(t config.FilterTerm) int {
+	dst, _ := netip.ParsePrefix(t.Destination)
+	src, _ := netip.ParsePrefix(t.Source)
+	n := dst.Bits()*256 + (src.Bits()+1)*4
+	if t.Protocol != "" {
+		n++
+	}
+	if t.DestinationPort != "" {
+		n++
+	}
+	return n
+}
+
+// FRR renders RFC 8955 traffic-rate in bytes/s. Round down to whole
+// VPP kbit/s and reject combined actions and out-of-range feed values.
+func flowKbps(action string) uint32 {
+	value, ok := strings.CutPrefix(action, "FS:rate ")
+	if !ok {
+		return 0
+	}
+	bps, err := strconv.ParseFloat(value, 64)
+	if err != nil || !(bps >= 8000 && bps <= 12_500_000_000) {
+		return 0
+	}
+	return uint32(bps / 125)
 }
 
 // Consume the entire FRR key, including its NLRI byte count. Never strip

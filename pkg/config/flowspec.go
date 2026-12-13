@@ -5,6 +5,14 @@ import (
 	"net/netip"
 )
 
+// FlowRate is learned from BGP, never persisted in candidate configuration.
+type FlowRate struct {
+	Match FilterTerm
+	Kbps  uint32
+}
+
+const MaxFlowRates = 32
+
 // ValidateFlowSpec binds a single trusted feed to a named, filtered ingress.
 func (c *Config) ValidateFlowSpec() error {
 	if c.Protocols == nil || c.Protocols.BGP == nil {

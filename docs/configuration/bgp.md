@@ -99,7 +99,7 @@ re-evaluation on peers with a validation match. This reprocesses their
 retained routes without resetting sessions. Allow for the CPU cost on
 large tables.
 
-## IPv4 FlowSpec discard
+## IPv4 FlowSpec discard and rate limiting
 
 Choose one trusted IPv4 BGP neighbor and an ingress with a static `inet`
 input filter on untagged unit 0. The peer also participates in unicast
@@ -121,15 +121,31 @@ The daemon checks FRR every three seconds. It prepends matching discards
 to the static filter and removes them on withdrawal. A failed read or a
 table larger than 1,024 routes retains the last successful set.
 
-Only valid best paths from this peer with the sole action displayed as
-`FS:rate 0.000000` qualify. FRR rounds rates to six decimals. Use a
+Only valid best paths from this peer with a single `FS:rate` action
+qualify. FRR rounds rates to six decimals; `0.000000` means discard. Use a
 non-default destination prefix, optionally a source prefix, an exact
 ICMP/TCP/UDP protocol and an exact TCP/UDP destination port. Other
-matches and positive rates are skipped, not enforced as policers.
+matches are skipped.
+
+With VPP's `policer_plugin.so` enabled, a rate of 8,000 through
+12,500,000,000 bytes/s installs a per-rule ingress policer. Divide by
+125 and round down for kbit/s: `32000` means 256 kbit/s. The burst is
+10 ms of traffic or 2,048 bytes, whichever is larger. Excess packets
+are dropped. Other positive rates are ignored. More than 32 qualifying
+rates leaves the last successful set in place.
+
+The first matching policer wins: longest destination, then longest
+source, then exact protocol and port. Port matches require an IPv4
+header without options and fragment offset zero. Rate changes rebuild
+the chain and reset its counters. Keep the IPv4 policer classifier on
+this input reserved for arca. Output policing remains independent.
 
 ```bash
 vtysh -c 'show bgp ipv4 flowspec json detail'
 arca show interfaces ge-0/0/0
+vppctl show policer
 ```
 
-Look for `input/inet/@flowspec/` counters alongside the static terms.
+Look for `input/inet/@flowspec/` discard counters alongside the static
+terms. In VPP, `arca:fs:` reports ingress policing and `arca:out:` output
+policing. Check `conform` and `violate` for passed and dropped packets.

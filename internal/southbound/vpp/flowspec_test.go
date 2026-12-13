@@ -8,6 +8,7 @@ import (
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
 	"github.com/akam1o/arca-router/pkg/config"
+	"github.com/akam1o/arca-router/pkg/frr"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
@@ -40,9 +41,9 @@ func TestFlowWithdrawalRetry(t *testing.T) {
 	cfg.Protocols = &model.ProtocolsConfig{BGP: &model.BGPConfig{FlowPeer: "192.0.2.2", FlowInput: port}}
 	eng := engine.NewEngine(nil, testLogger())
 	eng.InitializeRunning(cfg, 1)
-	p.flow = flowState{flowBindingFor(cfg), []config.FilterTerm{{Name: "fs-one", Action: "discard", Destination: "203.0.113.0/24"}}}
+	p.flow = flowState{binding: flowBindingFor(cfg), terms: []config.FilterTerm{{Name: "fs-one", Action: "discard", Destination: "203.0.113.0/24"}}}
 	readErr := errors.New("bgpd down")
-	read := func(context.Context, string) ([]config.FilterTerm, error) { return nil, readErr }
+	read := func(context.Context, string) (frr.FlowSpec, error) { return frr.FlowSpec{}, readErr }
 	if err := p.syncFlowSpec(t.Context(), eng, read); err == nil || c.calls != 0 {
 		t.Fatal("read failure treated as withdrawal")
 	}

@@ -9,13 +9,16 @@ import (
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
 	"github.com/akam1o/arca-router/pkg/config"
+	"github.com/akam1o/arca-router/pkg/frr"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
 type flowBinding struct{ peer, input string }
 type flowState struct {
-	binding flowBinding
-	terms   []config.FilterTerm
+	binding      flowBinding
+	terms        []config.FilterTerm
+	rates        []config.FlowRate
+	recoverRates bool
 }
 
 func flowBindingFor(c *model.RouterConfig) flowBinding {
@@ -34,7 +37,7 @@ func (s flowState) overlay(c *model.RouterConfig, name string, f *pkgvpp.Filters
 
 // Read outside the commit lock, then recheck the trusted feed and VPP PID
 // before replacing the input ACL. Read failures retain the last good set.
-func (p *VPPPlugin) syncFlowSpec(ctx context.Context, eng *engine.Engine, read func(context.Context, string) ([]config.FilterTerm, error)) error {
+func (p *VPPPlugin) syncFlowSpec(ctx context.Context, eng *engine.Engine, read func(context.Context, string) (frr.FlowSpec, error)) error {
 	p.mu.RLock()
 	old := p.flow
 	p.mu.RUnlock()
@@ -43,8 +46,8 @@ func (p *VPPPlugin) syncFlowSpec(ctx context.Context, eng *engine.Engine, read f
 	}
 	probe, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	terms, err := read(probe, old.binding.peer)
-	if err != nil || slices.Equal(terms, old.terms) {
+	snapshot, err := read(probe, old.binding.peer)
+	if err != nil || (!old.recoverRates && slices.Equal(snapshot.Discards, old.terms) && slices.Equal(snapshot.Rates, old.rates)) {
 		return err
 	}
 	return eng.WithRunningConfig(func(c *model.RouterConfig) error {
@@ -56,15 +59,35 @@ func (p *VPPPlugin) syncFlowSpec(ctx context.Context, eng *engine.Engine, read f
 		if err := p.checkProcess(ctx); err != nil {
 			return err
 		}
-		next := flowState{old.binding, terms}
+		next := flowState{binding: old.binding, terms: snapshot.Discards, rates: snapshot.Rates}
 		var undo []func(context.Context) error
 		cfg := expandUnits(c)
 		diff := &engine.ConfigDiff{OldConfig: cfg, NewConfig: cfg}
 		if err := p.updateFilterSet(ctx, diff, &undo, false, filterSnapshots{}, next); err != nil {
 			return errors.Join(err, p.executeRollback(ctx, undo))
 		}
+		if err := p.changeFlowRates(ctx, next, &undo); err != nil {
+			restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			return errors.Join(err, p.executeRollback(restore, undo))
+		}
 		p.flow = next
-		p.log.Info("Updated IPv4 FlowSpec input ACL", "interface", old.binding.input, "discards", len(terms))
+		p.log.Info("Updated IPv4 FlowSpec", "interface", old.binding.input, "discards", len(next.terms), "policers", len(next.rates))
 		return nil
 	})
+}
+
+func (p *VPPPlugin) changeFlowRates(ctx context.Context, next flowState, undo *[]func(context.Context) error) error {
+	if !p.flow.recoverRates && slices.Equal(p.flow.rates, next.rates) {
+		return nil
+	}
+	client, ok := p.client.(pkgvpp.FlowPolicerClient)
+	if !ok {
+		return errors.New("VPP FlowSpec policing unavailable")
+	}
+	revert, err := client.SetFlowRates(ctx, p.ifaceIndex[p.flow.binding.input], next.rates)
+	if revert != nil {
+		*undo = append(*undo, revert)
+	}
+	return err
 }

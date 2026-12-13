@@ -290,6 +290,12 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		diff = engine.ComputeDiff(expandUnits(diff.OldConfig), expandUnits(diff.NewConfig))
 	}
 
+	// Retire the old classifier before its interface index can disappear.
+	if p.flow.binding != flowBindingFor(diff.NewConfig) {
+		if err := p.changeFlowRates(ctx, flowState{}, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+	}
 	// 1. Create new interfaces
 	added := portOrder(diff.InterfacesAdded, false)
 	for _, name := range added {
@@ -427,7 +433,8 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 
 	if p.flow.binding != flowBindingFor(diff.NewConfig) {
 		old := p.flow
-		p.flow = flowState{binding: flowBindingFor(diff.NewConfig)}
+		binding := flowBindingFor(diff.NewConfig)
+		p.flow = flowState{binding: binding, recoverRates: p.resumeEVPN && binding.peer != ""}
 		rollbackOps = append(rollbackOps, func(context.Context) error { p.flow = old; return nil })
 	}
 	if ether || diff.IPFIXChanged || diff.ClassOfServiceChanged {

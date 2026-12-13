@@ -76,16 +76,32 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 
 ## IPv4 FlowSpec lab (v0.16 development)
 
-On Debian 13 with FRR 10.3 and VPP 26.10, a test BGP speaker advertises
-an ICMP discard from `198.51.100.2/32` to `198.51.100.1/32`. A separate
-TAP in the speaker namespace sends real probes into the VPP input ACL.
-Source `.3` must always be denied by the static filter and `.4` allowed.
-An update to a positive rate removes the discard; this checks the change
-of action, not policing. A second discard followed by MP_UNREACH tests
-withdrawal without resetting the session. A final advertisement followed
-by `delete protocols bgp flowspec` removed the FRR address family and
-restored reachability. All seven stages passed; the static deny counter
-advanced from 1 to 7 without resetting across ACL replacements.
+On Debian 13 with FRR 10.3 and VPP `26.10.0-27~g69027bb09`, an isolated
+BGP speaker advertises ICMP rules to `198.51.100.1/32`. A separate TAP
+sends probes through the VPP classifier and input ACL. The static filter
+denies `.3` and permits `.4`. An output policer on the same interface
+changes from 10 to 12 Mbit/s while the ingress rate limit is active.
+
+Each burst uses 100 probes with 1,024 bytes of ICMP data. The lab compares
+the reply count with the advertised rate over the measured send interval,
+including a 2,048-byte burst. Every missing reply must correspond to a
+VPP `violate` increment. The control source must receive all 100 replies.
+
+The static deny counter advanced from 1 to 11. Two simultaneous rules
+matched sources `198.51.100.2/32` and `198.51.100.5/32`. The lab probed
+the second classifier after each restart.
+
+| Event | Ingress rate | Replies out of 100 |
+| --- | --- | ---: |
+| Replace discard with 8,000 bytes/s | 64 kbit/s | 14 |
+| Kill and restart `arca-routerd` with SQLite | 64 kbit/s | 14 |
+| Update to 32,000 bytes/s | 256 kbit/s | 50 |
+| Replace VPP and recreate the tagged TAP | 256 kbit/s | 49 |
+| Withdraw via MP_UNREACH | No limit | 100 |
+| Re-advertise and delete `protocols bgp flowspec` | No limit | 100 |
+
+These are post-recovery measurements, not a guarantee of uninterrupted
+enforcement during process replacement.
 
 Run on a disposable Linux host with the binaries outside `/tmp`:
 

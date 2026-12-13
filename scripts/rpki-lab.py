@@ -63,15 +63,15 @@ def bgp(peer):
     receive(4)
     if flow:
         # Destination, source and IP protocol = ICMP.
-        nlri = bytes.fromhex("0f 0120c6336401 0220c6336402 038101")
+        nlri = b"".join(bytes.fromhex(f"0f 0120c6336401 0220c63364{n:02x} 038101") for n in (2, 5))
         print("established", flush=True)
         for cmd in sys.stdin:
             if cmd.strip() == "withdraw":
-                attrs = bytes.fromhex("800f13 000185") + nlri
+                attrs = bytes([128, 15, 3 + len(nlri)]) + bytes.fromhex("000185") + nlri
             else:
                 rate = float(cmd)
                 attrs = bytes.fromhex("40010100 4002040201fdea c0100880060000")
-                attrs += struct.pack("!f", rate) + bytes.fromhex("800e15 0001850000") + nlri
+                attrs += struct.pack("!f", rate) + bytes([128, 14, 5 + len(nlri)]) + bytes.fromhex("0001850000") + nlri
             send(2, struct.pack("!HH", 0, len(attrs)) + attrs)
         return
     attrs = bytes.fromhex("40010100 4002040201fdea")
@@ -99,10 +99,10 @@ def start_router(stack):
     sp.run(["mount", "-t", "sysfs", "sysfs", "/sys"], check=True)
     (root / "startup.conf").write_text(f"""unix {{ nodaemon nosyslog runtime-dir {root} cli-listen {root}/cli pidfile {root}/vpp.pid }}
 api-segment {{ prefix {root.name} }}
-socksvr {{ socket-name {root}/api }}
+socksvr {{ socket-name {root}/pending }}
 statseg {{ socket-name {root}/stats }}
 buffers {{ buffers-per-numa 4096 page-size 4K }}
-plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} }}
+plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} plugin policer_plugin.so {{ enable }} }}
 """)
     (root / "hardware.yaml").write_text("interfaces:\n  - { name: ge-0/0/0, pci: '0000:00:01.0', driver: af_packet }\n")
     (root / "router.conf").write_text("set routing-options router-id 192.0.2.1\n")
@@ -114,20 +114,46 @@ plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugi
                 raise RuntimeError(f"{socket_name} unavailable")
             time.sleep(0.1)
 
-    vpp = stack.enter_context(process(["vpp", "-c", root / "startup.conf"], stderr=sp.DEVNULL))
-    wait(vpp, "api")
-    wait(vpp, "cli")
-    vppctl = ["vppctl", "-s", root / "cli"]
-    tap = sp.check_output(vppctl + ["create", "tap", "host-if-name", "spare"], text=True).strip()
-    sp.run(vppctl + ["set", "interface", "tag", tap, "pci=0000:00:01.0"], check=True)
-    daemon = stack.enter_context(process([
+    def dataplane():
+        for name in ("api", "pending", "stats", "cli"):
+            (root / name).unlink(missing_ok=True)
+        vpp = stack.enter_context(process(["vpp", "-c", root / "startup.conf"], stderr=sp.DEVNULL))
+        wait(vpp, "pending")
+        wait(vpp, "cli")
+        vppctl = ["vppctl", "-s", root / "cli"]
+        tap = sp.check_output(vppctl + ["create", "tap", "host-if-name", "spare"], text=True).strip()
+        sp.run(vppctl + ["set", "interface", "tag", tap, "pci=0000:00:01.0"], check=True)
+        (root / "pending").rename(root / "api")
+        return vpp
+
+    vpp = dataplane()
+    args = [
         os.environ["ARCA_RPKI_DAEMON"], "--vpp-api-socket", root / "api",
         "--vpp-stats-socket", root / "stats", "--grpc-socket", root / "grpc",
         "--hardware", root / "hardware.yaml", "--config", root / "router.conf",
         "--datastore", root / "config.db", "--user-db", root / "users.db",
-        "--host-key", root / "hostkey"], cwd=root))
+        "--host-key", root / "hostkey"]
+    daemon = stack.enter_context(process(args, cwd=root))
     wait(daemon, "grpc")
-    return [os.environ["ARCA_RPKI_CLI"], "--socket", root / "grpc"]
+
+    def restart(component):
+        nonlocal daemon, vpp
+        if component == "daemon":
+            daemon.kill()
+            daemon.wait()
+            (root / "grpc").unlink(missing_ok=True)
+            (root / "router.conf").unlink()
+            daemon = stack.enter_context(process(args, cwd=root))
+            wait(daemon, "grpc")
+        else:
+            vpp.kill()
+            vpp.wait()
+            vpp = dataplane()
+            # The replacement was entered after the daemon. Close the
+            # daemon first so its API socket is still usable at shutdown.
+            stack.callback(daemon.wait, timeout=10)
+            stack.callback(daemon.terminate)
+    return [os.environ["ARCA_RPKI_CLI"], "--socket", root / "grpc"], restart
 
 
 def exercise(cache, daemon, peer, cli):
@@ -244,7 +270,7 @@ def process(args, **kwargs):
             proc.terminate()
 
 
-def exercise_flow(peer, cli):
+def exercise_flow(peer, cli, restart):
     commands = """configure
 set routing-options autonomous-system 65001
 set interfaces ge-0/0/0 unit 0 family inet address 198.51.100.1/24
@@ -252,6 +278,9 @@ set firewall family inet filter EDGE term deny from source-address 198.51.100.3/
 set firewall family inet filter EDGE term deny then discard
 set firewall family inet filter EDGE term rest then accept
 set interfaces ge-0/0/0 unit 0 family inet filter input EDGE
+set class-of-service traffic-control-profile WAN policing-rate 10000000
+set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 set protocols bgp group FEED type external
 set protocols bgp group FEED neighbor 192.0.2.2 peer-as 65002
 set protocols bgp flowspec neighbor 192.0.2.2 input-interface ge-0/0/0
@@ -261,11 +290,13 @@ exit
     result = sp.run(cli, input=commands, text=True, capture_output=True, timeout=25)
     if "commit complete" not in result.stdout:
         raise RuntimeError((result.stdout, result.stderr))
-    sp.run(["ip", "link", "set", "spare", "netns", str(peer.pid)], check=True)
     ns = ["nsenter", "-t", str(peer.pid), "-n"]
-    sp.run(ns + ["ip", "link", "set", "spare", "up"], check=True)
-    for n in (2, 3, 4):
-        sp.run(ns + ["ip", "addr", "add", f"198.51.100.{n}/24", "dev", "spare"], check=True)
+    def attach():
+        sp.run(["ip", "link", "set", "spare", "netns", str(peer.pid)], check=True)
+        sp.run(ns + ["ip", "link", "set", "spare", "up"], check=True)
+        for n in (2, 3, 4, 5):
+            sp.run(ns + ["ip", "addr", "add", f"198.51.100.{n}/24", "dev", "spare"], check=True)
+    attach()
 
     def send(message):
         peer.stdin.write(message + b"\n")
@@ -277,12 +308,31 @@ exit
         assert rc in (0, 1), rc
         return rc == 0
 
+    def burst(n):
+        out = sp.check_output(ns + ["ping", "-I", f"198.51.100.{n}", "-c100", "-i0.01",
+                                    "-s1024", "-W1", "198.51.100.1"], text=True, timeout=6)
+        result = re.search(r"100 packets transmitted, (\d+) received, .*time (\d+)ms", out)
+        return int(result[1]), int(result[2])
+
+    def vpp(*args):
+        return sp.check_output(["vppctl", "-s", cli[-1].parent / "cli", *args], text=True)
+
+    def violations():
+        rows = vpp("show", "policer").split('Name "')
+        return sum(int(re.search(r"violate (\d+) packets", row)[1]) for row in rows if row.startswith("arca:fs:"))
+
     send(b"start")
     assert peer.stdout.readline() == b"established\n"
     denied = 0
-    for change, allowed in [(None, True), (b"0", False), (b"1000", True),
-                            (b"0", False), (b"withdraw", True), (b"0", False), (b"disable", True)]:
-        if change == b"disable":
+    for change, allowed in [(None, True), (b"0", False), (b"8000", True), (b"daemon", True), (b"32000", True),
+                            (b"vpp", True),
+                            (b"withdraw", True), (b"0", False), (b"withdraw", True),
+                            (b"8000", True), (b"disable", True)]:
+        if change in (b"daemon", b"vpp"):
+            restart(change.decode())
+            if change == b"vpp":
+                attach()
+        elif change == b"disable":
             result = sp.run(cli, input="configure\ndelete protocols bgp flowspec\ncommit and-quit\nexit\n",
                             text=True, capture_output=True, timeout=25)
             if "commit complete" not in result.stdout:
@@ -291,6 +341,16 @@ exit
             assert "address-family ipv4 flowspec" not in running, running
         elif change:
             send(change)
+        wanted = {b"8000": 64, b"32000": 256, b"daemon": 64, b"vpp": 256}.get(change, 0)
+        deadline = time.monotonic() + 12
+        while True:
+            policers = vpp("show", "policer")
+            if policers.count("arca:fs:") == (2 if wanted else 0) and (not wanted or policers.count(f" cir {wanted} ") == 2):
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError((policers, vpp("show", "classify", "policer", "type", "ip4")))
+            time.sleep(0.2)
+        assert "arca:out:" in policers, policers
         deadline = time.monotonic() + 12
         while ping(2) != allowed:
             if time.monotonic() > deadline:
@@ -308,6 +368,27 @@ exit
         assert f"input/inet/EDGE/deny: {denied} packets" in state, state
         if allowed:
             assert "@flowspec/" not in state, state
+            if wanted == 64 and change == b"8000" and denied == 3:
+                result = sp.run(cli, input="configure\nset class-of-service traffic-control-profile WAN policing-rate 12000000\ncommit and-quit\nexit\n",
+                                text=True, capture_output=True, timeout=25)
+                if "commit complete" not in result.stdout:
+                    raise RuntimeError((result.stdout, result.stderr))
+            source = 5 if change in (b"daemon", b"vpp") else 2
+            if source == 5:
+                assert ping(5) or ping(5)
+                time.sleep(0.3)
+            before = violations()
+            received, ms = burst(source)
+            control, _ = burst(4)
+            print("FlowSpec kbit/s", wanted, "received", received, "ms", ms, "control", control, flush=True)
+            assert control == 100
+            if wanted:
+                # VPP counts 1024 bytes of data, ICMP and IPv4, excluding Ethernet.
+                expected = (2048 + wanted * ms / 8) / 1052
+                drops = violations() - before
+                assert 0 < drops == 100 - received and abs(received - expected) <= 3, vpp("show", "policer")
+            else:
+                assert received == 100
         else:
             assert re.search(r"input/inet/@flowspec/fs-\w+: [1-9]\d* packets", state), state
         print("PASS FlowSpec", change, "allowed", allowed, "static denies", denied, flush=True)
@@ -390,9 +471,9 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
                 if time.monotonic() > deadline:
                     raise TimeoutError("bgpd not ready")
                 time.sleep(0.05)
-            cli = start_router(stack) if os.getenv("ARCA_RPKI_DAEMON") else None
+            cli, restart = start_router(stack) if os.getenv("ARCA_RPKI_DAEMON") else (None, None)
             if flow:
-                exercise_flow(client, cli)
+                exercise_flow(client, cli, restart)
             else:
                 exercise(listener, proc, client, cli)
         except Exception:
