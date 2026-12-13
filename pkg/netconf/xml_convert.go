@@ -902,6 +902,15 @@ func writeBGPXML(buf *bytes.Buffer, bgp *config.BGPConfig) error {
 	buf.WriteString(`    <bgp>`)
 	buf.WriteString("\n")
 
+	if bgp.FlowPeer != "" {
+		for _, leaf := range []struct{ name, value string }{{"flowspec-peer", bgp.FlowPeer}, {"flowspec-input", bgp.FlowInput}} {
+			fmt.Fprintf(buf, "      <%s>", leaf.name)
+			if err := xml.EscapeText(buf, []byte(leaf.value)); err != nil {
+				return err
+			}
+			fmt.Fprintf(buf, "</%s>\n", leaf.name)
+		}
+	}
 	if bgp.RPKICache != "" {
 		buf.WriteString("      <rpki-cache>")
 		if err := xml.EscapeText(buf, []byte(bgp.RPKICache)); err != nil {
@@ -1786,6 +1795,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 			BFD *xmlBFDProtocol `xml:"bfd"`
 			BGP *struct {
 				RPKICache string `xml:"rpki-cache"`
+				FlowPeer  string `xml:"flowspec-peer"`
+				FlowInput string `xml:"flowspec-input"`
 				Groups    []struct {
 					Name      string `xml:"name"`
 					Type      string `xml:"type"`
@@ -2020,6 +2031,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 		if root.Protocols.BGP != nil {
 			cfg.Protocols.BGP = &config.BGPConfig{
 				RPKICache: root.Protocols.BGP.RPKICache,
+				FlowPeer:  root.Protocols.BGP.FlowPeer,
+				FlowInput: root.Protocols.BGP.FlowInput,
 				Groups:    make(map[string]*config.BGPGroup),
 			}
 
@@ -2270,6 +2283,8 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/bfd/peer/shutdown":                {},
 	"config/protocols/bgp":                              {},
 	"config/protocols/bgp/rpki-cache":                   {},
+	"config/protocols/bgp/flowspec-peer":                {},
+	"config/protocols/bgp/flowspec-input":               {},
 	"config/protocols/bgp/group":                        {},
 	"config/protocols/bgp/group/name":                   {},
 	"config/protocols/bgp/group/type":                   {},
@@ -2366,6 +2381,8 @@ var allowedConfigElementPaths = map[string]struct{}{
 }
 
 var configTextContentPaths = map[string]struct{}{
+	"config/protocols/bgp/flowspec-peer":                 {},
+	"config/protocols/bgp/flowspec-input":                {},
 	"config/protocols/bgp/rpki-cache":                    {},
 	"config/interfaces/interface/aggregate":              {},
 	"config/interfaces/interface/lacp":                   {},
@@ -2963,6 +2980,12 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 					Groups: make(map[string]*config.BGPGroup),
 				}
 			}
+			if edit.Protocols.BGP.FlowPeer != "" {
+				existing.Protocols.BGP.FlowPeer = edit.Protocols.BGP.FlowPeer
+			}
+			if edit.Protocols.BGP.FlowInput != "" {
+				existing.Protocols.BGP.FlowInput = edit.Protocols.BGP.FlowInput
+			}
 			if edit.Protocols.BGP.RPKICache != "" {
 				existing.Protocols.BGP.RPKICache = edit.Protocols.BGP.RPKICache
 			}
@@ -3472,6 +3495,12 @@ func countConfigElements(cfg *config.Config) int {
 		}
 		if cfg.Protocols.BGP != nil {
 			count++ // <bgp>
+			if cfg.Protocols.BGP.FlowPeer != "" {
+				count++
+			}
+			if cfg.Protocols.BGP.FlowInput != "" {
+				count++
+			}
 			if cfg.Protocols.BGP.RPKICache != "" {
 				count++
 			}

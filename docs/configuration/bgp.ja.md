@@ -83,3 +83,28 @@ arca show bgp validation 203.0.113.0/24 65002
 `routes` は受理した経路、`filtered-routes` は拒否した経路です。拒否理由は RPKI とは限りません。最後のコマンドは、経路のプレフィックスと起点 AS を現在のキャッシュ全体と照合します。拒否時点の履歴ではありません。同期していないキャッシュは `unknown` と区別し、エラーを返します。
 
 FRR 10.3 では、あるプレフィックスへの全経路が拒否されていると、キャッシュの差分更新だけでは再評価されない場合があります。デーモンは 5 分ごとに検証条件を持つピアだけに `soft in` を実行し、セッションを維持したまま保存済みの受信経路を再評価します。経路数が多い場合は CPU 負荷を考慮してください。
+
+## IPv4 FlowSpec による破棄
+
+信頼できる IPv4 BGP ピア 1 台と、タグなしの unit 0 に `inet` 入力フィルターを設定したインターフェースを指定します。このピアではユニキャストも有効です。ユニキャスト用の import ポリシーは FlowSpec には適用されません。
+
+```text
+set routing-options autonomous-system 65001
+set protocols bgp group FEED type external
+set protocols bgp group FEED neighbor 192.0.2.2 peer-as 65002
+set interfaces ge-0/0/0 unit 0 family inet address 198.51.100.1/24
+set firewall family inet filter EDGE term rest then accept
+set interfaces ge-0/0/0 unit 0 family inet filter input EDGE
+set protocols bgp flowspec neighbor 192.0.2.2 input-interface ge-0/0/0
+```
+
+Linux のポリシールーティングと VPP 入力 ACL を分離するため、FRR の `local-install` には存在しないデバイス `arca-fs-null` を指定します。この名前は使用しないでください。デーモンは 3 秒ごとに FRR を照会し、静的フィルターの先頭に破棄ルールを追加します。広告撤回時は該当ルールを削除します。読み取り失敗時や経路表が 1,024 件を超えた場合は、最後に反映したルールを維持します。
+
+対象は指定ピアからの有効なベストパスで、FRR がアクションを `FS:rate 0.000000` とだけ表示するものです。FRR は小数点以下 6 桁に丸めます。宛先プレフィックス（`/0` を除く）は必須です。送信元プレフィックス、ICMP・TCP・UDP の完全一致、TCP・UDP 宛先ポートの完全一致を追加できます。その他の条件や正のレートは対象外で、ポリシングは行いません。
+
+```bash
+vtysh -c 'show bgp ipv4 flowspec json detail'
+arca show interfaces ge-0/0/0
+```
+
+静的ルールのカウンターと併せて `input/inet/@flowspec/` の破棄数を確認できます。

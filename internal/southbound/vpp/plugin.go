@@ -38,6 +38,7 @@ type VPPPlugin struct {
 	ifaceIndex  map[string]uint32
 	etherUndo   []func(context.Context) error
 	filters     map[string][]pkgvpp.AppliedFilter
+	flow        flowState
 	counterPath string
 	checkpoint  counterCheckpoint
 	bonds       map[string][]string
@@ -424,6 +425,11 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
+	if p.flow.binding != flowBindingFor(diff.NewConfig) {
+		old := p.flow
+		p.flow = flowState{binding: flowBindingFor(diff.NewConfig)}
+		rollbackOps = append(rollbackOps, func(context.Context) error { p.flow = old; return nil })
+	}
 	if ether || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps
 		p.checkpointCounters(ctx)

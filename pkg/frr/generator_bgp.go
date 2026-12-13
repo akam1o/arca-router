@@ -117,6 +117,13 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 		b.WriteString(" exit-address-family\n")
 	}
 
+	if cfg.FlowPeer != "" {
+		// Scope FRR's own PBR to a reserved, absent device. Enforcement
+		// belongs to the selected VPP input ACL, not every Linux port.
+		b.WriteString(" !\n address-family ipv4 flowspec\n  local-install arca-fs-null\n")
+		fmt.Fprintf(&b, "  neighbor %s activate\n", cfg.FlowPeer)
+		b.WriteString(" exit-address-family\n")
+	}
 	if cfg.EVPN != nil {
 		evpnConfig, err := GenerateEVPNConfig(cfg.EVPN, neighbors)
 		if err != nil {
@@ -225,6 +232,11 @@ func validateBGPConfig(cfg *BGPConfig) error {
 		isIPv6 := peerIP.To4() == nil
 		if isIPv6 != neighbor.IsIPv6 {
 			return NewInvalidConfigError(fmt.Sprintf("BGP neighbor %s address family does not match configured address family", neighbor.IP))
+		}
+	}
+	if cfg.FlowPeer != "" {
+		if _, ok := neighbors[cfg.FlowPeer]; !ok || net.ParseIP(cfg.FlowPeer).To4() == nil {
+			return NewInvalidConfigError("invalid FlowSpec IPv4 neighbor")
 		}
 	}
 	return nil

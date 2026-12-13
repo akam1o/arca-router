@@ -1798,7 +1798,7 @@ func replacementPrefixes(path []string) []string {
 				}
 			}
 		case "bgp":
-			if len(path) >= 3 && path[2] == "rpki-cache" {
+			if len(path) >= 3 && (path[2] == "rpki-cache" || path[2] == "flowspec") {
 				return prefix(3)
 			}
 			if len(path) >= 5 && path[2] == "group" {

@@ -34,6 +34,9 @@ func (c *Config) Validate() error {
 		)
 	}
 
+	if err := c.ValidateFlowSpec(); err != nil {
+		return err
+	}
 	if err := c.ValidateRPKI(); err != nil {
 		return err
 	}

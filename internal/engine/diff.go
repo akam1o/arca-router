@@ -435,7 +435,7 @@ func bgpEqual(a, b *model.BGPConfig) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if a.RPKICache != b.RPKICache || len(a.Groups) != len(b.Groups) {
+	if a.FlowPeer != b.FlowPeer || a.FlowInput != b.FlowInput || a.RPKICache != b.RPKICache || len(a.Groups) != len(b.Groups) {
 		return false
 	}
 	for name, ag := range a.Groups {

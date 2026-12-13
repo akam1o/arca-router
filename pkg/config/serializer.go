@@ -550,6 +550,9 @@ func writeBGP(b *strings.Builder, bgp *BGPConfig) {
 	if bgp == nil {
 		return
 	}
+	if bgp.FlowPeer != "" {
+		writeLine(b, "set protocols bgp flowspec neighbor %s input-interface %s", bgp.FlowPeer, bgp.FlowInput)
+	}
 	if bgp.RPKICache != "" {
 		writeLine(b, "set protocols bgp rpki-cache %s", bgp.RPKICache)
 	}

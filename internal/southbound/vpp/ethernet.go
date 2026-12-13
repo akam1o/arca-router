@@ -522,15 +522,22 @@ func portFilters(cfg *model.RouterConfig, name string) (out pkgvpp.Filters) {
 type filterSnapshots map[string]map[string]uint64
 
 func (p *VPPPlugin) updateFilters(ctx context.Context, diff *engine.ConfigDiff, undo *[]func(context.Context) error, removed bool, snapshots filterSnapshots) error {
+	return p.updateFilterSet(ctx, diff, undo, removed, snapshots, p.flow)
+}
+
+func (p *VPPPlugin) updateFilterSet(ctx context.Context, diff *engine.ConfigDiff, undo *[]func(context.Context) error, removed bool, snapshots filterSnapshots, next flowState) error {
 	names := slices.Sorted(maps.Keys(diff.NewConfig.Interfaces))
 	if removed {
 		names = diff.InterfacesRemoved
 	}
 	for _, name := range names {
 		before, after := portFilters(diff.OldConfig, name), portFilters(diff.NewConfig, name)
+		p.flow.overlay(diff.OldConfig, name, &before)
+		next.overlay(diff.NewConfig, name, &after)
 		if reflect.DeepEqual(before, after) {
 			continue
 		}
+		after[0][0].RecoverFlow = p.resumeEVPN && flowBindingFor(diff.NewConfig).input == name && before[0][0].Name == ""
 		c, ok := p.client.(pkgvpp.FirewallClient)
 		if !ok {
 			return fmt.Errorf("firewall unavailable")

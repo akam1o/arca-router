@@ -296,7 +296,7 @@ func (c *BGPConfig) Clone() *BGPConfig {
 	if c == nil {
 		return nil
 	}
-	clone := &BGPConfig{RPKICache: c.RPKICache}
+	clone := &BGPConfig{RPKICache: c.RPKICache, FlowPeer: c.FlowPeer, FlowInput: c.FlowInput}
 	if c.Groups != nil {
 		clone.Groups = make(map[string]*BGPGroup, len(c.Groups))
 		for name, group := range c.Groups {

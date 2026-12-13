@@ -7,6 +7,29 @@ import (
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/acl_types"
 )
 
+func TestFlowOverlayOwnership(t *testing.T) {
+	p := [2]FilterPolicy{{Name: "EDGE", Terms: []config.FilterTerm{{Name: "rest", Action: "accept"}}}}
+	base, err := compileACL("ge-0/0/0", 0, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p[0].Flow = []config.FilterTerm{{Name: "fs-1", Destination: "203.0.113.0/24", Action: "discard"}}
+	live, err := compileACL("ge-0/0/0", 0, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if live.rules[0].IsPermit != 0 || live.labels[1] != base.labels[0] || !recoverableFlow("ge-0/0/0", live.tag, live.rules, base.rules) {
+		t.Fatalf("bad overlay: %+v", live)
+	}
+	if recoverableFlow("ge-0/0/1", live.tag, live.rules, base.rules) {
+		t.Fatal("adopted another port's ACL")
+	}
+	live.rules[0].IsPermit = 1
+	if recoverableFlow("ge-0/0/0", live.tag, live.rules, base.rules) {
+		t.Fatal("adopted tampered ACL")
+	}
+}
+
 func TestOrderedStatelessACL(t *testing.T) {
 	p := [2]FilterPolicy{{Name: "edge", Terms: []config.FilterTerm{
 		{Name: "https", Protocol: "tcp", DestinationPort: "443", Source: "192.0.2.0/24", Action: "accept"},

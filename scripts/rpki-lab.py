@@ -1,9 +1,10 @@
-"""Run via TestRPKILab in private mount, PID and network namespaces."""
+"""Isolated BGP labs: TestRPKILab or --flowspec in private mount/PID/net namespaces."""
 
 import contextlib
 import grp
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import struct
@@ -16,7 +17,7 @@ import time
 def read(sock, size):
     data = sock.recv(size, socket.MSG_WAITALL)
     if len(data) != size:
-        raise RuntimeError("unexpected session closure")
+        raise ConnectionResetError("unexpected session closure")
     return data
 
 
@@ -54,10 +55,25 @@ def bgp(peer):
     peer.bind(("2001:db8:1::2" if ipv6 else "192.0.2.2", 0))
     peer.connect(("2001:db8:1::1" if ipv6 else "192.0.2.1", 179))
     caps = bytes.fromhex("0206010400020001") if ipv6 else b""
+    if flow:
+        caps = bytes.fromhex("0206010400010085")
     send(1, struct.pack("!BHH4sB", 4, 65002, 180, socket.inet_aton("192.0.2.2"), len(caps)) + caps)
     receive(1)
     send(4)
     receive(4)
+    if flow:
+        # Destination, source and IP protocol = ICMP.
+        nlri = bytes.fromhex("0f 0120c6336401 0220c6336402 038101")
+        print("established", flush=True)
+        for cmd in sys.stdin:
+            if cmd.strip() == "withdraw":
+                attrs = bytes.fromhex("800f13 000185") + nlri
+            else:
+                rate = float(cmd)
+                attrs = bytes.fromhex("40010100 4002040201fdea c0100880060000")
+                attrs += struct.pack("!f", rate) + bytes.fromhex("800e15 0001850000") + nlri
+            send(2, struct.pack("!HH", 0, len(attrs)) + attrs)
+        return
     attrs = bytes.fromhex("40010100 4002040201fdea")
     nlri = bytes.fromhex("18cb0071")
     if ipv6:
@@ -228,11 +244,81 @@ def process(args, **kwargs):
             proc.terminate()
 
 
-if sys.argv[1:] == ["--peer"]:
+def exercise_flow(peer, cli):
+    commands = """configure
+set routing-options autonomous-system 65001
+set interfaces ge-0/0/0 unit 0 family inet address 198.51.100.1/24
+set firewall family inet filter EDGE term deny from source-address 198.51.100.3/32
+set firewall family inet filter EDGE term deny then discard
+set firewall family inet filter EDGE term rest then accept
+set interfaces ge-0/0/0 unit 0 family inet filter input EDGE
+set protocols bgp group FEED type external
+set protocols bgp group FEED neighbor 192.0.2.2 peer-as 65002
+set protocols bgp flowspec neighbor 192.0.2.2 input-interface ge-0/0/0
+commit and-quit
+exit
+"""
+    result = sp.run(cli, input=commands, text=True, capture_output=True, timeout=25)
+    if "commit complete" not in result.stdout:
+        raise RuntimeError((result.stdout, result.stderr))
+    sp.run(["ip", "link", "set", "spare", "netns", str(peer.pid)], check=True)
+    ns = ["nsenter", "-t", str(peer.pid), "-n"]
+    sp.run(ns + ["ip", "link", "set", "spare", "up"], check=True)
+    for n in (2, 3, 4):
+        sp.run(ns + ["ip", "addr", "add", f"198.51.100.{n}/24", "dev", "spare"], check=True)
+
+    def send(message):
+        peer.stdin.write(message + b"\n")
+        peer.stdin.flush()
+
+    def ping(n):
+        rc = sp.run(ns + ["ping", "-I", f"198.51.100.{n}", "-c1", "-W1", "198.51.100.1"],
+                    capture_output=True, timeout=3).returncode
+        assert rc in (0, 1), rc
+        return rc == 0
+
+    send(b"start")
+    assert peer.stdout.readline() == b"established\n"
+    denied = 0
+    for change, allowed in [(None, True), (b"0", False), (b"1000", True),
+                            (b"0", False), (b"withdraw", True), (b"0", False), (b"disable", True)]:
+        if change == b"disable":
+            result = sp.run(cli, input="configure\ndelete protocols bgp flowspec\ncommit and-quit\nexit\n",
+                            text=True, capture_output=True, timeout=25)
+            if "commit complete" not in result.stdout:
+                raise RuntimeError((result.stdout, result.stderr))
+            running = sp.check_output(["vtysh", "-c", "show running-config"], text=True)
+            assert "address-family ipv4 flowspec" not in running, running
+        elif change:
+            send(change)
+        deadline = time.monotonic() + 12
+        while ping(2) != allowed:
+            if time.monotonic() > deadline:
+                sp.run(["vtysh", "-c", "show bgp ipv4 flowspec json detail"])
+                sp.run(["vppctl", "-s", cli[-1].parent / "cli", "show", "acl"])
+                raise RuntimeError(f"unexpected FlowSpec forwarding after {change}")
+            time.sleep(0.2)
+        # First echo to a new source can be lost to VPP neighbor resolution.
+        static = ping(3), ping(4) or ping(4)
+        if static != (False, True):
+            sp.run(cli + ["show", "interfaces", "ge-0/0/0"])
+            raise RuntimeError(f"unexpected static deny/permit: {static}")
+        state = sp.check_output(cli + ["show", "interfaces", "ge-0/0/0"], text=True)
+        denied += 1
+        assert f"input/inet/EDGE/deny: {denied} packets" in state, state
+        if allowed:
+            assert "@flowspec/" not in state, state
+        else:
+            assert re.search(r"input/inet/@flowspec/fs-\w+: [1-9]\d* packets", state), state
+        print("PASS FlowSpec", change, "allowed", allowed, "static denies", denied, flush=True)
+
+
+flow = "--flowspec" in sys.argv[1:]
+if "--peer" in sys.argv[1:]:
     print("ready", flush=True)
     assert sys.stdin.readline() == "start\n"
     with contextlib.ExitStack() as peers:
-        for family in (socket.AF_INET, socket.AF_INET6):
+        for family in ([socket.AF_INET] if flow else [socket.AF_INET, socket.AF_INET6]):
             deadline = time.monotonic() + 10
             while True:
                 sock = peers.enter_context(socket.socket(family))
@@ -240,7 +326,7 @@ if sys.argv[1:] == ["--peer"]:
                 try:
                     bgp(sock)
                     break
-                except (ConnectionResetError, ConnectionRefusedError):
+                except (ConnectionResetError, ConnectionRefusedError, BrokenPipeError):
                     sock.close()
                     if time.monotonic() > deadline:
                         raise
@@ -260,12 +346,18 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
         os.chmod(directory, 0o770)
     Path("/run/frr/arca-rpki-lab").touch()
     Path("/etc/frr/vtysh.conf").touch()
+    # bgpd (-S) and the unprivileged zebra may open this in either order.
+    log = Path("/var/log/frr/frr.log")
+    log.touch()
+    os.chown(log, 0, grp.getgrnam("frr").gr_gid)
+    log.chmod(0o660)
     sp.run(["ip", "link", "set", "lo", "up"], check=True)
     sp.run(["ip", "link", "add", "wan", "type", "veth", "peer", "name", "remote"], check=True)
     sp.run(["ip", "addr", "add", "192.0.2.1/24", "dev", "wan"], check=True)
     sp.run(["ip", "-6", "addr", "add", "2001:db8:1::1/64", "dev", "wan", "nodad"], check=True)
     sp.run(["ip", "link", "set", "wan", "up"], check=True)
-    client = stack.enter_context(process(["unshare", "-n", sys.executable, __file__, "--peer"],
+    client = stack.enter_context(process(["unshare", "-n", sys.executable, __file__, "--peer"] +
+                                         (["--flowspec"] if flow else []),
                                          stdin=sp.PIPE, stdout=sp.PIPE))
     assert client.stdout.readline() == b"ready\n"
     sp.run(["ip", "link", "set", "remote", "netns", str(client.pid)], check=True)
@@ -286,7 +378,9 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
             raise TimeoutError("zebra not ready")
         time.sleep(0.05)
     args = ["/usr/lib/frr/bgpd", "-S", "-z", zapi, "-P", "0", "--vty_socket", directory,
-            "-i", str(path / "bgpd.pid"), "-f", "/dev/null", "-M", "rpki"]
+            "-i", str(path / "bgpd.pid"), "-f", "/dev/null"]
+    if not flow:
+        args += ["-M", "rpki"]
     if os.getenv("FRR_MODULE_DIR"):
         args[1:1] = ["--moduledir", os.environ["FRR_MODULE_DIR"]]
     with process(args) as proc:
@@ -297,7 +391,10 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
                     raise TimeoutError("bgpd not ready")
                 time.sleep(0.05)
             cli = start_router(stack) if os.getenv("ARCA_RPKI_DAEMON") else None
-            exercise(listener, proc, client, cli)
+            if flow:
+                exercise_flow(client, cli)
+            else:
+                exercise(listener, proc, client, cli)
         except Exception:
             if Path("/var/log/frr/frr.log").exists():
                 print(Path("/var/log/frr/frr.log").read_text()[-1800:])

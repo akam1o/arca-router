@@ -74,6 +74,30 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
+## IPv4 FlowSpec lab (v0.16 development)
+
+On Debian 13 with FRR 10.3 and VPP 26.10, a test BGP speaker advertises
+an ICMP discard from `198.51.100.2/32` to `198.51.100.1/32`. A separate
+TAP in the speaker namespace sends real probes into the VPP input ACL.
+Source `.3` must always be denied by the static filter and `.4` allowed.
+An update to a positive rate removes the discard; this checks the change
+of action, not policing. A second discard followed by MP_UNREACH tests
+withdrawal without resetting the session. A final advertisement followed
+by `delete protocols bgp flowspec` removed the FRR address family and
+restored reachability. All seven stages passed; the static deny counter
+advanced from 1 to 7 without resetting across ACL replacements.
+
+Run on a disposable Linux host with the binaries outside `/tmp`:
+
+```bash
+sudo env ARCA_RPKI_DAEMON="$(command -v arca-routerd)" ARCA_RPKI_CLI="$(command -v arca)" \
+  unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
+  python3 scripts/rpki-lab.py --flowspec
+```
+
+This mode shares the RPKI lab's isolation and BGP setup. It does not
+require the RPKI module.
+
 ## RPKI origin validation lab (v0.16 development)
 
 Debian 12 (FRR 8.4.4) and Debian 13 (FRR 10.3) passed the same test

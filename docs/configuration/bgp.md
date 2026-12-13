@@ -98,3 +98,38 @@ were rejected. Every five minutes the daemon requests inbound soft
 re-evaluation on peers with a validation match. This reprocesses their
 retained routes without resetting sessions. Allow for the CPU cost on
 large tables.
+
+## IPv4 FlowSpec discard
+
+Choose one trusted IPv4 BGP neighbor and an ingress with a static `inet`
+input filter on untagged unit 0. The peer also participates in unicast
+BGP. Unicast import policies do not authorize FlowSpec rules.
+
+```text
+set routing-options autonomous-system 65001
+set protocols bgp group FEED type external
+set protocols bgp group FEED neighbor 192.0.2.2 peer-as 65002
+set interfaces ge-0/0/0 unit 0 family inet address 198.51.100.1/24
+set firewall family inet filter EDGE term rest then accept
+set interfaces ge-0/0/0 unit 0 family inet filter input EDGE
+set protocols bgp flowspec neighbor 192.0.2.2 input-interface ge-0/0/0
+```
+
+Keep `arca-fs-null` unused: FRR's `local-install` points at this absent
+device to keep Linux policy routing separate from the VPP input ACL.
+The daemon checks FRR every three seconds. It prepends matching discards
+to the static filter and removes them on withdrawal. A failed read or a
+table larger than 1,024 routes retains the last successful set.
+
+Only valid best paths from this peer with the sole action displayed as
+`FS:rate 0.000000` qualify. FRR rounds rates to six decimals. Use a
+non-default destination prefix, optionally a source prefix, an exact
+ICMP/TCP/UDP protocol and an exact TCP/UDP destination port. Other
+matches and positive rates are skipped, not enforced as policers.
+
+```bash
+vtysh -c 'show bgp ipv4 flowspec json detail'
+arca show interfaces ge-0/0/0
+```
+
+Look for `input/inet/@flowspec/` counters alongside the static terms.

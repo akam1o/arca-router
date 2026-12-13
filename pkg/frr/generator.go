@@ -18,6 +18,9 @@ func GenerateFRRConfig(cfg *config.Config) (*Config, error) {
 		return nil, fmt.Errorf("config is nil")
 	}
 
+	if err := cfg.ValidateFlowSpec(); err != nil {
+		return nil, err
+	}
 	if err := cfg.ValidateRPKI(); err != nil {
 		return nil, err
 	}
@@ -450,6 +453,7 @@ func convertBGPConfig(cfg *config.Config, ifaceMapping map[string]string) (*BGPC
 
 	frrBGP := &BGPConfig{
 		RPKICache:   arcaBGP.RPKICache,
+		FlowPeer:    arcaBGP.FlowPeer,
 		ASN:         asn,
 		RouterID:    cfg.RoutingOptions.RouterID,
 		Neighbors:   make([]BGPNeighbor, 0),

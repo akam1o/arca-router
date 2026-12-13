@@ -50,6 +50,7 @@ type Config struct {
 // BGPConfig represents FRR BGP configuration.
 type BGPConfig struct {
 	RPKICache string
+	FlowPeer  string
 	// ASN is the local AS number
 	ASN uint32
 

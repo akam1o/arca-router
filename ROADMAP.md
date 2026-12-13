@@ -18,11 +18,11 @@ working dataplane behavior.
 
 ### v0.16.0 - Internet Edge
 
-- Map BGP FlowSpec rules to VPP filters and policers. Remove the associated
-  dataplane rules on withdrawal.
+- Map positive BGP FlowSpec traffic rates to VPP ingress policers alongside
+  existing output policing. Verify replacement and withdrawal under load.
 - Add NAT44 and NAT64 with session and address-pool statistics.
-- **Verify:** Exercise FlowSpec withdrawal and
-  bidirectional translation, including pool exhaustion and session expiry.
+- **Verify:** Exercise FlowSpec recovery across daemon and VPP restarts.
+  Test bidirectional translation, including pool exhaustion and session expiry.
 
 ### v0.17.0 - Service Provider Routing
 

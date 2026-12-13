@@ -124,6 +124,8 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 		if old.Protocols.BGP != nil {
 			c.Protocols.BGP = &BGPConfig{
 				RPKICache: old.Protocols.BGP.RPKICache,
+				FlowPeer:  old.Protocols.BGP.FlowPeer,
+				FlowInput: old.Protocols.BGP.FlowInput,
 				Groups:    make(map[string]*BGPGroup),
 			}
 			for gName, g := range old.Protocols.BGP.Groups {
@@ -529,6 +531,8 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 		if c.Protocols.BGP != nil {
 			old.Protocols.BGP = &config.BGPConfig{
 				RPKICache: c.Protocols.BGP.RPKICache,
+				FlowPeer:  c.Protocols.BGP.FlowPeer,
+				FlowInput: c.Protocols.BGP.FlowInput,
 				Groups:    make(map[string]*config.BGPGroup),
 			}
 			for gName, g := range c.Protocols.BGP.Groups {

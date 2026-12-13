@@ -330,6 +330,8 @@ type VRRPGroup struct {
 
 // BGPConfig represents BGP protocol configuration
 type BGPConfig struct {
+	FlowPeer  string `json:"flowspec-peer,omitempty"`
+	FlowInput string `json:"flowspec-input,omitempty"`
 	RPKICache string `json:"rpki-cache,omitempty"`
 	// Groups holds BGP group configurations
 	Groups map[string]*BGPGroup `json:"groups,omitempty"`

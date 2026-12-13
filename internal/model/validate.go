@@ -49,6 +49,9 @@ func (c *RouterConfig) Validate() error {
 		return err
 	}
 	legacy := c.ToLegacyConfig()
+	if err := legacy.ValidateFlowSpec(); err != nil {
+		return err
+	}
 	if err := legacy.ValidateRPKI(); err != nil {
 		return err
 	}

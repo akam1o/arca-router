@@ -23,8 +23,10 @@ import (
 // Each direction gets one ACL. VPP implicitly denies unmatched packets
 // across both IP families, so explicitly permit any unfiltered family.
 type FilterPolicy struct {
-	Name  string
-	Terms []config.FilterTerm
+	Name        string
+	Terms       []config.FilterTerm
+	Flow        []config.FilterTerm
+	RecoverFlow bool
 }
 type Filters [2][2]FilterPolicy // input/output, inet/inet6
 type AppliedFilter struct {
@@ -58,7 +60,10 @@ func compileACL(name string, dir int, policies [2]FilterPolicy) (compiledACL, er
 		if p.Name == "" {
 			fallback.Action = "accept"
 		}
-		for j, t := range append(slices.Clone(p.Terms), fallback) {
+		for j, t := range append(slices.Concat(p.Flow, p.Terms), fallback) {
+			if j < len(p.Flow) && (dir != 0 || i != 0 || t.Action != "discard") {
+				return result, fmt.Errorf("invalid FlowSpec ACL")
+			}
 			if err := t.Validate(family); err != nil {
 				return result, err
 			}
@@ -89,7 +94,9 @@ func compileACL(name string, dir int, policies [2]FilterPolicy) (compiledACL, er
 				rule.DstportOrIcmpcodeFirst, rule.DstportOrIcmpcodeLast = uint16(n), uint16(n)
 			}
 			label := ""
-			if j < len(p.Terms) {
+			if j < len(p.Flow) {
+				label = "input/inet/@flowspec/" + t.Name
+			} else if j < len(p.Flow)+len(p.Terms) {
 				label = direction + "/" + family + "/" + p.Name + "/" + t.Name
 			}
 			result.labels = append(result.labels, label)
@@ -97,7 +104,29 @@ func compileACL(name string, dir int, policies [2]FilterPolicy) (compiledACL, er
 		}
 	}
 	result.tag = fmt.Sprintf("arca:%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%d/%v/%v", name, dir, result.rules, result.labels))))[:45]
+	if len(policies[0].Flow) > 0 {
+		result.tag = flowTag(name, result.rules)
+	}
 	return result, nil
+}
+
+func flowTag(name string, rules []acl_types.ACLRule) string {
+	return fmt.Sprintf("arca-fs:%x", sha256.Sum256([]byte(fmt.Sprintf("%s/%v", name, rules))))[:48]
+}
+
+// On daemon restart only retire a verifiable overlay above the exact
+// configured static ACL. An unrelated binding must still block adoption.
+func recoverableFlow(name, tag string, rules, static []acl_types.ACLRule) bool {
+	n := len(rules) - len(static)
+	if n <= 0 || len(static) == 0 || tag != flowTag(name, rules) || !slices.Equal(rules[n:], static) {
+		return false
+	}
+	for _, r := range rules[:n] {
+		if r.IsPermit != 0 || r.DstPrefix.Address.Af != ip_types.ADDRESS_IP4 {
+			return false
+		}
+	}
+	return true
 }
 
 func aclBindings(ctx context.Context, svc acl.RPCService, idx uint32) ([2]uint32, error) {
@@ -165,6 +194,9 @@ func (c *govppClient) SetFilters(ctx context.Context, idx uint32, name string, o
 			return nil, fmt.Errorf("incomplete ACL dump for %s: %v", name, err)
 		}
 		keep[d] = row.Tag == want[d].tag && want[d].tag != "" && slices.Equal(row.R, want[d].rules)
+		if d == 0 && next[0][0].RecoverFlow && before.tag == "" && recoverableFlow(name, row.Tag, row.R, want[d].rules) {
+			continue
+		}
 		if !keep[d] && (before.tag == "" || row.Tag != before.tag || !slices.Equal(row.R, before.rules)) {
 			return nil, fmt.Errorf("foreign ACL %d on %s", id, name)
 		}
