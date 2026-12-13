@@ -88,6 +88,8 @@ func (p *Parser) parseStatement(config *Config) error {
 	p.nextToken()
 
 	switch keyword {
+	case "forwarding-options":
+		return p.parseIPFIX(config)
 	case "firewall":
 		return p.parseFirewall(config)
 	case "system":

@@ -303,10 +303,10 @@ func formatClassOfServicePreflight(info *grpcclient.ClassOfServiceInfo) []string
 		lines = append(lines, "  warning: metadata binding is unavailable; QoS intent may not persist on VPP interfaces")
 	}
 	if !capabilities.QueueSchedulerSupported {
-		lines = append(lines, "  warning: queue scheduler is unavailable; output QoS remains intent-only")
+		lines = append(lines, "  warning: queue scheduler is unavailable; shaping and queue scheduling remain intent-only")
 	}
 	if !capabilities.PolicerSupported {
-		lines = append(lines, "  warning: policer is unavailable; traffic policing remains intent-only")
+		lines = append(lines, "  warning: policer is unavailable; binding a policing-rate profile will fail")
 	}
 	for _, diagnostic := range capabilities.Diagnostics {
 		if diagnostic == "" {

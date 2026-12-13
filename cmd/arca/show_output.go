@@ -493,6 +493,13 @@ func printClassOfService(info *grpcclient.ClassOfServiceInfo) {
 				formatCoSValue(profile.SchedulerMap),
 				formatCoSValue(profile.EnforcementStatus),
 			)
+			if profile.PolicingRate != 0 {
+				mark := profile.MarkDSCP
+				if mark == "" {
+					mark = "preserve"
+				}
+				fmt.Printf("  Policing: %d bit/s, burst %d bytes, DSCP %s, excess discard\n", profile.PolicingRate, profile.BurstSize, mark)
+			}
 		}
 	}
 

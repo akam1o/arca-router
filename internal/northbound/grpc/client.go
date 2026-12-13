@@ -650,8 +650,9 @@ func (c *Client) GetClassOfService(ctx context.Context) (*ClassOfServiceInfo, er
 	}
 	for _, profile := range resp.GetTrafficControlProfiles() {
 		info.TrafficControlProfiles = append(info.TrafficControlProfiles, ClassOfServiceTrafficControlProfileInfo{
-			Name:              profile.GetName(),
-			ShapingRate:       profile.GetShapingRate(),
+			Name:         profile.GetName(),
+			ShapingRate:  profile.GetShapingRate(),
+			PolicingRate: profile.GetPolicingRate(), BurstSize: profile.GetBurstSize(), MarkDSCP: profile.GetMarkDscp(),
 			SchedulerMap:      profile.GetSchedulerMap(),
 			EnforcementStatus: profile.GetEnforcementStatus(),
 		})
@@ -1126,6 +1127,9 @@ type ClassOfServiceForwardingClassInfo struct {
 
 // ClassOfServiceTrafficControlProfileInfo describes a traffic-control profile.
 type ClassOfServiceTrafficControlProfileInfo struct {
+	PolicingRate      uint64
+	BurstSize         uint64
+	MarkDSCP          string
 	Name              string
 	ShapingRate       uint64
 	SchedulerMap      string

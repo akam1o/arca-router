@@ -208,6 +208,14 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 	if err := p.validateEVPNChanges(diff); err != nil {
 		return err
 	}
+	if diff.IPFIXChanged {
+		if err := diff.NewConfig.ToLegacyConfig().ValidateIPFIX(); err != nil {
+			return err
+		}
+		if _, ok := p.client.(pkgvpp.IPFIXClient); !ok {
+			return errors.New("VPP IPFIX unavailable")
+		}
+	}
 	if hasEthernet(diff.OldConfig) || hasEthernet(diff.NewConfig) {
 		if err := checkEthernetChange(diff); err != nil {
 			return err
@@ -364,6 +372,11 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
+	if diff.IPFIXChanged {
+		if err := p.applyIPFIX(ctx, diff, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, fmt.Errorf("update IPFIX: %w", err), rollbackOps)
+		}
+	}
 	// 4. Apply class-of-service profile bindings before interfaces are removed.
 	if diff.ClassOfServiceChanged {
 		if err := p.applyClassOfServiceChanges(ctx, diff.OldClassOfService, diff.NewClassOfService, &rollbackOps); err != nil {
@@ -400,12 +413,38 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
-	if ether {
+	if ether || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps
 		p.checkpointCounters(ctx)
 	}
 	p.updateLCPReconciliationLocked(ctx)
 	return nil
+}
+
+func (p *VPPPlugin) applyIPFIX(ctx context.Context, diff *engine.ConfigDiff, undo *[]func(context.Context) error) error {
+	c, ok := p.client.(pkgvpp.IPFIXClient)
+	if !ok {
+		return errors.New("IPFIX unavailable")
+	}
+	var bindings [2]pkgvpp.IPFIXBinding
+	for n, cfg := range []*model.RouterConfig{diff.OldConfig, diff.NewConfig} {
+		if f := cfg.IPFIX; f != nil {
+			idx := p.ifaceIndex[f.Interface]
+			if idx == 0 {
+				return fmt.Errorf("IPFIX interface %s not found", f.Interface)
+			}
+			bindings[n] = pkgvpp.IPFIXBinding{Source: f.Source, Collector: f.Collector, Port: f.Port, Index: idx}
+		}
+	}
+	old, next := bindings[0], bindings[1]
+	changed, err := c.ChangeIPFIX(ctx, old, next, p.resumeEVPN && old.Index == 0)
+	if changed {
+		*undo = append(*undo, func(ctx context.Context) error {
+			_, err := c.ChangeIPFIX(ctx, next, old, false)
+			return err
+		})
+	}
+	return err
 }
 
 // RollbackChanges undoes previously applied VPP changes.
@@ -958,6 +997,23 @@ func (p *VPPPlugin) applyClassOfServiceChanges(ctx context.Context, oldCoS, newC
 			}
 			continue
 		}
+		if change.oldProfile.OutputPolicer != change.newProfile.OutputPolicer {
+			c, ok := p.client.(pkgvpp.PolicerClient)
+			if !ok {
+				return errors.New("output policing unavailable")
+			}
+			old, next := change.oldProfile.OutputPolicer, change.newProfile.OutputPolicer
+			changed, err := c.ChangePolicer(ctx, swIfIndex, old, next, p.resumeEVPN)
+			if err != nil {
+				return fmt.Errorf("policer on %s: %w", change.name, err)
+			}
+			if changed && rollback != nil {
+				*rollback = append(*rollback, func(ctx context.Context) error {
+					_, err := c.ChangePolicer(ctx, swIfIndex, next, old, false)
+					return err
+				})
+			}
+		}
 		if change.newSet {
 			if err := p.client.SetQoSProfile(ctx, swIfIndex, change.newProfile); err != nil {
 				return fmt.Errorf("set %s QoS profile %s: %w", change.name, change.newProfile.Name, err)
@@ -1001,6 +1057,7 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 	}
 	sort.Strings(interfaceNames)
 
+	policed := false
 	for _, name := range interfaceNames {
 		iface := cfg.Interfaces[name]
 		if iface == nil {
@@ -1014,6 +1071,12 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 		if profileCfg == nil {
 			return nil, fmt.Errorf("interface %s: output traffic-control-profile %q not found", name, profileName)
 		}
+		if profileCfg.PolicingRate != 0 {
+			if policed {
+				return nil, errors.New("only one output policer may be bound")
+			}
+			policed = true
+		}
 		bindings[name] = classOfServiceQoSProfile(profileName, profileCfg, cfg.ForwardingClasses)
 	}
 	return bindings, nil
@@ -1021,9 +1084,10 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 
 func classOfServiceQoSProfile(name string, profile *model.TrafficControlProfile, forwardingClasses map[string]*model.ForwardingClass) pkgvpp.QoSProfile {
 	result := pkgvpp.QoSProfile{
-		Name:         name,
-		ShapingRate:  profile.ShapingRate,
-		SchedulerMap: profile.SchedulerMap,
+		Name:          name,
+		ShapingRate:   profile.ShapingRate,
+		OutputPolicer: profile.OutputPolicer,
+		SchedulerMap:  profile.SchedulerMap,
 	}
 
 	classNames := make([]string, 0, len(forwardingClasses))
@@ -1072,11 +1136,15 @@ func classOfServiceBindingChanges(oldBindings, newBindings map[string]pkgvpp.QoS
 			})
 		}
 	}
+	// Release the single policer before moving it to an earlier port.
+	sort.SliceStable(changes, func(i, j int) bool {
+		return changes[i].oldProfile.PolicingRate != 0 && changes[j].oldProfile.PolicingRate == 0
+	})
 	return changes
 }
 
 func qosProfileEqual(a, b pkgvpp.QoSProfile) bool {
-	if a.Name != b.Name || a.ShapingRate != b.ShapingRate || a.SchedulerMap != b.SchedulerMap || len(a.Queues) != len(b.Queues) {
+	if a.Name != b.Name || a.OutputPolicer != b.OutputPolicer || a.ShapingRate != b.ShapingRate || a.SchedulerMap != b.SchedulerMap || len(a.Queues) != len(b.Queues) {
 		return false
 	}
 	for i := range a.Queues {

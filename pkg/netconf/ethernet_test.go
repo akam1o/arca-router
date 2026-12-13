@@ -10,6 +10,15 @@ import (
 func TestEthernetXMLRoundTrip(t *testing.T) {
 	original, err := config.NewParser(strings.NewReader(`
 set interfaces ge-0/0/1 ether-options 802.3ad ae1
+set interfaces ge-0/0/2 unit 0 family inet address 192.0.2.1/24
+set forwarding-options ipfix interface ge-0/0/2
+set forwarding-options ipfix source-address 192.0.2.1
+set forwarding-options ipfix collector-address 192.0.2.2
+set forwarding-options ipfix collector-port 4740
+set class-of-service traffic-control-profile WAN policing-rate 1000000
+set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service traffic-control-profile WAN mark-dscp 0
+set class-of-service interfaces ge-0/0/2 output-traffic-control-profile WAN
 set interfaces ae1 aggregated-ether-options lacp passive
 set routing-instances BLUE instance-type vrf
 set routing-instances BLUE interface ae1.10
@@ -42,5 +51,27 @@ set firewall family inet6 filter CLIENT term default then discard
 	}
 	if err := got.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestIPFIXPartialMerge(t *testing.T) {
+	original := config.NewConfig()
+	original.IPFIX = &config.IPFIX{Source: "192.0.2.1", Collector: "192.0.2.2", Interface: "ge-0/0/0", Port: 4740}
+	parse := func(leaf string) (*config.Config, error) {
+		return XMLToConfig([]byte(`<config><forwarding-options xmlns="`+ArcaConfigNS+`"><ipfix>`+leaf+`</ipfix></forwarding-options></config>`), DefaultOpMerge)
+	}
+	edit, err := parse("<collector-address>192.0.2.3</collector-address>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := ApplyConfigEdit(original, edit, DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if original.IPFIX.Collector != "192.0.2.2" || merged.IPFIX.Collector != "192.0.2.3" || merged.IPFIX.Port != 4740 {
+		t.Fatalf("original=%+v merged=%+v", original.IPFIX, merged.IPFIX)
+	}
+	if _, err := parse("<collector-port>0</collector-port>"); err == nil {
+		t.Fatal("accepted port zero")
 	}
 }

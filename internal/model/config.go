@@ -16,6 +16,7 @@ import (
 // This is the primary data structure — not text. Diff, merge, and validate
 // operations work directly on this struct.
 type RouterConfig struct {
+	IPFIX            *config.IPFIX               `json:"ipfix,omitempty"`
 	Firewall         config.Firewall             `json:"firewall,omitempty"`
 	System           *SystemConfig               `json:"system,omitempty"`
 	Chassis          *ChassisConfig              `json:"chassis,omitempty"`
@@ -341,6 +342,22 @@ type RateLimitConfig struct {
 	PerUser int `json:"per-user,omitempty"`
 }
 
+// PolicedProfile returns the bound profile with a dataplane policer.
+func (c *ClassOfServiceConfig) PolicedProfile() string {
+	if c != nil {
+		for _, iface := range c.Interfaces {
+			if iface == nil {
+				continue
+			}
+			name := iface.OutputTrafficControlProfile
+			if p := c.TrafficControlProfiles[name]; p != nil && p.PolicingRate != 0 {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
 // ClassOfServiceConfig represents QoS and traffic-control configuration.
 type ClassOfServiceConfig struct {
 	ForwardingClasses      map[string]*ForwardingClass       `json:"forwarding-classes,omitempty"`
@@ -355,6 +372,7 @@ type ForwardingClass struct {
 
 // TrafficControlProfile represents shaping and scheduler settings.
 type TrafficControlProfile struct {
+	config.OutputPolicer
 	ShapingRate  uint64 `json:"shaping-rate,omitempty"`
 	SchedulerMap string `json:"scheduler-map,omitempty"`
 }

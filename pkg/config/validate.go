@@ -35,6 +35,9 @@ func (c *Config) Validate() error {
 	}
 
 	// Validate system configuration
+	if err := c.ValidateIPFIX(); err != nil {
+		return err
+	}
 	if err := c.ValidateEthernet(); err != nil {
 		return err
 	}
@@ -101,7 +104,7 @@ func (c *Config) Validate() error {
 		if err := c.ClassOfService.Validate(); err != nil {
 			return err
 		}
-		if err := c.validateClassOfServiceInterfaceReferences(); err != nil {
+		if err := c.ValidatePolicerBindings(); err != nil {
 			return err
 		}
 	}
@@ -1575,6 +1578,9 @@ func (c *ClassOfServiceConfig) Validate() error {
 		if profile == nil {
 			return errors.New(errors.ErrCodeConfigValidation, fmt.Sprintf("Traffic control profile %s is nil", name), "Traffic control profile is invalid", "Remove or recreate the profile")
 		}
+		if err := profile.Validate(); err != nil {
+			return fmt.Errorf("profile %s: %w", name, err)
+		}
 	}
 	for ifName, iface := range c.Interfaces {
 		if err := validateInterfaceName(ifName); err != nil {
@@ -1592,10 +1598,28 @@ func (c *ClassOfServiceConfig) Validate() error {
 	return nil
 }
 
-func (c *Config) validateClassOfServiceInterfaceReferences() error {
+func (c *Config) ValidatePolicerBindings() error {
+	if c.ClassOfService == nil {
+		return nil
+	}
+	policed := false
 	for ifName := range c.ClassOfService.Interfaces {
 		if err := validateConfiguredInterfaceReference(c, "Class-of-service", ifName); err != nil {
 			return err
+		}
+		iface := c.ClassOfService.Interfaces[ifName]
+		if iface == nil {
+			return fmt.Errorf("missing class-of-service interface %s", ifName)
+		}
+		if p := c.ClassOfService.TrafficControlProfiles[iface.OutputTrafficControlProfile]; p != nil && p.PolicingRate != 0 {
+			if policed {
+				return fmt.Errorf("only one output policer may be bound")
+			}
+			policed = true
+			port := c.Interfaces[ifName]
+			if port == nil || port.Aggregate != "" || port.LACP || port.Units[0] == nil || port.Units[0].VLANID != 0 {
+				return fmt.Errorf("output policing requires an untagged routed physical interface: %s", ifName)
+			}
 		}
 	}
 	return nil

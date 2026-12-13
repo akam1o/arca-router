@@ -114,6 +114,18 @@ sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-router
 
 ## IPFIX の上位送信元
 
+ルーター側で VPP の flowprobe プラグインを有効にし、次のように送信先を設定します。
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set forwarding-options ipfix source-address 192.0.2.1
+set forwarding-options ipfix collector-address 192.0.2.2
+set forwarding-options ipfix collector-port 4739
+set forwarding-options ipfix interface ge-0/0/0
+```
+
+VPP の既定エクスポーターで、タグなしインターフェース 1 本の IPv4 受信を監視します。送信元アドレスはデフォルト経路表のタグなしインターフェースに設定し、同じ経路表から収集先へ到達できるようにします。既定は UDP 4739 です。L3/L4 の記録はパケット単位、テンプレートの送信間隔は 10 秒です。収集ホストの処理能力と転送帯域を確認してください。既存の送信先や監視設定と競合するとコミットは失敗します。停止するには `delete forwarding-options ipfix` を使います。
+
 IPFIX v10 を UDP で送信する機器がある場合、収集ホストで次のコマンドを実行します。`--listen` は収集ホストのローカルアドレスです。テンプレートとデータの両方が届く長さの集計時間を指定してください。
 
 ```bash
@@ -127,8 +139,13 @@ arca show top-talkers --listen 192.0.2.2:4739 --exporter 192.0.2.1 --duration 30
 ## QoS
 
 ```text
-set class-of-service traffic-control-profile WAN shaping-rate 1000000000
-set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set class-of-service traffic-control-profile WAN policing-rate 1000000
+set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service traffic-control-profile WAN mark-dscp 46
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 ```
 
-`arca show class-of-service` と `arca show interfaces` で対応機能とプロファイルの割り当てを確認します。現状は設定の保持のみで、指定した帯域制限は適用されません。
+この例は出力を 1 Mbit/s、バーストを 16,000 バイトに設定し、許容範囲内の IP パケットに EF を付け、超過分を破棄します。`mark-dscp` 省略時は元の DSCP を保持し、`0` 指定時はクリアします。レートは 64 kbit/s～100 Gbit/s を 1,000 bit/s 単位、バーストは 1,500～1,073,741,824 バイトで最大フレーム以上に設定します。
+
+対象はタグなしの物理 L3 インターフェース 1 本です。VPP API ではポリサーの一覧は取得できますが、出力への割り当ては照合できないため、ポリサーは arca 専用にして外部から変更しないでください。レート変更時はポリサーが再作成され、カウンターがリセットされます。`arca show class-of-service` と `arca show interfaces` で割り当てを、`vppctl show policer` でパケット数を確認できます。`shaping-rate` とキュー制御は設定の保持のみです。

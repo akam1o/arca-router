@@ -48,7 +48,16 @@ func (c *RouterConfig) Validate() error {
 	if err := c.validateSecurity(); err != nil {
 		return err
 	}
-	return c.ToLegacyConfig().ValidateEthernet()
+	legacy := c.ToLegacyConfig()
+	if legacy.ClassOfService != nil && c.ClassOfService.PolicedProfile() != "" {
+		if err := legacy.ValidatePolicerBindings(); err != nil {
+			return err
+		}
+	}
+	if err := legacy.ValidateIPFIX(); err != nil {
+		return err
+	}
+	return legacy.ValidateEthernet()
 }
 
 func (c *RouterConfig) validateSystem() error {
@@ -667,6 +676,14 @@ func isValidPolicyCommunity(community string) bool {
 func (c *RouterConfig) validateClassOfService() error {
 	if c.ClassOfService == nil {
 		return nil
+	}
+	for name, p := range c.ClassOfService.TrafficControlProfiles {
+		if p == nil {
+			return fmt.Errorf("nil profile %s", name)
+		}
+		if err := p.Validate(); err != nil {
+			return fmt.Errorf("profile %s: %w", name, err)
+		}
 	}
 	for name, fc := range c.ClassOfService.ForwardingClasses {
 		if fc == nil {

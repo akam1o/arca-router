@@ -1098,8 +1098,8 @@ func TestFormatClassOfServicePreflightWarnsOnCapabilityGaps(t *testing.T) {
 		"policer: no",
 		"counters: yes",
 		"warning: capability detection error: capability probe failed",
-		"warning: queue scheduler is unavailable; output QoS remains intent-only",
-		"warning: policer is unavailable; traffic policing remains intent-only",
+		"warning: queue scheduler is unavailable; shaping and queue scheduling remain intent-only",
+		"warning: policer is unavailable; binding a policing-rate profile will fail",
 		"diagnostic: scheduler unsupported",
 	} {
 		if !strings.Contains(got, want) {

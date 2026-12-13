@@ -161,6 +161,23 @@ daemon SIGKILL and replacement of VPP with changed interface indices.
 
 ## IPFIX top talkers
 
+Configure the exporter on the router with the VPP flowprobe plugin enabled:
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set forwarding-options ipfix source-address 192.0.2.1
+set forwarding-options ipfix collector-address 192.0.2.2
+set forwarding-options ipfix collector-port 4739
+set forwarding-options ipfix interface ge-0/0/0
+```
+
+This uses VPP's default exporter and a single untagged IPv4 ingress
+interface. Assign the source to an untagged interface in the default routing
+table and make the collector reachable there. UDP port 4739 is the default.
+L3/L4 records are per packet, with a 10-second template interval. Size the
+collector and export path accordingly. An existing incompatible exporter
+or probe blocks the commit. Use `delete forwarding-options ipfix` to stop.
+
 On the collector host, run the one-shot CLI against an existing IPFIX v10
 UDP exporter. Use the collector's local address and a window long enough
 to receive both templates and data:
@@ -185,8 +202,22 @@ with routed IPv4 traffic on three isolated routers.
 ## QoS
 
 ```text
-set class-of-service traffic-control-profile WAN shaping-rate 1000000000
-set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set class-of-service traffic-control-profile WAN policing-rate 1000000
+set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service traffic-control-profile WAN mark-dscp 46
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 ```
 
-Use `arca show class-of-service` and `arca show interfaces` to inspect capabilities and profile bindings. The profile records intent only; it does not enforce a shaping rate.
+This example applies a single-rate output policer at 1 Mbit/s with a
+16,000-byte burst. VPP marks conforming IP packets EF and drops excess
+traffic. Omit `mark-dscp` to preserve DSCP; `0` explicitly clears it.
+Use multiples of 1,000 bit/s (64 kbit/s to 100 Gbit/s) and a burst of
+1,500 to 1,073,741,824 bytes, at least as large as the largest frame.
+
+Use one untagged routed physical interface and reserve VPP policers for
+arca. The API lists policers but cannot verify output attachments. Do not
+modify them externally. Updating the rate recreates the policer and resets
+its counters. Inspect bindings with `arca show class-of-service` and
+`arca show interfaces`; use `vppctl show policer` for packet counts.
+`shaping-rate` and queue scheduling remain intent-only.

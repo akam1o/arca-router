@@ -3,6 +3,8 @@ package vpp
 import (
 	"context"
 	"net"
+
+	"github.com/akam1o/arca-router/pkg/config"
 )
 
 // LCPInterface represents a Linux Control Plane interface pair
@@ -194,6 +196,7 @@ type IPTable struct {
 
 // QoSProfile represents output QoS policy intent for a VPP interface.
 type QoSProfile struct {
+	config.OutputPolicer
 	Name         string
 	ShapingRate  uint64
 	SchedulerMap string

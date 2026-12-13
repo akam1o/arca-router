@@ -2,6 +2,7 @@ package config
 
 // Config represents the complete router configuration
 type Config struct {
+	IPFIX    *IPFIX   `json:"ipfix,omitempty"`
 	Firewall Firewall `json:"firewall,omitempty"`
 	// System holds system-level configuration
 	System *SystemConfig `json:"system,omitempty"`
@@ -550,6 +551,7 @@ type ForwardingClass struct {
 
 // TrafficControlProfile represents shaping and scheduler settings.
 type TrafficControlProfile struct {
+	OutputPolicer
 	Name         string `json:"name"`
 	ShapingRate  uint64 `json:"shaping-rate,omitempty"`
 	SchedulerMap string `json:"scheduler-map,omitempty"`

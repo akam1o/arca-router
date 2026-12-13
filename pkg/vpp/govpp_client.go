@@ -24,6 +24,7 @@ import (
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/lcp"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/memclnt"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/mpls"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/policer"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/rdma"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vpe"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vrrp"
@@ -988,10 +989,10 @@ func (c *govppClient) GetQoSCapabilities(ctx context.Context) (QoSCapabilities, 
 	return QoSCapabilities{
 		MetadataBinding:     true,
 		QueueScheduler:      false,
-		Policer:             false,
+		Policer:             c.ch != nil && c.ch.CheckCompatiblity(&policer.PolicerAdd{}, &policer.PolicerDump{}, &policer.PolicerAddDel{}, &policer.PolicerOutput{}) == nil,
 		OperationalCounters: false,
 		Diagnostics: []string{
-			"VPP 24.10 binapi set does not expose scheduler or policer services; arca stores output QoS intent in interface metadata",
+			"Only explicit policing-rate profiles enforce a limit. Shaping and queue scheduling are intent-only.",
 		},
 	}, nil
 }
@@ -1002,8 +1003,7 @@ func (c *govppClient) SetQoSProfile(ctx context.Context, ifIndex uint32, profile
 		return fmt.Errorf("QoS profile name is required")
 	}
 
-	// The bundled VPP 24.10 binapi set does not expose scheduler/policer
-	// services, so keep the arca profile binding in the interface tag.
+	// Policing is applied separately; retain the profile name for inspection.
 	tag, err := c.interfaceTagWithQoSProfile(ctx, ifIndex, profile.Name)
 	if err != nil {
 		return err

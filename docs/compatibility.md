@@ -122,7 +122,9 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
   from zebra. With `access-interface` it also provisions the kernel VNI
   and advertises MACs learned on that VPP port. Paired access and L3 VNIs
   support dual-stack symmetric IRB over an IPv4 underlay.
-- **Class-of-service**: remains intent-only.
+- **Class-of-service**: v0.14.x stores intent only. The v0.15 development
+  branch supports [output policing and DSCP marking](configuration/advanced.md#qos)
+  with the VPP policer plugin. Scheduling and shaping remain intent-only.
 
 ## Deferred Gates
 

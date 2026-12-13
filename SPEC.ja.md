@@ -602,7 +602,7 @@ set protocols bgp group external import PREFER-CUSTOMER
 
 以下の hierarchy は v0.6 の management-plane model です。parser、serializer、validation、clone、conversion、diff、candidate command replacement は実装済みです。FRR VRRP 適用、VPP MPLS interface forwarding、VPP routing-instance table plumbing、FRR L3VPN import/export 制御、VPP class-of-service profile binding と operational visibility、NETCONF live interface state、VPP queue placement telemetry は実装済みで、queue scheduler/policer enforcement と operational QoS counters は段階的に実装します。
 
-Class-of-service interface binding は、managed VPP interface に output traffic-control profile intent として適用されます。class-of-service は引き続き intent-only です。VRRP と L3VPN control-plane configuration は生成した FRR configuration を通じて適用されます。
+Class-of-service は VPP インターフェースに出力プロファイル名を記録します。`policing-rate` と `burst-size` を指定するとポリシングを適用し、`mark-dscp` で許容範囲内の IP パケットに DSCP を設定できます。VRRP と L3VPN control-plane configuration は生成した FRR configuration を通じて適用されます。
 
 MPLS、VRRP、OSPF、BFD、routing-instance、class-of-service の interface 参照は `interfaces` 配下に定義された interface を指す必要があります。未知の interface 参照は southbound apply 前の validation で失敗します。Routing-instance の VPN import/export 設定は、必要な import/export target、route distinguisher、または `routing-options autonomous-system` が不足している場合も apply 前の validation で失敗します。
 
@@ -696,7 +696,9 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 
 Forwarding class queue は `0` から `7` の範囲です。Interface binding は既存の traffic-control profile と設定済み interface を参照する必要があります。
 
-`arca show class-of-service` は running forwarding classes、traffic-control profiles、interface bindings、current enforcement status を表示します。VPP scheduler / policer enforcement は、対応 VPP binapi surface が利用可能になるまで `intent-only` のままです。VPP southbound は initialization 時に class-of-service dataplane capability を検出し、metadata binding、queue scheduler enforcement、policer enforcement、operational QoS counters の対応状況を記録します。現在の VPP 26.10 binapi path は metadata binding をサポートし、scheduler、policer、QoS counters は未対応 diagnostic として報告します。
+`arca show class-of-service` は転送クラス、プロファイル、割り当て、起動時に検出した VPP の対応機能を表示します。VPP 26.10 のポリサーを専有し、タグなしの物理ポート 1 本に適用できます。`output-policing` はコミット済みの割り当てを示し、実際の接続状態は照会しません。シェーピングとキュー制御は `intent-only` です。実測値は `vppctl show policer` で確認します。
+
+`forwarding-options ipfix` は既定の VPP エクスポーターと IPv4 受信インターフェース 1 本を管理します。収集側の `arca show top-talkers` は固定長 IPFIX の差分レコードを観測ドメイン、受信番号、VRF、送信元ごとに集計します。[設定例](docs/configuration/advanced.ja.md)を参照してください。
 
 ---
 
@@ -1285,7 +1287,7 @@ arca show class-of-service
 arca show configuration
 ```
 
-`show interfaces` は live VPP admin/oper status、bound QoS profile、packet counter、RX/TX queue placement を取得できる場合に表示します。名前フィルターには `ge-0/0/0` のような設定上の interface 名を使用します。`show vrrp` は arca-routerd 経由で FRR `show vrrp` output を表示します。`show evpn` は `/overlays/evpn` telemetry snapshot を VNI summary として表示し、local overlay inspection に利用できます。`show lcp` は HA convergence check で使う cached VPP LCP reconciliation state を表示します。`show ha` は Web UI、Prometheus、SNMP と同じ HA convergence summary を表示します。`show class-of-service` は running CoS intent を表示し、VPP enforcement support が段階的対応の間は scheduler/policer enforcement を `intent-only` として報告し、VPP QoS capability diagnostics も表示します。
+`show interfaces` は live VPP admin/oper status、bound QoS profile、packet counter、RX/TX queue placement を取得できる場合に表示します。名前フィルターには `ge-0/0/0` のような設定上の interface 名を使用します。`show vrrp` は arca-routerd 経由で FRR `show vrrp` output を表示します。`show evpn` は `/overlays/evpn` telemetry snapshot を VNI summary として表示し、local overlay inspection に利用できます。`show lcp` は HA convergence check で使う cached VPP LCP reconciliation state を表示します。`show ha` は Web UI、Prometheus、SNMP と同じ HA convergence summary を表示します。`show class-of-service` は出力ポリシングの設定状態と VPP の対応機能を表示します。
 
 対話型の設定モードでは、`show history [N]` で commit history も表示できます。
 

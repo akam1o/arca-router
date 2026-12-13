@@ -13,10 +13,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/ipfix"
-	"github.com/akam1o/arca-router/pkg/vpp/binapi/flowprobe"
-	"github.com/akam1o/arca-router/pkg/vpp/binapi/interface_types"
-	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip_types"
+	"github.com/akam1o/arca-router/internal/model"
+	"github.com/akam1o/arca-router/pkg/config"
+	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ipfix_export"
 	"go.fd.io/govpp"
 )
@@ -73,13 +74,37 @@ func TestIPFIXLab(t *testing.T) {
 	must(err)
 	defer conn.Disconnect()
 	ex := ipfix_export.NewServiceClient(conn)
-	_, err = ex.SetIpfixExporter(ctx, &ipfix_export.SetIpfixExporter{CollectorAddress: ip_types.NewAddress(net.ParseIP("192.0.2.2")), SrcAddress: ip_types.NewAddress(net.ParseIP("192.0.2.1")), CollectorPort: 4739, TemplateInterval: 1, PathMtu: 1450})
+	cfg, err := config.NewParser(strings.NewReader(`
+set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set forwarding-options ipfix source-address 192.0.2.1
+set forwarding-options ipfix collector-address 192.0.2.2
+set forwarding-options ipfix interface ge-0/0/0
+`)).Parse()
 	must(err)
-	probe := flowprobe.NewServiceClient(conn)
-	_, err = probe.FlowprobeSetParams(ctx, &flowprobe.FlowprobeSetParams{RecordFlags: flowprobe.FLOWPROBE_RECORD_FLAG_L3 | flowprobe.FLOWPROBE_RECORD_FLAG_L4, ActiveTimer: 0, PassiveTimer: 0})
-	must(err)
-	_, err = probe.FlowprobeInterfaceAddDel(ctx, &flowprobe.FlowprobeInterfaceAddDel{IsAdd: true, SwIfIndex: interface_types.InterfaceIndex(index), Which: flowprobe.FLOWPROBE_WHICH_IP4, Direction: flowprobe.FLOWPROBE_DIRECTION_RX})
-	must(err)
+	must(cfg.Validate())
+	next := model.FromLegacyConfig(cfg)
+	old := next.Clone()
+	old.IPFIX = nil
+	c := pkgvpp.NewGovppClientWithOptions(pkgvpp.GovppClientOptions{SocketPath: "/run/vpp/api.sock", StatsSocketPath: "/run/vpp/stats.sock"})
+	p := NewVPPPlugin(c, nil, testLogger())
+	must(p.Init(ctx))
+	defer p.Close()
+	p.ifaceIndex["ge-0/0/0"] = index
+	add := engine.ComputeDiff(old, next)
+	must(p.ValidateChanges(ctx, add))
+	must(p.ApplyChanges(ctx, add))
+	if err := p.ApplyChanges(ctx, add); err == nil {
+		t.Fatal("overwrote existing exporter")
+	}
+	must(p.RollbackChanges(ctx, add))
+	p.SetEVPNStartupRecovery(true)
+	must(p.ApplyChanges(ctx, add))
+	p.SetEVPNStartupRecovery(false)
+	other := next.Clone()
+	other.IPFIX.Port++
+	change := engine.ComputeDiff(next, other)
+	must(p.ApplyChanges(ctx, change))
+	must(p.RollbackChanges(ctx, change))
 	stats := func() uint64 {
 		for _, line := range strings.Split(run("vppctl show interface "+tap), "\n") {
 			fields := strings.Fields(line)
@@ -101,7 +126,7 @@ func TestIPFIXLab(t *testing.T) {
 	count := stats() - before
 	_, err = ex.IpfixFlush(ctx, &ipfix_export.IpfixFlush{})
 	must(err)
-	must(sock.SetReadDeadline(time.Now().Add(4 * time.Second)))
+	must(sock.SetReadDeadline(time.Now().Add(13 * time.Second)))
 	buf := make([]byte, 65535)
 	var decoder ipfix.Decoder
 	var sender string
@@ -132,5 +157,107 @@ func TestIPFIXLab(t *testing.T) {
 	t.Logf("VPP ingress %d IPFIX %d packets %d octets", count, packets, octets)
 	if count != 5 || packets != count || octets != 500 || decoder.Unresolved != 0 {
 		t.Fatal("IPFIX mismatch")
+	}
+	must(p.ApplyChanges(ctx, engine.ComputeDiff(next, old)))
+	must(p.ApplyChanges(ctx, add))
+	must(p.RollbackChanges(ctx, add))
+
+	// A conforming packet must be marked EF; packets over the token
+	// budget must be dropped. Observe traffic at the far side of VPP.
+	var egress uint32
+	for _, line := range strings.Split(run("vppctl show interface "+dst), "\n") {
+		if strings.HasPrefix(line, dst+" ") {
+			_, err = fmt.Sscanf(line, "%s %d", &dst, &egress)
+			must(err)
+		}
+	}
+	if egress == 0 {
+		t.Fatal("missing egress")
+	}
+	p.ifaceIndex["ge-0/0/1"] = egress
+	qos, err := config.NewParser(strings.NewReader(`
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set class-of-service traffic-control-profile WAN policing-rate 1000000
+set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service traffic-control-profile WAN mark-dscp 46
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
+`)).Parse()
+	must(err)
+	must(qos.Validate())
+	active := model.FromLegacyConfig(qos)
+	base := active.Clone()
+	base.ClassOfService = nil
+	policy := engine.ComputeDiff(base, active)
+	must(p.ApplyChanges(ctx, policy))
+	p.SetEVPNStartupRecovery(true)
+	must(p.ApplyChanges(ctx, policy))
+	p.SetEVPNStartupRecovery(false)
+	fast := active.Clone()
+	fast.ClassOfService.TrafficControlProfiles["WAN"].PolicingRate *= 2
+	update := engine.ComputeDiff(active, fast)
+	must(p.ApplyChanges(ctx, update))
+	must(p.RollbackChanges(ctx, update))
+	receiver := exec.CommandContext(ctx, "ip", "netns", "exec", "destination", "python3", "-c", `
+import socket
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+s.setsockopt(socket.IPPROTO_IP,socket.IP_RECVTOS,1)
+s.bind(('198.51.100.2',9000))
+s.settimeout(3)
+print('ready',flush=True)
+count=marked=0
+while True:
+    try:
+        data,anc,_,_=s.recvmsg(1500,256)
+    except socket.timeout:
+        break
+    count+=1
+    marked+=any(t==socket.IP_TOS and b[0]>>2==46 for _,t,b in anc)
+    s.settimeout(1)
+print(count,marked)
+`)
+	out, err := receiver.StdoutPipe()
+	must(err)
+	receiver.Stderr = os.Stderr
+	must(receiver.Start())
+	var ready string
+	_, err = fmt.Fscanln(out, &ready)
+	must(err)
+	if ready != "ready" {
+		t.Fatal(ready)
+	}
+	tx, err := net.Dial("udp4", "198.51.100.2:9000")
+	must(err)
+	defer tx.Close()
+	payload := make([]byte, 972)
+	start := time.Now()
+	for range 100 {
+		for range 10 {
+			_, err = tx.Write(payload)
+			must(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	elapsed := time.Since(start)
+	var received, marked int
+	_, err = fmt.Fscanln(out, &received, &marked)
+	must(err)
+	must(receiver.Wait())
+	statsText := run("vppctl show policer")
+	t.Log(statsText)
+	if !strings.Contains(statsText, fmt.Sprintf("conform %d packets,", received)) || !strings.Contains(statsText, fmt.Sprintf("violate %d packets,", 1000-received)) {
+		t.Fatal("policer accounting does not match destination")
+	}
+	t.Logf("sent 1000 received %d EF %d in %v", received, marked, elapsed)
+	if received < 100 || received > 220 || received != marked {
+		t.Fatal("unexpected policer results")
+	}
+	must(p.ApplyChanges(ctx, engine.ComputeDiff(active, base)))
+	must(p.ApplyChanges(ctx, policy))
+	must(p.RollbackChanges(ctx, policy))
+	if strings.Contains(run("vppctl show policer"), "arca:out:") {
+		t.Fatal("policer left after rollback")
+	}
+	if !strings.Contains(run("ping -s 972 -i 0.01 -c 30 -W 1 198.51.100.2"), "30 received") {
+		t.Fatal("forwarding did not recover after removal")
 	}
 }

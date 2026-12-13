@@ -535,6 +535,9 @@ message ClassOfServiceTrafficControlProfile {
   uint64 shaping_rate = 2;
   string scheduler_map = 3;
   string enforcement_status = 4;
+  uint64 policing_rate = 5;
+  uint64 burst_size = 6;
+  string mark_dscp = 7;
 }
 
 message ClassOfServiceInterface {

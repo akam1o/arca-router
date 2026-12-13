@@ -1,0 +1,43 @@
+package config
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestTrafficManagementConfig(t *testing.T) {
+	const text = `set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set forwarding-options ipfix source-address 192.0.2.1
+set forwarding-options ipfix collector-address 192.0.2.2
+set forwarding-options ipfix interface ge-0/0/0
+set class-of-service traffic-control-profile WAN policing-rate 1000000
+set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service traffic-control-profile WAN mark-dscp 0
+set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
+`
+	cfg, err := NewParser(strings.NewReader(text)).Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.IPFIX.Port != 4739 || cfg.ClassOfService.TrafficControlProfiles["WAN"].MarkDSCP != "0" {
+		t.Fatal("incorrect defaults")
+	}
+	assertSetCommandRoundTrip(t, cfg)
+	for _, bad := range []string{
+		"set forwarding-options ipfix source-address 192.0.2.10",
+		"set forwarding-options ipfix collector-address 224.0.0.1",
+		"set forwarding-options ipfix collector-port 65536",
+		"set forwarding-options ipfix interface ge-0/0/2",
+		"set class-of-service traffic-control-profile WAN policing-rate 1000001",
+		"set class-of-service traffic-control-profile WAN burst-size 32",
+		"set class-of-service traffic-control-profile WAN mark-dscp 64",
+		"set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24\nset class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN",
+	} {
+		if c, e := NewParser(strings.NewReader(text + bad + "\n")).Parse(); e == nil && c.Validate() == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

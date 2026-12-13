@@ -270,6 +270,10 @@ func applyClassOfServiceStatus(metrics *routerMetrics, cfg *model.RouterConfig) 
 	metrics.ClassOfServiceConfigured = true
 	metrics.ClassOfServiceStatus = classOfServiceIntentOnlyStatus
 	metrics.ClassOfServiceIntentOnly = true
+	if cfg.ClassOfService.PolicedProfile() != "" {
+		metrics.ClassOfServiceStatus = "output-policing"
+		metrics.ClassOfServiceIntentOnly = false
+	}
 	metrics.ClassOfServiceClasses = countForwardingClasses(cfg.ClassOfService.ForwardingClasses)
 	metrics.ClassOfServiceProfiles = countTrafficControlProfiles(cfg.ClassOfService.TrafficControlProfiles)
 	metrics.ClassOfServiceBindings = countClassOfServiceBindings(cfg.ClassOfService.Interfaces)

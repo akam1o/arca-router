@@ -113,6 +113,12 @@ func toSetCommandsWithError(cfg *Config, opts serializeOptions) (string, error) 
 	writeChassis(&b, cfg.Chassis)
 	writeInterfaces(&b, cfg.Interfaces)
 	cfg.Firewall.write(&b)
+	if f := cfg.IPFIX; f != nil {
+		writeLine(&b, "set forwarding-options ipfix source-address %s", f.Source)
+		writeLine(&b, "set forwarding-options ipfix collector-address %s", f.Collector)
+		writeLine(&b, "set forwarding-options ipfix collector-port %d", f.Port)
+		writeLine(&b, "set forwarding-options ipfix interface %s", f.Interface)
+	}
 	writeRoutingOptions(&b, cfg.RoutingOptions)
 	writeRoutingInstances(&b, cfg.RoutingInstances)
 	writeProtocols(&b, cfg.Protocols)
@@ -702,6 +708,15 @@ func writeClassOfService(b *strings.Builder, cos *ClassOfServiceConfig) {
 		profile := cos.TrafficControlProfiles[name]
 		if profile == nil {
 			continue
+		}
+		if profile.PolicingRate != 0 {
+			writeLine(b, "set class-of-service traffic-control-profile %s policing-rate %d", name, profile.PolicingRate)
+		}
+		if profile.BurstSize != 0 {
+			writeLine(b, "set class-of-service traffic-control-profile %s burst-size %d", name, profile.BurstSize)
+		}
+		if profile.MarkDSCP != "" {
+			writeLine(b, "set class-of-service traffic-control-profile %s mark-dscp %s", name, profile.MarkDSCP)
 		}
 		if profile.ShapingRate != 0 {
 			writeLine(b, "set class-of-service traffic-control-profile %s shaping-rate %d", name, profile.ShapingRate)

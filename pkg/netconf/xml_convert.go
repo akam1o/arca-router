@@ -61,6 +61,18 @@ func ConfigToXML(cfg *config.Config, filter *Filter) ([]byte, error) {
 		}
 	}
 
+	if cfg.IPFIX != nil && (filter == nil || filterMatches(filter, "forwarding-options")) {
+		data, err := xml.Marshal(struct {
+			IPFIX   *config.IPFIX `xml:"ipfix"`
+			XMLName xml.Name      `xml:"forwarding-options"`
+			NS      string        `xml:"xmlns,attr"`
+		}{IPFIX: cfg.IPFIX, NS: ArcaConfigNS})
+		if err != nil {
+			return nil, err
+		}
+		buf.Write(data)
+		buf.WriteByte('\n')
+	}
 	if len(cfg.Firewall) > 0 && (filter == nil || filterMatches(filter, "firewall")) {
 		buf.WriteString(`  <firewall xmlns="` + ArcaConfigNS + `">` + "\n")
 		for _, key := range sortedStringKeys(cfg.Firewall) {
@@ -1330,6 +1342,19 @@ func writeClassOfServiceXML(buf *bytes.Buffer, cos *config.ClassOfServiceConfig)
 			}
 			buf.WriteString(`</name>`)
 			buf.WriteString("\n")
+			if profile.PolicingRate != 0 {
+				fmt.Fprintf(buf, "        <policing-rate>%d</policing-rate>\n", profile.PolicingRate)
+			}
+			if profile.BurstSize != 0 {
+				fmt.Fprintf(buf, "        <burst-size>%d</burst-size>\n", profile.BurstSize)
+			}
+			if profile.MarkDSCP != "" {
+				buf.WriteString("        <mark-dscp>")
+				if err := xml.EscapeText(buf, []byte(profile.MarkDSCP)); err != nil {
+					return err
+				}
+				buf.WriteString("</mark-dscp>\n")
+			}
 			if profile.ShapingRate != 0 {
 				fmt.Fprintf(buf, "        <shaping-rate>%d</shaping-rate>\n", profile.ShapingRate)
 			}
@@ -1668,7 +1693,13 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 				} `xml:"sync"`
 			} `xml:"cluster"`
 		} `xml:"chassis"`
-		Firewall   []xmlFilter `xml:"firewall>filter"`
+		Firewall []xmlFilter `xml:"firewall>filter"`
+		IPFIX    *struct {
+			Source    string  `xml:"source-address"`
+			Collector string  `xml:"collector-address"`
+			Interface string  `xml:"interface"`
+			Port      *uint16 `xml:"collector-port"`
+		} `xml:"forwarding-options>ipfix"`
 		Interfaces []struct {
 			Aggregate   string `xml:"aggregate"`
 			LACP        string `xml:"lacp"`
@@ -1749,6 +1780,7 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 				Queue int    `xml:"queue"`
 			} `xml:"forwarding-classes>forwarding-class"`
 			TrafficControlProfiles []struct {
+				config.OutputPolicer
 				Name         string `xml:"name"`
 				ShapingRate  uint64 `xml:"shaping-rate"`
 				SchedulerMap string `xml:"scheduler-map"`
@@ -1842,6 +1874,15 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 	}
 
 	// Interfaces
+	if f := root.IPFIX; f != nil {
+		cfg.IPFIX = &config.IPFIX{Source: f.Source, Collector: f.Collector, Interface: f.Interface}
+		if f.Port != nil {
+			if *f.Port == 0 {
+				return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "IPFIX port must be between 1 and 65535")
+			}
+			cfg.IPFIX.Port = *f.Port
+		}
+	}
 	for _, filter := range root.Firewall {
 		if cfg.Firewall == nil {
 			cfg.Firewall = make(config.Firewall)
@@ -2000,9 +2041,10 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 		}
 		for _, profile := range root.ClassOfService.TrafficControlProfiles {
 			cfg.ClassOfService.TrafficControlProfiles[profile.Name] = &config.TrafficControlProfile{
-				Name:         profile.Name,
-				ShapingRate:  profile.ShapingRate,
-				SchedulerMap: profile.SchedulerMap,
+				OutputPolicer: profile.OutputPolicer,
+				Name:          profile.Name,
+				ShapingRate:   profile.ShapingRate,
+				SchedulerMap:  profile.SchedulerMap,
 			}
 		}
 		for _, iface := range root.ClassOfService.Interfaces {
@@ -2040,24 +2082,30 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 }
 
 var allowedConfigElementPaths = map[string]struct{}{
-	"config/interfaces/interface/aggregate":           {},
-	"config/interfaces/interface/lacp":                {},
-	"config/interfaces/interface/unit/vlan-id":        {},
-	"config/interfaces/interface/unit/family/input":   {},
-	"config/interfaces/interface/unit/family/output":  {},
-	"config/firewall/filter/family":                   {},
-	"config/firewall/filter/name":                     {},
-	"config/firewall/filter/term/name":                {},
-	"config/firewall/filter/term/source-address":      {},
-	"config/firewall/filter/term/destination-address": {},
-	"config/firewall/filter/term/protocol":            {},
-	"config/firewall/filter/term/source-port":         {},
-	"config/firewall/filter/term/destination-port":    {},
-	"config/firewall/filter/term/action":              {},
-	"config/firewall":                                 {},
-	"config/firewall/filter":                          {},
-	"config/firewall/filter/term":                     {},
-	"config":                                          {},
+	"config/interfaces/interface/aggregate":             {},
+	"config/interfaces/interface/lacp":                  {},
+	"config/interfaces/interface/unit/vlan-id":          {},
+	"config/interfaces/interface/unit/family/input":     {},
+	"config/interfaces/interface/unit/family/output":    {},
+	"config/forwarding-options":                         {},
+	"config/forwarding-options/ipfix":                   {},
+	"config/forwarding-options/ipfix/interface":         {},
+	"config/forwarding-options/ipfix/source-address":    {},
+	"config/forwarding-options/ipfix/collector-address": {},
+	"config/forwarding-options/ipfix/collector-port":    {},
+	"config/firewall/filter/family":                     {},
+	"config/firewall/filter/name":                       {},
+	"config/firewall/filter/term/name":                  {},
+	"config/firewall/filter/term/source-address":        {},
+	"config/firewall/filter/term/destination-address":   {},
+	"config/firewall/filter/term/protocol":              {},
+	"config/firewall/filter/term/source-port":           {},
+	"config/firewall/filter/term/destination-port":      {},
+	"config/firewall/filter/term/action":                {},
+	"config/firewall":                                   {},
+	"config/firewall/filter":                            {},
+	"config/firewall/filter/term":                       {},
+	"config":                                            {},
 
 	"config/system":                                    {},
 	"config/system/host-name":                          {},
@@ -2216,6 +2264,9 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/class-of-service/forwarding-classes/forwarding-class/queue":                      {},
 	"config/class-of-service/traffic-control-profiles":                                       {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile":               {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/policing-rate": {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/burst-size":    {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/mark-dscp":     {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/name":          {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/shaping-rate":  {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/scheduler-map": {},
@@ -2234,36 +2285,40 @@ var allowedConfigElementPaths = map[string]struct{}{
 }
 
 var configTextContentPaths = map[string]struct{}{
-	"config/interfaces/interface/aggregate":            {},
-	"config/interfaces/interface/lacp":                 {},
-	"config/interfaces/interface/unit/vlan-id":         {},
-	"config/interfaces/interface/unit/family/input":    {},
-	"config/interfaces/interface/unit/family/output":   {},
-	"config/firewall/filter/family":                    {},
-	"config/firewall/filter/name":                      {},
-	"config/firewall/filter/term/name":                 {},
-	"config/firewall/filter/term/source-address":       {},
-	"config/firewall/filter/term/destination-address":  {},
-	"config/firewall/filter/term/protocol":             {},
-	"config/firewall/filter/term/source-port":          {},
-	"config/firewall/filter/term/destination-port":     {},
-	"config/firewall/filter/term/action":               {},
-	"config/system/host-name":                          {},
-	"config/system/services/web-ui/enabled":            {},
-	"config/system/services/web-ui/listen-address":     {},
-	"config/system/services/web-ui/port":               {},
-	"config/system/services/prometheus/enabled":        {},
-	"config/system/services/prometheus/listen-address": {},
-	"config/system/services/prometheus/port":           {},
-	"config/system/services/snmp/enabled":              {},
-	"config/system/services/snmp/listen-address":       {},
-	"config/system/services/snmp/port":                 {},
-	"config/system/services/snmp/community":            {},
-	"config/chassis/cluster/enabled":                   {},
-	"config/chassis/cluster/node/name":                 {},
-	"config/chassis/cluster/node/address":              {},
-	"config/chassis/cluster/node/priority":             {},
-	"config/chassis/cluster/sync/etcd/endpoint":        {},
+	"config/interfaces/interface/aggregate":             {},
+	"config/interfaces/interface/lacp":                  {},
+	"config/interfaces/interface/unit/vlan-id":          {},
+	"config/interfaces/interface/unit/family/input":     {},
+	"config/interfaces/interface/unit/family/output":    {},
+	"config/forwarding-options/ipfix/interface":         {},
+	"config/forwarding-options/ipfix/source-address":    {},
+	"config/forwarding-options/ipfix/collector-address": {},
+	"config/forwarding-options/ipfix/collector-port":    {},
+	"config/firewall/filter/family":                     {},
+	"config/firewall/filter/name":                       {},
+	"config/firewall/filter/term/name":                  {},
+	"config/firewall/filter/term/source-address":        {},
+	"config/firewall/filter/term/destination-address":   {},
+	"config/firewall/filter/term/protocol":              {},
+	"config/firewall/filter/term/source-port":           {},
+	"config/firewall/filter/term/destination-port":      {},
+	"config/firewall/filter/term/action":                {},
+	"config/system/host-name":                           {},
+	"config/system/services/web-ui/enabled":             {},
+	"config/system/services/web-ui/listen-address":      {},
+	"config/system/services/web-ui/port":                {},
+	"config/system/services/prometheus/enabled":         {},
+	"config/system/services/prometheus/listen-address":  {},
+	"config/system/services/prometheus/port":            {},
+	"config/system/services/snmp/enabled":               {},
+	"config/system/services/snmp/listen-address":        {},
+	"config/system/services/snmp/port":                  {},
+	"config/system/services/snmp/community":             {},
+	"config/chassis/cluster/enabled":                    {},
+	"config/chassis/cluster/node/name":                  {},
+	"config/chassis/cluster/node/address":               {},
+	"config/chassis/cluster/node/priority":              {},
+	"config/chassis/cluster/sync/etcd/endpoint":         {},
 
 	"config/interfaces/interface/name":                {},
 	"config/interfaces/interface/description":         {},
@@ -2366,6 +2421,9 @@ var configTextContentPaths = map[string]struct{}{
 
 	"config/class-of-service/forwarding-classes/forwarding-class/name":                       {},
 	"config/class-of-service/forwarding-classes/forwarding-class/queue":                      {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/policing-rate": {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/burst-size":    {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/mark-dscp":     {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/name":          {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/shaping-rate":  {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/scheduler-map": {},
@@ -2565,7 +2623,7 @@ func isAllowedConfigNamespace(path []string, namespace string) bool {
 		return namespace == ArcaConfigNS || namespace == IETFInterfacesNS || namespace == IETFRoutingNS
 	}
 	switch path[1] {
-	case "system", "chassis", "protocols", "routing-instances", "class-of-service", "security", "firewall":
+	case "system", "chassis", "protocols", "routing-instances", "class-of-service", "security", "firewall", "forwarding-options":
 		return namespace == ArcaConfigNS
 	case "interfaces":
 		return namespace == IETFInterfacesNS
@@ -2595,6 +2653,7 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 
 	// Create a copy of existing to avoid mutating original
 	merged := *existing
+	merged.IPFIX = existing.IPFIX.Clone()
 	if merged.Interfaces == nil {
 		merged.Interfaces = make(map[string]*config.Interface)
 	}
@@ -2624,6 +2683,23 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 
 // mergeConfigs merges edit into existing
 func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
+	if f := edit.IPFIX; f != nil {
+		if existing.IPFIX == nil {
+			existing.IPFIX = &config.IPFIX{Port: 4739}
+		}
+		if f.Source != "" {
+			existing.IPFIX.Source = f.Source
+		}
+		if f.Collector != "" {
+			existing.IPFIX.Collector = f.Collector
+		}
+		if f.Interface != "" {
+			existing.IPFIX.Interface = f.Interface
+		}
+		if f.Port != 0 {
+			existing.IPFIX.Port = f.Port
+		}
+	}
 	for key, terms := range edit.Firewall {
 		if existing.Firewall == nil {
 			existing.Firewall = make(config.Firewall)
@@ -2945,6 +3021,12 @@ func replaceConfigs(existing, edit *config.Config) (*config.Config, error) {
 	if edit.ClassOfService != nil {
 		existing.ClassOfService = edit.ClassOfService
 	}
+	if edit.IPFIX != nil {
+		existing.IPFIX = edit.IPFIX.Clone()
+		if existing.IPFIX.Port == 0 {
+			existing.IPFIX.Port = 4739
+		}
+	}
 	if edit.Security != nil {
 		existing.Security = edit.Security
 	}
@@ -3050,6 +3132,9 @@ func calculateConfigDepth(cfg *config.Config) int {
 		}
 	}
 
+	if cfg.IPFIX != nil {
+		maxDepth = max(maxDepth, 3)
+	}
 	if cfg.ClassOfService != nil {
 		maxDepth = max(maxDepth, 4)
 	}
@@ -3400,6 +3485,9 @@ func countConfigElements(cfg *config.Config) int {
 		}
 	}
 
+	if cfg.IPFIX != nil {
+		count += 6
+	}
 	if cfg.ClassOfService != nil {
 		count++ // <class-of-service>
 		if len(cfg.ClassOfService.ForwardingClasses) > 0 {
@@ -3417,6 +3505,15 @@ func countConfigElements(cfg *config.Config) int {
 					continue
 				}
 				count += 2 // <traffic-control-profile> + <name>
+				if profile.PolicingRate != 0 {
+					count++
+				}
+				if profile.BurstSize != 0 {
+					count++
+				}
+				if profile.MarkDSCP != "" {
+					count++
+				}
 				if profile.ShapingRate != 0 {
 					count++
 				}
