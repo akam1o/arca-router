@@ -31,6 +31,9 @@ func GenerateEVPNConfig(cfg *EVPNConfig, neighbors []BGPNeighbor) (string, error
 	b.WriteString(" !\n")
 	b.WriteString(" address-family l2vpn evpn\n")
 	for _, neighbor := range sortedNeighbors {
+		if neighbor.VPNv4 || neighbor.VPNv6 {
+			continue
+		}
 		fmt.Fprintf(&b, "  neighbor %s activate\n", neighbor.IP)
 	}
 	b.WriteString("  advertise-all-vni\n")

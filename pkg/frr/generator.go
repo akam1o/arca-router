@@ -475,6 +475,8 @@ func convertBGPConfig(cfg *config.Config, ifaceMapping map[string]string) (*BGPC
 	for _, group := range arcaBGP.Groups {
 		for _, neighbor := range group.Neighbors {
 			frrNeighbor := BGPNeighbor{
+				VPNv4:      group.VPNv4,
+				VPNv6:      group.VPNv6,
 				IP:         neighbor.IP,
 				RemoteAS:   neighbor.PeerAS,
 				BFD:        neighbor.BFD,

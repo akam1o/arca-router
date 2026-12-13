@@ -113,6 +113,11 @@ func (c *Config) ValidateCore() error {
 	if pc == nil {
 		return nil
 	}
+	if pc.BGP != nil {
+		if err := c.validateVPNPeers(pc.BGP); err != nil {
+			return err
+		}
+	}
 	if i := pc.ISIS; i != nil {
 		m := coreNET.FindStringSubmatch(i.NET)
 		if m == nil || m[1] == "0000.0000.0000" || len(i.Interfaces) == 0 {
@@ -152,6 +157,35 @@ func (c *Config) ValidateCore() error {
 			}
 			if pc.MPLS == nil || !slices.Contains(pc.MPLS.Interfaces, name) {
 				return fmt.Errorf("ldp interface %s requires protocols mpls interface %s", name, name)
+			}
+		}
+	}
+	return nil
+}
+
+func (c *Config) validateVPNPeers(bgp *BGPConfig) error {
+	for name, g := range bgp.Groups {
+		if g == nil || (!g.VPNv4 && !g.VPNv6) {
+			continue
+		}
+		if g.Type != "internal" || c.RoutingOptions == nil || c.RoutingOptions.AutonomousSystem == 0 {
+			return fmt.Errorf("VPN group %s requires iBGP and a local AS", name)
+		}
+		if g.Import != "" || g.Export != "" {
+			return fmt.Errorf("VPN group %s: use VRF import/export policy instead of unicast group policy", name)
+		}
+		for ip, peer := range g.Neighbors {
+			addr, err := netip.ParseAddr(ip)
+			if err != nil || !addr.Is4() || !addr.IsGlobalUnicast() || peer == nil || peer.PeerAS != c.RoutingOptions.AutonomousSystem {
+				return fmt.Errorf("VPN neighbor %s must be an IPv4 peer in the local AS", ip)
+			}
+			if ip == bgp.FlowPeer {
+				return fmt.Errorf("VPN neighbor %s cannot also be the FlowSpec peer", ip)
+			}
+			for other, group := range bgp.Groups {
+				if other != name && group != nil && group.Neighbors[ip] != nil {
+					return fmt.Errorf("VPN neighbor %s also belongs to group %s", ip, other)
+				}
 			}
 		}
 	}

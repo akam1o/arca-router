@@ -460,7 +460,8 @@ func bgpEqual(a, b *model.BGPConfig) bool {
 		if !ok {
 			return false
 		}
-		if ag.Type != bg.Type || ag.Import != bg.Import || ag.Export != bg.Export {
+		if ag.Type != bg.Type || ag.Import != bg.Import || ag.Export != bg.Export ||
+			ag.VPNv4 != bg.VPNv4 || ag.VPNv6 != bg.VPNv6 {
 			return false
 		}
 		if len(ag.Neighbors) != len(bg.Neighbors) {

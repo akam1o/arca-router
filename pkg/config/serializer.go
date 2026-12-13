@@ -596,6 +596,12 @@ func writeBGP(b *strings.Builder, bgp *BGPConfig) {
 		if group.Type != "" {
 			writeLine(b, "set protocols bgp group %s type %s", groupName, group.Type)
 		}
+		if group.VPNv4 {
+			writeLine(b, "set protocols bgp group %s family inet-vpn unicast", groupName)
+		}
+		if group.VPNv6 {
+			writeLine(b, "set protocols bgp group %s family inet6-vpn unicast", groupName)
+		}
 		if group.Import != "" {
 			writeLine(b, "set protocols bgp group %s import %s", groupName, group.Import)
 		}

@@ -316,6 +316,8 @@ func (g *BGPGroup) Clone() *BGPGroup {
 		return nil
 	}
 	clone := &BGPGroup{
+		VPNv4:  g.VPNv4,
+		VPNv6:  g.VPNv6,
 		Type:   g.Type,
 		Import: g.Import,
 		Export: g.Export,

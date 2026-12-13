@@ -380,6 +380,17 @@ module arca-router {
           description "BGP group type";
         }
 
+        leaf inet-vpn {
+          type boolean;
+          default false;
+          description "Exchange VPNv4 routes on dedicated iBGP sessions.";
+        }
+        leaf inet6-vpn {
+          type boolean;
+          default false;
+          description "Exchange VPNv6 routes on dedicated iBGP sessions.";
+        }
+
         leaf import {
           type string;
           description "Import policy name (Phase 4: reference to policy-statement)";

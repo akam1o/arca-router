@@ -343,6 +343,8 @@ type BGPConfig struct {
 
 // BGPGroup represents a BGP peer group configuration
 type BGPGroup struct {
+	VPNv4 bool `json:"inet-vpn,omitempty"`
+	VPNv6 bool `json:"inet6-vpn,omitempty"`
 	// Type is the group type (internal or external)
 	Type string `json:"type,omitempty"`
 

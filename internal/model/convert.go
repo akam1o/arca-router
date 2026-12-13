@@ -132,6 +132,8 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 			}
 			for gName, g := range old.Protocols.BGP.Groups {
 				bg := &BGPGroup{
+					VPNv4:     g.VPNv4,
+					VPNv6:     g.VPNv6,
 					Type:      g.Type,
 					Import:    g.Import,
 					Export:    g.Export,
@@ -543,6 +545,8 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 			}
 			for gName, g := range c.Protocols.BGP.Groups {
 				bg := &config.BGPGroup{
+					VPNv4:     g.VPNv4,
+					VPNv6:     g.VPNv6,
 					Type:      g.Type,
 					Import:    g.Import,
 					Export:    g.Export,

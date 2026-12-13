@@ -961,6 +961,12 @@ func writeBGPXML(buf *bytes.Buffer, bgp *config.BGPConfig) error {
 				buf.WriteString("\n")
 			}
 
+			if group.VPNv4 {
+				buf.WriteString("        <inet-vpn>true</inet-vpn>\n")
+			}
+			if group.VPNv6 {
+				buf.WriteString("        <inet6-vpn>true</inet6-vpn>\n")
+			}
 			if group.Import != "" {
 				buf.WriteString(`        <import>`)
 				if err := xml.EscapeText(buf, []byte(group.Import)); err != nil {
@@ -1831,6 +1837,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 				Groups    []struct {
 					Name      string `xml:"name"`
 					Type      string `xml:"type"`
+					VPNv4     bool   `xml:"inet-vpn"`
+					VPNv6     bool   `xml:"inet6-vpn"`
 					Import    string `xml:"import"`
 					Export    string `xml:"export"`
 					Neighbors []struct {
@@ -2095,6 +2103,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 
 			for _, group := range root.Protocols.BGP.Groups {
 				cfgGroup := &config.BGPGroup{
+					VPNv4:     group.VPNv4,
+					VPNv6:     group.VPNv6,
 					Type:      group.Type,
 					Import:    group.Import,
 					Export:    group.Export,
@@ -2358,6 +2368,8 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/bgp/group":                        {},
 	"config/protocols/bgp/group/name":                   {},
 	"config/protocols/bgp/group/type":                   {},
+	"config/protocols/bgp/group/inet-vpn":               {},
+	"config/protocols/bgp/group/inet6-vpn":              {},
 	"config/protocols/bgp/group/import":                 {},
 	"config/protocols/bgp/group/export":                 {},
 	"config/protocols/bgp/group/neighbor":               {},
@@ -2554,6 +2566,8 @@ var configTextContentPaths = map[string]struct{}{
 
 	"config/protocols/bgp/group/name":                   {},
 	"config/protocols/bgp/group/type":                   {},
+	"config/protocols/bgp/group/inet-vpn":               {},
+	"config/protocols/bgp/group/inet6-vpn":              {},
 	"config/protocols/bgp/group/import":                 {},
 	"config/protocols/bgp/group/export":                 {},
 	"config/protocols/bgp/group/neighbor/ip":            {},
@@ -3684,6 +3698,12 @@ func countConfigElements(cfg *config.Config) int {
 			}
 			for _, group := range cfg.Protocols.BGP.Groups {
 				count += 2 // <group> + <name>
+				if group.VPNv4 {
+					count++
+				}
+				if group.VPNv6 {
+					count++
+				}
 				if group.Type != "" {
 					count++
 				}

@@ -507,6 +507,22 @@ func (p *Parser) parseBGPGroup(bgp *BGPConfig) error {
 	switch param {
 	case "type":
 		return p.parseBGPGroupType(group)
+	case "family":
+		family := p.current.Value
+		if family != "inet-vpn" && family != "inet6-vpn" {
+			return p.error("expected inet-vpn or inet6-vpn")
+		}
+		p.nextToken()
+		if p.current.Value != "unicast" {
+			return p.error("expected unicast after " + family)
+		}
+		p.nextToken()
+		if family == "inet-vpn" {
+			group.VPNv4 = true
+		} else {
+			group.VPNv6 = true
+		}
+		return nil
 	case "neighbor":
 		return p.parseBGPNeighbor(group)
 	case "import":

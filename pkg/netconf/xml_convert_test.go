@@ -9,6 +9,25 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 )
 
+func TestVPNGroupRoundTrip(t *testing.T) {
+	cfg, err := XMLToConfig([]byte(`<config><protocols><bgp><group>
+		<name>CORE</name><type>internal</type><inet-vpn>true</inet-vpn><inet6-vpn>true</inet6-vpn>
+		<neighbor><ip>192.0.2.3</ip><peer-as>65000</peer-as></neighbor>
+		</group></bgp></protocols></config>`), DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := ConfigToXML(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range []string{"inet-vpn", "inet6-vpn"} {
+		if !strings.Contains(string(data), "<"+family+">true</"+family+">") {
+			t.Fatalf("missing %s: %s", family, data)
+		}
+	}
+}
+
 func TestCoreProtocolMergeAndRoundTrip(t *testing.T) {
 	cfg := config.NewConfig()
 	cfg.Protocols = &config.ProtocolConfig{

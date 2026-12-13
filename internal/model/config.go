@@ -213,6 +213,8 @@ type BGPConfig struct {
 
 // BGPGroup represents a BGP peer group.
 type BGPGroup struct {
+	VPNv4     bool                    `json:"inet-vpn,omitempty"`
+	VPNv6     bool                    `json:"inet6-vpn,omitempty"`
 	Type      string                  `json:"type,omitempty"`
 	Neighbors map[string]*BGPNeighbor `json:"neighbors,omitempty"`
 	Import    string                  `json:"import,omitempty"`

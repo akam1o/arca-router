@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/akam1o/arca-router/pkg/config"
@@ -49,6 +50,11 @@ func GenerateVRFConfig(vrfs []VRFConfig) (string, error) {
 				b.WriteString(" !\n")
 				fmt.Fprintf(&b, " address-family %s unicast\n", family)
 				if len(vrf.ExportTargets) > 0 {
+					for _, prefix := range vrf.VPNNetworks {
+						if prefix.Addr().Is4() == (family == "ipv4") {
+							fmt.Fprintf(&b, "  network %s\n", prefix)
+						}
+					}
 					if vrf.RouteDistinguisher == "" {
 						return "", NewInvalidConfigError(fmt.Sprintf("VRF %s: route-distinguisher is required for VPN export", vrf.Name))
 					}
@@ -139,6 +145,7 @@ func convertVRFConfigWithPolicyChains(cfg *config.Config, routeMaps []RouteMap) 
 		extraRouteMaps = append(extraRouteMaps, importExtra...)
 		extraRouteMaps = append(extraRouteMaps, exportExtra...)
 		vrfs = append(vrfs, VRFConfig{
+			VPNNetworks:        vpnNetworks(cfg, instance),
 			Name:               name,
 			ASN:                asn,
 			RouteDistinguisher: instance.RouteDistinguisher,
@@ -149,6 +156,60 @@ func convertVRFConfigWithPolicyChains(cfg *config.Config, routeMaps []RouteMap) 
 		})
 	}
 	return vrfs, extraRouteMaps, nil
+}
+
+// Originate only explicit VRF member prefixes for the requested VPN families.
+// Redistributing all connected routes would include unmanaged Linux interfaces.
+func vpnNetworks(cfg *config.Config, instance *config.RoutingInstance) []netip.Prefix {
+	if cfg.Protocols == nil || cfg.Protocols.BGP == nil {
+		return nil
+	}
+	var v4, v6 bool
+	for _, group := range cfg.Protocols.BGP.Groups {
+		if group != nil {
+			v4 = v4 || group.VPNv4
+			v6 = v6 || group.VPNv6
+		}
+	}
+	if !v4 && !v6 {
+		return nil
+	}
+	seen := map[netip.Prefix]bool{}
+	var networks []netip.Prefix
+	for _, ref := range instance.Interfaces {
+		name, suffix, tagged := strings.Cut(ref, ".")
+		unit := 0
+		if tagged {
+			n, err := strconv.Atoi(suffix)
+			if err != nil {
+				continue
+			}
+			unit = n
+		}
+		iface := cfg.Interfaces[name]
+		if iface == nil || iface.Units[unit] == nil {
+			continue
+		}
+		for af, f := range iface.Units[unit].Family {
+			enabled := af == "inet" && v4 || af == "inet6" && v6
+			if f == nil || !enabled {
+				continue
+			}
+			for _, cidr := range f.Addresses {
+				prefix, err := netip.ParsePrefix(cidr)
+				if err != nil || !prefix.Addr().IsGlobalUnicast() || prefix.Bits() == 0 {
+					continue
+				}
+				prefix = prefix.Masked()
+				if !seen[prefix] {
+					networks = append(networks, prefix)
+					seen[prefix] = true
+				}
+			}
+		}
+	}
+	sort.Slice(networks, func(i, j int) bool { return networks[i].Compare(networks[j]) < 0 })
+	return networks
 }
 
 func routingInstanceTargets(instance *config.RoutingInstance) ([]string, []string) {
