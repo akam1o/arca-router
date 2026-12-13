@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -10,6 +11,11 @@ func TestTrafficManagementConfig(t *testing.T) {
 set forwarding-options ipfix source-address 192.0.2.1
 set forwarding-options ipfix collector-address 192.0.2.2
 set forwarding-options ipfix interface ge-0/0/0
+set interfaces ge-0/0/3 unit 0 family inet6 address 2001:db8:3::1/64
+set interfaces ge-0/0/4 unit 0 family inet address 198.51.100.1/24
+set interfaces ge-0/0/4 unit 0 family inet6 address 2001:db8:4::1/64
+set forwarding-options ipfix interface ge-0/0/3 family inet6
+set forwarding-options ipfix interface ge-0/0/4 family dual
 set class-of-service traffic-control-profile WAN policing-rate 1000000
 set class-of-service traffic-control-profile WAN burst-size 16000
 set class-of-service traffic-control-profile WAN mark-dscp 0
@@ -31,6 +37,9 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 		"set forwarding-options ipfix collector-address 224.0.0.1",
 		"set forwarding-options ipfix collector-port 65536",
 		"set forwarding-options ipfix interface ge-0/0/2",
+		"set forwarding-options ipfix interface ge-0/0/3 family dual",
+		"set forwarding-options ipfix interface ge-0/0/0 family inet6",
+		"set forwarding-options ipfix interface ge-0/0/4 family unknown",
 		"set class-of-service traffic-control-profile WAN policing-rate 1000001",
 		"set class-of-service traffic-control-profile WAN burst-size 32",
 		"set class-of-service traffic-control-profile WAN mark-dscp 64",
@@ -39,5 +48,17 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 		if c, e := NewParser(strings.NewReader(text + bad + "\n")).Parse(); e == nil && c.Validate() == nil {
 			t.Errorf("accepted %s", bad)
 		}
+	}
+}
+
+func TestIPFIXLegacySnapshot(t *testing.T) {
+	var f IPFIX
+	if err := json.Unmarshal([]byte(`{"interface":"ge-0/0/0","collector-port":4740}`), &f); err != nil {
+		t.Fatal(err)
+	}
+	copy := f.Clone()
+	copy.Interfaces["ge-0/0/0"] = "dual"
+	if f.Interfaces["ge-0/0/0"] != "inet" || f.Port != 4740 {
+		t.Fatal(f)
 	}
 }

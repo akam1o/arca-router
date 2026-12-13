@@ -430,15 +430,19 @@ func (p *VPPPlugin) applyIPFIX(ctx context.Context, diff *engine.ConfigDiff, und
 	var bindings [2]pkgvpp.IPFIXBinding
 	for n, cfg := range []*model.RouterConfig{diff.OldConfig, diff.NewConfig} {
 		if f := cfg.IPFIX; f != nil {
-			idx := p.ifaceIndex[f.Interface]
-			if idx == 0 {
-				return fmt.Errorf("IPFIX interface %s not found", f.Interface)
+			ports := make(map[uint32]string, len(f.Interfaces))
+			for name, family := range f.Interfaces {
+				idx := p.ifaceIndex[name]
+				if idx == 0 || ports[idx] != "" {
+					return fmt.Errorf("missing or duplicate IPFIX interface %s", name)
+				}
+				ports[idx] = family
 			}
-			bindings[n] = pkgvpp.IPFIXBinding{Source: f.Source, Collector: f.Collector, Port: f.Port, Index: idx}
+			bindings[n] = pkgvpp.IPFIXBinding{Source: f.Source, Collector: f.Collector, Port: f.Port, Interfaces: ports}
 		}
 	}
 	old, next := bindings[0], bindings[1]
-	changed, err := c.ChangeIPFIX(ctx, old, next, p.resumeEVPN && old.Index == 0)
+	changed, err := c.ChangeIPFIX(ctx, old, next, p.resumeEVPN && len(old.Interfaces) == 0)
 	if changed {
 		*undo = append(*undo, func(ctx context.Context) error {
 			_, err := c.ChangeIPFIX(ctx, next, old, false)

@@ -72,7 +72,12 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 ## Traffic management lab (v0.15 development)
 
 Three isolated VPP routers per host ran `scripts/irb-lab.py` with `--ipfix`.
-Each forwarded five IPv4 probes, exporting five packets and 500 octets.
+Each monitored two dual-stack ingress ports. Five echo requests and five
+replies per family matched the IPv4 and IPv6 ingress counters and the
+decoded IPFIX records (180 packets, 18,000 octets across nine routers).
+No data sets remained unresolved. The lab also switched to IPv4-only on
+one port and IPv6-only on the other, then removed and restored one probe.
+
 A separate UDP run sent 1,000 packets per router after rolling back to a
 1 Mbit/s output policy with a 16,000-byte burst. Every received packet
 carried DSCP 46. Receiver totals matched VPP conform and violate counters.

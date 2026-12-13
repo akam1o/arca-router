@@ -172,8 +172,18 @@ set forwarding-options ipfix collector-port 4739
 set forwarding-options ipfix interface ge-0/0/0
 ```
 
-This uses VPP's default exporter and a single untagged IPv4 ingress
-interface. Assign the source to an untagged interface in the default routing
+The default observation family is `inet` (IPv4). Repeat `interface` for
+each untagged ingress port. For example, to monitor both families on the
+first physical port and IPv6 only on a second port:
+
+```text
+set forwarding-options ipfix interface ge-0/0/0 family dual
+set forwarding-options ipfix interface ge-0/0/1 family inet6
+```
+
+Configure the corresponding address families on unit 0 first. `dual` uses
+VPP's Ethernet input probe with separate IPv4 and IPv6 templates. All ports
+share the default exporter over IPv4. Assign its source to an untagged interface in the default routing
 table and make the collector reachable there. UDP port 4739 is the default.
 L3/L4 records are per packet, with a 10-second template interval. Size the
 collector and export path accordingly. An existing incompatible exporter
@@ -198,7 +208,7 @@ packet and octet deltas. Counts cover records received during the window;
 UDP loss and sampling can affect totals. This command does not configure
 the exporter. In a disposable lab, `scripts/irb-lab.py <test-binary> --ipfix`
 configures VPP flowprobe via the binary API and compares exported counts
-with routed IPv4 traffic on three isolated routers.
+with routed IPv4 and IPv6 traffic in both directions on three isolated routers.
 
 ## QoS
 

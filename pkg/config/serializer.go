@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -117,7 +119,13 @@ func toSetCommandsWithError(cfg *Config, opts serializeOptions) (string, error) 
 		writeLine(&b, "set forwarding-options ipfix source-address %s", f.Source)
 		writeLine(&b, "set forwarding-options ipfix collector-address %s", f.Collector)
 		writeLine(&b, "set forwarding-options ipfix collector-port %d", f.Port)
-		writeLine(&b, "set forwarding-options ipfix interface %s", f.Interface)
+		for _, name := range slices.Sorted(maps.Keys(f.Interfaces)) {
+			if family := f.Interfaces[name]; family == "inet" {
+				writeLine(&b, "set forwarding-options ipfix interface %s", name)
+			} else {
+				writeLine(&b, "set forwarding-options ipfix interface %s family %s", name, family)
+			}
+		}
 	}
 	writeRoutingOptions(&b, cfg.RoutingOptions)
 	writeRoutingInstances(&b, cfg.RoutingInstances)

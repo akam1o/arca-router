@@ -698,7 +698,7 @@ Forwarding class queue は `0` から `7` の範囲です。Interface binding �
 
 `arca show class-of-service` は転送クラス、プロファイル、割り当て、起動時に検出した VPP の対応機能を表示します。VPP 26.10 のポリサーを専有し、タグなしの物理 L3 ポートごとに独立して適用できます。`output-policing` はコミット済みの割り当てを示し、実際の接続状態は照会しません。シェーピングとキュー制御は `intent-only` です。実測値は `vppctl show policer` で確認します。
 
-`forwarding-options ipfix` は既定の VPP エクスポーターと IPv4 受信インターフェース 1 本を管理します。収集側の `arca show top-talkers` は固定長 IPFIX の差分レコードを観測ドメイン、受信番号、VRF、送信元ごとに集計します。[設定例](docs/configuration/advanced.ja.md)を参照してください。
+`forwarding-options ipfix` は既定の VPP エクスポーターから IPv4 で送信し、タグなしの受信ポートごとに `inet`、`inet6`、`dual` を選択できます。収集側の `arca show top-talkers` は固定長 IPFIX の差分レコードを観測ドメイン、受信番号、VRF、送信元ごとに集計します。[設定例](docs/configuration/advanced.ja.md)を参照してください。
 
 ---
 

@@ -2977,6 +2977,18 @@ func TestRollbackAdapterRedactsInternalErrors(t *testing.T) {
 	}
 }
 
+func TestApplyCandidateCommandChangesOneIPFIXPort(t *testing.T) {
+	const prefix = "set forwarding-options ipfix interface ge-0/0/"
+	candidate := prefix + "1 family dual\n" + prefix + "10 family inet6"
+	updated, err := applyCandidateCommand(candidate, prefix+"1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(updated, "family dual") || !strings.Contains(updated, prefix+"10 family inet6") || strings.Count(updated, prefix) != 2 {
+		t.Fatalf("unexpected IPFIX observations:\n%s", updated)
+	}
+}
+
 func TestApplyCandidateCommandPreservesOSPFInterfaceAttributes(t *testing.T) {
 	candidate := strings.Join([]string{
 		"set protocols ospf area 0.0.0.0 interface ge-0/0/0 passive",

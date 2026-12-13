@@ -12,6 +12,8 @@ func TestEthernetXMLRoundTrip(t *testing.T) {
 set interfaces ge-0/0/1 ether-options 802.3ad ae1
 set interfaces ge-0/0/2 unit 0 family inet address 192.0.2.1/24
 set forwarding-options ipfix interface ge-0/0/2
+set interfaces ge-0/0/3 unit 0 family inet6 address 2001:db8:3::1/64
+set forwarding-options ipfix interface ge-0/0/3 family inet6
 set forwarding-options ipfix source-address 192.0.2.1
 set forwarding-options ipfix collector-address 192.0.2.2
 set forwarding-options ipfix collector-port 4740
@@ -56,11 +58,11 @@ set firewall family inet6 filter CLIENT term default then discard
 
 func TestIPFIXPartialMerge(t *testing.T) {
 	original := config.NewConfig()
-	original.IPFIX = &config.IPFIX{Source: "192.0.2.1", Collector: "192.0.2.2", Interface: "ge-0/0/0", Port: 4740}
+	original.IPFIX = &config.IPFIX{Source: "192.0.2.1", Collector: "192.0.2.2", Interfaces: map[string]string{"ge-0/0/0": "inet"}, Port: 4740}
 	parse := func(leaf string) (*config.Config, error) {
 		return XMLToConfig([]byte(`<config><forwarding-options xmlns="`+ArcaConfigNS+`"><ipfix>`+leaf+`</ipfix></forwarding-options></config>`), DefaultOpMerge)
 	}
-	edit, err := parse("<collector-address>192.0.2.3</collector-address>")
+	edit, err := parse("<collector-address>192.0.2.3</collector-address><observation><name>ge-0/0/1</name><family>dual</family></observation>")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +70,7 @@ func TestIPFIXPartialMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if original.IPFIX.Collector != "192.0.2.2" || merged.IPFIX.Collector != "192.0.2.3" || merged.IPFIX.Port != 4740 {
+	if len(original.IPFIX.Interfaces) != 1 || merged.IPFIX.Interfaces["ge-0/0/1"] != "dual" || merged.IPFIX.Interfaces["ge-0/0/0"] != "inet" || original.IPFIX.Collector != "192.0.2.2" || merged.IPFIX.Collector != "192.0.2.3" || merged.IPFIX.Port != 4740 {
 		t.Fatalf("original=%+v merged=%+v", original.IPFIX, merged.IPFIX)
 	}
 	if _, err := parse("<collector-port>0</collector-port>"); err == nil {

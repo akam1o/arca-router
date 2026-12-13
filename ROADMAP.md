@@ -18,7 +18,6 @@ working dataplane behavior.
 
 - Add traffic classification, per-class shaping and priority queues to
   `class-of-service` in VPP.
-- Extend IPFIX export to IPv6 and multiple observation interfaces.
 - **Verify:** Saturate a link with competing flows, measure throughput,
   drops and latency per class, and compare exported records with counters.
 

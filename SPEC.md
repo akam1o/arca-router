@@ -618,7 +618,7 @@ Forwarding class queues must be between `0` and `7`. Interface bindings must ref
 
 `arca show class-of-service` exposes running forwarding classes, traffic-control profiles, interface bindings and capability diagnostics. The VPP 26.10 backend detects the policer API at initialization. Untagged routed physical ports use independent output policers with exclusive use of the VPP policer pool. `output-policing` describes a committed binding, not a live attachment query. Shaping and queue scheduling remain `intent-only`. Read counters with `vppctl show policer`.
 
-`forwarding-options ipfix` manages the default VPP exporter and one IPv4 ingress flowprobe. The collector-side command `arca show top-talkers` groups fixed-width IPFIX delta records by observation domain, ingress, VRF and source. See the [configuration guide](docs/configuration/advanced.md#ipfix-top-talkers).
+`forwarding-options ipfix` manages the default VPP exporter over IPv4 and selects `inet`, `inet6` or `dual` per untagged ingress port. The collector-side command `arca show top-talkers` groups fixed-width IPFIX delta records by observation domain, ingress, VRF and source. See the [configuration guide](docs/configuration/advanced.md#ipfix-top-talkers).
 
 ---
 

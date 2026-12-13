@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,11 +63,20 @@ func ConfigToXML(cfg *config.Config, filter *Filter) ([]byte, error) {
 	}
 
 	if cfg.IPFIX != nil && (filter == nil || filterMatches(filter, "forwarding-options")) {
+		value := xmlIPFIX{IPFIX: cfg.IPFIX}
+		for _, name := range sortedStringKeys(cfg.IPFIX.Interfaces) {
+			mode := cfg.IPFIX.Interfaces[name]
+			if mode == "inet" {
+				value.IPv4 = append(value.IPv4, name)
+			} else {
+				value.Observations = append(value.Observations, xmlObservation{Name: name, Family: mode})
+			}
+		}
 		data, err := xml.Marshal(struct {
-			IPFIX   *config.IPFIX `xml:"ipfix"`
-			XMLName xml.Name      `xml:"forwarding-options"`
-			NS      string        `xml:"xmlns,attr"`
-		}{IPFIX: cfg.IPFIX, NS: ArcaConfigNS})
+			IPFIX   xmlIPFIX `xml:"ipfix"`
+			XMLName xml.Name `xml:"forwarding-options"`
+			NS      string   `xml:"xmlns,attr"`
+		}{IPFIX: value, NS: ArcaConfigNS})
 		if err != nil {
 			return nil, err
 		}
@@ -1488,6 +1498,17 @@ type xmlBFDProtocol struct {
 	} `xml:"peer"`
 }
 
+type xmlObservation struct {
+	Name   string `xml:"name"`
+	Family string `xml:"family"`
+}
+
+type xmlIPFIX struct {
+	*config.IPFIX
+	IPv4         []string         `xml:"interface"`
+	Observations []xmlObservation `xml:"observation"`
+}
+
 // Zero represents an omitted tag internally. Reject an explicit zero before
 // it can turn a tagged service into an untagged access port.
 type xmlVLANID int
@@ -1695,10 +1716,11 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 		} `xml:"chassis"`
 		Firewall []xmlFilter `xml:"firewall>filter"`
 		IPFIX    *struct {
-			Source    string  `xml:"source-address"`
-			Collector string  `xml:"collector-address"`
-			Interface string  `xml:"interface"`
-			Port      *uint16 `xml:"collector-port"`
+			Source       string           `xml:"source-address"`
+			Collector    string           `xml:"collector-address"`
+			IPv4         []string         `xml:"interface"`
+			Observations []xmlObservation `xml:"observation"`
+			Port         *uint16          `xml:"collector-port"`
 		} `xml:"forwarding-options>ipfix"`
 		Interfaces []struct {
 			Aggregate   string `xml:"aggregate"`
@@ -1875,7 +1897,16 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 
 	// Interfaces
 	if f := root.IPFIX; f != nil {
-		cfg.IPFIX = &config.IPFIX{Source: f.Source, Collector: f.Collector, Interface: f.Interface}
+		cfg.IPFIX = &config.IPFIX{Source: f.Source, Collector: f.Collector, Interfaces: map[string]string{}}
+		for _, name := range f.IPv4 {
+			f.Observations = append(f.Observations, xmlObservation{Name: name, Family: "inet"})
+		}
+		for _, o := range f.Observations {
+			if o.Name == "" || cfg.IPFIX.Interfaces[o.Name] != "" || (o.Family != "inet" && o.Family != "inet6" && o.Family != "dual") {
+				return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "missing, invalid or duplicate IPFIX observation")
+			}
+			cfg.IPFIX.Interfaces[o.Name] = o.Family
+		}
 		if f.Port != nil {
 			if *f.Port == 0 {
 				return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "IPFIX port must be between 1 and 65535")
@@ -2082,30 +2113,33 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 }
 
 var allowedConfigElementPaths = map[string]struct{}{
-	"config/interfaces/interface/aggregate":             {},
-	"config/interfaces/interface/lacp":                  {},
-	"config/interfaces/interface/unit/vlan-id":          {},
-	"config/interfaces/interface/unit/family/input":     {},
-	"config/interfaces/interface/unit/family/output":    {},
-	"config/forwarding-options":                         {},
-	"config/forwarding-options/ipfix":                   {},
-	"config/forwarding-options/ipfix/interface":         {},
-	"config/forwarding-options/ipfix/source-address":    {},
-	"config/forwarding-options/ipfix/collector-address": {},
-	"config/forwarding-options/ipfix/collector-port":    {},
-	"config/firewall/filter/family":                     {},
-	"config/firewall/filter/name":                       {},
-	"config/firewall/filter/term/name":                  {},
-	"config/firewall/filter/term/source-address":        {},
-	"config/firewall/filter/term/destination-address":   {},
-	"config/firewall/filter/term/protocol":              {},
-	"config/firewall/filter/term/source-port":           {},
-	"config/firewall/filter/term/destination-port":      {},
-	"config/firewall/filter/term/action":                {},
-	"config/firewall":                                   {},
-	"config/firewall/filter":                            {},
-	"config/firewall/filter/term":                       {},
-	"config":                                            {},
+	"config/interfaces/interface/aggregate":              {},
+	"config/interfaces/interface/lacp":                   {},
+	"config/interfaces/interface/unit/vlan-id":           {},
+	"config/interfaces/interface/unit/family/input":      {},
+	"config/interfaces/interface/unit/family/output":     {},
+	"config/forwarding-options":                          {},
+	"config/forwarding-options/ipfix":                    {},
+	"config/forwarding-options/ipfix/observation":        {},
+	"config/forwarding-options/ipfix/observation/name":   {},
+	"config/forwarding-options/ipfix/observation/family": {},
+	"config/forwarding-options/ipfix/interface":          {},
+	"config/forwarding-options/ipfix/source-address":     {},
+	"config/forwarding-options/ipfix/collector-address":  {},
+	"config/forwarding-options/ipfix/collector-port":     {},
+	"config/firewall/filter/family":                      {},
+	"config/firewall/filter/name":                        {},
+	"config/firewall/filter/term/name":                   {},
+	"config/firewall/filter/term/source-address":         {},
+	"config/firewall/filter/term/destination-address":    {},
+	"config/firewall/filter/term/protocol":               {},
+	"config/firewall/filter/term/source-port":            {},
+	"config/firewall/filter/term/destination-port":       {},
+	"config/firewall/filter/term/action":                 {},
+	"config/firewall":                                    {},
+	"config/firewall/filter":                             {},
+	"config/firewall/filter/term":                        {},
+	"config":                                             {},
 
 	"config/system":                                    {},
 	"config/system/host-name":                          {},
@@ -2285,40 +2319,42 @@ var allowedConfigElementPaths = map[string]struct{}{
 }
 
 var configTextContentPaths = map[string]struct{}{
-	"config/interfaces/interface/aggregate":             {},
-	"config/interfaces/interface/lacp":                  {},
-	"config/interfaces/interface/unit/vlan-id":          {},
-	"config/interfaces/interface/unit/family/input":     {},
-	"config/interfaces/interface/unit/family/output":    {},
-	"config/forwarding-options/ipfix/interface":         {},
-	"config/forwarding-options/ipfix/source-address":    {},
-	"config/forwarding-options/ipfix/collector-address": {},
-	"config/forwarding-options/ipfix/collector-port":    {},
-	"config/firewall/filter/family":                     {},
-	"config/firewall/filter/name":                       {},
-	"config/firewall/filter/term/name":                  {},
-	"config/firewall/filter/term/source-address":        {},
-	"config/firewall/filter/term/destination-address":   {},
-	"config/firewall/filter/term/protocol":              {},
-	"config/firewall/filter/term/source-port":           {},
-	"config/firewall/filter/term/destination-port":      {},
-	"config/firewall/filter/term/action":                {},
-	"config/system/host-name":                           {},
-	"config/system/services/web-ui/enabled":             {},
-	"config/system/services/web-ui/listen-address":      {},
-	"config/system/services/web-ui/port":                {},
-	"config/system/services/prometheus/enabled":         {},
-	"config/system/services/prometheus/listen-address":  {},
-	"config/system/services/prometheus/port":            {},
-	"config/system/services/snmp/enabled":               {},
-	"config/system/services/snmp/listen-address":        {},
-	"config/system/services/snmp/port":                  {},
-	"config/system/services/snmp/community":             {},
-	"config/chassis/cluster/enabled":                    {},
-	"config/chassis/cluster/node/name":                  {},
-	"config/chassis/cluster/node/address":               {},
-	"config/chassis/cluster/node/priority":              {},
-	"config/chassis/cluster/sync/etcd/endpoint":         {},
+	"config/interfaces/interface/aggregate":              {},
+	"config/interfaces/interface/lacp":                   {},
+	"config/interfaces/interface/unit/vlan-id":           {},
+	"config/interfaces/interface/unit/family/input":      {},
+	"config/interfaces/interface/unit/family/output":     {},
+	"config/forwarding-options/ipfix/interface":          {},
+	"config/forwarding-options/ipfix/observation/name":   {},
+	"config/forwarding-options/ipfix/observation/family": {},
+	"config/forwarding-options/ipfix/source-address":     {},
+	"config/forwarding-options/ipfix/collector-address":  {},
+	"config/forwarding-options/ipfix/collector-port":     {},
+	"config/firewall/filter/family":                      {},
+	"config/firewall/filter/name":                        {},
+	"config/firewall/filter/term/name":                   {},
+	"config/firewall/filter/term/source-address":         {},
+	"config/firewall/filter/term/destination-address":    {},
+	"config/firewall/filter/term/protocol":               {},
+	"config/firewall/filter/term/source-port":            {},
+	"config/firewall/filter/term/destination-port":       {},
+	"config/firewall/filter/term/action":                 {},
+	"config/system/host-name":                            {},
+	"config/system/services/web-ui/enabled":              {},
+	"config/system/services/web-ui/listen-address":       {},
+	"config/system/services/web-ui/port":                 {},
+	"config/system/services/prometheus/enabled":          {},
+	"config/system/services/prometheus/listen-address":   {},
+	"config/system/services/prometheus/port":             {},
+	"config/system/services/snmp/enabled":                {},
+	"config/system/services/snmp/listen-address":         {},
+	"config/system/services/snmp/port":                   {},
+	"config/system/services/snmp/community":              {},
+	"config/chassis/cluster/enabled":                     {},
+	"config/chassis/cluster/node/name":                   {},
+	"config/chassis/cluster/node/address":                {},
+	"config/chassis/cluster/node/priority":               {},
+	"config/chassis/cluster/sync/etcd/endpoint":          {},
 
 	"config/interfaces/interface/name":                {},
 	"config/interfaces/interface/description":         {},
@@ -2693,9 +2729,10 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 		if f.Collector != "" {
 			existing.IPFIX.Collector = f.Collector
 		}
-		if f.Interface != "" {
-			existing.IPFIX.Interface = f.Interface
+		if existing.IPFIX.Interfaces == nil {
+			existing.IPFIX.Interfaces = map[string]string{}
 		}
+		maps.Copy(existing.IPFIX.Interfaces, f.Interfaces)
 		if f.Port != 0 {
 			existing.IPFIX.Port = f.Port
 		}
@@ -3134,6 +3171,11 @@ func calculateConfigDepth(cfg *config.Config) int {
 
 	if cfg.IPFIX != nil {
 		maxDepth = max(maxDepth, 3)
+		for _, mode := range cfg.IPFIX.Interfaces {
+			if mode != "inet" {
+				maxDepth = max(maxDepth, 4)
+			}
+		}
 	}
 	if cfg.ClassOfService != nil {
 		maxDepth = max(maxDepth, 4)
@@ -3486,7 +3528,14 @@ func countConfigElements(cfg *config.Config) int {
 	}
 
 	if cfg.IPFIX != nil {
-		count += 6
+		count += 5
+		for _, mode := range cfg.IPFIX.Interfaces {
+			if mode == "inet" {
+				count++
+			} else {
+				count += 3
+			}
+		}
 	}
 	if cfg.ClassOfService != nil {
 		count++ // <class-of-service>

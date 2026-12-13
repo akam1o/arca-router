@@ -768,8 +768,18 @@ module arca-router {
 
   container forwarding-options {
     container ipfix {
-      presence "Enable IPv4 ingress flow export.";
-      leaf interface { type string; mandatory true; }
+      presence "Enable ingress flow export.";
+      must "interface or observation";
+      leaf-list interface { type string; description "IPv4 ingress ports."; }
+      list observation {
+        key "name";
+        must "not(name = ../interface)";
+        leaf name { type string; }
+        leaf family {
+          type enumeration { enum inet; enum inet6; enum dual; }
+          mandatory true;
+        }
+      }
       leaf source-address { type string; mandatory true; }
       leaf collector-address { type string; mandatory true; }
       leaf collector-port { type uint16 { range "1..65535"; } default 4739; }
