@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.15.0 - Traffic management and visibility (unreleased)
+## v0.15.0 - Traffic management and visibility (current)
 
 - **IPFIX**: export per-packet IPv4 and IPv6 records from multiple untagged ingress ports over IPv4. Rank sources by domain, ingress and VRF with `arca show top-talkers`.
 - **Policing**: apply independent VPP output policers, optionally mark conforming traffic with DSCP and drop excess packets. Reserve the VPP policer pool for arca.
