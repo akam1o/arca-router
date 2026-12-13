@@ -160,6 +160,8 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 		if old.Protocols.OSPF3 != nil {
 			c.Protocols.OSPF3 = ospfFromLegacy(old.Protocols.OSPF3)
 		}
+		c.Protocols.ISIS = old.Protocols.ISIS.Clone()
+		c.Protocols.LDP = old.Protocols.LDP.Clone()
 		if old.Protocols.MPLS != nil {
 			c.Protocols.MPLS = &MPLSConfig{Interfaces: append([]string{}, old.Protocols.MPLS.Interfaces...)}
 		}
@@ -568,6 +570,8 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 		if c.Protocols.OSPF3 != nil {
 			old.Protocols.OSPF3 = ospfToLegacy(c.Protocols.OSPF3)
 		}
+		old.Protocols.ISIS = c.Protocols.ISIS.Clone()
+		old.Protocols.LDP = c.Protocols.LDP.Clone()
 		if c.Protocols.MPLS != nil {
 			old.Protocols.MPLS = &config.MPLSConfig{Interfaces: append([]string{}, c.Protocols.MPLS.Interfaces...)}
 		}

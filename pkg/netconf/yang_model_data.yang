@@ -664,6 +664,22 @@ module arca-router {
       }
     }
 
+    container isis {
+      presence "Enable IPv4 level-2 IS-IS.";
+      leaf net {
+        type string { pattern '49\.[0-9a-fA-F]{4}(\.[0-9a-fA-F]{4}){3}\.00'; }
+        mandatory true;
+      }
+      leaf-list interface { type string; min-elements 1; }
+      leaf-list passive-interface { type string; }
+    }
+
+    container ldp {
+      presence "Enable IPv4 LDP.";
+      leaf transport-address { type string; mandatory true; description "Local IPv4 transport address."; }
+      leaf-list interface { type string; min-elements 1; }
+    }
+
     container mpls {
       description "MPLS forwarding configuration.";
 

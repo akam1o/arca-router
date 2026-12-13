@@ -204,6 +204,8 @@ func (c *ProtocolsConfig) Clone() *ProtocolsConfig {
 		OSPF:  c.OSPF.Clone(),
 		OSPF3: c.OSPF3.Clone(),
 		MPLS:  c.MPLS.Clone(),
+		ISIS:  c.ISIS.Clone(),
+		LDP:   c.LDP.Clone(),
 		VRRP:  c.VRRP.Clone(),
 	}
 }

@@ -19,6 +19,8 @@ func (p *Parser) parseProtocols(config *Config) error {
 	}
 
 	switch protocol {
+	case "isis", "ldp":
+		return p.parseCore(config.Protocols, protocol)
 	case "bfd":
 		return p.parseBFD(config.Protocols)
 	case "bgp":

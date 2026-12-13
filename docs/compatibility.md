@@ -75,6 +75,24 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
+## IS-IS and LDP control plane (v0.17 development)
+
+On Debian 13 with FRR 10.3, three isolated routers loaded the generated
+configuration. Both edge routers learned the remote /32 through IS-IS.
+Linux installed MPLS encapsulation with labels 17 and 16 respectively
+and received all three echo replies in each direction. Label values are
+allocated dynamically. This baseline uses Linux veth links and the Linux
+MPLS forwarding table.
+
+Run on a disposable Linux host with `zebra`, `isisd`, `ldpd` and `vtysh`:
+
+```sh
+sudo modprobe mpls_router
+sudo modprobe mpls_iptunnel
+go test -c -o ./core.test ./pkg/frr
+sudo env ARCA_CORE_LAB="$PWD/scripts/core-lab.py" ./core.test -test.run '^TestCoreLab$' -test.v
+```
+
 ## NAT64 lab (v0.16 development)
 
 On Debian 13 with VPP `26.10.0-27~g69027bb09`, an IPv6-only client

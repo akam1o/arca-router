@@ -404,6 +404,7 @@ func writeProtocols(b *strings.Builder, pc *ProtocolConfig) {
 	writeEVPN(b, pc.EVPN)
 	writeOSPF(b, "ospf", pc.OSPF)
 	writeOSPF(b, "ospf3", pc.OSPF3)
+	writeCore(b, pc)
 	writeMPLS(b, pc.MPLS)
 	writeVRRP(b, pc.VRRP)
 }

@@ -28,6 +28,40 @@ set protocols mpls interface ge-0/0/0
 
 Inspect `sudo vppctl show mpls interface` for the mapped port. This enables MPLS on an interface; it does not distribute labels or construct an end-to-end label-switched path.
 
+### IS-IS and LDP
+
+Enable `isisd` and `ldpd` in `/etc/frr/daemons` and restart FRR during a
+maintenance window. Check `sudo vtysh -c 'show daemons'` before committing.
+Use a unique NET and transport address on each router. This example uses
+an IPv4 level-2 point-to-point core link and advertises a separate local
+/32 passively, without forming an adjacency on that port.
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 10.0.12.1/30
+set interfaces ge-0/0/2 unit 0 family inet address 192.0.2.1/32
+set protocols isis net 49.0001.0000.0000.0001.00
+set protocols isis interface ge-0/0/0
+set protocols isis interface ge-0/0/2 passive
+set protocols mpls interface ge-0/0/0
+set protocols ldp transport-address 192.0.2.1
+set protocols ldp interface ge-0/0/0
+```
+
+Use untagged IPv4 unit 0 ports in the default table. LDP uses the
+transport address as its router ID. Check that the peer can reach it
+before diagnosing LDP. Linux label installation requires `mpls_router`,
+`mpls_iptunnel`, a nonzero `net.mpls.platform_labels` and MPLS input
+enabled on the participating Linux links.
+
+```sh
+sudo vtysh -c 'show isis neighbor'
+sudo vtysh -c 'show ip route isis'
+sudo vtysh -c 'show mpls ldp neighbor'
+sudo vtysh -c 'show mpls table'
+ip -f mpls route
+sudo vppctl show mpls fib
+```
+
 ## EVPN / VXLAN
 
 For FRR-to-VPP synchronization instead of the static example

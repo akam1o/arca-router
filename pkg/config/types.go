@@ -231,6 +231,8 @@ type RoutingInstance struct {
 
 // ProtocolConfig represents routing protocol configuration
 type ProtocolConfig struct {
+	ISIS *ISISConfig `json:"isis,omitempty"`
+	LDP  *LDPConfig  `json:"ldp,omitempty"`
 	// BFD holds Bidirectional Forwarding Detection configuration
 	BFD *BFDConfig `json:"bfd,omitempty"`
 

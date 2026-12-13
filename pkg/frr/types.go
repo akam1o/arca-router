@@ -1,8 +1,12 @@
 // Package frr provides FRR (Free Range Routing) configuration generation and management.
 package frr
 
+import "github.com/akam1o/arca-router/pkg/config"
+
 // Config represents the complete FRR configuration to be generated.
 type Config struct {
+	ISIS *config.ISISConfig
+	LDP  *config.LDPConfig
 	// Hostname is the router hostname
 	Hostname string
 

@@ -28,6 +28,32 @@ set protocols mpls interface ge-0/0/0
 
 `sudo vppctl show mpls interface` で対象ポートを確認します。この設定はインターフェースで MPLS を有効にするもので、ラベル配布や端点間のラベル交換パス構築は含みません。
 
+### IS-IS と LDP
+
+`/etc/frr/daemons` で `isisd` と `ldpd` を有効にし、メンテナンス時に FRR を再起動します。コミット前に `sudo vtysh -c 'show daemons'` で起動を確認してください。NET とトランスポートアドレスはルーターごとに変えます。次の例では IPv4 のレベル 2 ポイントツーポイント回線で隣接関係を確立し、別ポートの /32 は隣接関係を作らずに広告します。
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 10.0.12.1/30
+set interfaces ge-0/0/2 unit 0 family inet address 192.0.2.1/32
+set protocols isis net 49.0001.0000.0000.0001.00
+set protocols isis interface ge-0/0/0
+set protocols isis interface ge-0/0/2 passive
+set protocols mpls interface ge-0/0/0
+set protocols ldp transport-address 192.0.2.1
+set protocols ldp interface ge-0/0/0
+```
+
+既定経路表のタグなし IPv4 unit 0 を使います。LDP はトランスポートアドレスをルーター ID にも使います。LDP の調査前に対向からこのアドレスへの経路を確認してください。Linux にラベルを登録するには `mpls_router`、`mpls_iptunnel`、0 より大きい `net.mpls.platform_labels` と、対象 Linux インターフェースでの MPLS 入力の有効化が必要です。
+
+```sh
+sudo vtysh -c 'show isis neighbor'
+sudo vtysh -c 'show ip route isis'
+sudo vtysh -c 'show mpls ldp neighbor'
+sudo vtysh -c 'show mpls table'
+ip -f mpls route
+sudo vppctl show mpls fib
+```
+
 ## EVPN / VXLAN
 
 以下は静的な構成例です。FRR と VPP の同期については、[動的 L2 と Symmetric IRB の検証手順](../vxlan-lab.ja.md)を参照してください。

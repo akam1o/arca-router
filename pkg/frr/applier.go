@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 )
 
@@ -98,6 +99,19 @@ func NewFileApplierWithPreparer(reloader *Reloader, preparer VRRPSystemPreparer)
 
 // ApplyConfig writes, validates, and reloads the generated FRR config file.
 func (a *FileApplier) ApplyConfig(ctx context.Context, configContent string, cfg *Config) error {
+	if cfg != nil && (cfg.ISIS != nil || cfg.LDP != nil) {
+		out, err := runVtyshCommand(ctx, "show daemons")
+		if err != nil {
+			return fmt.Errorf("check core routing daemons: %w", err)
+		}
+		daemons := strings.Fields(string(out))
+		if cfg.ISIS != nil && !slices.Contains(daemons, "isisd") {
+			return fmt.Errorf("IS-IS unavailable: enable isisd in /etc/frr/daemons")
+		}
+		if cfg.LDP != nil && !slices.Contains(daemons, "ldpd") {
+			return fmt.Errorf("LDP unavailable: enable ldpd in /etc/frr/daemons")
+		}
+	}
 	legacyRPKI := false
 	// vtysh's offline syntax check knows RPKI commands even when bgpd
 	// has not loaded the optional module. Check before overwriting frr.conf.
