@@ -167,6 +167,7 @@ func (p *VPPPlugin) Close() error {
 			// The old indices may now belong to unrelated interfaces.
 			if v.access != nil {
 				v.access.attached = false
+				v.subif = 0
 				v.access.bvi, v.access.address, v.access.address6 = 0, nil, nil
 				err = errors.Join(err, p.removeAccess(ctx, v))
 			}

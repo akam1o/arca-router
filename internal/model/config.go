@@ -156,6 +156,7 @@ type EVPNVNI struct {
 	Type               string   `json:"type,omitempty"`
 	BridgeDomain       string   `json:"bridge-domain,omitempty"`
 	VLANID             int      `json:"vlan-id,omitempty"`
+	InnerVLANID        int      `json:"inner-vlan-id,omitempty"`
 	RoutingInstance    string   `json:"routing-instance,omitempty"`
 	RouteDistinguisher string   `json:"route-distinguisher,omitempty"`
 	VRFTarget          string   `json:"vrf-target,omitempty"`

@@ -926,11 +926,43 @@ func (e *EVPNConfig) Validate(cfg *Config) error {
 	return e.ValidateGateways()
 }
 
-// ValidateGateways is shared by CLI, model validation and FRR generation.
+// EVPNAccessPorts reserves either a whole port or distinct tag stacks on a trunk.
+type EVPNAccessPorts map[string]map[[2]int]int
+
+func (ports EVPNAccessPorts) Reserve(id int, name string, outer, inner int) error {
+	if outer < 0 || outer > 4094 || inner < 0 || inner > 4094 {
+		return fmt.Errorf("EVPN VNI %d: VLAN IDs must be 1-4094", id)
+	}
+	if inner != 0 && (outer == 0 || name == "") {
+		return fmt.Errorf("EVPN VNI %d: inner-vlan-id requires vlan-id and access-interface", id)
+	}
+	if name == "" {
+		return nil
+	}
+	if ports[name] == nil {
+		ports[name] = make(map[[2]int]int)
+	}
+	tags := [2]int{outer, inner}
+	used := ports[name]
+	if used[tags] != 0 || used[[2]int{}] != 0 || (outer == 0 && len(used) != 0) {
+		return fmt.Errorf("EVPN VNI %d: conflicting access-interface %s: use distinct VLAN stacks or a dedicated untagged port", id, name)
+	}
+	used[tags] = id
+	return nil
+}
+
+// ValidateGateways checks cross-VNI access and gateway constraints for CLI, model and FRR.
 func (e *EVPNConfig) ValidateGateways() error {
 	networks := make(map[string][]netip.Prefix)
+	ports := make(EVPNAccessPorts)
 	for id, v := range e.VNIs {
-		if v != nil && v.GatewayAddressV6 != "" {
+		if v == nil {
+			continue
+		}
+		if err := ports.Reserve(id, v.AccessInterface, v.VLANID, v.InnerVLANID); err != nil {
+			return err
+		}
+		if v.GatewayAddressV6 != "" {
 			ip6, err := netip.ParsePrefix(v.GatewayAddressV6)
 			if err != nil || v.GatewayAddress == "" || !ip6.Addr().Is6() || ip6.Addr().Is4In6() || !ip6.Addr().IsGlobalUnicast() || ip6.Bits() != 64 || ip6.Masked() == ip6 || ip6.String() != v.GatewayAddressV6 {
 				return fmt.Errorf("EVPN VNI %d: gateway-address-v6 requires a canonical IPv6 host /64 and gateway-address", id)
@@ -942,7 +974,7 @@ func (e *EVPNConfig) ValidateGateways() error {
 			}
 			networks[v.RoutingInstance] = append(networks[v.RoutingInstance], ip6)
 		}
-		if v == nil || v.GatewayAddress == "" {
+		if v.GatewayAddress == "" {
 			continue
 		}
 		prefix, err := netip.ParsePrefix(v.GatewayAddress)
@@ -1035,7 +1067,7 @@ func validateEVPNVNI(cfg *Config, id int, vni *EVPNVNI) error {
 	}
 	if name := vni.AccessInterface; name != "" {
 		if vni.Type != "l2" || vni.RemoteVTEP != "" || vni.MulticastGroup != "" || name == vni.SourceInterface ||
-			vni.VLANID != 0 || cfg == nil || cfg.Interfaces[name] == nil || len(cfg.Interfaces[name].Units) != 0 {
+			cfg == nil || cfg.Interfaces[name] == nil || len(cfg.Interfaces[name].Units) != 0 {
 			return errors.New(errors.ErrCodeConfigValidation, context+": invalid access-interface", "Requires a separate port on a dynamic L2 VNI", "Use an unnumbered access port")
 		}
 		if err := validateConfiguredInterfaceReference(cfg, context, name); err != nil {

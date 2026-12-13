@@ -20,6 +20,7 @@ type evpnInspector interface {
 }
 
 type dynamicVNI struct {
+	subif      uint32
 	irb        *irbState
 	plan       evpnVXLANPlan
 	local      netip.Addr
@@ -104,7 +105,17 @@ func (p *VPPPlugin) syncVNI(ctx context.Context, v *dynamicVNI, state frr.EVPNSt
 		return p.reconcileEVPN(ctx, v, state)
 	}
 	query, cancel := context.WithTimeout(ctx, 2*time.Second)
-	learned, err := p.client.LearnedMACs(query, v.plan.accessIndex, v.plan.bridgeID)
+	learned, err := p.client.LearnedMACs(query, v.accessPort(), v.plan.bridgeID)
+	// VPP can retain subinterface FDB entries after the parent goes down.
+	// Flush only that circuit, never the whole bridge or remote tunnel MACs.
+	if err == nil && v.subif != 0 && len(learned) > 0 {
+		var parent *pkgvpp.Interface
+		parent, err = p.client.GetInterface(query, v.plan.accessIndex)
+		if err == nil && (!parent.AdminUp || !parent.LinkUp) {
+			err = p.client.(pkgvpp.VLANClient).FlushAccessVLAN(query, v.subif)
+			learned = nil
+		}
+	}
 	cancel()
 	if err != nil {
 		return fmt.Errorf("read access MACs: %w", err)
@@ -145,6 +156,9 @@ func (p *VPPPlugin) addDynamicVNI(ctx context.Context, plan evpnVXLANPlan, rollb
 		macs:    make(map[[6]byte]netip.Addr),
 	}
 	key := fmt.Sprintf("%d/%s/%s/%s/%s", plan.vni, v.local, plan.sourceInterface, plan.access, plan.bridgeDomain)
+	if plan.vlan.Outer != 0 {
+		key += fmt.Sprintf("/vlan/%d/%d", plan.vlan.Outer, plan.vlan.Inner)
+	}
 	if plan.gateway != "" || plan.managedL3 {
 		key += fmt.Sprintf("/managed/%s/%d/%s", plan.routingInstance, plan.routingTableID, plan.gateway)
 		if plan.dual {
@@ -159,12 +173,29 @@ func (p *VPPPlugin) addDynamicVNI(ctx context.Context, plan evpnVXLANPlan, rollb
 	hash := sha256.Sum256([]byte(key))
 	v.tag = fmt.Sprintf("arca-evpn:%x", hash[:16])
 	bridge.Tag = v.tag
+	if plan.vlan.Outer != 0 {
+		client, ok := p.client.(pkgvpp.VLANClient)
+		if !ok {
+			return fmt.Errorf("VNI %d requires VLAN subinterface support", plan.vni)
+		}
+		idx, err := client.FindAccessVLAN(ctx, plan.vlan, v.tag)
+		if err != nil {
+			return err
+		}
+		if idx != 0 && !p.resumeEVPN {
+			return fmt.Errorf("VLAN subinterface %d already exists outside startup recovery", idx)
+		}
+		v.subif = idx
+	}
 	if inspector, ok := p.client.(evpnInspector); ok {
-		inv, err := inspector.InspectEVPN(ctx, bridge, v.local, plan.accessIndex)
+		inv, err := inspector.InspectEVPN(ctx, bridge, v.local, v.accessPort())
 		if err != nil {
 			return err
 		}
 		if inv != nil {
+			if plan.vlan.Outer != 0 && v.subif == 0 {
+				return fmt.Errorf("missing VLAN subinterface for VNI %d", plan.vni)
+			}
 			if !p.resumeEVPN {
 				return fmt.Errorf("dynamic bridge %d already exists outside startup recovery", plan.vni)
 			}
@@ -185,6 +216,9 @@ func (p *VPPPlugin) addDynamicVNI(ctx context.Context, plan evpnVXLANPlan, rollb
 			p.log.Info("Resumed EVPN forwarding state", "vni", plan.vni, "tunnels", len(v.tunnels), "macs", len(v.macs))
 			return nil
 		}
+	}
+	if v.subif != 0 {
+		return fmt.Errorf("missing managed bridge for VLAN subinterface %d", v.subif)
 	}
 	if err := p.client.AddBridgeDomain(ctx, bridge); err != nil {
 		return fmt.Errorf("create dynamic bridge %d: %w", plan.vni, err)

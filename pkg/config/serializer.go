@@ -433,6 +433,9 @@ func writeEVPN(b *strings.Builder, evpn *EVPNConfig) {
 		if entry.VLANID != 0 {
 			writeLine(b, "%s vlan-id %d", base, entry.VLANID)
 		}
+		if entry.InnerVLANID != 0 {
+			writeLine(b, "%s inner-vlan-id %d", base, entry.InnerVLANID)
+		}
 		if entry.RoutingInstance != "" {
 			writeLine(b, "%s routing-instance %s", base, EscapeValue(entry.RoutingInstance))
 		}

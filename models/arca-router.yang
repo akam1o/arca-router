@@ -456,7 +456,12 @@ module arca-router {
           type uint16 {
             range "1..4094";
           }
-          description "Optional VLAN ID associated with an L2 VNI.";
+          description "Access VLAN ID, or outer 802.1ad S-VLAN for QinQ.";
+        }
+
+        leaf inner-vlan-id {
+          type uint16 { range "1..4094"; }
+          description "Inner 802.1Q C-VLAN; requires vlan-id and access-interface.";
         }
 
         leaf routing-instance {
@@ -511,7 +516,7 @@ module arca-router {
 
         leaf access-interface {
           type string;
-          description "Dedicated untagged VPP access port for a dynamic L2 VNI.";
+          description "Untagged port or tagged trunk for a dynamic L2 VNI.";
         }
 
         leaf remote-vtep {

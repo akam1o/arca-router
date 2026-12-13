@@ -399,7 +399,7 @@ func (c *RouterConfig) validateEVPNVNI(id int, vni *EVPNVNI) error {
 	}
 	if name := vni.AccessInterface; name != "" {
 		if vni.Type != "l2" || vni.RemoteVTEP != "" || vni.MulticastGroup != "" || name == vni.SourceInterface ||
-			vni.VLANID != 0 || c.Interfaces[name] == nil || len(c.Interfaces[name].Units) != 0 {
+			c.Interfaces[name] == nil || len(c.Interfaces[name].Units) != 0 {
 			return fmt.Errorf("%s: access-interface requires a separate configured port without units on a dynamic L2 VNI", context)
 		}
 	}

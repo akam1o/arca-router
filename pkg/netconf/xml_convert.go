@@ -989,6 +989,9 @@ func writeEVPNXML(buf *bytes.Buffer, evpn *config.EVPNConfig) error {
 		if entry.VLANID != 0 {
 			fmt.Fprintf(buf, "        <vlan-id>%d</vlan-id>\n", entry.VLANID)
 		}
+		if entry.InnerVLANID != 0 {
+			fmt.Fprintf(buf, "        <inner-vlan-id>%d</inner-vlan-id>\n", entry.InnerVLANID)
+		}
 		if entry.RoutingInstance != "" {
 			buf.WriteString(`        <routing-instance>`)
 			if err := xml.EscapeText(buf, []byte(entry.RoutingInstance)); err != nil {
@@ -1427,24 +1430,38 @@ type xmlBFDProtocol struct {
 	} `xml:"peer"`
 }
 
+// Zero represents an omitted tag internally. Reject an explicit zero before
+// it can turn a tagged service into an untagged access port.
+type xmlVLANID int
+
+func (id *xmlVLANID) UnmarshalText(text []byte) error {
+	n, err := strconv.Atoi(strings.TrimSpace(string(text)))
+	if err != nil || n < 1 || n > 4094 {
+		return fmt.Errorf("VLAN ID must be between 1 and 4094")
+	}
+	*id = xmlVLANID(n)
+	return nil
+}
+
 type xmlEVPNProtocol struct {
 	VNIs []struct {
-		ID                 int      `xml:"id"`
-		Type               string   `xml:"type"`
-		BridgeDomain       string   `xml:"bridge-domain"`
-		VLANID             int      `xml:"vlan-id"`
-		RoutingInstance    string   `xml:"routing-instance"`
-		RouteDistinguisher string   `xml:"route-distinguisher"`
-		VRFTarget          string   `xml:"vrf-target"`
-		VRFTargetImport    []string `xml:"vrf-target-import"`
-		VRFTargetExport    []string `xml:"vrf-target-export"`
-		SourceInterface    string   `xml:"source-interface"`
-		SourceAddress      string   `xml:"source-address"`
-		MulticastGroup     string   `xml:"multicast-group"`
-		RemoteVTEP         string   `xml:"remote-vtep"`
-		AccessInterface    string   `xml:"access-interface"`
-		GatewayAddress     string   `xml:"gateway-address"`
-		GatewayAddressV6   string   `xml:"gateway-address-v6"`
+		ID                 int       `xml:"id"`
+		Type               string    `xml:"type"`
+		BridgeDomain       string    `xml:"bridge-domain"`
+		VLANID             xmlVLANID `xml:"vlan-id"`
+		InnerVLANID        xmlVLANID `xml:"inner-vlan-id"`
+		RoutingInstance    string    `xml:"routing-instance"`
+		RouteDistinguisher string    `xml:"route-distinguisher"`
+		VRFTarget          string    `xml:"vrf-target"`
+		VRFTargetImport    []string  `xml:"vrf-target-import"`
+		VRFTargetExport    []string  `xml:"vrf-target-export"`
+		SourceInterface    string    `xml:"source-interface"`
+		SourceAddress      string    `xml:"source-address"`
+		MulticastGroup     string    `xml:"multicast-group"`
+		RemoteVTEP         string    `xml:"remote-vtep"`
+		AccessInterface    string    `xml:"access-interface"`
+		GatewayAddress     string    `xml:"gateway-address"`
+		GatewayAddressV6   string    `xml:"gateway-address-v6"`
 	} `xml:"vni"`
 }
 
@@ -1495,7 +1512,8 @@ func evpnConfigFromXML(evpn *xmlEVPNProtocol) *config.EVPNConfig {
 			VNI:                vni.ID,
 			Type:               vni.Type,
 			BridgeDomain:       vni.BridgeDomain,
-			VLANID:             vni.VLANID,
+			VLANID:             int(vni.VLANID),
+			InnerVLANID:        int(vni.InnerVLANID),
 			RoutingInstance:    vni.RoutingInstance,
 			RouteDistinguisher: vni.RouteDistinguisher,
 			VRFTarget:          vni.VRFTarget,
@@ -2064,6 +2082,7 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/evpn/vni/type":                    {},
 	"config/protocols/evpn/vni/bridge-domain":           {},
 	"config/protocols/evpn/vni/vlan-id":                 {},
+	"config/protocols/evpn/vni/inner-vlan-id":           {},
 	"config/protocols/evpn/vni/routing-instance":        {},
 	"config/protocols/evpn/vni/route-distinguisher":     {},
 	"config/protocols/evpn/vni/vrf-target":              {},
@@ -2212,6 +2231,7 @@ var configTextContentPaths = map[string]struct{}{
 	"config/protocols/evpn/vni/type":                {},
 	"config/protocols/evpn/vni/bridge-domain":       {},
 	"config/protocols/evpn/vni/vlan-id":             {},
+	"config/protocols/evpn/vni/inner-vlan-id":       {},
 	"config/protocols/evpn/vni/routing-instance":    {},
 	"config/protocols/evpn/vni/route-distinguisher": {},
 	"config/protocols/evpn/vni/vrf-target":          {},
@@ -3153,6 +3173,9 @@ func countConfigElements(cfg *config.Config) int {
 					count++
 				}
 				if vni.VLANID != 0 {
+					count++
+				}
+				if vni.InnerVLANID != 0 {
 					count++
 				}
 				if vni.RoutingInstance != "" {

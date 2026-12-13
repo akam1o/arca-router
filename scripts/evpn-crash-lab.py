@@ -68,6 +68,10 @@ set protocols evpn vni 10020 source-interface ge-0/0/0
 set protocols evpn vni 10020 source-address 192.0.2.1
 set protocols evpn vni 10020 access-interface ge-0/0/1
 """)
+    tagged = os.environ.get("ARCA_EVPN_TRUNK") == "1"
+    if tagged:
+        with Path("router.conf").open("a") as config:
+            config.write("set protocols evpn vni 10020 vlan-id 20\n")
     vpp = sp.Popen(["vpp", "-c", root / "startup.conf"], stderr=sp.DEVNULL)
 
     def cli(*args):
@@ -81,7 +85,8 @@ set protocols evpn vni 10020 access-interface ge-0/0/1
                          "--host-key", root / "hostkey"])
 
     def installed():
-        return (cli("show", "vxlan", "tunnel").count("vni 10020 ") == 1 and
+        return ((not tagged or "loop78.20" in cli("show", "interface")) and
+                cli("show", "vxlan", "tunnel").count("vni 10020 ") == 1 and
                 cli("show", "l2fib", "bd_id", "10020").count("02:00:00:00:00:02") == 1)
 
     def links():
@@ -123,6 +128,13 @@ set protocols evpn vni 10020 access-interface ge-0/0/1
         raise RuntimeError("state lost on second SIGKILL")
     # A matching name alone must not authorize adoption or deletion.
     alias = json.loads(run("ip", "-j", "-d", "link", "show", "dev", "ara10020"))[0]["ifalias"]
+    if tagged:
+        cli("set", "interface", "tag", "loop78.20", "foreign")
+        refused = start()
+        if refused.wait(timeout=15) != 1 or not installed() or links() != before:
+            raise RuntimeError("unsafe VLAN ownership conflict handling")
+        cli("set", "interface", "tag", "loop78.20", alias)
+        print("PASS: mismatched VLAN ownership rejected without deleting state", flush=True)
     run("ip", "link", "set", "ara10020", "alias", "foreign")
     refused = start()
     if refused.wait(timeout=15) != 1 or not installed() or links() != before:
@@ -143,6 +155,8 @@ set protocols evpn vni 10020 access-interface ge-0/0/1
     proc.terminate()
     if proc.wait(timeout=10) or links() or "vni 10020 " in cli("show", "vxlan", "tunnel"):
         raise RuntimeError("failed graceful cleanup")
+    if tagged and "loop78.20" in cli("show", "interface"):
+        raise RuntimeError("VLAN subinterface leaked")
     print("PASS: SIGKILL, datastore restart, withdrawal, reinstall, cleanup")
 
 

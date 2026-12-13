@@ -87,7 +87,9 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--stability", action="store_true")
     parser.add_argument("--mobility", action="store_true")
+    parser.add_argument("--trunk", action="store_true", help="share a TAP between 802.1Q and QinQ access circuits")
     args = parser.parse_args()
+    os.environ["ARCA_EVPN_TRUNK"] = str(int(args.trunk))
     run("unshare", "--mount", "--propagation", "private", "--pid", "--fork", "--kill-child",
         "--mount-proc", "--net", sys.executable, "-c",
         "import runpy,sys; runpy.run_path(sys.argv[1])['fabric'](sys.argv[2],sys.argv[3]=='1',sys.argv[4]=='1')",

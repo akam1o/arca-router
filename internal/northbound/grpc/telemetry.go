@@ -395,6 +395,7 @@ type telemetryEVPNVNIPayload struct {
 	Type               string   `json:"type,omitempty"`
 	BridgeDomain       string   `json:"bridge_domain,omitempty"`
 	VLANID             int      `json:"vlan_id,omitempty"`
+	InnerVLANID        int      `json:"inner_vlan_id,omitempty"`
 	RoutingInstance    string   `json:"routing_instance,omitempty"`
 	RouteDistinguisher string   `json:"route_distinguisher,omitempty"`
 	VRFTarget          string   `json:"vrf_target,omitempty"`
@@ -706,6 +707,7 @@ func (s *Server) telemetryEVPNPayload() telemetryEVPNPayload {
 			Type:               vni.Type,
 			BridgeDomain:       vni.BridgeDomain,
 			VLANID:             vni.VLANID,
+			InnerVLANID:        vni.InnerVLANID,
 			RoutingInstance:    vni.RoutingInstance,
 			RouteDistinguisher: vni.RouteDistinguisher,
 			VRFTarget:          vni.VRFTarget,

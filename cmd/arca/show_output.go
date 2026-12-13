@@ -526,6 +526,7 @@ type evpnTelemetryVNI struct {
 	Type               string   `json:"type,omitempty"`
 	BridgeDomain       string   `json:"bridge_domain,omitempty"`
 	VLANID             int      `json:"vlan_id,omitempty"`
+	InnerVLANID        int      `json:"inner_vlan_id,omitempty"`
 	RoutingInstance    string   `json:"routing_instance,omitempty"`
 	RouteDistinguisher string   `json:"route_distinguisher,omitempty"`
 	VRFTarget          string   `json:"vrf_target,omitempty"`
@@ -601,7 +602,7 @@ func printEVPN(snapshot *evpnTelemetrySnapshot) {
 			formatEVPNValue(vni.Type),
 			formatEVPNValue(vni.BridgeDomain),
 			formatEVPNValue(vni.RoutingInstance),
-			formatEVPNVLAN(vni.VLANID),
+			formatEVPNVLAN(vni.VLANID, vni.InnerVLANID),
 			formatEVPNValue(vni.RouteDistinguisher),
 			formatEVPNRouteTargets(vni),
 			formatEVPNSource(vni),
@@ -634,7 +635,10 @@ func formatEVPNValue(value string) string {
 	return value
 }
 
-func formatEVPNVLAN(vlanID int) string {
+func formatEVPNVLAN(vlanID, inner int) string {
+	if inner != 0 {
+		return fmt.Sprintf("%d/%d", vlanID, inner)
+	}
 	if vlanID == 0 {
 		return "-"
 	}
