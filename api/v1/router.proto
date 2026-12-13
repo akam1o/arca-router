@@ -538,6 +538,9 @@ message ClassOfServiceTrafficControlProfile {
   uint64 policing_rate = 5;
   uint64 burst_size = 6;
   string mark_dscp = 7;
+  string priority_dscp = 8;
+  uint64 priority_rate = 9;
+  uint64 default_rate = 10;
 }
 
 message ClassOfServiceInterface {

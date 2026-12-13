@@ -1004,7 +1004,7 @@ func (c *govppClient) GetQoSCapabilities(ctx context.Context) (QoSCapabilities, 
 		Policer:             c.ch != nil && c.ch.CheckCompatiblity(&policer.PolicerAdd{}, &policer.PolicerDump{}, &policer.PolicerAddDel{}, &policer.PolicerOutput{}) == nil,
 		OperationalCounters: false,
 		Diagnostics: []string{
-			"Native VPP scheduling unavailable. linux-htb-ef requires AF_PACKET with qdisc enabled and Linux tc.",
+			"Native VPP scheduling is not managed. linux-htb and linux-htb-ef require AF_PACKET with qdisc enabled and Linux tc.",
 		},
 	}, nil
 }

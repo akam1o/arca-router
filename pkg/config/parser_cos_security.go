@@ -78,12 +78,18 @@ func (p *Parser) parseTrafficControlProfile(cos *ClassOfServiceConfig) error {
 	p.nextToken()
 
 	switch param {
-	case "policing-rate", "burst-size", "mark-dscp":
+	case "policing-rate", "burst-size", "mark-dscp", "priority-rate", "default-rate", "priority-dscp":
 		n, err := strconv.ParseUint(p.current.Value, 10, 64)
-		if err != nil || (param != "mark-dscp" && n == 0) {
+		if err != nil || (param != "mark-dscp" && param != "priority-dscp" && n == 0) {
 			return p.error("invalid " + param)
 		}
 		switch param {
+		case "priority-rate":
+			profile.PriorityRate = n
+		case "default-rate":
+			profile.DefaultRate = n
+		case "priority-dscp":
+			profile.PriorityDSCP = strconv.FormatUint(n, 10)
 		case "policing-rate":
 			profile.PolicingRate = n
 		case "burst-size":

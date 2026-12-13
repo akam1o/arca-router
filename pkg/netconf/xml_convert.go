@@ -1376,6 +1376,19 @@ func writeClassOfServiceXML(buf *bytes.Buffer, cos *config.ClassOfServiceConfig)
 				buf.WriteString(`</scheduler-map>`)
 				buf.WriteString("\n")
 			}
+			if profile.PriorityDSCP != "" {
+				buf.WriteString("        <priority-dscp>")
+				if err := xml.EscapeText(buf, []byte(profile.PriorityDSCP)); err != nil {
+					return err
+				}
+				buf.WriteString("</priority-dscp>\n")
+			}
+			if profile.PriorityRate != 0 {
+				fmt.Fprintf(buf, "        <priority-rate>%d</priority-rate>\n", profile.PriorityRate)
+			}
+			if profile.DefaultRate != 0 {
+				fmt.Fprintf(buf, "        <default-rate>%d</default-rate>\n", profile.DefaultRate)
+			}
 			buf.WriteString(`      </traffic-control-profile>`)
 			buf.WriteString("\n")
 		}
@@ -1803,9 +1816,12 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 			} `xml:"forwarding-classes>forwarding-class"`
 			TrafficControlProfiles []struct {
 				config.OutputPolicer
-				Name         string `xml:"name"`
-				ShapingRate  uint64 `xml:"shaping-rate"`
-				SchedulerMap string `xml:"scheduler-map"`
+				PriorityDSCP *string `xml:"priority-dscp"`
+				PriorityRate *uint64 `xml:"priority-rate"`
+				DefaultRate  *uint64 `xml:"default-rate"`
+				Name         string  `xml:"name"`
+				ShapingRate  uint64  `xml:"shaping-rate"`
+				SchedulerMap string  `xml:"scheduler-map"`
 			} `xml:"traffic-control-profiles>traffic-control-profile"`
 			Interfaces []struct {
 				Name                        string `xml:"name"`
@@ -2071,8 +2087,26 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 			}
 		}
 		for _, profile := range root.ClassOfService.TrafficControlProfiles {
+			var classes config.HTBClasses
+			if profile.PriorityDSCP != nil {
+				dscp, err := strconv.ParseUint(*profile.PriorityDSCP, 10, 6)
+				if err != nil {
+					return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "priority-dscp must be 0–63")
+				}
+				classes.PriorityDSCP = strconv.FormatUint(dscp, 10)
+			}
+			if profile.PriorityRate != nil {
+				classes.PriorityRate = *profile.PriorityRate
+			}
+			if profile.DefaultRate != nil {
+				classes.DefaultRate = *profile.DefaultRate
+			}
+			if (profile.PriorityRate != nil && classes.PriorityRate == 0) || (profile.DefaultRate != nil && classes.DefaultRate == 0) {
+				return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "class rates must be positive")
+			}
 			cfg.ClassOfService.TrafficControlProfiles[profile.Name] = &config.TrafficControlProfile{
 				OutputPolicer: profile.OutputPolicer,
+				HTBClasses:    classes,
 				Name:          profile.Name,
 				ShapingRate:   profile.ShapingRate,
 				SchedulerMap:  profile.SchedulerMap,
@@ -2304,6 +2338,9 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/name":          {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/shaping-rate":  {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/scheduler-map": {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/priority-dscp": {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/priority-rate": {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/default-rate":  {},
 	"config/class-of-service/interfaces":                                                     {},
 	"config/class-of-service/interfaces/interface":                                           {},
 	"config/class-of-service/interfaces/interface/name":                                      {},
@@ -2463,6 +2500,9 @@ var configTextContentPaths = map[string]struct{}{
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/name":          {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/shaping-rate":  {},
 	"config/class-of-service/traffic-control-profiles/traffic-control-profile/scheduler-map": {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/priority-dscp": {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/priority-rate": {},
+	"config/class-of-service/traffic-control-profiles/traffic-control-profile/default-rate":  {},
 	"config/class-of-service/interfaces/interface/name":                                      {},
 	"config/class-of-service/interfaces/interface/output-traffic-control-profile":            {},
 
@@ -2690,6 +2730,13 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 	// Create a copy of existing to avoid mutating original
 	merged := *existing
 	merged.IPFIX = existing.IPFIX.Clone()
+	if cos := existing.ClassOfService; cos != nil && edit.ClassOfService != nil {
+		copy := *cos
+		copy.ForwardingClasses = maps.Clone(cos.ForwardingClasses)
+		copy.TrafficControlProfiles = maps.Clone(cos.TrafficControlProfiles)
+		copy.Interfaces = maps.Clone(cos.Interfaces)
+		merged.ClassOfService = &copy
+	}
 	if merged.Interfaces == nil {
 		merged.Interfaces = make(map[string]*config.Interface)
 	}
@@ -2970,6 +3017,34 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 				existing.ClassOfService.TrafficControlProfiles = make(map[string]*config.TrafficControlProfile)
 			}
 			for name, profile := range edit.ClassOfService.TrafficControlProfiles {
+				if old := existing.ClassOfService.TrafficControlProfiles[name]; old != nil && profile != nil {
+					merged := *old
+					if profile.SchedulerMap != "" {
+						merged.SchedulerMap = profile.SchedulerMap
+					}
+					if profile.ShapingRate != 0 {
+						merged.ShapingRate = profile.ShapingRate
+					}
+					if profile.PriorityDSCP != "" {
+						merged.PriorityDSCP = profile.PriorityDSCP
+					}
+					if profile.PriorityRate != 0 {
+						merged.PriorityRate = profile.PriorityRate
+					}
+					if profile.DefaultRate != 0 {
+						merged.DefaultRate = profile.DefaultRate
+					}
+					if profile.PolicingRate != 0 {
+						merged.PolicingRate = profile.PolicingRate
+					}
+					if profile.BurstSize != 0 {
+						merged.BurstSize = profile.BurstSize
+					}
+					if profile.MarkDSCP != "" {
+						merged.MarkDSCP = profile.MarkDSCP
+					}
+					profile = &merged
+				}
 				existing.ClassOfService.TrafficControlProfiles[name] = profile
 			}
 		}
@@ -3554,6 +3629,15 @@ func countConfigElements(cfg *config.Config) int {
 					continue
 				}
 				count += 2 // <traffic-control-profile> + <name>
+				if profile.PriorityDSCP != "" {
+					count++
+				}
+				if profile.PriorityRate != 0 {
+					count++
+				}
+				if profile.DefaultRate != 0 {
+					count++
+				}
 				if profile.PolicingRate != 0 {
 					count++
 				}

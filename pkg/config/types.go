@@ -551,6 +551,7 @@ type ForwardingClass struct {
 
 // TrafficControlProfile represents shaping and scheduler settings.
 type TrafficControlProfile struct {
+	HTBClasses
 	OutputPolicer
 	Name         string `json:"name"`
 	ShapingRate  uint64 `json:"shaping-rate,omitempty"`

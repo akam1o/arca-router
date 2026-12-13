@@ -84,3 +84,26 @@ set class-of-service traffic-control-profile WAN scheduler-map linux-htb-ef
 	}
 	assertSetCommandRoundTrip(t, cfg)
 }
+
+func TestCustomHTBClasses(t *testing.T) {
+	const profile = `set class-of-service traffic-control-profile EDGE scheduler-map linux-htb
+set class-of-service traffic-control-profile EDGE shaping-rate 4000000
+set class-of-service traffic-control-profile EDGE priority-rate 1600000
+set class-of-service traffic-control-profile EDGE default-rate 1200000
+set class-of-service traffic-control-profile EDGE priority-dscp 0
+`
+	cfg, err := NewParser(strings.NewReader(profile)).Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	assertSetCommandRoundTrip(t, cfg)
+	for _, bad := range []string{"priority-dscp 64", "priority-rate 3000000", "default-rate 63000", "priority-rate 1000001", "scheduler-map linux-htb-ef"} {
+		c, e := NewParser(strings.NewReader(profile + "set class-of-service traffic-control-profile EDGE " + bad + "\n")).Parse()
+		if e == nil && c.Validate() == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+}

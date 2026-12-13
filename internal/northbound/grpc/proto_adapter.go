@@ -650,7 +650,8 @@ func (a *stateServiceAdapter) GetClassOfService(ctx context.Context, _ *apiv1.Ge
 			Name:         profile.Name,
 			ShapingRate:  profile.ShapingRate,
 			PolicingRate: profile.PolicingRate, BurstSize: profile.BurstSize, MarkDscp: profile.MarkDSCP,
-			SchedulerMap:      profile.SchedulerMap,
+			SchedulerMap: profile.SchedulerMap,
+			PriorityDscp: profile.PriorityDSCP, PriorityRate: profile.PriorityRate, DefaultRate: profile.DefaultRate,
 			EnforcementStatus: profile.EnforcementStatus,
 		})
 	}

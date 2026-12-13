@@ -653,7 +653,8 @@ func (c *Client) GetClassOfService(ctx context.Context) (*ClassOfServiceInfo, er
 			Name:         profile.GetName(),
 			ShapingRate:  profile.GetShapingRate(),
 			PolicingRate: profile.GetPolicingRate(), BurstSize: profile.GetBurstSize(), MarkDSCP: profile.GetMarkDscp(),
-			SchedulerMap:      profile.GetSchedulerMap(),
+			SchedulerMap: profile.GetSchedulerMap(),
+			PriorityDSCP: profile.GetPriorityDscp(), PriorityRate: profile.GetPriorityRate(), DefaultRate: profile.GetDefaultRate(),
 			EnforcementStatus: profile.GetEnforcementStatus(),
 		})
 	}
@@ -1127,13 +1128,15 @@ type ClassOfServiceForwardingClassInfo struct {
 
 // ClassOfServiceTrafficControlProfileInfo describes a traffic-control profile.
 type ClassOfServiceTrafficControlProfileInfo struct {
-	PolicingRate      uint64
-	BurstSize         uint64
-	MarkDSCP          string
-	Name              string
-	ShapingRate       uint64
-	SchedulerMap      string
-	EnforcementStatus string
+	PolicingRate              uint64
+	BurstSize                 uint64
+	MarkDSCP                  string
+	Name                      string
+	ShapingRate               uint64
+	SchedulerMap              string
+	PriorityDSCP              string
+	PriorityRate, DefaultRate uint64
+	EnforcementStatus         string
 }
 
 // ClassOfServiceInterfaceInfo describes a class-of-service interface binding.

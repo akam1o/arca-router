@@ -15,11 +15,20 @@ import (
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
-func htbRate(p pkgvpp.QoSProfile) uint64 {
-	if p.SchedulerMap == config.LinuxHTBEF {
-		return p.ShapingRate
+type htbPolicy struct {
+	rate, priority, other uint64
+	tos                   uint8
+}
+
+func htbPlan(p pkgvpp.QoSProfile) htbPolicy {
+	switch p.SchedulerMap {
+	case config.LinuxHTBEF:
+		return htbPolicy{p.ShapingRate, p.ShapingRate / 4, p.ShapingRate / 4, 46 << 2}
+	case config.LinuxHTB:
+		dscp, _ := strconv.ParseUint(p.PriorityDSCP, 10, 6) // checked by ValidateScheduler
+		return htbPolicy{p.ShapingRate, p.PriorityRate, p.DefaultRate, uint8(dscp << 2)}
 	}
-	return 0
+	return htbPolicy{}
 }
 
 // tcPort is the Linux peer of a non-bypassing VPP AF_PACKET interface.
@@ -94,7 +103,7 @@ func parseTextClasses(text string, rows *[]htbClass) error {
 
 // read checks the tree, not just its handle. Never adopt a foreign root,
 // extra class or altered classifier. tc reports rates in bytes/second.
-func (p tcPort) read(ctx context.Context) (uint64, error) {
+func (p tcPort) read(ctx context.Context, want htbPolicy) (uint64, error) {
 	var qdiscs []struct {
 		Kind, Handle, Parent string
 		Root                 bool
@@ -152,7 +161,7 @@ func (p tcPort) read(ctx context.Context) (uint64, error) {
 			rate = c.Rate * 8
 		}
 	}
-	if rate == 0 {
+	if rate == 0 || rate != want.rate {
 		return 0, errForeignHTB
 	}
 	for _, c := range classes {
@@ -166,7 +175,11 @@ func (p tcPort) read(ctx context.Context) (uint64, error) {
 		if c.Handle == "a7ca:1" {
 			continue
 		}
-		if prio, ok := priorities[c.Handle]; !ok || c.Prio != prio || c.Parent != "a7ca:1" || c.Rate != rate/32 {
+		reserved := want.other
+		if c.Handle == "a7ca:10" {
+			reserved = want.priority
+		}
+		if prio, ok := priorities[c.Handle]; !ok || c.Prio != prio || c.Parent != "a7ca:1" || c.Rate != reserved/8 {
 			return 0, errForeignHTB
 		}
 		delete(priorities, c.Handle)
@@ -195,7 +208,7 @@ func (p tcPort) read(ctx context.Context) (uint64, error) {
 		if o == nil {
 			continue
 		} // tc emits a header before each rule.
-		if o.ClassID != "a7ca:10" || len(o.Actions) != 0 || len(o.Keys) != 3 || o.Keys["ip_tos"] != float64(184) || o.Keys["ip_tos_mask"] != "fc" {
+		if o.ClassID != "a7ca:10" || len(o.Actions) != 0 || len(o.Keys) != 3 || o.Keys["ip_tos"] != float64(want.tos) || o.Keys["ip_tos_mask"] != "fc" {
 			return 0, errForeignHTB
 		}
 		delete(protocols, f.Protocol)
@@ -210,7 +223,8 @@ func (p tcPort) remove(ctx context.Context) error {
 	return p.run(ctx, nil, "qdisc", "del", "root handle a7ca:")
 }
 
-func (p tcPort) install(ctx context.Context, rate uint64) error {
+func (p tcPort) install(ctx context.Context, plan htbPolicy) error {
+	rate := plan.rate
 	if rate == 0 {
 		return nil
 	}
@@ -218,17 +232,18 @@ func (p tcPort) install(ctx context.Context, rate uint64) error {
 		return err
 	}
 	bits := func(n uint64) string { return strconv.FormatUint(n, 10) + "bit" }
-	// Each class reserves a quarter of the link. EF borrows first;
-	// idle capacity remains available to either class.
-	child := " htb rate " + bits(rate/4) + " ceil " + bits(rate) + " quantum 1514 prio "
+	child := func(reserved uint64) string {
+		return " htb rate " + bits(reserved) + " ceil " + bits(rate) + " quantum 1514 prio "
+	}
+	match := fmt.Sprintf(" flower skip_hw ip_tos 0x%02x/0xfc classid a7ca:10", plan.tos)
 	steps := [][2]string{
 		{"class", "parent a7ca: classid a7ca:1 htb rate " + bits(rate)},
-		{"class", "parent a7ca:1 classid a7ca:10" + child + "0"},
-		{"class", "parent a7ca:1 classid a7ca:20" + child + "7"},
+		{"class", "parent a7ca:1 classid a7ca:10" + child(plan.priority) + "0"},
+		{"class", "parent a7ca:1 classid a7ca:20" + child(plan.other) + "7"},
 		{"qdisc", "parent a7ca:10 handle a710: fq_codel limit 1000 target 1ms interval 4ms noecn"},
 		{"qdisc", "parent a7ca:20 handle a720: fq_codel limit 1000 target 3ms interval 8ms noecn"},
-		{"filter", "parent a7ca: protocol ip pref 1 flower skip_hw ip_tos 0xb8/0xfc classid a7ca:10"},
-		{"filter", "parent a7ca: protocol ipv6 pref 2 flower skip_hw ip_tos 0xb8/0xfc classid a7ca:10"},
+		{"filter", "parent a7ca: protocol ip pref 1" + match},
+		{"filter", "parent a7ca: protocol ipv6 pref 2" + match},
 	}
 	var err error
 	for _, s := range steps {
@@ -238,7 +253,7 @@ func (p tcPort) install(ctx context.Context, rate uint64) error {
 	}
 	if err == nil {
 		var got uint64
-		got, err = p.read(ctx)
+		got, err = p.read(ctx, plan)
 		if err == nil && got != rate {
 			err = fmt.Errorf("HTB rate %d, expected %d", got, rate)
 		}
@@ -251,18 +266,22 @@ func (p tcPort) install(ctx context.Context, rate uint64) error {
 	return nil
 }
 
-func (p tcPort) change(ctx context.Context, old, next uint64, adopt bool) (bool, error) {
-	live, err := p.read(ctx)
+func (p tcPort) change(ctx context.Context, old, next htbPolicy, adopt bool) (bool, error) {
+	want := old
+	if adopt && old.rate == 0 {
+		want = next
+	}
+	live, err := p.read(ctx, want)
 	if err != nil {
 		return false, err
 	}
-	if adopt && old == 0 && live == next {
+	if adopt && old.rate == 0 && live == next.rate {
 		return false, nil
 	}
-	if live != old {
+	if live != old.rate {
 		return false, errForeignHTB
 	}
-	if old != 0 {
+	if old.rate != 0 {
 		if err := p.remove(ctx); err != nil {
 			return false, err
 		}

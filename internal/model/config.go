@@ -348,7 +348,7 @@ func (c *ClassOfServiceConfig) PolicedProfiles() map[string]bool {
 }
 
 func (c *ClassOfServiceConfig) ShapedProfiles() map[string]bool {
-	return c.boundProfiles(func(p *TrafficControlProfile) bool { return p.SchedulerMap == config.LinuxHTBEF })
+	return c.boundProfiles(func(p *TrafficControlProfile) bool { return config.UsesHTB(p.SchedulerMap) })
 }
 
 func (c *ClassOfServiceConfig) EnforcementStatus() string {
@@ -395,6 +395,7 @@ type ForwardingClass struct {
 
 // TrafficControlProfile represents shaping and scheduler settings.
 type TrafficControlProfile struct {
+	config.HTBClasses
 	config.OutputPolicer
 	ShapingRate  uint64 `json:"shaping-rate,omitempty"`
 	SchedulerMap string `json:"scheduler-map,omitempty"`

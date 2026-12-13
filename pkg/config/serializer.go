@@ -732,6 +732,15 @@ func writeClassOfService(b *strings.Builder, cos *ClassOfServiceConfig) {
 		if profile.SchedulerMap != "" {
 			writeLine(b, "set class-of-service traffic-control-profile %s scheduler-map %s", name, profile.SchedulerMap)
 		}
+		if profile.PriorityDSCP != "" {
+			writeLine(b, "set class-of-service traffic-control-profile %s priority-dscp %s", name, profile.PriorityDSCP)
+		}
+		if profile.PriorityRate != 0 {
+			writeLine(b, "set class-of-service traffic-control-profile %s priority-rate %d", name, profile.PriorityRate)
+		}
+		if profile.DefaultRate != 0 {
+			writeLine(b, "set class-of-service traffic-control-profile %s default-rate %d", name, profile.DefaultRate)
+		}
 	}
 	for _, name := range sortedKeys(cos.Interfaces) {
 		iface := cos.Interfaces[name]

@@ -198,6 +198,7 @@ type IPTable struct {
 
 // QoSProfile represents output QoS policy intent for a VPP interface.
 type QoSProfile struct {
+	config.HTBClasses
 	config.OutputPolicer
 	Name         string
 	ShapingRate  uint64

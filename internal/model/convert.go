@@ -280,6 +280,7 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 				OutputPolicer: profile.OutputPolicer,
 				ShapingRate:   profile.ShapingRate,
 				SchedulerMap:  profile.SchedulerMap,
+				HTBClasses:    profile.HTBClasses,
 			}
 		}
 		for name, iface := range old.ClassOfService.Interfaces {
@@ -687,6 +688,7 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 				Name:          name,
 				ShapingRate:   profile.ShapingRate,
 				SchedulerMap:  profile.SchedulerMap,
+				HTBClasses:    profile.HTBClasses,
 			}
 		}
 		for name, iface := range c.ClassOfService.Interfaces {

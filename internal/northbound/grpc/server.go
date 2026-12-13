@@ -1179,7 +1179,8 @@ func (s *Server) GetClassOfService(ctx context.Context) (*ClassOfServiceInfo, er
 			Name:         name,
 			ShapingRate:  profile.ShapingRate,
 			PolicingRate: profile.PolicingRate, BurstSize: profile.BurstSize, MarkDSCP: profile.MarkDSCP,
-			SchedulerMap:      profile.SchedulerMap,
+			SchedulerMap: profile.SchedulerMap,
+			PriorityDSCP: profile.PriorityDSCP, PriorityRate: profile.PriorityRate, DefaultRate: profile.DefaultRate,
 			EnforcementStatus: status(name),
 		})
 	}
@@ -1815,7 +1816,7 @@ func replacementPrefixes(path []string) []string {
 		case "traffic-control-profile":
 			if len(path) >= 4 {
 				switch path[3] {
-				case "shaping-rate", "scheduler-map", "policing-rate", "burst-size", "mark-dscp":
+				case "shaping-rate", "scheduler-map", "policing-rate", "burst-size", "mark-dscp", "priority-dscp", "priority-rate", "default-rate":
 					return prefix(4)
 				}
 			}

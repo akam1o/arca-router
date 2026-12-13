@@ -21,6 +21,12 @@ set class-of-service traffic-control-profile WAN policing-rate 1000000
 set class-of-service traffic-control-profile WAN burst-size 16000
 set class-of-service traffic-control-profile WAN mark-dscp 0
 set class-of-service interfaces ge-0/0/2 output-traffic-control-profile WAN
+set class-of-service traffic-control-profile EDGE scheduler-map linux-htb
+set class-of-service traffic-control-profile EDGE shaping-rate 4000000
+set class-of-service traffic-control-profile EDGE priority-rate 1600000
+set class-of-service traffic-control-profile EDGE default-rate 1200000
+set class-of-service traffic-control-profile EDGE priority-dscp 26
+set class-of-service interfaces ge-0/0/3 output-traffic-control-profile EDGE
 set interfaces ae1 aggregated-ether-options lacp passive
 set routing-instances BLUE instance-type vrf
 set routing-instances BLUE interface ae1.10
@@ -53,6 +59,21 @@ set firewall family inet6 filter CLIENT term default then discard
 	}
 	if err := got.Validate(); err != nil {
 		t.Fatal(err)
+	}
+	edit, err := XMLToConfig([]byte(`<config><class-of-service xmlns="`+ArcaConfigNS+`"><traffic-control-profiles><traffic-control-profile><name>EDGE</name><priority-dscp>0</priority-dscp></traffic-control-profile></traffic-control-profiles></class-of-service></config>`), DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := ApplyConfigEdit(got, edit, DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := changed.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	edge := changed.ClassOfService.TrafficControlProfiles["EDGE"]
+	if edge.PriorityDSCP != "0" || edge.PriorityRate != 1600000 || edge.DefaultRate != 1200000 || got.ClassOfService.TrafficControlProfiles["EDGE"].PriorityDSCP != "26" {
+		t.Fatalf("partial merge changed unrelated fields: %+v", edge)
 	}
 }
 

@@ -241,10 +241,10 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 			return err
 		}
 		for name, profile := range bindings {
-			if profile.SchedulerMap == config.LinuxHTBEF {
+			if config.UsesHTB(profile.SchedulerMap) {
 				hw := p.getHardwareConfig(name)
 				if hw == nil || hw.Driver != "af_packet" || !hw.QDisc {
-					return fmt.Errorf("%s requires af_packet with qdisc: true on %s", config.LinuxHTBEF, name)
+					return fmt.Errorf("%s requires af_packet with qdisc: true on %s", profile.SchedulerMap, name)
 				}
 			}
 		}
@@ -1043,12 +1043,12 @@ func (p *VPPPlugin) applyClassOfServiceChanges(ctx context.Context, oldCoS, newC
 	for _, change := range classOfServiceBindingChanges(oldBindings, newBindings) {
 		swIfIndex, ok := p.ifaceIndex[change.name]
 		if !ok {
-			if change.newSet || change.oldProfile.SchedulerMap == config.LinuxHTBEF {
+			if change.newSet || config.UsesHTB(change.oldProfile.SchedulerMap) {
 				return fmt.Errorf("interface %s not found in VPP", change.name)
 			}
 			continue
 		}
-		if from, to := htbRate(change.oldProfile), htbRate(change.newProfile); from != to {
+		if from, to := htbPlan(change.oldProfile), htbPlan(change.newProfile); from != to {
 			iface, err := p.client.GetInterface(ctx, swIfIndex)
 			if err != nil {
 				return err
@@ -1121,7 +1121,7 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 		if profileCfg == nil {
 			return nil, fmt.Errorf("interface %s: output traffic-control-profile %q not found", name, profileName)
 		}
-		if err := config.ValidateScheduler(profileCfg.SchedulerMap, profileCfg.ShapingRate, profileCfg.PolicingRate); err != nil {
+		if err := profileCfg.ValidateScheduler(profileCfg.SchedulerMap, profileCfg.ShapingRate, profileCfg.PolicingRate); err != nil {
 			return nil, err
 		}
 		bindings[name] = classOfServiceQoSProfile(profileName, profileCfg, cfg.ForwardingClasses)
@@ -1135,6 +1135,7 @@ func classOfServiceQoSProfile(name string, profile *model.TrafficControlProfile,
 		ShapingRate:   profile.ShapingRate,
 		OutputPolicer: profile.OutputPolicer,
 		SchedulerMap:  profile.SchedulerMap,
+		HTBClasses:    profile.HTBClasses,
 	}
 
 	classNames := make([]string, 0, len(forwardingClasses))
@@ -1187,7 +1188,7 @@ func classOfServiceBindingChanges(oldBindings, newBindings map[string]pkgvpp.QoS
 }
 
 func qosProfileEqual(a, b pkgvpp.QoSProfile) bool {
-	if a.Name != b.Name || a.OutputPolicer != b.OutputPolicer || a.ShapingRate != b.ShapingRate || a.SchedulerMap != b.SchedulerMap || len(a.Queues) != len(b.Queues) {
+	if a.Name != b.Name || a.HTBClasses != b.HTBClasses || a.OutputPolicer != b.OutputPolicer || a.ShapingRate != b.ShapingRate || a.SchedulerMap != b.SchedulerMap || len(a.Queues) != len(b.Queues) {
 		return false
 	}
 	for i := range a.Queues {

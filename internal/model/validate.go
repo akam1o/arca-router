@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	pkgauth "github.com/akam1o/arca-router/pkg/auth"
-	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/security"
 )
 
@@ -685,7 +684,7 @@ func (c *RouterConfig) validateClassOfService() error {
 		if err := p.Validate(); err != nil {
 			return fmt.Errorf("profile %s: %w", name, err)
 		}
-		if err := config.ValidateScheduler(p.SchedulerMap, p.ShapingRate, p.PolicingRate); err != nil {
+		if err := p.ValidateScheduler(p.SchedulerMap, p.ShapingRate, p.PolicingRate); err != nil {
 			return fmt.Errorf("profile %s: %w", name, err)
 		}
 	}

@@ -1581,7 +1581,7 @@ func (c *ClassOfServiceConfig) Validate() error {
 		if err := profile.Validate(); err != nil {
 			return fmt.Errorf("profile %s: %w", name, err)
 		}
-		if err := ValidateScheduler(profile.SchedulerMap, profile.ShapingRate, profile.PolicingRate); err != nil {
+		if err := profile.ValidateScheduler(profile.SchedulerMap, profile.ShapingRate, profile.PolicingRate); err != nil {
 			return fmt.Errorf("profile %s: %w", name, err)
 		}
 	}
@@ -1613,7 +1613,7 @@ func (c *Config) ValidatePolicerBindings() error {
 		if iface == nil {
 			return fmt.Errorf("missing class-of-service interface %s", ifName)
 		}
-		if p := c.ClassOfService.TrafficControlProfiles[iface.OutputTrafficControlProfile]; p != nil && (p.PolicingRate != 0 || p.SchedulerMap == LinuxHTBEF) {
+		if p := c.ClassOfService.TrafficControlProfiles[iface.OutputTrafficControlProfile]; p != nil && (p.PolicingRate != 0 || UsesHTB(p.SchedulerMap)) {
 			port := c.Interfaces[ifName]
 			if port == nil || port.Aggregate != "" || port.LACP || port.Units[0] == nil || port.Units[0].VLANID != 0 {
 				return fmt.Errorf("output traffic control requires an untagged routed physical interface: %s", ifName)
