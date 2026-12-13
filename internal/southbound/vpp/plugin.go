@@ -38,6 +38,7 @@ type VPPPlugin struct {
 	ifaceIndex  map[string]uint32
 	etherUndo   []func(context.Context) error
 	filters     map[string][]pkgvpp.AppliedFilter
+	flow        flowState
 	counterPath string
 	checkpoint  counterCheckpoint
 	bonds       map[string][]string
@@ -210,6 +211,22 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 	if err := p.validateEVPNChanges(diff); err != nil {
 		return err
 	}
+	if diff.NAT64Changed {
+		if err := diff.NewConfig.ToLegacyConfig().ValidateNAT64(); err != nil {
+			return err
+		}
+		if _, ok := p.client.(pkgvpp.NAT64Client); !ok {
+			return errors.New("VPP NAT64 unavailable")
+		}
+	}
+	if diff.NAT44Changed {
+		if err := diff.NewConfig.ToLegacyConfig().ValidateNAT44(); err != nil {
+			return err
+		}
+		if _, ok := p.client.(pkgvpp.NAT44Client); !ok {
+			return errors.New("VPP NAT44 unavailable")
+		}
+	}
 	if diff.IPFIXChanged {
 		if err := diff.NewConfig.ToLegacyConfig().ValidateIPFIX(); err != nil {
 			return err
@@ -289,6 +306,12 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		diff = engine.ComputeDiff(expandUnits(diff.OldConfig), expandUnits(diff.NewConfig))
 	}
 
+	// Retire the old classifier before its interface index can disappear.
+	if p.flow.binding != flowBindingFor(diff.NewConfig) {
+		if err := p.changeFlowRates(ctx, flowState{}, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+	}
 	// 1. Create new interfaces
 	added := portOrder(diff.InterfacesAdded, false)
 	for _, name := range added {
@@ -383,6 +406,16 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
+	if diff.NAT64Changed {
+		if err := p.applyNAT64(ctx, diff, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, fmt.Errorf("update NAT64: %w", err), rollbackOps)
+		}
+	}
+	if diff.NAT44Changed {
+		if err := p.applyNAT44(ctx, diff, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, fmt.Errorf("update NAT44: %w", err), rollbackOps)
+		}
+	}
 	if diff.IPFIXChanged {
 		if err := p.applyIPFIX(ctx, diff, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("update IPFIX: %w", err), rollbackOps)
@@ -424,7 +457,13 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
-	if ether || diff.IPFIXChanged || diff.ClassOfServiceChanged {
+	if p.flow.binding != flowBindingFor(diff.NewConfig) {
+		old := p.flow
+		binding := flowBindingFor(diff.NewConfig)
+		p.flow = flowState{binding: binding, recoverRates: p.resumeEVPN && binding.peer != ""}
+		rollbackOps = append(rollbackOps, func(context.Context) error { p.flow = old; return nil })
+	}
+	if ether || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps
 		p.checkpointCounters(ctx)
 	}

@@ -1,4 +1,4 @@
-# arca-router 設定仕様（v0.15.x）
+# arca-router 設定仕様（v0.16.x）
 
 このドキュメントは arca-router の設定構文とセマンティクスを定義します。
 
@@ -34,7 +34,7 @@ arca-router は Junos 風の `set` コマンド構文を採用しています。
 
 この仕様で扱うコマンド名は `arca-routerd` と `arca` のみです。廃止済みの command entrypoint はメンテナンス対象外です。
 
-> v0.15.x は VPP 26.10 系が必須です。更新前に以下を実施してください。
+> v0.16.x は VPP 26.10 系が必須です。更新前に以下を実施してください。
 >
 > 1. [互換性を確認する](docs/compatibility.md)
 > 2. [設定をバックアップする](docs/operations/maintenance.ja.md)
@@ -1442,6 +1442,7 @@ sudo vppctl show interface addr
 
 ## バージョン履歴
 
+- **v0.16.x**: RPKI、IPv4 FlowSpec、NAT44、NAT64
 - **v0.15.x**: IPFIX、送信元別の通信量集計、出力ポリシング、DSCP マーキング、AF_PACKET シェーピング
 - **v0.14.x**: EVPN タグ付き収容、VRF ごとの L3 VLAN、LACP active/passive、IPv4・IPv6 ステートレスフィルター
 - **v0.13.x**: VPP の自動復旧、デュアルスタック Symmetric IRB に対応した動的 EVPN/VXLAN

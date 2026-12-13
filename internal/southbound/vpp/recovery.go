@@ -37,6 +37,9 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 				}
 			} else {
 				p.syncEVPN(ctx, read)
+				if err := p.syncFlowSpec(ctx, eng, frr.ReadFlowSpec); err != nil && ctx.Err() == nil {
+					p.log.Warn("FlowSpec reconciliation failed", "error", err)
+				}
 				p.mu.Lock()
 				p.checkpointCounters(ctx)
 				p.mu.Unlock()
@@ -127,6 +130,7 @@ func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid 
 	p.qosCapabilities = next.qosCapabilities
 	p.ifaceIndex = next.ifaceIndex
 	p.filters, p.bonds, p.etherUndo = next.filters, next.bonds, nil
+	p.flow = next.flow
 	p.vxlanIfIndex = next.vxlanIfIndex
 	p.appliedAddrs = next.appliedAddrs
 	p.removedInterfaces = next.removedInterfaces

@@ -363,6 +363,21 @@ func (c *Client) ReleaseLock(ctx context.Context, sessionID string) error {
 
 // --- State queries ---
 
+type NAT44Info = apiv1.GetNAT44Response
+type NAT64Info = apiv1.GetNAT64Response
+
+func (c *Client) GetNAT64(ctx context.Context, detail bool) (*NAT64Info, error) {
+	ctx, cancel := contextWithDefaultTimeout(ctx)
+	defer cancel()
+	return c.state.GetNAT64(ctx, &apiv1.GetNAT64Request{IncludeSessions: detail})
+}
+
+func (c *Client) GetNAT44(ctx context.Context, detail bool) (*NAT44Info, error) {
+	ctx, cancel := contextWithDefaultTimeout(ctx)
+	defer cancel()
+	return c.state.GetNAT44(ctx, &apiv1.GetNAT44Request{IncludeSessions: detail})
+}
+
 // GetInterfaces returns interface operational state.
 func (c *Client) GetInterfaces(ctx context.Context, nameFilter string) ([]InterfaceInfo, error) {
 	ctx, cancel := contextWithDefaultTimeout(ctx)
@@ -435,11 +450,25 @@ func (c *Client) GetBGPSummaryText(ctx context.Context) (string, error) {
 	return resp.GetOutput(), nil
 }
 
-// GetBGPNeighborText returns FRR BGP neighbor detail output.
-func (c *Client) GetBGPNeighborText(ctx context.Context, peerAddress string) (string, error) {
+func (c *Client) GetOriginValidation(ctx context.Context, prefix string, asn uint32) (string, error) {
 	ctx, cancel := contextWithDefaultTimeout(ctx)
 	defer cancel()
-	resp, err := c.diagnostic.GetBGPNeighborText(ctx, &apiv1.GetBGPNeighborTextRequest{PeerAddress: peerAddress})
+	resp, err := c.diagnostic.GetOriginValidation(ctx, &apiv1.GetOriginValidationRequest{Prefix: prefix, OriginAs: asn})
+	if err != nil {
+		return "", err
+	}
+	return resp.GetValidationState(), nil
+}
+
+// GetBGPNeighborText returns FRR BGP neighbor detail output.
+func (c *Client) GetBGPNeighborText(ctx context.Context, peerAddress string) (string, error) {
+	return c.GetBGPRoutesText(ctx, peerAddress, "")
+}
+
+func (c *Client) GetBGPRoutesText(ctx context.Context, peerAddress, view string) (string, error) {
+	ctx, cancel := contextWithDefaultTimeout(ctx)
+	defer cancel()
+	resp, err := c.diagnostic.GetBGPNeighborText(ctx, &apiv1.GetBGPNeighborTextRequest{PeerAddress: peerAddress, RouteView: view})
 	if err != nil {
 		return "", err
 	}

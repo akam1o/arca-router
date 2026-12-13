@@ -1,18 +1,19 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.15.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.16.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.15 supports direct, preflighted upgrades from:
+v0.16 supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
 - v0.12.x
 - v0.13.x
 - v0.14.x
+- v0.15.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.15.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.16.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -21,7 +22,7 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.15 retains SQLite schema 2 and VPP 26.10. Enable `flowprobe` for IPFIX
+v0.16 retains SQLite schema 2 and VPP 26.10. Enable `flowprobe` for IPFIX
 and `policer` for output policing. Review the [scheduler prerequisites](configuration/advanced.md#qos)
 if using `linux-htb` or `linux-htb-ef`, which now select active schedulers.
 Remove managed traffic policies and export settings before downgrading.
@@ -40,7 +41,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.15.0-*.deb
+  ./arca-router_0.16.0-*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -73,6 +74,190 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. `mgmtd` is not used. `frr-pythontools` is required on Debian; on RHEL `frr-reload.py` ships with the `frr` package. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
+
+## NAT64 lab (v0.16 development)
+
+On Debian 13 with VPP `26.10.0-27~g69027bb09`, an IPv6-only client
+sent UDP from `[2001:db8:64::2]:8000` to `[64:ff9b::c633:6402]:9000`.
+An IPv4 server at `198.51.100.2:9000` checked the translated source
+address `198.51.100.10` and echoed the payload. The client checked the
+IPv6 reply source and payload. The CLI reported one binding and one
+session, retaining translated port 63327 across `arca-routerd` SIGKILL
+and SQLite recovery. The port is allocated dynamically.
+
+With an eight-second UDP timeout, both counts reached zero within 20
+seconds. The lab changed the timeout to 300 seconds, tested translation
+again, rolled back and verified the original timeout. Replacing VPP
+restored the pool with an empty session table. After reattaching the
+TAPs, a fresh UDP exchange succeeded and both counts returned to one.
+Deleting the configuration removed the pool.
+
+Run on a disposable Linux host with the binaries outside `/tmp`:
+
+```bash
+sudo env ARCA_RPKI_DAEMON="$(command -v arca-routerd)" ARCA_RPKI_CLI="$(command -v arca)" \
+  unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
+  python3 scripts/rpki-lab.py --nat64 --exhaust
+```
+
+With `--exhaust`, one VPP thread and one IPv4 pool address, 64,511
+distinct UDP source ports received replies. A new binding timed out
+while an existing binding still carried replies. The CLI reported
+64,511 bindings and 64,511 sessions, limiting detail to 256 rows.
+Omit `--exhaust` for the shorter test.
+
+## NAT44-ED lab (v0.16 development)
+
+On Debian 13 with VPP `26.10.0-27~g69027bb09`, two isolated Linux
+namespaces use separate TAPs. The outside host has no route back to
+the inside subnet. It checks that UDP from `10.0.0.2:8000` arrives at
+`198.51.100.2:9000` from `198.51.100.10`, then echoes the payload.
+The inside host checks both the payload and the reply endpoint.
+
+The CLI showed one active translation before and after `arca-routerd`
+SIGKILL and SQLite recovery. After the eight-second UDP timeout the
+pool showed zero active sessions, packets and bytes. With the timeout
+changed to 30 seconds, 64 flows received replies (128 packets, 4,224
+bytes); the 65th timed out. Rollback restored the eight-second timeout.
+Replacing VPP restored the pool configuration with an empty session table.
+Deleting `forwarding-options nat44` disabled NAT44-ED.
+
+Add `--exhaust` to test UDP port exhaustion separately. With one VPP
+thread, a 65,536-session limit, one pool address and one remote endpoint,
+all 64,512 UDP ports (1024–65535) received replies. A second inside
+address could not open a new translation. VPP reported `out of ports`
+and an existing translation still received a reply. The pool showed
+64,512 active sessions, 129,026 packets and 4,128,832 bytes.
+
+Run on a disposable Linux host with the binaries outside `/tmp`:
+
+```bash
+sudo env ARCA_RPKI_DAEMON="$(command -v arca-routerd)" ARCA_RPKI_CLI="$(command -v arca)" \
+  unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
+  python3 scripts/rpki-lab.py --nat44
+```
+
+## IPv4 FlowSpec lab (v0.16 development)
+
+On Debian 13 with FRR 10.3 and VPP `26.10.0-27~g69027bb09`, an isolated
+BGP speaker advertises ICMP rules to `198.51.100.1/32`. A separate TAP
+sends probes through the VPP classifier and input ACL. The static filter
+denies `.3` and permits `.4`. An output policer on the same interface
+changes from 10 to 12 Mbit/s while the ingress rate limit is active.
+
+Each burst uses 100 probes with 1,024 bytes of ICMP data. The lab compares
+the reply count with the advertised rate over the measured send interval,
+including a 2,048-byte burst. Every missing reply must correspond to a
+VPP `violate` increment. The control source must receive all 100 replies.
+
+The static deny counter advanced from 1 to 11. Two simultaneous rules
+matched sources `198.51.100.2/32` and `198.51.100.5/32`. The lab probed
+the second classifier after each restart.
+
+| Event | Ingress rate | Replies out of 100 |
+| --- | --- | ---: |
+| Replace discard with 8,000 bytes/s | 64 kbit/s | 14 |
+| Kill and restart `arca-routerd` with SQLite | 64 kbit/s | 14 |
+| Update to 32,000 bytes/s | 256 kbit/s | 50 |
+| Replace VPP and recreate the tagged TAP | 256 kbit/s | 49 |
+| Withdraw via MP_UNREACH | No limit | 100 |
+| Re-advertise and delete `protocols bgp flowspec` | No limit | 100 |
+
+These are post-recovery measurements, not a guarantee of uninterrupted
+enforcement during process replacement.
+
+Run on a disposable Linux host with the binaries outside `/tmp`:
+
+```bash
+sudo env ARCA_RPKI_DAEMON="$(command -v arca-routerd)" ARCA_RPKI_CLI="$(command -v arca)" \
+  unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
+  python3 scripts/rpki-lab.py --flowspec
+```
+
+This mode shares the RPKI lab's isolation and BGP setup. It does not
+require the RPKI module.
+
+## RPKI origin validation lab (v0.16 development)
+
+Debian 12 (FRR 8.4.4) and Debian 13 (FRR 10.3) passed the same test
+with `frr-rpki-rtrlib`, isolated `zebra` and `bgpd`, and the real
+`arca-routerd` and `arca` binaries. Each peer advertised its prefix once:
+`203.0.113.0/24` and `2001:db8:2::/48`, both from AS 65002. The lab
+checked the current validation state, per-peer routes, Linux FIB and ICMP.
+
+| Change | State | IPv4 and IPv6 |
+| --- | --- | --- |
+| Authorize AS 65002 | valid | Accepted, reachable |
+| Replace with AS 65003 | invalid | Filtered, unreachable |
+| Withdraw both records and refresh inbound routes | unknown | Accepted, reachable |
+| Restore AS 65002 | valid | Accepted, reachable |
+| Reconnect and resync with AS 65003 | invalid | Filtered, unreachable |
+| Commit an explicit permit for invalid paths | invalid | Accepted, reachable |
+| `rollback 1` | invalid | Filtered, unreachable |
+
+Both Debian hosts passed all seven rows using VPP `26.10.0-27~g69027bb09`
+with Linux forwarding disabled after every commit and rollback. For each
+family, accepted paths appeared in both FIBs and carried traffic; rejected
+paths remained in the received view but disappeared from both FIBs.
+
+The fast test invokes the inbound refresh helper after record withdrawal.
+It also checks reachability during an RTR disconnect with a two-second
+retry interval. By default the traffic uses a Linux veth pair.
+
+Set `ARCA_RPKI_VPP=1` to put the BGP speaker and a dual-stack probe
+host on separate VPP TAPs. Linux forwarding is disabled on the router.
+The lab uses `linux_cp_plugin.so`, `linux_nl_plugin.so` and `lcp-sync`
+to import routes from zebra, checks both VPP FIBs and sends end-to-end
+ICMP probes. Run on a disposable Linux host with Python 3.11+, FRR,
+`frr-reload.py`, the RPKI module and VPP 26.10:
+
+```sh
+go test -c -o ./rpki.test ./pkg/frr
+sudo env ARCA_RPKI_LAB="$PWD/scripts/rpki-lab.py" ARCA_RPKI_VPP=1 \
+  ARCA_RPKI_DAEMON="$(command -v arca-routerd)" ARCA_RPKI_CLI="$(command -v arca)" \
+  ./rpki.test -test.run '^TestRPKILab$' -test.v
+```
+
+Keep the executables outside `/tmp`. Omit `ARCA_RPKI_VPP` and both
+binary variables to run the FRR file applier directly without the
+CLI change and rollback steps.
+
+For the long tests, add one of these environment variables to the
+`sudo env` command and pass `-test.timeout 20m` to `rpki.test`:
+
+- `ARCA_RPKI_LONG=timer` withdraws the covering records and waits for
+  the daemon's five-minute timer instead of calling the helper.
+- `ARCA_RPKI_LONG=expiry` closes the RTR listener after changing the
+  authorized origin. The RTR v1 End of Data advertises a 300-second
+  refresh, two-second retry and 600-second expiry. Keep the listener
+  offline until the third five-minute refresh, then check for a Reset
+  Query before returning a new full table.
+
+The peer sends BGP keepalives throughout. A private mount records the
+daemon's `vtysh` arguments and timestamps while executing the real
+binary. Neither test changes the system clock.
+
+On Debian 13 / FRR 10.3, the timer test recorded both IPv4 and IPv6
+`clear bgp … soft in` calls at the first five-minute tick. With no new
+BGP announcements, both retained paths were accepted as `unknown`
+after VRP withdrawal and changed to `valid` when the VRPs returned.
+
+The Debian 13 expiry run used FRR 10.3, RTRlib 0.8.0 and VPP
+`26.10.0-27~g69027bb09`. The cache authorized AS 65003 while the
+peer continued advertising AS 65002. Times below start at the last
+RTR update, not at daemon startup.
+
+| Elapsed | Observation for IPv4 and IPv6 |
+| --- | --- |
+| 310 s and 585 s | Both paths remained filtered and neither probe crossed VPP. |
+| 600.6 s | RTRlib logged removal of the expired prefix records. |
+| After the third five-minute tick, still offline | Both paths were `unknown`, installed in both FIBs and reachable through VPP. |
+| 904.7 s | RTRlib sent a Reset Query. A full table authorizing AS 65002 restored `valid` and both probes succeeded. |
+
+The second scheduled refresh preceded record expiry. The third refresh
+checked the retained paths without a new BGP announcement. The test
+policy accepts `unknown`; a policy rejecting it would give a different
+forwarding result.
 
 ## Traffic management lab (v0.15 development)
 

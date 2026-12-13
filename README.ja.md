@@ -17,7 +17,10 @@ arca-router は、高速パケット転送を担う VPP（Vector Packet Processi
 - [既存のルータをアップグレードする](docs/operations/maintenance.ja.md)
 - [マニュアル一覧](docs/README.ja.md)
 
-> **v0.15.x** — VPP **26.10 系** が必須です。`arca-routerd` は接続時にほかの系列を拒否します。[動的 EVPN/VXLAN の検証手順](docs/vxlan-lab.ja.md)を参照してください。
+> **v0.16.x** — VPP **26.10 系** が必須です。`arca-routerd` は接続時にほかの系列を拒否します。[動的 EVPN/VXLAN の検証手順](docs/vxlan-lab.ja.md)を参照してください。
+
+経路起点の検証と受信制御には [RPKI と IPv4 FlowSpec](docs/configuration/bgp.ja.md) を使用できます。
+アドレス変換は [NAT44 と NAT64](docs/configuration/advanced.ja.md) を参照してください。
 
 IPFIX と `arca show top-talkers` で通信量の多い送信元を確認できます。[帯域制御](docs/configuration/advanced.ja.md#qos)は VPP の出力ポリシングと、AF_PACKET ポートでの Linux による 2 クラスのシェーピングに対応しています。
 

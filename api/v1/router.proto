@@ -64,6 +64,8 @@ service SessionService {
 service StateService {
   // GetInterfaces returns interface operational state.
   rpc GetInterfaces(GetInterfacesRequest) returns (GetInterfacesResponse);
+  rpc GetNAT44(GetNAT44Request) returns (GetNAT44Response);
+  rpc GetNAT64(GetNAT64Request) returns (GetNAT64Response);
 
   // GetRoutes returns the routing table.
   rpc GetRoutes(GetRoutesRequest) returns (GetRoutesResponse);
@@ -141,6 +143,7 @@ service DiagnosticService {
 
   // GetBGPNeighborText returns FRR BGP neighbor detail output for diagnostic display.
   rpc GetBGPNeighborText(GetBGPNeighborTextRequest) returns (GetBGPNeighborTextResponse);
+  rpc GetOriginValidation(GetOriginValidationRequest) returns (GetOriginValidationResponse);
 
   // GetOSPFNeighborsText returns FRR OSPF neighbor output for diagnostic display.
   rpc GetOSPFNeighborsText(GetOSPFNeighborsTextRequest) returns (GetOSPFNeighborsTextResponse);
@@ -287,6 +290,30 @@ message ReleaseLockResponse {}
 
 // --- State messages ---
 
+message GetNAT44Request { bool include_sessions = 1; }
+message GetNAT44Response {
+  uint32 session_limit_per_thread = 1;
+  uint32 udp_timeout = 2;
+  repeated NAT44PoolAddress pool = 3;
+  repeated NAT44Session sessions = 4;
+  bool truncated = 5;
+}
+message NAT44PoolAddress {
+  string address = 1;
+  uint64 active_sessions = 2;
+  uint64 packets = 3;
+  uint64 bytes = 4;
+}
+message NAT44Session {
+  string inside = 1;
+  string outside = 2;
+  string remote = 3;
+  uint32 protocol = 4;
+  uint64 packets = 5;
+  uint64 bytes = 6;
+  uint64 idle_seconds = 7;
+}
+
 message GetInterfacesRequest {
   string name_filter = 1;  // optional: filter by interface name
 }
@@ -398,10 +425,21 @@ message GetBGPSummaryTextResponse {
 
 message GetBGPNeighborTextRequest {
   string peer_address = 1;
+  // Empty for neighbor detail, or routes, received-routes, filtered-routes.
+  string route_view = 2;
 }
 
 message GetBGPNeighborTextResponse {
   string output = 1;
+}
+
+message GetOriginValidationRequest {
+  string prefix = 1;
+  uint32 origin_as = 2;
+}
+
+message GetOriginValidationResponse {
+  string validation_state = 1;
 }
 
 message GetOSPFNeighborsTextRequest {
@@ -644,4 +682,23 @@ message CommitDetail {
   string message = 4;
   bool is_rollback = 5;
   string config_text = 6;
+}
+
+message GetNAT64Request { bool include_sessions = 1; }
+message GetNAT64Response {
+  uint32 udp_timeout = 1;
+  repeated NAT64PoolAddress pool = 2;
+  repeated NAT64Session sessions = 3;
+  bool truncated = 4;
+}
+message NAT64PoolAddress {
+  string address = 1;
+  uint64 bindings = 2;
+  uint64 sessions = 3;
+}
+message NAT64Session {
+  uint32 protocol = 1;
+  string inside = 2;
+  string translated = 3;
+  string remote_address = 4;
 }

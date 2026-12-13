@@ -116,12 +116,16 @@ Show subcommands:
   top-talkers --listen IP:port --exporter IP [--duration 30s] [--limit 10]
                               Rank IPFIX sources by ingress and VRF
   interfaces                  Show interface status
+  nat44 pool|sessions         Show active NAT44 translations and per-address totals
+  nat64 pool|sessions         Show NAT64 bindings and IPv6-to-IPv4 sessions
   interfaces <name>           Show specific interface details
   routing-instances [name]    Show routing-instance table mapping
   routes [prefix <cidr>] [protocol <proto>] Show route status
   bgp neighbors               Show BGP neighbor status
   bgp summary                 Show raw BGP summary
   bgp neighbor <ip>           Show raw BGP neighbor details
+  bgp neighbor <ip> routes|received-routes|filtered-routes
+  bgp validation <prefix> <asn>  Check current RPKI origin state
   ospf neighbor               Show OSPFv2 neighbors
   ospf3 neighbor              Show OSPFv3 neighbors
   vrrp                        Show VRRP status
@@ -350,6 +354,18 @@ func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFl
 		fmt.Println(text)
 		return ExitSuccess
 
+	case "nat64":
+		if err := showNAT64(ctx, client, args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			return ExitOperationError
+		}
+		return ExitSuccess
+	case "nat44":
+		if err := showNAT44(ctx, client, args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			return ExitOperationError
+		}
+		return ExitSuccess
 	case "interfaces":
 		nameFilter := ""
 		if len(args) > 1 {
@@ -393,10 +409,16 @@ func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFl
 
 	case "bgp":
 		if len(args) < 2 {
-			fmt.Fprintf(os.Stderr, "Error: 'show bgp' requires a subcommand (neighbors, summary, or neighbor)\n")
+			fmt.Fprintf(os.Stderr, "Error: 'show bgp' requires a subcommand (neighbors, summary, neighbor, or validation)\n")
 			return ExitUsageError
 		}
 		switch args[1] {
+		case "validation":
+			if err := showOriginValidation(ctx, client, args[2:]); err != nil {
+				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+				return ExitOperationError
+			}
+			return ExitSuccess
 		case "neighbors":
 			if len(args) > 2 {
 				fmt.Fprintf(os.Stderr, "Error: 'show bgp neighbors' does not accept extra arguments\n")
@@ -418,11 +440,15 @@ func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFl
 			printCommandOutput(output)
 			return ExitSuccess
 		case "neighbor":
-			if len(args) < 3 {
-				fmt.Fprintf(os.Stderr, "Error: 'show bgp neighbor' requires an IP address\n")
+			if len(args) < 3 || len(args) > 4 {
+				fmt.Fprintf(os.Stderr, "Error: show bgp neighbor <ip> [routes|received-routes|filtered-routes]\n")
 				return ExitUsageError
 			}
-			output, err := client.GetBGPNeighborText(ctx, args[2])
+			view := ""
+			if len(args) == 4 {
+				view = args[3]
+			}
+			output, err := client.GetBGPRoutesText(ctx, args[2], view)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 				return ExitOperationError

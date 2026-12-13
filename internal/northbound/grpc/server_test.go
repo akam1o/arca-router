@@ -1402,6 +1402,14 @@ func TestOperationalStateEndpointsReadVPPAndFRR(t *testing.T) {
 	if output, err := srv.GetBGPNeighborText(ctx, "192.0.2.1"); err != nil || output != "show bgp neighbor 192.0.2.1\n" {
 		t.Fatalf("GetBGPNeighborText() = %q, %v", output, err)
 	}
+	if output, err := srv.GetBGPRoutesText(ctx, "2001:db8::1", "filtered-routes"); err != nil || output != "show bgp ipv6 unicast neighbors 2001:db8::1 filtered-routes\n" {
+		t.Fatalf("filtered routes = %q, %v", output, err)
+	}
+	for _, pair := range [][2]string{{"192.0.2.1", "routes json"}, {"fe80::1%eth0", "received-routes"}} {
+		if _, err := srv.GetBGPRoutesText(ctx, pair[0], pair[1]); err == nil {
+			t.Fatalf("accepted %v", pair)
+		}
+	}
 	if output, err := srv.GetOSPFNeighborsText(ctx, ""); err != nil || output != "show ip ospf neighbor\n" {
 		t.Fatalf("GetOSPFNeighborsText() = %q, %v", output, err)
 	}
@@ -1417,8 +1425,8 @@ func TestOperationalStateEndpointsReadVPPAndFRR(t *testing.T) {
 	if output, err := srv.GetBFDText(ctx, "192.0.2.2", false, true); err != nil || output != "show bfd peer 192.0.2.2 counters\n" {
 		t.Fatalf("GetBFDText(peer counters) = %q, %v", output, err)
 	}
-	if len(commands) != 9 {
-		t.Fatalf("vtysh commands = %v, want 9 commands", commands)
+	if len(commands) != 10 {
+		t.Fatalf("vtysh commands = %v, want 10 commands", commands)
 	}
 	if _, err := srv.GetRouteText(ctx, "rip", ""); err == nil || !strings.Contains(err.Error(), "invalid route protocol") {
 		t.Fatalf("GetRouteText(invalid) error = %v, want invalid protocol", err)

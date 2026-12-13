@@ -115,6 +115,37 @@ func toSetCommandsWithError(cfg *Config, opts serializeOptions) (string, error) 
 	writeChassis(&b, cfg.Chassis)
 	writeInterfaces(&b, cfg.Interfaces)
 	cfg.Firewall.write(&b)
+	if n := cfg.NAT64; n != nil {
+		if n.Inside != "" {
+			writeLine(&b, "set forwarding-options nat64 inside-interface %s", n.Inside)
+		}
+		if n.Outside != "" {
+			writeLine(&b, "set forwarding-options nat64 outside-interface %s", n.Outside)
+		}
+		for _, a := range n.Pool {
+			writeLine(&b, "set forwarding-options nat64 pool-address %s", a)
+		}
+		if n.UDPTimeout != 0 {
+			writeLine(&b, "set forwarding-options nat64 udp-timeout %d", n.UDPTimeout)
+		}
+	}
+	if n := cfg.NAT44; n != nil {
+		if n.Inside != "" {
+			writeLine(&b, "set forwarding-options nat44 inside-interface %s", n.Inside)
+		}
+		if n.Outside != "" {
+			writeLine(&b, "set forwarding-options nat44 outside-interface %s", n.Outside)
+		}
+		for _, a := range n.Pool {
+			writeLine(&b, "set forwarding-options nat44 pool-address %s", a)
+		}
+		if n.Sessions != 0 {
+			writeLine(&b, "set forwarding-options nat44 session-limit %d", n.Sessions)
+		}
+		if n.UDPTimeout != 0 {
+			writeLine(&b, "set forwarding-options nat44 udp-timeout %d", n.UDPTimeout)
+		}
+	}
 	if f := cfg.IPFIX; f != nil {
 		writeLine(&b, "set forwarding-options ipfix source-address %s", f.Source)
 		writeLine(&b, "set forwarding-options ipfix collector-address %s", f.Collector)
@@ -550,6 +581,12 @@ func writeBGP(b *strings.Builder, bgp *BGPConfig) {
 	if bgp == nil {
 		return
 	}
+	if bgp.FlowPeer != "" {
+		writeLine(b, "set protocols bgp flowspec neighbor %s input-interface %s", bgp.FlowPeer, bgp.FlowInput)
+	}
+	if bgp.RPKICache != "" {
+		writeLine(b, "set protocols bgp rpki-cache %s", bgp.RPKICache)
+	}
 	for _, groupName := range sortedKeys(bgp.Groups) {
 		group := bgp.Groups[groupName]
 		if group == nil {
@@ -679,6 +716,9 @@ func writePolicyTerm(b *strings.Builder, policyName string, term *PolicyTerm) {
 		}
 		if term.From.Neighbor != "" {
 			writeLine(b, "%s from neighbor %s", base, term.From.Neighbor)
+		}
+		if term.From.ValidationState != "" {
+			writeLine(b, "%s from validation-state %s", base, term.From.ValidationState)
 		}
 		if term.From.ASPath != "" {
 			writeLine(b, "%s from as-path %s", base, EscapeValue(term.From.ASPath))

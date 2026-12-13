@@ -15,6 +15,8 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 	c := NewRouterConfig()
 	c.Firewall = old.Firewall.Clone()
 	c.IPFIX = old.IPFIX.Clone()
+	c.NAT44 = old.NAT44.Clone()
+	c.NAT64 = old.NAT64.Clone()
 
 	// System
 	if old.System != nil {
@@ -123,7 +125,10 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 
 		if old.Protocols.BGP != nil {
 			c.Protocols.BGP = &BGPConfig{
-				Groups: make(map[string]*BGPGroup),
+				RPKICache: old.Protocols.BGP.RPKICache,
+				FlowPeer:  old.Protocols.BGP.FlowPeer,
+				FlowInput: old.Protocols.BGP.FlowInput,
+				Groups:    make(map[string]*BGPGroup),
 			}
 			for gName, g := range old.Protocols.BGP.Groups {
 				bg := &BGPGroup{
@@ -210,10 +215,11 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 				term := &PolicyTerm{Name: t.Name}
 				if t.From != nil {
 					term.From = &PolicyMatchConditions{
-						PrefixLists: append([]string{}, t.From.PrefixLists...),
-						Protocol:    t.From.Protocol,
-						Neighbor:    t.From.Neighbor,
-						ASPath:      t.From.ASPath,
+						PrefixLists:     append([]string{}, t.From.PrefixLists...),
+						Protocol:        t.From.Protocol,
+						Neighbor:        t.From.Neighbor,
+						ASPath:          t.From.ASPath,
+						ValidationState: t.From.ValidationState,
 					}
 				}
 				if t.Then != nil {
@@ -424,6 +430,8 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 	old := config.NewConfig()
 	old.Firewall = c.Firewall.Clone()
 	old.IPFIX = c.IPFIX.Clone()
+	old.NAT44 = c.NAT44.Clone()
+	old.NAT64 = c.NAT64.Clone()
 
 	// System
 	if c.System != nil {
@@ -526,7 +534,10 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 		}
 		if c.Protocols.BGP != nil {
 			old.Protocols.BGP = &config.BGPConfig{
-				Groups: make(map[string]*config.BGPGroup),
+				RPKICache: c.Protocols.BGP.RPKICache,
+				FlowPeer:  c.Protocols.BGP.FlowPeer,
+				FlowInput: c.Protocols.BGP.FlowInput,
+				Groups:    make(map[string]*config.BGPGroup),
 			}
 			for gName, g := range c.Protocols.BGP.Groups {
 				bg := &config.BGPGroup{
@@ -615,10 +626,11 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 				term := &config.PolicyTerm{Name: t.Name}
 				if t.From != nil {
 					term.From = &config.PolicyMatchConditions{
-						PrefixLists: append([]string{}, t.From.PrefixLists...),
-						Protocol:    t.From.Protocol,
-						Neighbor:    t.From.Neighbor,
-						ASPath:      t.From.ASPath,
+						PrefixLists:     append([]string{}, t.From.PrefixLists...),
+						Protocol:        t.From.Protocol,
+						Neighbor:        t.From.Neighbor,
+						ASPath:          t.From.ASPath,
+						ValidationState: t.From.ValidationState,
 					}
 				}
 				if t.Then != nil {

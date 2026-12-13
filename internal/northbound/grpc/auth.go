@@ -38,6 +38,8 @@ var grpcMethodOperations = map[string]string{
 	"/arca.router.v1.SessionService/ReleaseLock":   "unlock",
 
 	"/arca.router.v1.StateService/GetInterfaces":             "get",
+	"/arca.router.v1.StateService/GetNAT44":                  "get",
+	"/arca.router.v1.StateService/GetNAT64":                  "get",
 	"/arca.router.v1.StateService/GetRoutes":                 "get",
 	"/arca.router.v1.StateService/GetBGPNeighbors":           "get",
 	"/arca.router.v1.StateService/GetOSPFNeighbors":          "get",
@@ -56,6 +58,7 @@ var grpcMethodOperations = map[string]string{
 	"/arca.router.v1.DiagnosticService/GetRouteText":         "get",
 	"/arca.router.v1.DiagnosticService/GetBGPSummaryText":    "get",
 	"/arca.router.v1.DiagnosticService/GetBGPNeighborText":   "get",
+	"/arca.router.v1.DiagnosticService/GetOriginValidation":  "get",
 	"/arca.router.v1.DiagnosticService/GetOSPFNeighborsText": "get",
 	"/arca.router.v1.DiagnosticService/GetVRRPText":          "get",
 	"/arca.router.v1.DiagnosticService/GetBFDText":           "get",

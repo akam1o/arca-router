@@ -1,6 +1,14 @@
 # Changelog
 
-## v0.15.0 - Traffic management and visibility (current)
+## v0.16.0 - Internet Edge (current)
+
+- **RPKI**: match IPv4 and IPv6 BGP imports on `valid`, `invalid` or `unknown`. Inspect received and filtered paths and check prefix origins with `arca show bgp validation`.
+- **IPv4 FlowSpec**: accept discard and rate-limit rules from one trusted peer on a filtered ingress port. See the [BGP guide](docs/configuration/bgp.md).
+- **NAT44 and NAT64**: configure NAT44-ED or stateful NAT64 with `64:ff9b::/96`, inspect pools and sessions, and recover configuration after VPP restarts. See the [configuration guide](docs/configuration/advanced.md).
+- **Upgrade**: direct upgrades from v0.15.x retain SQLite schema 2 and VPP 26.10. Enable the FRR RPKI module before configuring an RTR cache. NAT configuration changes clear sessions.
+- **Validation**: [virtual lab results](docs/compatibility.md) cover RTR expiry, dual-stack forwarding, FlowSpec enforcement, NAT pool exhaustion and recovery.
+
+## v0.15.0 - Traffic management and visibility
 
 - **IPFIX**: export per-packet IPv4 and IPv6 records from multiple untagged ingress ports over IPv4. Rank sources by domain, ingress and VRF with `arca show top-talkers`.
 - **Policing**: apply independent VPP output policers, optionally mark conforming traffic with DSCP and drop excess packets. Reserve the VPP policer pool for arca.

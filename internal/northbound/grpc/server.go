@@ -985,12 +985,32 @@ func (s *Server) GetBGPSummaryText(ctx context.Context) (string, error) {
 	return runOperationalVtyshCommand(ctx, "show bgp summary")
 }
 
+func (s *Server) GetOriginValidation(ctx context.Context, prefix string, asn uint32) (string, error) {
+	return pkgfrr.OriginValidation(ctx, prefix, asn)
+}
+
 // GetBGPNeighborText returns FRR BGP neighbor detail output.
 func (s *Server) GetBGPNeighborText(ctx context.Context, peerAddress string) (string, error) {
-	if _, err := netip.ParseAddr(peerAddress); err != nil {
+	return s.GetBGPRoutesText(ctx, peerAddress, "")
+}
+
+func (s *Server) GetBGPRoutesText(ctx context.Context, peerAddress, view string) (string, error) {
+	addr, err := netip.ParseAddr(peerAddress)
+	if err != nil || addr.Zone() != "" || addr.Is4In6() {
 		return "", fmt.Errorf("invalid BGP neighbor address %q", peerAddress)
 	}
-	return runOperationalVtyshCommand(ctx, "show bgp neighbor "+peerAddress)
+	switch view {
+	case "":
+		return runOperationalVtyshCommand(ctx, "show bgp neighbor "+addr.String())
+	case "routes", "filtered-routes", "received-routes":
+		family := "ipv4"
+		if addr.Is6() {
+			family = "ipv6"
+		}
+		return runOperationalVtyshCommand(ctx, fmt.Sprintf("show bgp %s unicast neighbors %s %s", family, addr, view))
+	default:
+		return "", fmt.Errorf("invalid BGP route view %q", view)
+	}
 }
 
 // GetOSPFNeighborsText returns FRR OSPF neighbor output.
@@ -1778,6 +1798,9 @@ func replacementPrefixes(path []string) []string {
 				}
 			}
 		case "bgp":
+			if len(path) >= 3 && (path[2] == "rpki-cache" || path[2] == "flowspec") {
+				return prefix(3)
+			}
 			if len(path) >= 5 && path[2] == "group" {
 				switch path[4] {
 				case "type", "import", "export":
@@ -1800,6 +1823,9 @@ func replacementPrefixes(path []string) []string {
 		case "interface", "vrf-import", "vrf-export":
 			return nil
 		}
+	}
+	if len(path) >= 4 && path[0] == "forwarding-options" && (path[1] == "nat44" || path[1] == "nat64") && path[2] != "pool-address" {
+		return prefix(3)
 	}
 	if len(path) >= 4 && path[0] == "forwarding-options" && path[1] == "ipfix" {
 		if path[2] == "interface" {
@@ -1830,7 +1856,7 @@ func replacementPrefixes(path []string) []string {
 		if path[5] == "from" {
 			if len(path) >= 8 {
 				switch path[6] {
-				case "protocol", "neighbor", "as-path":
+				case "protocol", "neighbor", "as-path", "validation-state":
 					return prefix(7)
 				}
 			}

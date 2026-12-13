@@ -1,4 +1,4 @@
-# arca-router Configuration Specification (v0.15.x)
+# arca-router Configuration Specification (v0.16.x)
 
 This document specifies the configuration syntax and semantics for arca-router.
 
@@ -34,7 +34,7 @@ arca-router uses Junos-like configuration syntax via `set` commands. Configurati
 
 Only the current command names are part of this specification: `arca-routerd` and `arca`. Obsolete command entrypoints are not maintained.
 
-> v0.15.x requires VPP 26.10. Before upgrading:
+> v0.16.x requires VPP 26.10. Before upgrading:
 >
 > 1. [Check compatibility](docs/compatibility.md)
 > 2. [Back up the configuration](docs/operations/maintenance.md)
@@ -1383,6 +1383,7 @@ sudo vppctl show interface addr
 
 ## Version History
 
+- **v0.16.x**: RPKI origin validation, IPv4 FlowSpec, NAT44 and NAT64
 - **v0.15.x**: IPFIX, top talkers, output policing, DSCP marking and AF_PACKET shaping
 - **v0.14.x**: Tagged EVPN access, per-VRF routed VLANs, active/passive LACP and stateless dual-stack filters
 - **v0.13.x**: Automatic VPP recovery and dynamic EVPN/VXLAN with dual-stack symmetric IRB

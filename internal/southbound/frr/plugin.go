@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"time"
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
@@ -57,7 +58,31 @@ func (p *FRRPlugin) Init(ctx context.Context) error {
 	p.mu.Unlock()
 	go p.runVRRPStatusLoop(statusCtx)
 	go p.runBFDStatusLoop(statusCtx)
+	go p.runOriginRevalidation(statusCtx)
 	return nil
+}
+
+// FRR 10.3's incremental RTR callback skips destinations without any
+// accepted paths. Periodically reconsider those peers' retained routes.
+func (p *FRRPlugin) runOriginRevalidation(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			p.mu.Lock()
+			cfg := p.currentFRRConfig
+			p.mu.Unlock()
+			refresh, cancel := context.WithTimeout(ctx, 30*time.Second)
+			err := pkgfrr.RefreshOriginPolicies(refresh, cfg)
+			cancel()
+			if err != nil && ctx.Err() == nil {
+				p.log.Warn("RPKI inbound refresh failed", slog.Any("error", err))
+			}
+		}
+	}
 }
 
 func (p *FRRPlugin) Close() error {

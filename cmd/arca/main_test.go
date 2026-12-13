@@ -253,6 +253,16 @@ func (f *fakeInteractiveClient) GetRouteText(ctx context.Context, protoFilter, a
 	return f.routeText, nil
 }
 
+func (f *fakeInteractiveClient) GetNAT64(context.Context, bool) (*grpcclient.NAT64Info, error) {
+	return &grpcclient.NAT64Info{}, nil
+}
+func (f *fakeInteractiveClient) GetNAT44(context.Context, bool) (*grpcclient.NAT44Info, error) {
+	return &grpcclient.NAT44Info{}, nil
+}
+func (f *fakeInteractiveClient) GetOriginValidation(context.Context, string, uint32) (string, error) {
+	return "valid", nil
+}
+
 func (f *fakeInteractiveClient) GetBGPSummaryText(ctx context.Context) (string, error) {
 	if f.bgpSummaryText == "" {
 		return "bgp summary output\n", nil
@@ -260,7 +270,7 @@ func (f *fakeInteractiveClient) GetBGPSummaryText(ctx context.Context) (string, 
 	return f.bgpSummaryText, nil
 }
 
-func (f *fakeInteractiveClient) GetBGPNeighborText(ctx context.Context, peerAddress string) (string, error) {
+func (f *fakeInteractiveClient) GetBGPRoutesText(ctx context.Context, peerAddress, view string) (string, error) {
 	if f.bgpNeighborText == "" {
 		return "bgp neighbor output\n", nil
 	}
@@ -1171,7 +1181,7 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 		"upgrade preflight:",
 		"running config: version 7",
 		"running validation: ok",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x",
 		"datastore schema guard: SQLite schema 1-2 accepted",
 		"rollback archive: latest commit 12345678 available",
 		"rollback archive validation: ok",
@@ -1195,8 +1205,8 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	got := strings.Join(upgradeCompatibilityPreflightLines(), "\n")
 	for _, want := range []string{
-		"compatibility phase: v0.15.x VPP 26.10",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x",
+		"compatibility phase: v0.16.x VPP 26.10",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x",
 		"unsupported direct upgrades: v0.9.x and older",
 		"API compatibility: arca.router.v1, arca.telemetry.v1",
 		"datastore schema guard: SQLite schema 1-2 accepted",

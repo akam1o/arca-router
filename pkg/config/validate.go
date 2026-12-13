@@ -34,7 +34,19 @@ func (c *Config) Validate() error {
 		)
 	}
 
+	if err := c.ValidateFlowSpec(); err != nil {
+		return err
+	}
+	if err := c.ValidateRPKI(); err != nil {
+		return err
+	}
 	// Validate system configuration
+	if err := c.ValidateNAT64(); err != nil {
+		return err
+	}
+	if err := c.ValidateNAT44(); err != nil {
+		return err
+	}
 	if err := c.ValidateIPFIX(); err != nil {
 		return err
 	}

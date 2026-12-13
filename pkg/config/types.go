@@ -3,6 +3,8 @@ package config
 // Config represents the complete router configuration
 type Config struct {
 	IPFIX    *IPFIX   `json:"ipfix,omitempty"`
+	NAT44    *NAT44   `json:"nat44,omitempty"`
+	NAT64    *NAT64   `json:"nat64,omitempty"`
 	Firewall Firewall `json:"firewall,omitempty"`
 	// System holds system-level configuration
 	System *SystemConfig `json:"system,omitempty"`
@@ -330,6 +332,9 @@ type VRRPGroup struct {
 
 // BGPConfig represents BGP protocol configuration
 type BGPConfig struct {
+	FlowPeer  string `json:"flowspec-peer,omitempty"`
+	FlowInput string `json:"flowspec-input,omitempty"`
+	RPKICache string `json:"rpki-cache,omitempty"`
 	// Groups holds BGP group configurations
 	Groups map[string]*BGPGroup `json:"groups,omitempty"`
 }
@@ -453,6 +458,7 @@ type PolicyTerm struct {
 
 // PolicyMatchConditions represents match conditions in a policy term
 type PolicyMatchConditions struct {
+	ValidationState string `json:"validation-state,omitempty"`
 	// PrefixLists holds prefix-list names to match
 	PrefixLists []string `json:"prefix-lists,omitempty"`
 

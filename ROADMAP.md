@@ -16,16 +16,6 @@ These versions describe the proposed sequence. Each milestone includes a
 forwarding test so that configuration support can be distinguished from
 working dataplane behavior.
 
-### v0.16.0 - Internet Edge
-
-- Add RPKI origin validation to BGP import policy and expose validation
-  state for accepted and rejected routes.
-- Map BGP FlowSpec rules to VPP filters and policers. Remove the associated
-  dataplane rules on withdrawal.
-- Add NAT44 and NAT64 with session and address-pool statistics.
-- **Verify:** Exercise origin-state changes, FlowSpec withdrawal and
-  bidirectional translation, including pool exhaustion and session expiry.
-
 ### v0.17.0 - Service Provider Routing
 
 - Add IS-IS and LDP, and synchronize label forwarding between FRR and VPP.

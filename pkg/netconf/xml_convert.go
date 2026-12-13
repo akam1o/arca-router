@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,21 +63,26 @@ func ConfigToXML(cfg *config.Config, filter *Filter) ([]byte, error) {
 		}
 	}
 
-	if cfg.IPFIX != nil && (filter == nil || filterMatches(filter, "forwarding-options")) {
-		value := xmlIPFIX{IPFIX: cfg.IPFIX}
-		for _, name := range sortedStringKeys(cfg.IPFIX.Interfaces) {
-			mode := cfg.IPFIX.Interfaces[name]
-			if mode == "inet" {
-				value.IPv4 = append(value.IPv4, name)
-			} else {
-				value.Observations = append(value.Observations, xmlObservation{Name: name, Family: mode})
+	if (cfg.IPFIX != nil || cfg.NAT44 != nil || cfg.NAT64 != nil) && (filter == nil || filterMatches(filter, "forwarding-options")) {
+		var value *xmlIPFIX
+		if cfg.IPFIX != nil {
+			value = &xmlIPFIX{IPFIX: cfg.IPFIX}
+			for _, name := range sortedStringKeys(cfg.IPFIX.Interfaces) {
+				mode := cfg.IPFIX.Interfaces[name]
+				if mode == "inet" {
+					value.IPv4 = append(value.IPv4, name)
+				} else {
+					value.Observations = append(value.Observations, xmlObservation{Name: name, Family: mode})
+				}
 			}
 		}
 		data, err := xml.Marshal(struct {
-			IPFIX   xmlIPFIX `xml:"ipfix"`
-			XMLName xml.Name `xml:"forwarding-options"`
-			NS      string   `xml:"xmlns,attr"`
-		}{IPFIX: value, NS: ArcaConfigNS})
+			IPFIX   *xmlIPFIX     `xml:"ipfix,omitempty"`
+			NAT44   *config.NAT44 `xml:"nat44,omitempty"`
+			NAT64   *config.NAT64 `xml:"nat64,omitempty"`
+			XMLName xml.Name      `xml:"forwarding-options"`
+			NS      string        `xml:"xmlns,attr"`
+		}{IPFIX: value, NAT44: cfg.NAT44, NAT64: cfg.NAT64, NS: ArcaConfigNS})
 		if err != nil {
 			return nil, err
 		}
@@ -902,6 +908,22 @@ func writeBGPXML(buf *bytes.Buffer, bgp *config.BGPConfig) error {
 	buf.WriteString(`    <bgp>`)
 	buf.WriteString("\n")
 
+	if bgp.FlowPeer != "" {
+		for _, leaf := range []struct{ name, value string }{{"flowspec-peer", bgp.FlowPeer}, {"flowspec-input", bgp.FlowInput}} {
+			fmt.Fprintf(buf, "      <%s>", leaf.name)
+			if err := xml.EscapeText(buf, []byte(leaf.value)); err != nil {
+				return err
+			}
+			fmt.Fprintf(buf, "</%s>\n", leaf.name)
+		}
+	}
+	if bgp.RPKICache != "" {
+		buf.WriteString("      <rpki-cache>")
+		if err := xml.EscapeText(buf, []byte(bgp.RPKICache)); err != nil {
+			return err
+		}
+		buf.WriteString("</rpki-cache>\n")
+	}
 	if len(bgp.Groups) > 0 {
 		for _, groupName := range sortedStringKeys(bgp.Groups) {
 			group := bgp.Groups[groupName]
@@ -1728,7 +1750,20 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 			} `xml:"cluster"`
 		} `xml:"chassis"`
 		Firewall []xmlFilter `xml:"firewall>filter"`
-		IPFIX    *struct {
+		NAT44    *struct {
+			Inside     string   `xml:"inside-interface"`
+			Outside    string   `xml:"outside-interface"`
+			Pool       []string `xml:"pool-address"`
+			Sessions   *uint32  `xml:"session-limit"`
+			UDPTimeout *uint32  `xml:"udp-timeout"`
+		} `xml:"forwarding-options>nat44"`
+		NAT64 *struct {
+			Inside     string   `xml:"inside-interface"`
+			Outside    string   `xml:"outside-interface"`
+			Pool       []string `xml:"pool-address"`
+			UDPTimeout *uint32  `xml:"udp-timeout"`
+		} `xml:"forwarding-options>nat64"`
+		IPFIX *struct {
 			Source       string           `xml:"source-address"`
 			Collector    string           `xml:"collector-address"`
 			IPv4         []string         `xml:"interface"`
@@ -1778,7 +1813,10 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 		Protocols *struct {
 			BFD *xmlBFDProtocol `xml:"bfd"`
 			BGP *struct {
-				Groups []struct {
+				RPKICache string `xml:"rpki-cache"`
+				FlowPeer  string `xml:"flowspec-peer"`
+				FlowInput string `xml:"flowspec-input"`
+				Groups    []struct {
 					Name      string `xml:"name"`
 					Type      string `xml:"type"`
 					Import    string `xml:"import"`
@@ -1912,6 +1950,30 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 	}
 
 	// Interfaces
+	if n := root.NAT64; n != nil {
+		cfg.NAT64 = &config.NAT64{Inside: n.Inside, Outside: n.Outside, Pool: n.Pool}
+		if n.UDPTimeout != nil {
+			if *n.UDPTimeout == 0 || *n.UDPTimeout > 86400 {
+				return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "invalid NAT64 udp-timeout")
+			}
+			cfg.NAT64.UDPTimeout = *n.UDPTimeout
+		}
+	}
+	if n := root.NAT44; n != nil {
+		cfg.NAT44 = &config.NAT44{Inside: n.Inside, Outside: n.Outside, Pool: n.Pool}
+		if n.Sessions != nil {
+			if *n.Sessions == 0 || *n.Sessions > 65536 {
+				return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "invalid NAT44 session-limit")
+			}
+			cfg.NAT44.Sessions = *n.Sessions
+		}
+		if n.UDPTimeout != nil {
+			if *n.UDPTimeout == 0 || *n.UDPTimeout > 86400 {
+				return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "invalid NAT44 udp-timeout")
+			}
+			cfg.NAT44.UDPTimeout = *n.UDPTimeout
+		}
+	}
 	if f := root.IPFIX; f != nil {
 		cfg.IPFIX = &config.IPFIX{Source: f.Source, Collector: f.Collector, Interfaces: map[string]string{}}
 		for _, name := range f.IPv4 {
@@ -2011,7 +2073,10 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 		// BGP
 		if root.Protocols.BGP != nil {
 			cfg.Protocols.BGP = &config.BGPConfig{
-				Groups: make(map[string]*config.BGPGroup),
+				RPKICache: root.Protocols.BGP.RPKICache,
+				FlowPeer:  root.Protocols.BGP.FlowPeer,
+				FlowInput: root.Protocols.BGP.FlowInput,
+				Groups:    make(map[string]*config.BGPGroup),
 			}
 
 			for _, group := range root.Protocols.BGP.Groups {
@@ -2153,6 +2218,17 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/interfaces/interface/unit/family/input":      {},
 	"config/interfaces/interface/unit/family/output":     {},
 	"config/forwarding-options":                          {},
+	"config/forwarding-options/nat44":                    {},
+	"config/forwarding-options/nat64":                    {},
+	"config/forwarding-options/nat64/inside-interface":   {},
+	"config/forwarding-options/nat64/outside-interface":  {},
+	"config/forwarding-options/nat64/pool-address":       {},
+	"config/forwarding-options/nat64/udp-timeout":        {},
+	"config/forwarding-options/nat44/inside-interface":   {},
+	"config/forwarding-options/nat44/outside-interface":  {},
+	"config/forwarding-options/nat44/pool-address":       {},
+	"config/forwarding-options/nat44/session-limit":      {},
+	"config/forwarding-options/nat44/udp-timeout":        {},
 	"config/forwarding-options/ipfix":                    {},
 	"config/forwarding-options/ipfix/observation":        {},
 	"config/forwarding-options/ipfix/observation/name":   {},
@@ -2260,6 +2336,9 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/bfd/peer/passive-mode":            {},
 	"config/protocols/bfd/peer/shutdown":                {},
 	"config/protocols/bgp":                              {},
+	"config/protocols/bgp/rpki-cache":                   {},
+	"config/protocols/bgp/flowspec-peer":                {},
+	"config/protocols/bgp/flowspec-input":               {},
 	"config/protocols/bgp/group":                        {},
 	"config/protocols/bgp/group/name":                   {},
 	"config/protocols/bgp/group/type":                   {},
@@ -2356,12 +2435,24 @@ var allowedConfigElementPaths = map[string]struct{}{
 }
 
 var configTextContentPaths = map[string]struct{}{
+	"config/protocols/bgp/flowspec-peer":                 {},
+	"config/protocols/bgp/flowspec-input":                {},
+	"config/protocols/bgp/rpki-cache":                    {},
 	"config/interfaces/interface/aggregate":              {},
 	"config/interfaces/interface/lacp":                   {},
 	"config/interfaces/interface/unit/vlan-id":           {},
 	"config/interfaces/interface/unit/family/input":      {},
 	"config/interfaces/interface/unit/family/output":     {},
+	"config/forwarding-options/nat44/inside-interface":   {},
+	"config/forwarding-options/nat44/outside-interface":  {},
+	"config/forwarding-options/nat44/pool-address":       {},
+	"config/forwarding-options/nat44/session-limit":      {},
+	"config/forwarding-options/nat44/udp-timeout":        {},
 	"config/forwarding-options/ipfix/interface":          {},
+	"config/forwarding-options/nat64/inside-interface":   {},
+	"config/forwarding-options/nat64/outside-interface":  {},
+	"config/forwarding-options/nat64/pool-address":       {},
+	"config/forwarding-options/nat64/udp-timeout":        {},
 	"config/forwarding-options/ipfix/observation/name":   {},
 	"config/forwarding-options/ipfix/observation/family": {},
 	"config/forwarding-options/ipfix/source-address":     {},
@@ -2730,6 +2821,17 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 	// Create a copy of existing to avoid mutating original
 	merged := *existing
 	merged.IPFIX = existing.IPFIX.Clone()
+	merged.NAT44 = existing.NAT44.Clone()
+	merged.NAT64 = existing.NAT64.Clone()
+	if existing.Protocols != nil && edit.Protocols != nil && edit.Protocols.BGP != nil {
+		protocols := *existing.Protocols
+		if protocols.BGP != nil {
+			bgp := *protocols.BGP
+			bgp.Groups = maps.Clone(bgp.Groups)
+			protocols.BGP = &bgp
+		}
+		merged.Protocols = &protocols
+	}
 	if cos := existing.ClassOfService; cos != nil && edit.ClassOfService != nil {
 		copy := *cos
 		copy.ForwardingClasses = maps.Clone(cos.ForwardingClasses)
@@ -2766,6 +2868,49 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 
 // mergeConfigs merges edit into existing
 func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
+	if n := edit.NAT64; n != nil {
+		if existing.NAT64 == nil {
+			existing.NAT64 = &config.NAT64{}
+		}
+		dst := existing.NAT64
+		if n.Inside != "" {
+			dst.Inside = n.Inside
+		}
+		if n.Outside != "" {
+			dst.Outside = n.Outside
+		}
+		if n.UDPTimeout != 0 {
+			dst.UDPTimeout = n.UDPTimeout
+		}
+		for _, addr := range n.Pool {
+			if !slices.Contains(dst.Pool, addr) {
+				dst.Pool = append(dst.Pool, addr)
+			}
+		}
+	}
+	if n := edit.NAT44; n != nil {
+		if existing.NAT44 == nil {
+			existing.NAT44 = &config.NAT44{}
+		}
+		dst := existing.NAT44
+		if n.Inside != "" {
+			dst.Inside = n.Inside
+		}
+		if n.Outside != "" {
+			dst.Outside = n.Outside
+		}
+		if n.Sessions != 0 {
+			dst.Sessions = n.Sessions
+		}
+		if n.UDPTimeout != 0 {
+			dst.UDPTimeout = n.UDPTimeout
+		}
+		for _, addr := range n.Pool {
+			if !slices.Contains(dst.Pool, addr) {
+				dst.Pool = append(dst.Pool, addr)
+			}
+		}
+	}
 	if f := edit.IPFIX; f != nil {
 		if existing.IPFIX == nil {
 			existing.IPFIX = &config.IPFIX{Port: 4739}
@@ -2942,6 +3087,15 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 				existing.Protocols.BGP = &config.BGPConfig{
 					Groups: make(map[string]*config.BGPGroup),
 				}
+			}
+			if edit.Protocols.BGP.FlowPeer != "" {
+				existing.Protocols.BGP.FlowPeer = edit.Protocols.BGP.FlowPeer
+			}
+			if edit.Protocols.BGP.FlowInput != "" {
+				existing.Protocols.BGP.FlowInput = edit.Protocols.BGP.FlowInput
+			}
+			if edit.Protocols.BGP.RPKICache != "" {
+				existing.Protocols.BGP.RPKICache = edit.Protocols.BGP.RPKICache
 			}
 			if existing.Protocols.BGP.Groups == nil {
 				existing.Protocols.BGP.Groups = make(map[string]*config.BGPGroup)
@@ -3133,6 +3287,12 @@ func replaceConfigs(existing, edit *config.Config) (*config.Config, error) {
 	if edit.ClassOfService != nil {
 		existing.ClassOfService = edit.ClassOfService
 	}
+	if edit.NAT64 != nil {
+		existing.NAT64 = edit.NAT64.Clone()
+	}
+	if edit.NAT44 != nil {
+		existing.NAT44 = edit.NAT44.Clone()
+	}
 	if edit.IPFIX != nil {
 		existing.IPFIX = edit.IPFIX.Clone()
 		if existing.IPFIX.Port == 0 {
@@ -3244,6 +3404,9 @@ func calculateConfigDepth(cfg *config.Config) int {
 		}
 	}
 
+	if cfg.NAT44 != nil || cfg.NAT64 != nil {
+		maxDepth = max(maxDepth, 3)
+	}
 	if cfg.IPFIX != nil {
 		maxDepth = max(maxDepth, 3)
 		for _, mode := range cfg.IPFIX.Interfaces {
@@ -3449,6 +3612,15 @@ func countConfigElements(cfg *config.Config) int {
 		}
 		if cfg.Protocols.BGP != nil {
 			count++ // <bgp>
+			if cfg.Protocols.BGP.FlowPeer != "" {
+				count++
+			}
+			if cfg.Protocols.BGP.FlowInput != "" {
+				count++
+			}
+			if cfg.Protocols.BGP.RPKICache != "" {
+				count++
+			}
 			for _, group := range cfg.Protocols.BGP.Groups {
 				count += 2 // <group> + <name>
 				if group.Type != "" {
@@ -3602,6 +3774,12 @@ func countConfigElements(cfg *config.Config) int {
 		}
 	}
 
+	if cfg.NAT64 != nil {
+		count += 5 + len(cfg.NAT64.Pool)
+	}
+	if cfg.NAT44 != nil {
+		count += 6 + len(cfg.NAT44.Pool)
+	}
 	if cfg.IPFIX != nil {
 		count += 5
 		for _, mode := range cfg.IPFIX.Interfaces {

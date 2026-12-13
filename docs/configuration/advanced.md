@@ -160,6 +160,73 @@ changing the VLAN ID, LACP mode and membership in a VRF, `rollback 1`,
 daemon SIGKILL and replacement of VPP with changed interface indices. It
 also checks received IPFIX data and DSCP values on two independent ports.
 
+## Dynamic source NAT44
+
+Use VPP's `nat_plugin.so` (NAT44-ED) on two different untagged unit 0
+ports in the default routing table. The outside address pool must contain
+1–64 unused IPv4 addresses on the outside subnet. Reserve the NAT44-ED
+plugin for arca. Dynamic translations are endpoint-dependent: send traffic
+from the inside first, then test the reply from that same remote endpoint.
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.1/24
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set forwarding-options nat44 inside-interface ge-0/0/0
+set forwarding-options nat44 outside-interface ge-0/0/1
+set forwarding-options nat44 pool-address 198.51.100.10
+set forwarding-options nat44 session-limit 4096
+set forwarding-options nat44 udp-timeout 300
+```
+
+The last two lines show defaults. The limit is per VPP thread (1–65,536);
+the UDP idle timeout is in seconds (1–86,400). Changing NAT44 settings
+recreates the plugin configuration and clears sessions. Rollback restores
+configuration only.
+
+```bash
+arca show nat44 pool
+arca show nat44 sessions
+```
+
+Pool counters sum active dynamic sessions, so totals can fall on expiry.
+The session view shows up to 256 translations, including the original,
+translated and remote endpoints, IP protocol number and idle time.
+
+## Stateful NAT64
+
+Use VPP's `nat64_plugin.so` with a dedicated IPv6 inside port and an
+IPv4 outside port. Both use untagged unit 0 in the default routing table.
+Reserve the plugin for arca. Keep the ports and pool separate from NAT44.
+Choose 1–64 unused IPv4 addresses on the outside subnet.
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:64::1/64
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set forwarding-options nat64 inside-interface ge-0/0/0
+set forwarding-options nat64 outside-interface ge-0/0/1
+set forwarding-options nat64 pool-address 198.51.100.10
+set forwarding-options nat64 udp-timeout 300
+```
+
+Route only `64:ff9b::/96` to the inside port. VPP applies translation
+at ingress and can extract the low 32 bits of other IPv6 destinations
+as well. Route native IPv6 elsewhere. For example, a client sends to
+`64:ff9b::c633:6402` to reach `198.51.100.2`. Use a separate DNS64
+resolver if clients need synthesized AAAA records.
+
+```bash
+arca show nat64 pool
+arca show nat64 sessions
+```
+
+The pool view counts dynamic address/port bindings and sessions per
+IPv4 address. A binding can serve multiple remote endpoints. The session
+view lists up to 256 entries with the original and translated endpoints
+and remote IPv4 address. UDP timeout is 1–86,400 seconds (default 300);
+VPP scans for expired sessions every ten seconds. Changing the NAT64
+configuration clears sessions. Rollback and VPP restart restore settings,
+not live translations.
+
 ## IPFIX top talkers
 
 Configure the exporter on the router with the VPP flowprobe plugin enabled:

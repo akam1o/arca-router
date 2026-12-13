@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,22 @@ import (
 )
 
 // --- Interactive mode ---
+
+func showOriginValidation(ctx context.Context, client showClient, args []string) error {
+	if len(args) != 2 {
+		return fmt.Errorf("show bgp validation <prefix> <origin-as>")
+	}
+	asn, err := strconv.ParseUint(args[1], 10, 32)
+	if err != nil || asn == 0 {
+		return fmt.Errorf("expected origin AS 1-4294967295")
+	}
+	state, err := client.GetOriginValidation(ctx, args[0], uint32(asn))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s AS%d: %s\n", args[0], asn, state)
+	return nil
+}
 
 type interactiveShell struct {
 	client    interactiveClient
@@ -45,6 +62,8 @@ type interactiveClient interface {
 }
 
 type showClient interface {
+	GetNAT44(context.Context, bool) (*grpcclient.NAT44Info, error)
+	GetNAT64(context.Context, bool) (*grpcclient.NAT64Info, error)
 	GetRunning(context.Context) (string, uint64, error)
 	ListHistory(context.Context, int, int) ([]grpcclient.CommitInfo, error)
 	GetCommit(context.Context, string) (grpcclient.CommitInfo, error)
@@ -55,7 +74,8 @@ type showClient interface {
 	GetOSPFNeighbors(context.Context, string) ([]grpcclient.OSPFNeighborInfo, error)
 	GetRouteText(context.Context, string, string) (string, error)
 	GetBGPSummaryText(context.Context) (string, error)
-	GetBGPNeighborText(context.Context, string) (string, error)
+	GetOriginValidation(context.Context, string, uint32) (string, error)
+	GetBGPRoutesText(context.Context, string, string) (string, error)
 	GetOSPFNeighborsText(context.Context, string) (string, error)
 	GetVRRPText(context.Context) (string, error)
 	GetBFDText(context.Context, string, bool, bool) (string, error)
@@ -397,6 +417,16 @@ func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
 		printCompatibilityPolicy()
 		return nil
 
+	case "nat64":
+		if sh.mode == modeConfiguration {
+			return fmt.Errorf("'show nat64' not available in configuration mode")
+		}
+		return showNAT64(ctx, sh.client, args[1:])
+	case "nat44":
+		if sh.mode == modeConfiguration {
+			return fmt.Errorf("'show nat44' not available in configuration mode")
+		}
+		return showNAT44(ctx, sh.client, args[1:])
 	case "interfaces":
 		if sh.mode == modeConfiguration {
 			return fmt.Errorf("'show interfaces' not available in configuration mode")
@@ -447,9 +477,11 @@ func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
 			return fmt.Errorf("'show bgp' not available in configuration mode")
 		}
 		if len(args) < 2 {
-			return fmt.Errorf("'show bgp' requires a subcommand (neighbors, summary, or neighbor)")
+			return fmt.Errorf("'show bgp' requires a subcommand (neighbors, summary, neighbor, or validation)")
 		}
 		switch args[1] {
+		case "validation":
+			return showOriginValidation(ctx, sh.client, args[2:])
 		case "neighbors":
 			if len(args) > 2 {
 				return fmt.Errorf("'show bgp neighbors' does not accept extra arguments")
@@ -468,10 +500,14 @@ func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
 			printCommandOutput(output)
 			return nil
 		case "neighbor":
-			if len(args) < 3 {
-				return fmt.Errorf("'show bgp neighbor' requires an IP address")
+			if len(args) < 3 || len(args) > 4 {
+				return fmt.Errorf("show bgp neighbor <ip> [routes|received-routes|filtered-routes]")
 			}
-			output, err := sh.client.GetBGPNeighborText(ctx, args[2])
+			view := ""
+			if len(args) == 4 {
+				view = args[3]
+			}
+			output, err := sh.client.GetBGPRoutesText(ctx, args[2], view)
 			if err != nil {
 				return err
 			}

@@ -17,6 +17,8 @@ import (
 // operations work directly on this struct.
 type RouterConfig struct {
 	IPFIX            *config.IPFIX               `json:"ipfix,omitempty"`
+	NAT44            *config.NAT44               `json:"nat44,omitempty"`
+	NAT64            *config.NAT64               `json:"nat64,omitempty"`
 	Firewall         config.Firewall             `json:"firewall,omitempty"`
 	System           *SystemConfig               `json:"system,omitempty"`
 	Chassis          *ChassisConfig              `json:"chassis,omitempty"`
@@ -201,7 +203,10 @@ type VRRPGroup struct {
 
 // BGPConfig represents BGP configuration.
 type BGPConfig struct {
-	Groups map[string]*BGPGroup `json:"groups,omitempty"`
+	FlowPeer  string               `json:"flowspec-peer,omitempty"`
+	FlowInput string               `json:"flowspec-input,omitempty"`
+	RPKICache string               `json:"rpki-cache,omitempty"`
+	Groups    map[string]*BGPGroup `json:"groups,omitempty"`
 }
 
 // BGPGroup represents a BGP peer group.
@@ -296,10 +301,11 @@ type PolicyTerm struct {
 
 // PolicyMatchConditions represents match conditions.
 type PolicyMatchConditions struct {
-	PrefixLists []string `json:"prefix-lists,omitempty"`
-	Protocol    string   `json:"protocol,omitempty"`
-	Neighbor    string   `json:"neighbor,omitempty"`
-	ASPath      string   `json:"as-path,omitempty"`
+	PrefixLists     []string `json:"prefix-lists,omitempty"`
+	Protocol        string   `json:"protocol,omitempty"`
+	Neighbor        string   `json:"neighbor,omitempty"`
+	ASPath          string   `json:"as-path,omitempty"`
+	ValidationState string   `json:"validation-state,omitempty"`
 }
 
 // PolicyActions represents policy actions.

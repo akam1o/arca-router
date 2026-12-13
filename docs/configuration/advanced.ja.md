@@ -112,6 +112,51 @@ sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-router
 
 隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、VRF 内の VLAN ID・LACP モード・メンバーの一括変更と `rollback 1`、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。IPFIX データの受信と 2 ポートの DSCP 値も確認します。
 
+## 動的送信元 NAT44
+
+VPP の `nat_plugin.so`（NAT44-ED）を使用し、デフォルト経路表に属する異なる 2 ポートのタグなし unit 0 を指定します。プールには外側サブネットの未使用 IPv4 アドレスを 1～64 個指定します。NAT44-ED は arca 専用にしてください。変換は通信相手ごとに管理されるため、まず内側から送信し、同じ相手からの応答が戻ることを確認します。
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.1/24
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set forwarding-options nat44 inside-interface ge-0/0/0
+set forwarding-options nat44 outside-interface ge-0/0/1
+set forwarding-options nat44 pool-address 198.51.100.10
+set forwarding-options nat44 session-limit 4096
+set forwarding-options nat44 udp-timeout 300
+```
+
+最後の 2 行は既定値です。セッション上限は VPP スレッドごとに 1～65,536、UDP の無通信タイムアウトは 1～86,400 秒です。NAT44 設定を変更するとプラグイン設定を再構築し、セッションを消去します。ロールバックで復元できるのは設定のみです。
+
+```bash
+arca show nat44 pool
+arca show nat44 sessions
+```
+
+プールの統計は有効な動的セッションの合計で、期限切れにより減少します。セッション一覧では変換前・変換後・通信相手のアドレスとポート、IP プロトコル番号、無通信時間を最大 256 件表示します。
+
+## ステートフル NAT64
+
+VPP の `nat64_plugin.so` を使用し、内側に IPv6 専用ポート、外側に IPv4 ポートを指定します。どちらもデフォルト経路表のタグなし unit 0 を使います。プラグインは arca 専用とし、NAT44 とは別のポートとプールを用意してください。プールには外側サブネットの未使用 IPv4 アドレスを 1～64 個指定できます。
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:64::1/64
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set forwarding-options nat64 inside-interface ge-0/0/0
+set forwarding-options nat64 outside-interface ge-0/0/1
+set forwarding-options nat64 pool-address 198.51.100.10
+set forwarding-options nat64 udp-timeout 300
+```
+
+内側ポートには `64:ff9b::/96` 宛ての通信だけをルーティングしてください。VPP は入力時に変換を行い、ほかの IPv6 宛先からも下位 32 ビットを抽出する場合があります。通常の IPv6 通信には別経路を使います。たとえば `198.51.100.2` に接続する場合、クライアントは `64:ff9b::c633:6402` 宛てに送信します。AAAA レコードの合成が必要な場合は別途 DNS64 リゾルバーを用意してください。
+
+```bash
+arca show nat64 pool
+arca show nat64 sessions
+```
+
+プール表示では、IPv4 アドレスごとに動的なアドレス・ポートの対応付け数とセッション数を確認できます。1 つの対応付けを複数の通信相手に使用できます。セッション一覧には変換前後のアドレスとポート、相手の IPv4 アドレスを最大 256 件表示します。UDP 無通信タイムアウトは 1～86,400 秒（既定値 300 秒）で、VPP は 10 秒ごとに期限切れを確認します。NAT64 設定の変更時にはセッションが消去されます。ロールバックや VPP 再起動で復元できるのは設定のみです。
+
 ## IPFIX の上位送信元
 
 ルーター側で VPP の flowprobe プラグインを有効にし、次のように送信先を設定します。

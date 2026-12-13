@@ -5,6 +5,20 @@ import (
 	"testing"
 )
 
+func TestRPKICacheSyntax(t *testing.T) {
+	const canonical = "!\nrpki\n rpki cache tcp 192.0.2.1 3323 preference 1\nexit\n!\n"
+	const legacy = "!\nrpki\n rpki cache 192.0.2.1 3323 preference 1\nexit\n!\n"
+	for version, want := range map[string]string{
+		"FRRouting 8.4.4 (router) on Linux":       legacy,
+		"FRRouting 10.3 (router) on Linux":        canonical,
+		"FRRouting 10.3 (router) on Linux(8.4.4)": canonical,
+	} {
+		if got := adaptRPKICacheSyntax(canonical, version); got != want {
+			t.Errorf("%s: %q", version, got)
+		}
+	}
+}
+
 func TestBGPSoftRefreshCommandsCoverVRFsAndIPv6(t *testing.T) {
 	cfg := &Config{
 		BGP:  &BGPConfig{ASN: 65000, IPv4Unicast: true, IPv6Unicast: true},

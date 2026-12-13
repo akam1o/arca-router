@@ -11,6 +11,7 @@ import (
 	"github.com/akam1o/arca-router/internal/correlation"
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/pkg/datastore"
+	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 	grpcpkg "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -336,6 +337,54 @@ type stateServiceAdapter struct {
 	server *Server
 }
 
+func (a *stateServiceAdapter) GetNAT64(ctx context.Context, req *apiv1.GetNAT64Request) (*apiv1.GetNAT64Response, error) {
+	source, ok := a.server.stateCollector.(interface {
+		NAT64State(context.Context, bool) (pkgvpp.NAT64State, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.Unavailable, "NAT64 state unavailable")
+	}
+	s, err := source.NAT64State(ctx, req.GetIncludeSessions())
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, stateStatusError(err)
+		}
+		return nil, status.Error(codes.Unavailable, "VPP NAT64 state unavailable")
+	}
+	out := &apiv1.GetNAT64Response{UdpTimeout: s.UDPTimeout, Truncated: s.Truncated}
+	for _, p := range s.Pool {
+		out.Pool = append(out.Pool, &apiv1.NAT64PoolAddress{Address: p.Address, Bindings: p.Bindings, Sessions: p.Sessions})
+	}
+	for _, r := range s.Sessions {
+		out.Sessions = append(out.Sessions, &apiv1.NAT64Session{Inside: r.Inside, Translated: r.Translated, RemoteAddress: r.Remote, Protocol: r.Protocol})
+	}
+	return out, nil
+}
+
+func (a *stateServiceAdapter) GetNAT44(ctx context.Context, req *apiv1.GetNAT44Request) (*apiv1.GetNAT44Response, error) {
+	source, ok := a.server.stateCollector.(interface {
+		NAT44State(context.Context, bool) (pkgvpp.NAT44State, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.Unavailable, "NAT44 state unavailable")
+	}
+	s, err := source.NAT44State(ctx, req.GetIncludeSessions())
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, stateStatusError(err)
+		}
+		return nil, status.Error(codes.Unavailable, "VPP NAT44 state unavailable")
+	}
+	out := &apiv1.GetNAT44Response{SessionLimitPerThread: s.Limit, UdpTimeout: s.UDPTimeout, Truncated: s.Truncated}
+	for _, p := range s.Pool {
+		out.Pool = append(out.Pool, &apiv1.NAT44PoolAddress{Address: p.Address, ActiveSessions: p.Active, Packets: p.Packets, Bytes: p.Bytes})
+	}
+	for _, r := range s.Sessions {
+		out.Sessions = append(out.Sessions, &apiv1.NAT44Session{Inside: r.Inside, Outside: r.Outside, Remote: r.Remote, Protocol: r.Protocol, Packets: r.Packets, Bytes: r.Bytes, IdleSeconds: r.Idle})
+	}
+	return out, nil
+}
+
 func (a *stateServiceAdapter) GetInterfaces(ctx context.Context, req *apiv1.GetInterfacesRequest) (*apiv1.GetInterfacesResponse, error) {
 	interfaces, err := a.server.GetInterfaces(ctx, req.GetNameFilter())
 	if err != nil {
@@ -466,8 +515,16 @@ func (a *stateServiceAdapter) GetBGPSummaryText(ctx context.Context, _ *apiv1.Ge
 	return &apiv1.GetBGPSummaryTextResponse{Output: output}, nil
 }
 
+func (a *stateServiceAdapter) GetOriginValidation(ctx context.Context, req *apiv1.GetOriginValidationRequest) (*apiv1.GetOriginValidationResponse, error) {
+	state, err := a.server.GetOriginValidation(ctx, req.GetPrefix(), req.GetOriginAs())
+	if err != nil {
+		return nil, err
+	}
+	return &apiv1.GetOriginValidationResponse{ValidationState: state}, nil
+}
+
 func (a *stateServiceAdapter) GetBGPNeighborText(ctx context.Context, req *apiv1.GetBGPNeighborTextRequest) (*apiv1.GetBGPNeighborTextResponse, error) {
-	output, err := a.server.GetBGPNeighborText(ctx, req.GetPeerAddress())
+	output, err := a.server.GetBGPRoutesText(ctx, req.GetPeerAddress(), req.GetRouteView())
 	if err != nil {
 		return nil, stateStatusError(err)
 	}

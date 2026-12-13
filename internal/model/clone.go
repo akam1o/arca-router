@@ -8,6 +8,8 @@ func (c *RouterConfig) Clone() *RouterConfig {
 	clone := &RouterConfig{}
 	clone.Firewall = c.Firewall.Clone()
 	clone.IPFIX = c.IPFIX.Clone()
+	clone.NAT44 = c.NAT44.Clone()
+	clone.NAT64 = c.NAT64.Clone()
 	if c.System != nil {
 		clone.System = c.System.Clone()
 	}
@@ -296,7 +298,7 @@ func (c *BGPConfig) Clone() *BGPConfig {
 	if c == nil {
 		return nil
 	}
-	clone := &BGPConfig{}
+	clone := &BGPConfig{RPKICache: c.RPKICache, FlowPeer: c.FlowPeer, FlowInput: c.FlowInput}
 	if c.Groups != nil {
 		clone.Groups = make(map[string]*BGPGroup, len(c.Groups))
 		for name, group := range c.Groups {
@@ -467,10 +469,11 @@ func (p *PolicyMatchConditions) Clone() *PolicyMatchConditions {
 		return nil
 	}
 	return &PolicyMatchConditions{
-		PrefixLists: append([]string(nil), p.PrefixLists...),
-		Protocol:    p.Protocol,
-		Neighbor:    p.Neighbor,
-		ASPath:      p.ASPath,
+		PrefixLists:     append([]string(nil), p.PrefixLists...),
+		Protocol:        p.Protocol,
+		Neighbor:        p.Neighbor,
+		ASPath:          p.ASPath,
+		ValidationState: p.ValidationState,
 	}
 }
 

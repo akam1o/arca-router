@@ -453,6 +453,24 @@ func (p *Parser) parseBGP(pc *ProtocolConfig) error {
 	p.nextToken()
 
 	switch param {
+	case "flowspec":
+		if !p.take("neighbor") {
+			return p.error("expected flowspec neighbor")
+		}
+		if err := p.readScalar(&pc.BGP.FlowPeer); err != nil {
+			return err
+		}
+		if !p.take("input-interface") {
+			return p.error("expected flowspec input-interface")
+		}
+		return p.readScalar(&pc.BGP.FlowInput)
+	case "rpki-cache":
+		if p.current.Type != TokenWord {
+			return p.error("expected RTR cache IP:port")
+		}
+		pc.BGP.RPKICache = p.current.Value
+		p.nextToken()
+		return nil
 	case "group":
 		return p.parseBGPGroup(pc.BGP)
 	default:

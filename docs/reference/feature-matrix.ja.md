@@ -2,7 +2,7 @@
 
 [English](feature-matrix.md) | 日本語
 
-v0.15.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。
+v0.16.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。
 
 | 機能 | 設定 | 実行時の処理 | v0.11 検証範囲 |
 | --- | --- | --- | --- |
@@ -10,6 +10,8 @@ v0.15.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時�
 | Ethernet | `802.3ad`, `vlan-id`, `inner-vlan-id` | VPP LACP、L3 VLAN、EVPN タグ付き収容 | — |
 | ファイアウォール | `firewall family`, `filter input/output` | [IPv4・IPv6 ステートレス ACL とカウンター](../configuration/advanced.ja.md) | — |
 | BGP | `protocols bgp`, `policy-options` | FRR bgpd | eBGP IPv4/IPv6, import/export |
+| RPKI / FlowSpec | `protocols bgp` | IPv4・IPv6 の経路起点検証、IPv4 の破棄・レート制限 | — |
+| NAT | `forwarding-options nat44`, `forwarding-options nat64` | NAT44-ED、ステートフル NAT64 | — |
 | OSPF | `protocols ospf`, `ospf3` | FRR ospfd / ospf6d | v2, v3 |
 | BFD | `protocols bfd` | FRR bfdd | BFD |
 | VRRP | `protocols vrrp` | FRR vrrpd + macvlan | 切り替え・切り戻し |

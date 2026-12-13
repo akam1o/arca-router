@@ -69,6 +69,8 @@ func (sh *interactiveShell) showHelp() {
 		fmt.Println("  show bgp neighbors            Show BGP neighbor status")
 		fmt.Println("  show bgp summary              Show raw BGP summary")
 		fmt.Println("  show bgp neighbor <ip>        Show raw BGP neighbor details")
+		fmt.Println("  show bgp neighbor <ip> routes|received-routes|filtered-routes")
+		fmt.Println("  show bgp validation <prefix> <asn>  Check current RPKI origin state")
 		fmt.Println("  show ospf neighbor            Show OSPFv2 neighbors")
 		fmt.Println("  show ospf3 neighbor           Show OSPFv3 neighbors")
 		fmt.Println("  show vrrp                     Show VRRP status")

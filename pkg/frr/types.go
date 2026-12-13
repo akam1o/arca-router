@@ -49,6 +49,8 @@ type Config struct {
 
 // BGPConfig represents FRR BGP configuration.
 type BGPConfig struct {
+	RPKICache string
+	FlowPeer  string
 	// ASN is the local AS number
 	ASN uint32
 
@@ -138,6 +140,7 @@ type BFDPeer struct {
 
 // BGPNeighbor represents a BGP neighbor configuration in FRR format.
 type BGPNeighbor struct {
+	SoftReconfigurationInbound bool
 	// IP is the neighbor IP address
 	IP string
 
@@ -335,6 +338,7 @@ type ASPathAccessListEntry struct {
 
 // RouteMapEntry represents a single entry in a route-map.
 type RouteMapEntry struct {
+	ValidationState string
 	// Seq is the sequence number
 	Seq int
 
