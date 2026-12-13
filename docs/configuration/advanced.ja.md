@@ -104,13 +104,13 @@ sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
 
 各 VPP は VLAN 20 を通す 2 本の Linux bond メンバーと、宛先用の名前空間の間をルーティングします。片系停止後の IPv4・IPv6 転送、入出力の破棄、カウンター、ロールバック、メンバー復帰、起動時の引き継ぎ、管理外 ACL との競合、撤去を検証します。切り替え中は各 family で 140 回の ping を約 50 ms 間隔で送信し、200 ms ごとにメンバー状態を確認します。停止側を使う通信では LACP 収束まで損失が発生することがあります。TCP と UDP の通信で term 順序、ポート条件、暗黙の破棄も検証します。
 
-Debian 13 で SQLite の引き継ぎとプロセス復旧を検証する場合は、新旧デーモンと新 CLI を `/tmp` 以外に配置します。旧デーモンには v0.13.0 を使用します。
+Debian 13 で SQLite の引き継ぎとプロセス復旧を検証する場合は、新旧デーモンと新 CLI を `/tmp` 以外に配置します。旧デーモンには v0.14.0 を使用します。
 
 ```bash
 sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-routerd ./arca
 ```
 
-隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、VRF 内の VLAN ID・LACP モード・メンバーの一括変更と `rollback 1`、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。
+隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、VRF 内の VLAN ID・LACP モード・メンバーの一括変更と `rollback 1`、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。IPFIX データの受信と 2 ポートの DSCP 値も確認します。
 
 ## IPFIX の上位送信元
 
@@ -148,4 +148,6 @@ set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 
 この例は出力を 1 Mbit/s、バーストを 16,000 バイトに設定し、許容範囲内の IP パケットに EF を付け、超過分を破棄します。`mark-dscp` 省略時は元の DSCP を保持し、`0` 指定時はクリアします。レートは 64 kbit/s～100 Gbit/s を 1,000 bit/s 単位、バーストは 1,500～1,073,741,824 バイトで最大フレーム以上に設定します。
 
-対象はタグなしの物理 L3 インターフェース 1 本です。VPP API ではポリサーの一覧は取得できますが、出力への割り当ては照合できないため、ポリサーは arca 専用にして外部から変更しないでください。レート変更時はポリサーが再作成され、カウンターがリセットされます。`arca show class-of-service` と `arca show interfaces` で割り当てを、`vppctl show policer` でパケット数を確認できます。`shaping-rate` とキュー制御は設定の保持のみです。
+タグなしの物理 L3 インターフェースごとにプロファイルを割り当てます。同じプロファイルを複数ポートで共有しても、帯域枠とカウンターはポートごとに独立します。共有プロファイルを変更すると、対象ポートすべてに 1 回のコミットで適用されます。
+
+VPP API ではポリサーの一覧は取得できますが、出力への割り当ては照合できないため、ポリサーは arca 専用にして外部から変更しないでください。レート変更時はポリサーが再作成され、カウンターがリセットされます。`arca show class-of-service` と `arca show interfaces` で割り当てを、`vppctl show policer` でパケット数を確認できます。`shaping-rate` とキュー制御は設定の保持のみです。

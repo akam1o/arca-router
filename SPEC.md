@@ -616,7 +616,7 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 
 Forwarding class queues must be between `0` and `7`. Interface bindings must reference an existing traffic-control profile and a configured interface.
 
-`arca show class-of-service` exposes running forwarding classes, traffic-control profiles, interface bindings and capability diagnostics. The VPP 26.10 backend detects the policer API at initialization. One untagged physical port can use output policing with exclusive use of the VPP policer pool. `output-policing` describes a committed binding, not a live attachment query. Shaping and queue scheduling remain `intent-only`. Read counters with `vppctl show policer`.
+`arca show class-of-service` exposes running forwarding classes, traffic-control profiles, interface bindings and capability diagnostics. The VPP 26.10 backend detects the policer API at initialization. Untagged routed physical ports use independent output policers with exclusive use of the VPP policer pool. `output-policing` describes a committed binding, not a live attachment query. Shaping and queue scheduling remain `intent-only`. Read counters with `vppctl show policer`.
 
 `forwarding-options ipfix` manages the default VPP exporter and one IPv4 ingress flowprobe. The collector-side command `arca show top-talkers` groups fixed-width IPFIX delta records by observation domain, ingress, VRF and source. See the [configuration guide](docs/configuration/advanced.md#ipfix-top-talkers).
 

@@ -69,6 +69,27 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
+## Traffic management lab (v0.15 development)
+
+Three isolated VPP routers per host ran `scripts/irb-lab.py` with `--ipfix`.
+Each forwarded five IPv4 probes, exporting five packets and 500 octets.
+A separate UDP run sent 1,000 packets per router after rolling back to a
+1 Mbit/s output policy with a 16,000-byte burst. Every received packet
+carried DSCP 46. Receiver totals matched VPP conform and violate counters.
+
+| Host | Received | Dropped as excess |
+| --- | ---: | ---: |
+| Debian 12 | 425 | 2,575 |
+| Debian 13 | 422 | 2,578 |
+| AlmaLinux 10 | 420 | 2,580 |
+
+On Debian 13 the candidate daemon reopened the SQLite datastore written
+by the SHA256-verified v0.14.0 DEB daemon. The isolated TAP test received
+IPFIX data and verified distinct DSCP values (46 and 18) on two ports
+after `rollback 1`, daemon SIGKILL and restart, replacement of VPP with
+different interface indices, and a cold start of both processes. This
+tests datastore compatibility, not package installation. FRR was simulated.
+
 ## Ethernet lab (v0.14.0 candidate)
 
 Each VM ran three isolated VPP routers with Linux 802.3ad peers. All nine

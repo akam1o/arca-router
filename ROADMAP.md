@@ -16,9 +16,9 @@ working dataplane behavior.
 
 ### v0.15.0 - Traffic Management and Visibility
 
-- Apply `class-of-service` intent in VPP: classification, DSCP marking,
-  policing, shaping and priority queues.
-- Export IPFIX flow records and show top talkers by interface and VRF.
+- Add traffic classification, per-class shaping and priority queues to
+  `class-of-service` in VPP.
+- Extend IPFIX export to IPv6 and multiple observation interfaces.
 - **Verify:** Saturate a link with competing flows, measure throughput,
   drops and latency per class, and compare exported records with counters.
 

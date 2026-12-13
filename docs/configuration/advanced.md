@@ -148,7 +148,7 @@ failed member can lose packets until LACP converges. TCP listeners and UDP
 echo tests check term order, port matching and implicit discard.
 
 For SQLite upgrade and process recovery tests on Debian 13, place the
-candidate daemon, the v0.13.0 daemon and the candidate CLI outside `/tmp`:
+candidate daemon, the v0.14.0 daemon and the candidate CLI outside `/tmp`:
 
 ```bash
 sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-routerd ./arca
@@ -157,7 +157,8 @@ sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-router
 This runs private VPP and daemon processes with simulated FRR commands. It
 checks configuration recovery without the original file, a single CLI commit
 changing the VLAN ID, LACP mode and membership in a VRF, `rollback 1`,
-daemon SIGKILL and replacement of VPP with changed interface indices.
+daemon SIGKILL and replacement of VPP with changed interface indices. It
+also checks received IPFIX data and DSCP values on two independent ports.
 
 ## IPFIX top talkers
 
@@ -215,8 +216,10 @@ traffic. Omit `mark-dscp` to preserve DSCP; `0` explicitly clears it.
 Use multiples of 1,000 bit/s (64 kbit/s to 100 Gbit/s) and a burst of
 1,500 to 1,073,741,824 bytes, at least as large as the largest frame.
 
-Use one untagged routed physical interface and reserve VPP policers for
-arca. The API lists policers but cannot verify output attachments. Do not
+Bind profiles to untagged routed physical interfaces. Each port has its own
+token bucket and counters, even when two ports share a profile. A change
+to a shared profile updates all its ports in one commit. Reserve VPP
+policers for arca. The API lists policers but cannot verify output attachments. Do not
 modify them externally. Updating the rate recreates the policer and resets
 its counters. Inspect bindings with `arca show class-of-service` and
 `arca show interfaces`; use `vppctl show policer` for packet counts.
