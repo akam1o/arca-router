@@ -2,11 +2,13 @@
 
 [English](feature-matrix.md) | 日本語
 
-v0.13.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。v0.13 の検証結果とは区別してください。
+v0.14.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。
 
 | 機能 | 設定 | 実行時の処理 | v0.11 検証範囲 |
 | --- | --- | --- | --- |
 | NIC | `hardware.yaml`, `interfaces` | VPP + LCP | `af_packet` |
+| Ethernet | `802.3ad`, `vlan-id`, `inner-vlan-id` | VPP LACP、L3 VLAN、EVPN タグ付き収容 | — |
+| ファイアウォール | `firewall family`, `filter input/output` | [IPv4・IPv6 ステートレス ACL とカウンター](../configuration/advanced.ja.md) | — |
 | BGP | `protocols bgp`, `policy-options` | FRR bgpd | eBGP IPv4/IPv6, import/export |
 | OSPF | `protocols ospf`, `ospf3` | FRR ospfd / ospf6d | v2, v3 |
 | BFD | `protocols bfd` | FRR bfdd | BFD |

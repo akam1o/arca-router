@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.14.0 - Ethernet and firewall filters (unreleased)
+
+- **EVPN access**: share a trunk across VNIs using exact 802.1Q or QinQ tag stacks. Access tags are removed on ingress and restored on egress. Untagged access remains dedicated.
+- **Routed Ethernet**: configure tagged logical units on physical ports or active LACP aggregates in the default routing table. Remove and commit before changing an existing VLAN ID or member set.
+- **Firewall**: apply ordered, stateless IPv4 and IPv6 filters on input or output. Unmatched packets in a filtered family are discarded. Rollback restores policy and starts new counters for replaced ACLs.
+- **Operations**: inspect members and per-term counters with `arca show interfaces`. See the [configuration examples](docs/configuration/advanced.md).
+- **Upgrade**: v0.13.x is a direct upgrade source. SQLite schema 2 and VPP 26.10 remain required. Enable the VPP LACP and ACL plugins for the corresponding features.
+
 ## v0.13.0 - Dynamic EVPN/VXLAN and VPP recovery (current)
 
 - **VPP recovery**: `arca-routerd` detects VPP process replacement, rediscovers interfaces and reapplies committed configuration, including on routers without EVPN.

@@ -49,9 +49,9 @@ commit check
 commit comment "Restore known good configuration" and-quit
 ```
 
-## Upgrade to v0.13.x
+## Upgrade to v0.14.x
 
-1. Direct upgrades start at v0.10.x, v0.11.x or v0.12.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access.
+1. Direct upgrades start at v0.10.x, v0.11.x, v0.12.x or v0.13.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access.
 2. After backup, install arca-router. If still on VPP 24.10, upgrade VPP to 26.10 in the same step.
     - Debian: follow the [package upgrade instructions](../compatibility.md) to switch from `fdio/2410` to `fdio/2610` and keep `startup.conf`.
     - EL10: prepare the [patched RPMs](../setup-rhel10.md).

@@ -1,16 +1,17 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.13.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.14.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.13 supports direct, preflighted upgrades from:
+v0.14 supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
 - v0.12.x
+- v0.13.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.13.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.14.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -19,7 +20,12 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.13 retains VPP 26.10 from v0.12. If upgrading from VPP 24.10, upgrade VPP and arca-router in one step. On
+v0.14 retains the v0.13 SQLite schema (2) and VPP 26.10. Enable the VPP
+`lacp` and `acl` plugins before configuring their features. Keep a pre-upgrade
+backup: v0.13 cannot enforce v0.14 firewall rules. Restore the matching
+configuration and database before bringing an older daemon back into service.
+
+If upgrading from VPP 24.10, upgrade VPP and arca-router in one step. On
 Debian, switch the apt source from `fdio/2410` to `fdio/2610` (see
 `docs/vpp-setup-debian.md`), then keep the existing `/etc/vpp/startup.conf`:
 
@@ -29,7 +35,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.13.0-*.deb
+  ./arca-router_0.14.0-*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -62,6 +68,31 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. `mgmtd` is not used. `frr-pythontools` is required on Debian; on RHEL `frr-reload.py` ships with the `frr` package. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
+
+## Ethernet lab (v0.14.0 candidate)
+
+Each VM ran three isolated VPP routers with Linux 802.3ad peers. All nine
+passed the [Ethernet tests](configuration/advanced.md): dual-stack forwarding,
+ordered TCP matches, UDP port checks, implicit discard, counters, ACL rollback
+and teardown. The VM tests do not qualify physical switches or NICs.
+
+| Host | VPP | Time to observe one distributing member | Worst loss per 140 probes |
+| --- | --- | --- | --- |
+| Debian 12 | `26.10.0-27~g69027bb09` | 3.213–3.222 s | 54 |
+| Debian 13 | `26.10.0-27~g69027bb09` | 2.410–3.016 s | 50 |
+| AlmaLinux 10 | `26.10.0-28~gfc97036` | 2.211–3.214 s | 60 |
+
+On Debian 13, the candidate reopened SQLite from the published v0.13.0
+daemon without the source config. A CLI commit added LACP, VLAN and ACL
+configuration. Forwarding and filtering survived daemon SIGKILL. After VPP
+replacement with different interface indices, the checks including a discard
+counter increment completed in 10.23 s. FRR commands were simulated in this test.
+
+**EL10 constraint:** the reduced VPP plugin set (`plugin default { disable }`
+with selected plugins enabled) crashed in `ip6-punt-acl` during the output
+ACL test. Use the default plugin set with Linux CP and Linux NL enabled and
+VRRP disabled. The lab also disables DPDK for TAP-based testing. The underlying
+VPP fault remains unresolved.
 
 ## Verified Lab (v0.11)
 

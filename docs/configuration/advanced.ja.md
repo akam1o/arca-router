@@ -47,7 +47,7 @@ set protocols evpn vni 10010 remote-vtep 192.0.2.2
 
 `remote-vtep` と `multicast-group` はどちらか一方を指定します。L3 VNI には L2 のブリッジドメインの代わりに既存のルーティングインスタンスが必要です。`arca show evpn` と `sudo vppctl show vxlan tunnel` を比較します。トンネルの作成だけでは対向 MAC の学習は確認できません。
 
-## L3 VLAN とファイアウォールフィルター（v0.14 開発版）
+## L3 VLAN とファイアウォールフィルター（v0.14）
 
 `hardware.yaml` に登録した物理ポート 2 本を束ねます。対向側は LACP active、タグ付き VLAN 20 とし、VPP で `lacp_plugin.so` と `acl_plugin.so` を有効にします。論理ユニット番号と VLAN ID は別々に指定できます。
 
@@ -77,6 +77,10 @@ set interfaces ae0 unit 7 family inet6 filter input V6
 
 ### 3 台のルーターによる検証
 
+Debian 12・13、AlmaLinux 10 の各 VM で 3 台ずつ、計 9 台が合格しました。片系停止の検出は 2.211～3.222 秒、各通信の最大損失は 140 回中 60 回でした。
+
+AlmaLinux 10 の VPP `26.10.0-28~gfc97036` では `plugin default { disable }` でプラグインを絞ると出力 ACL 試験中に `ip6-punt-acl` で異常終了しました。標準のプラグイン構成で Linux CP・Linux NL を有効、VRRP を無効にしてください。TAP 検証では DPDK も無効にしています。[OS 別の測定結果](../compatibility.md#ethernet-lab-v0140-candidate)
+
 VPP 26.10、Linux bonding、802.1Q が使える Linux 検証ホストで実行します。
 
 ```bash
@@ -84,7 +88,15 @@ go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
 sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
 ```
 
-各 VPP は VLAN 20 を通す 2 本の Linux bond メンバーと、宛先用の名前空間の間をルーティングします。片系停止後の IPv4・IPv6 転送、入出力の破棄、カウンター、ロールバック、メンバー復帰、起動時の引き継ぎ、管理外 ACL との競合、撤去を検証します。転送測定は LACP 収束後に行い、切り替え中の損失は測定しません。
+各 VPP は VLAN 20 を通す 2 本の Linux bond メンバーと、宛先用の名前空間の間をルーティングします。片系停止後の IPv4・IPv6 転送、入出力の破棄、カウンター、ロールバック、メンバー復帰、起動時の引き継ぎ、管理外 ACL との競合、撤去を検証します。切り替え中は各 family で 140 回の ping を約 50 ms 間隔で送信し、200 ms ごとにメンバー状態を確認します。停止側を使う通信では LACP 収束まで損失が発生することがあります。TCP と UDP の通信で term 順序、ポート条件、暗黙の破棄も検証します。
+
+Debian 13 で SQLite の引き継ぎとプロセス復旧を検証する場合は、新旧デーモンと新 CLI を `/tmp` 以外に配置します。旧デーモンには v0.13.0 を使用します。
+
+```bash
+sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-routerd ./arca
+```
+
+隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、CLI コミット、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。
 
 ## QoS
 

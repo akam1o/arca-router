@@ -88,7 +88,7 @@ externally; only remote import runs. Check `show evpn vni 10020`
 in FRR for the same local IPv4 VTEP and the imported remote peers.
 Reserve bridge ID 10020 and its remote MAC entries exclusively for this VNI.
 
-### Tagged access (v0.14 development)
+### Tagged access (v0.14)
 
 To use a trunk, add VLAN 20 to the example above and configure a second
 service on the same port with outer 802.1ad tag 300 and inner 802.1Q tag 20:

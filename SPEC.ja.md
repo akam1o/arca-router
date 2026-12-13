@@ -1,4 +1,4 @@
-# arca-router 設定仕様（v0.13.x）
+# arca-router 設定仕様（v0.14.x）
 
 このドキュメントは arca-router の設定構文とセマンティクスを定義します。
 
@@ -34,7 +34,7 @@ arca-router は Junos 風の `set` コマンド構文を採用しています。
 
 この仕様で扱うコマンド名は `arca-routerd` と `arca` のみです。廃止済みの command entrypoint はメンテナンス対象外です。
 
-> v0.13.x は VPP 26.10 系が必須です。更新前に以下を実施してください。
+> v0.14.x は VPP 26.10 系が必須です。更新前に以下を実施してください。
 >
 > 1. [互換性を確認する](docs/compatibility.md)
 > 2. [設定をバックアップする](docs/operations/maintenance.ja.md)
@@ -126,6 +126,14 @@ set system host-name arca-router-01
 
 <a id="interface-configuration"></a>
 ## インターフェース設定
+
+### リンク集約、タグ付きユニット、フィルター
+
+物理メンバーに `ether-options 802.3ad ae0`、集約側に `aggregated-ether-options lacp active` を指定します。メンバーにユニットは設定できません。物理ポートまたは集約側で `unit 7 vlan-id 20` のようにユニット番号と VLAN ID を独立して指定します。タグ付きユニットはデフォルトルーティングテーブルを使用します。
+
+`firewall family <inet|inet6> filter NAME term TERM` の `from` で送受信 CIDR、プロトコル、TCP・UDP ポートを指定します。宣言順で最初に一致した term の `then accept` または `then discard` を適用します。ユニットの `family <inet|inet6> filter <input|output> NAME` で適用した family は、不一致のパケットを破棄します。接続状態は追跡しません。
+
+[設定例と変更時の制約](docs/configuration/advanced.ja.md)
 
 ### インターフェース命名規則
 
@@ -719,7 +727,7 @@ VNI は `1` から `16777215` の範囲です。`type l2` は `bridge-domain` �
 
 **動的 VNI**：静的な宛先を両方省略して IPv4 の `source-address` を指定すると、その VNI を自動的に同期します。動的 L2 VNI では zebra から VTEP と MAC を取り込みます。`access-interface` に論理ユニットのないポートを指定すると、Linux VNI の作成、VPP ポートの接続、学習したローカル MAC の広告、重複時の一時抑制を自動化します。省略時は Linux VNI を別途用意します。
 
-**タグ付きアクセス（v0.14 開発版）**：`vlan-id` を省略するとポート全体が 1 つのタグなし VNI 専用になります。トランクでは `vlan-id` で 802.1Q、さらに `inner-vlan-id` を指定すると QinQ（外側 802.1ad、内側 802.1Q）になります。各 ID は 1～4094 で、ポートごとにタグの組み合わせを一意にします。アクセス側のタグは VXLAN 内には持ち込みません。
+**タグ付きアクセス（v0.14）**：`vlan-id` を省略するとポート全体が 1 つのタグなし VNI 専用になります。トランクでは `vlan-id` で 802.1Q、さらに `inner-vlan-id` を指定すると QinQ（外側 802.1ad、内側 802.1Q）になります。各 ID は 1～4094 で、ポートごとにタグの組み合わせを一意にします。アクセス側のタグは VXLAN 内には持ち込みません。
 
 同じ `routing-instance` と IPv4 VTEP を持つ動的 L3 VNI と L2 VNI を設定し、L2 側に `gateway-address` を指定すると、Linux VNI、VPP の BVI、Type 5 用のネットワーク広告を自動構成します。`gateway-address-v6` でデュアルスタックにできます。同期処理は対向ルーター MAC と等コスト経路をテナント単位で管理します。ゲートウェイを指定しない L3 VNI は外部管理の Linux VNI から IPv4 経路を取り込みます。[EVPN の検証手順](docs/vxlan-lab.ja.md)を参照してください。
 
@@ -1432,6 +1440,7 @@ sudo vppctl show interface addr
 
 ## バージョン履歴
 
+- **v0.14.x**: EVPN タグ付き収容、L3 VLAN、LACP active、IPv4・IPv6 ステートレスフィルター
 - **v0.13.x**: VPP の自動復旧、デュアルスタック Symmetric IRB に対応した動的 EVPN/VXLAN
 
 - **v0.12.x**: VPP 26.10

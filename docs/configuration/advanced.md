@@ -48,7 +48,7 @@ set protocols evpn vni 10010 remote-vtep 192.0.2.2
 
 Choose exactly one of `remote-vtep` and `multicast-group`. L3 VNIs require an existing routing instance instead of the L2 bridge domain. Compare `arca show evpn` with `sudo vppctl show vxlan tunnel`; tunnel creation alone does not verify remote MAC learning.
 
-## Routed Ethernet and firewall filters (v0.14 development)
+## Routed Ethernet and firewall filters (v0.14)
 
 This example uses two physical ports from `hardware.yaml`. Configure the peer
 for active LACP and tagged VLAN 20. Enable `lacp_plugin.so` and `acl_plugin.so`
@@ -95,6 +95,9 @@ unit or aggregate before changing its VLAN ID or member set.
 
 ### Three-router verification
 
+On AlmaLinux 10 use the default plugin set with Linux CP and Linux NL enabled
+and VRRP disabled. See the [measurements and EL10 crash limitation](../compatibility.md#ethernet-lab-v0140-candidate).
+
 On a dedicated Linux lab host with VPP 26.10, Linux bonding and 802.1Q:
 
 ```bash
@@ -106,7 +109,21 @@ Each isolated VPP routes between a two-member Linux bond on VLAN 20 and
 a destination namespace. The test checks IPv4 and IPv6 forwarding after
 LACP convergence with one member down, input and output discard, packet
 counts, rollback, member recovery, startup adoption, a foreign ACL conflict
-and teardown. It measures forwarding after convergence, not loss during it.
+and teardown. During the failure, it sends 140 probes per family at a nominal
+50 ms interval and polls member state every 200 ms. A flow hashed to the
+failed member can lose packets until LACP converges. TCP listeners and UDP
+echo tests check term order, port matching and implicit discard.
+
+For SQLite upgrade and process recovery tests on Debian 13, place the
+candidate daemon, the v0.13.0 daemon and the candidate CLI outside `/tmp`:
+
+```bash
+sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-routerd ./arca
+```
+
+This runs private VPP and daemon processes with simulated FRR commands. It
+checks configuration recovery without the original file, a CLI commit,
+daemon SIGKILL and replacement of VPP with changed interface indices.
 
 ## QoS
 
