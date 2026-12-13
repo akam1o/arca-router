@@ -86,9 +86,16 @@ partners to be synchronized, collecting and distributing. Use
 and rollback the daemon carries forward counts by unit, direction, family,
 filter and term name, even when the action changes. Renaming starts a new
 counter. This is a best-effort snapshot, not an atomic read: packets during
-the swap may be missed. Offsets are in memory and require the VPP stats
-socket. They do not survive process restarts. NETCONF merge replaces the complete ordered
-term list for each supplied filter.
+the swap may be missed. NETCONF merge replaces the complete ordered term
+list for each supplied filter.
+
+With a file-backed SQLite datastore the daemon saves changed counts beside
+the database (`config.db.acl-counters.json` by default) during reconciliation
+roughly every three seconds, on Ethernet changes and on orderly shutdown.
+It adds only the saved offset when adopting a live ACL, or the last saved
+total when VPP recreates the ACL. Keep the stats socket readable and the
+database directory writable. A crash can lose traffic since the last
+successful sample. The etcd backend keeps offsets in memory.
 
 For a standalone routed port, use the same `unit` commands directly on the
 physical interface. Each VLAN ID (1–4094) must be unique per parent.
@@ -104,10 +111,20 @@ set interfaces ae0 aggregated-ether-options lacp passive
 
 Bind the unit, not its parent or VLAN ID. Each unit belongs to at most one
 VRF. The VPP unit has no separate Linux LCP peer. At least one LACP partner
-must be active. Change a VLAN ID or add and remove members in one commit,
-keeping at least one member. VPP recreates retagged units and renegotiates
-changed members. Expect a traffic interruption and coordinate changes with
-the peer. Switching between untagged and tagged still requires removal first.
+must be active: two passive partners wait for each other. `passive-wait`
+means the local member is passive and sees no active partner. Check the
+peer mode and link. When changing only the mode on a multi-member bond,
+the router reattaches one member at a time. A previously distributing
+member has eight seconds to resume distribution before the change fails.
+The CLI allows two minutes for a commit or rollback by default. Leave time
+for each member to negotiate if setting an explicit client deadline.
+
+Change a VLAN ID or add and remove members in one commit, keeping at least
+one member. For a free target tag, the router creates the new subinterface
+down before retiring the old one. A tag swap between units still requires
+retiring both first. Address migration, neighbor resolution and peer
+negotiation can interrupt traffic. Coordinate the change with the peer.
+Switching between untagged and tagged still requires removal first.
 
 ### Three-router verification
 

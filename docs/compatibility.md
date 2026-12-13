@@ -93,7 +93,10 @@ daemon without the source config. The CLI configured passive LACP, VLAN 20
 in VRF BLUE and an input ACL. One commit changed the tag, mode and membership;
 `rollback 1` restored forwarding. Filtering survived daemon SIGKILL. After VPP
 replacement with different interface indices, the checks including a discard
-counter increment completed in 10.11 s. FRR commands were simulated in this test.
+counter increment completed in 10.36 s. The discard counter reached five
+without duplication after the daemon and VPP restarts. Stopping both processes
+and starting them again restored five hits; the next probe raised it to six.
+FRR commands were simulated in this test.
 
 **EL10 constraint:** the reduced VPP plugin set (`plugin default { disable }`
 with selected plugins enabled) crashed in `ip6-punt-acl` during the output

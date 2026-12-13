@@ -3,8 +3,8 @@
 ## v0.14.0 - Ethernet and firewall filters (unreleased)
 
 - **EVPN access**: share a trunk across VNIs using exact 802.1Q or QinQ tag stacks. Access tags are removed on ingress and restored on egress. Untagged access remains dedicated.
-- **Routed Ethernet**: bind tagged logical units on physical ports or active/passive LACP aggregates to a VRF. Change VLAN IDs and member sets in one commit, with possible traffic interruption.
-- **Firewall**: apply ordered, stateless IPv4 and IPv6 filters on input or output. Unmatched packets in a filtered family are discarded. ACL replacement and rollback retain same-name term counters using in-memory snapshots.
+- **Routed Ethernet**: bind tagged logical units on physical ports or active/passive LACP aggregates to a VRF. Prepare free VLAN tags before cutover and roll mode-only changes one member at a time on multi-member aggregates.
+- **Firewall**: apply ordered, stateless IPv4 and IPv6 filters on input or output. Unmatched packets in a filtered family are discarded. Preserve same-name term counters across replacement and rollback, with local restart checkpoints for file-backed SQLite.
 - **Operations**: inspect members and per-term counters with `arca show interfaces`. See the [configuration examples](docs/configuration/advanced.md).
 - **Upgrade**: v0.13.x is a direct upgrade source. SQLite schema 2 and VPP 26.10 remain required. Enable the VPP LACP and ACL plugins for the corresponding features.
 
