@@ -410,6 +410,9 @@ func (v *YANGValidator) validateXPathFilterPath(xpathFilter *XPathFilter) error 
 var implementedYANGPathSchema = newYANGPathSchema(implementedYANGElementPaths())
 
 var netconfXMLCompatibilityYANGPaths = []string{
+	"interfaces/interface/unit/vlan-id",
+	"interfaces/interface/unit/family/input",
+	"interfaces/interface/unit/family/output",
 	"interfaces/interface/unit/name",
 	"interfaces/interface/unit/family/name",
 	"interfaces/interface/unit/family/address",
@@ -418,6 +421,9 @@ var netconfXMLCompatibilityYANGPaths = []string{
 }
 
 var netconfXMLCompatibilityYANGLeafTypes = map[string]string{
+	"interfaces/interface/unit/vlan-id":        "uint16",
+	"interfaces/interface/unit/family/input":   "string",
+	"interfaces/interface/unit/family/output":  "string",
 	"interfaces/interface/unit/name":           "uint32",
 	"interfaces/interface/unit/family/name":    "string",
 	"interfaces/interface/unit/family/address": "string",

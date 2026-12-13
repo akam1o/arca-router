@@ -1400,8 +1400,12 @@ func (c *govppClient) collectTxQueuePlacements(ctx context.Context, svc vppif.RP
 			})
 			placements[ifIndex] = placement
 		}
-		if nextCursor == 0 {
+		// VPP uses INDEX_INVALID to mark the end of a paginated dump.
+		if nextCursor == 0 || nextCursor == ^uint32(0) {
 			return nil
+		}
+		if nextCursor <= cursor {
+			return fmt.Errorf("TX placement cursor did not advance: %d", nextCursor)
 		}
 		cursor = nextCursor
 	}

@@ -35,6 +35,9 @@ func (c *Config) Validate() error {
 	}
 
 	// Validate system configuration
+	if err := c.ValidateEthernet(); err != nil {
+		return err
+	}
 	// If System is not defined, create default with hostname
 	if c.System == nil {
 		c.System = &SystemConfig{

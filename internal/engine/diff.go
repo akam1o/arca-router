@@ -11,8 +11,9 @@ import (
 // Instead of re-applying the entire configuration, southbound plugins use this
 // to apply only what changed.
 type ConfigDiff struct {
-	OldConfig *model.RouterConfig
-	NewConfig *model.RouterConfig
+	FirewallChanged bool
+	OldConfig       *model.RouterConfig
+	NewConfig       *model.RouterConfig
 
 	// Interface changes
 	InterfacesAdded   map[string]*model.InterfaceConfig
@@ -96,7 +97,7 @@ type UnitAddress struct {
 
 // HasChanges returns true if any changes exist.
 func (d *ConfigDiff) HasChanges() bool {
-	return len(d.InterfacesAdded) > 0 ||
+	return d.FirewallChanged || len(d.InterfacesAdded) > 0 ||
 		len(d.InterfacesRemoved) > 0 ||
 		len(d.InterfacesChanged) > 0 ||
 		d.BFDChanged ||
@@ -139,6 +140,7 @@ func ComputeDiff(old, new *model.RouterConfig) *ConfigDiff {
 	}
 	diff.OldConfig = old
 	diff.NewConfig = new
+	diff.FirewallChanged = !reflect.DeepEqual(old.Firewall, new.Firewall)
 
 	computeInterfaceDiff(old, new, diff)
 	computeProtocolDiff(old, new, diff)
@@ -203,7 +205,7 @@ func diffInterface(name string, old, new *model.InterfaceConfig) *InterfaceChang
 		}
 	}
 
-	if !hasChange {
+	if !hasChange && reflect.DeepEqual(old, new) {
 		return nil
 	}
 	return change

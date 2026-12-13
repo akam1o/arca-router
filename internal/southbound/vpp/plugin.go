@@ -34,6 +34,9 @@ type VPPPlugin struct {
 
 	// ifaceIndex maps Junos interface name → VPP sw_if_index
 	ifaceIndex map[string]uint32
+	etherUndo  []func(context.Context) error
+	filters    map[string][]pkgvpp.AppliedFilter
+	bonds      map[string][]string
 
 	// vxlanIfIndex maps EVPN VNI → VPP VXLAN tunnel sw_if_index
 	vxlanIfIndex       map[int]uint32
@@ -88,6 +91,8 @@ func NewVPPPlugin(client pkgvpp.Client, hwConfig *device.HardwareConfig, log *sl
 		hwConfig:          hwConfig,
 		log:               log.With("plugin", "vpp"),
 		ifaceIndex:        make(map[string]uint32),
+		filters:           make(map[string][]pkgvpp.AppliedFilter),
+		bonds:             make(map[string][]string),
 		vxlanIfIndex:      make(map[int]uint32),
 		evpnSync:          make(map[int]*dynamicVNI),
 		appliedAddrs:      make(map[uint32][]*net.IPNet),
@@ -198,9 +203,14 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 	if err := p.validateEVPNChanges(diff); err != nil {
 		return err
 	}
+	if hasEthernet(diff.OldConfig) || hasEthernet(diff.NewConfig) {
+		if err := checkEthernetChange(diff); err != nil {
+			return err
+		}
+	}
 	// Validate added interfaces exist in hardware config
-	for name := range diff.InterfacesAdded {
-		if !p.hasHardwareConfig(name) {
+	for name, i := range diff.InterfacesAdded {
+		if (i == nil || !i.LACP) && !p.hasHardwareConfig(name) {
 			return fmt.Errorf("interface %s: not found in hardware configuration", name)
 		}
 	}
@@ -245,11 +255,25 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	var rollbackOps []func(context.Context) error
 	p.removedInterfaces = make(map[string]uint32)
 	p.applyFailureRolledBack = false
+	p.etherUndo = nil
+	ether := hasEthernet(diff.OldConfig) || hasEthernet(diff.NewConfig)
+	if ether {
+		if err := checkEthernetChange(diff); err != nil {
+			return p.rollbackApplyError(ctx, err, nil)
+		}
+		diff = engine.ComputeDiff(expandUnits(diff.OldConfig), expandUnits(diff.NewConfig))
+	}
 
 	// 1. Create new interfaces
-	for name, ifaceCfg := range diff.InterfacesAdded {
-		if err := p.createInterface(ctx, name, ifaceCfg, &rollbackOps); err != nil {
+	for _, name := range portOrder(diff.InterfacesAdded, false) {
+		ifaceCfg := diff.InterfacesAdded[name]
+		if err := p.createPort(ctx, name, ifaceCfg, diff.NewConfig, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("create interface %s: %w", name, err), rollbackOps)
+		}
+	}
+	if ether {
+		if err := p.updateFilters(ctx, diff, &rollbackOps, false); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
 		}
 	}
 
@@ -317,12 +341,20 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	}
 
 	// 6. Remove interfaces (remove addresses, LCP, then disable)
-	for _, name := range diff.InterfacesRemoved {
-		if err := p.removeInterface(ctx, name, &rollbackOps); err != nil {
+	if ether {
+		if err := p.updateFilters(ctx, diff, &rollbackOps, true); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+	}
+	for _, name := range removedPortOrder(diff) {
+		if err := p.removePort(ctx, name, diff.OldConfig, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("remove interface %s: %w", name, err), rollbackOps)
 		}
 	}
 
+	if ether {
+		p.etherUndo = rollbackOps
+	}
 	p.updateLCPReconciliationLocked(ctx)
 	return nil
 }
@@ -339,6 +371,13 @@ func (p *VPPPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 	}
 	if err := p.checkProcess(ctx); err != nil {
 		return fmt.Errorf("cannot roll back on a different VPP instance: %w", err)
+	}
+	if p.etherUndo != nil {
+		ops := p.etherUndo
+		p.etherUndo = nil
+		err := p.executeRollback(ctx, ops)
+		p.updateLCPReconciliationLocked(ctx)
+		return err
 	}
 
 	var rollbackErr error
@@ -467,12 +506,21 @@ func (p *VPPPlugin) CollectState(ctx context.Context) (map[string]*model.Interfa
 	if err != nil {
 		p.log.Warn("Failed to list VPP interface counters", slog.Any("error", err))
 	}
-	queuesByIndex, err := p.client.ListInterfaceQueuePlacements(ctx)
+	queueCtx, cancel := context.WithTimeout(ctx, time.Second)
+	queuesByIndex, err := p.client.ListInterfaceQueuePlacements(queueCtx)
+	cancel()
 	if err != nil {
 		p.log.Warn("Failed to list VPP interface queue placements", slog.Any("error", err))
 	}
 
 	result := make(map[string]*model.InterfaceState)
+	var lacp map[uint32]string
+	if len(p.bonds) > 0 {
+		lacp, err = p.client.(pkgvpp.LACPClient).LACPState(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, iface := range interfaces {
 		// Find the Junos name for this interface
 		junosName := p.findJunosName(iface.SwIfIndex)
@@ -484,6 +532,22 @@ func (p *VPPPlugin) CollectState(ctx context.Context) (map[string]*model.Interfa
 			Name:       junosName,
 			MAC:        iface.MAC.String(),
 			QoSProfile: iface.QoSProfile,
+		}
+		if members := p.bonds[junosName]; len(members) > 0 {
+			state.LACPMembers = map[string]string{}
+			for _, m := range members {
+				status := lacp[p.ifaceIndex[m]]
+				if status == "" {
+					status = "down"
+				}
+				state.LACPMembers[m] = status
+			}
+		}
+		if filters := p.filters[junosName]; len(filters) > 0 {
+			state.FilterPackets, err = p.client.(pkgvpp.FirewallClient).FilterCounters(filters)
+			if err != nil {
+				p.log.Warn("read filter counters", "interface", junosName, "error", err)
+			}
 		}
 		if tableID, err := p.client.GetInterfaceTable(ctx, iface.SwIfIndex, false); err != nil {
 			p.log.Warn("Failed to get VPP interface IPv4 table", slog.String("interface", junosName), slog.Any("error", err))

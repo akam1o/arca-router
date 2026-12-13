@@ -51,6 +51,14 @@ func (v AccessVLAN) rewrite() uint32 {
 }
 
 func (c *govppClient) FindAccessVLAN(ctx context.Context, v AccessVLAN, owner string) (uint32, error) {
+	return c.findVLAN(ctx, v, owner, v.rewrite())
+}
+
+func (c *govppClient) FindRoutedVLAN(ctx context.Context, v AccessVLAN, owner string) (uint32, error) {
+	return c.findVLAN(ctx, v, owner, 0)
+}
+
+func (c *govppClient) findVLAN(ctx context.Context, v AccessVLAN, owner string, rewrite uint32) (uint32, error) {
 	dump, err := vppif.NewServiceClient(c.conn).SwInterfaceDump(ctx, &vppif.SwInterfaceDump{SwIfIndex: math.MaxUint32})
 	if err != nil {
 		return 0, err
@@ -69,7 +77,7 @@ func (c *govppClient) FindAccessVLAN(ctx context.Context, v AccessVLAN, owner st
 			continue
 		}
 		if row.Tag != owner || row.SubOuterVlanID != v.Outer || row.SubInnerVlanID != v.Inner ||
-			row.SubIfFlags != req.SubIfFlags || row.VtrOp != v.rewrite() || row.Flags&it.IF_STATUS_API_FLAG_ADMIN_UP == 0 {
+			row.SubIfFlags != req.SubIfFlags || row.VtrOp != rewrite || row.Flags&it.IF_STATUS_API_FLAG_ADMIN_UP == 0 {
 			return 0, fmt.Errorf("conflicting VLAN subinterface %s (tags %d/%d, flags %v, rewrite %d)", row.InterfaceName, row.SubOuterVlanID, row.SubInnerVlanID, row.SubIfFlags, row.VtrOp)
 		}
 		idx = uint32(row.SwIfIndex)

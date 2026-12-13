@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -126,6 +128,7 @@ func printInterfaces(ifaces []grpcclient.InterfaceInfo) {
 		fmt.Printf("%-20s %-8s %-8s %-6d %-18s %-10d %-12d %-12d %-16s %-15s %s\n",
 			iface.Name, iface.AdminStatus, iface.OperStatus,
 			iface.MTU, iface.MAC, iface.Speed, iface.RxPackets, iface.TxPackets, interfaceQoSProfile(iface), interfaceTableSummary(iface), interfaceQueueSummary(iface))
+		printEthernetState(iface)
 	}
 }
 
@@ -144,6 +147,15 @@ func interfaceTableSummary(iface grpcclient.InterfaceInfo) string {
 		return fmt.Sprintf("v4/v6:%d", iface.IPv4TableID)
 	}
 	return fmt.Sprintf("v4:%d v6:%d", iface.IPv4TableID, iface.IPv6TableID)
+}
+
+func printEthernetState(iface grpcclient.InterfaceInfo) {
+	for _, name := range slices.Sorted(maps.Keys(iface.LACPMembers)) {
+		fmt.Printf("  LACP member %s: %s\n", name, iface.LACPMembers[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(iface.FilterPackets)) {
+		fmt.Printf("  Filter %s: %d packets\n", name, iface.FilterPackets[name])
+	}
 }
 
 func interfaceQueueSummary(iface grpcclient.InterfaceInfo) string {

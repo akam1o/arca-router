@@ -8,12 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"time"
+
+	"github.com/akam1o/arca-router/pkg/config"
 )
 
 // RouterConfig represents the complete, normalized router configuration.
 // This is the primary data structure — not text. Diff, merge, and validate
 // operations work directly on this struct.
 type RouterConfig struct {
+	Firewall         config.Firewall             `json:"firewall,omitempty"`
 	System           *SystemConfig               `json:"system,omitempty"`
 	Chassis          *ChassisConfig              `json:"chassis,omitempty"`
 	Interfaces       map[string]*InterfaceConfig `json:"interfaces,omitempty"`
@@ -90,17 +93,22 @@ type EtcdSyncConfig struct {
 
 // InterfaceConfig represents a physical or logical interface.
 type InterfaceConfig struct {
+	Aggregate   string        `json:"aggregate,omitempty"`
+	LACP        bool          `json:"lacp,omitempty"`
 	Description string        `json:"description,omitempty"`
 	Units       map[int]*Unit `json:"units,omitempty"`
 }
 
 // Unit represents a logical sub-interface.
 type Unit struct {
+	VLANID int                       `json:"vlan-id,omitempty"`
 	Family map[string]*AddressFamily `json:"family,omitempty"`
 }
 
 // AddressFamily represents inet or inet6 address configuration.
 type AddressFamily struct {
+	Input     string   `json:"input,omitempty"`
+	Output    string   `json:"output,omitempty"`
 	Addresses []string `json:"addresses,omitempty"`
 }
 

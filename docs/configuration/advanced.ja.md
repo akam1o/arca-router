@@ -47,6 +47,45 @@ set protocols evpn vni 10010 remote-vtep 192.0.2.2
 
 `remote-vtep` と `multicast-group` はどちらか一方を指定します。L3 VNI には L2 のブリッジドメインの代わりに既存のルーティングインスタンスが必要です。`arca show evpn` と `sudo vppctl show vxlan tunnel` を比較します。トンネルの作成だけでは対向 MAC の学習は確認できません。
 
+## L3 VLAN とファイアウォールフィルター（v0.14 開発版）
+
+`hardware.yaml` に登録した物理ポート 2 本を束ねます。対向側は LACP active、タグ付き VLAN 20 とし、VPP で `lacp_plugin.so` と `acl_plugin.so` を有効にします。論理ユニット番号と VLAN ID は別々に指定できます。
+
+```text
+set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ge-0/0/2 ether-options 802.3ad ae0
+set interfaces ae0 aggregated-ether-options lacp active
+set interfaces ae0 unit 7 vlan-id 20
+set interfaces ae0 unit 7 family inet address 192.0.2.1/24
+set interfaces ae0 unit 7 family inet6 address 2001:db8:1::1/64
+set firewall family inet filter EDGE term block-telnet from protocol tcp
+set firewall family inet filter EDGE term block-telnet from destination-port 23
+set firewall family inet filter EDGE term block-telnet then discard
+set firewall family inet filter EDGE term rest then accept
+set interfaces ae0 unit 7 family inet filter input EDGE
+set firewall family inet6 filter V6 term control from protocol icmp6
+set firewall family inet6 filter V6 term control then accept
+set firewall family inet6 filter V6 term rest then discard
+set interfaces ae0 unit 7 family inet6 filter input V6
+```
+
+この例で IPv6 の受信を許可するのは ICMPv6 のみです。各 term の初出順に評価し、最初に一致した `accept` または `discard` を適用します。フィルター適用時は不一致のパケットを破棄し、未適用のアドレスファミリーは通過させます。方向は `input` または `output` です。各 term で送信元・宛先 CIDR を各 1 個、プロトコル（`tcp`、`udp`、`icmp`、`icmp6`）を 1 個、TCP・UDP の送信元・宛先ポート番号を各 1 個指定できます。ステートレスなので、戻り通信や IPv6 近隣探索に必要な通信も許可してください。
+
+`arca show interfaces ae0` で各メンバーを確認します。両端で同期・受信・送信が有効になると `distributing` と表示されます。`arca show interfaces ae0.7` では term ごとのパケット数を確認できます。ACL の変更・ロールバック時は変更した方向のカウンターがリセットされます。VPP の統計ソケットへのアクセスが必要です。NETCONF の merge では指定したフィルターの term 一覧を順序も含めて置き換えます。
+
+物理ポート単体でも同じ `unit` 設定を使えます。VLAN ID は親ポートごとに一意な 1～4094 とし、デフォルトルーティングテーブルを使います。同じポートでタグなしユニットや EVPN アクセス回線と併用できません。VLAN ID やメンバー構成を変更する場合は、先に対象ユニットまたは集約インターフェースを削除してコミットします。
+
+### 3 台のルーターによる検証
+
+VPP 26.10、Linux bonding、802.1Q が使える Linux 検証ホストで実行します。
+
+```bash
+go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
+sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
+```
+
+各 VPP は VLAN 20 を通す 2 本の Linux bond メンバーと、宛先用の名前空間の間をルーティングします。片系停止後の IPv4・IPv6 転送、入出力の破棄、カウンター、ロールバック、メンバー復帰、起動時の引き継ぎ、管理外 ACL との競合、撤去を検証します。転送測定は LACP 収束後に行い、切り替え中の損失は測定しません。
+
 ## QoS
 
 ```text

@@ -112,6 +112,7 @@ func toSetCommandsWithError(cfg *Config, opts serializeOptions) (string, error) 
 
 	writeChassis(&b, cfg.Chassis)
 	writeInterfaces(&b, cfg.Interfaces)
+	cfg.Firewall.write(&b)
 	writeRoutingOptions(&b, cfg.RoutingOptions)
 	writeRoutingInstances(&b, cfg.RoutingInstances)
 	writeProtocols(&b, cfg.Protocols)
@@ -230,15 +231,30 @@ func writeInterfaces(b *strings.Builder, interfaces map[string]*Interface) {
 		if iface.Description != "" {
 			writeLine(b, "set interfaces %s description %s", name, EscapeValue(iface.Description))
 		}
+		if iface.Aggregate != "" {
+			writeLine(b, "set interfaces %s ether-options 802.3ad %s", name, iface.Aggregate)
+		}
+		if iface.LACP {
+			writeLine(b, "set interfaces %s aggregated-ether-options lacp active", name)
+		}
 		for _, unitNum := range sortedInts(iface.Units) {
 			unit := iface.Units[unitNum]
 			if unit == nil {
 				continue
 			}
+			if unit.VLANID != 0 {
+				writeLine(b, "set interfaces %s unit %d vlan-id %d", name, unitNum, unit.VLANID)
+			}
 			for _, familyName := range sortedKeys(unit.Family) {
 				family := unit.Family[familyName]
 				if family == nil {
 					continue
+				}
+				if family.Input != "" {
+					writeLine(b, "set interfaces %s unit %d family %s filter input %s", name, unitNum, familyName, family.Input)
+				}
+				if family.Output != "" {
+					writeLine(b, "set interfaces %s unit %d family %s filter output %s", name, unitNum, familyName, family.Output)
 				}
 				addresses := append([]string(nil), family.Addresses...)
 				sort.Strings(addresses)

@@ -2,6 +2,7 @@ package config
 
 // Config represents the complete router configuration
 type Config struct {
+	Firewall Firewall `json:"firewall,omitempty"`
 	// System holds system-level configuration
 	System *SystemConfig `json:"system,omitempty"`
 
@@ -105,6 +106,8 @@ type EtcdSyncConfig struct {
 
 // Interface represents a logical interface configuration
 type Interface struct {
+	Aggregate string `json:"aggregate,omitempty"`
+	LACP      bool   `json:"lacp,omitempty"`
 	// Description is a human-readable description
 	Description string `json:"description,omitempty"`
 
@@ -114,12 +117,15 @@ type Interface struct {
 
 // Unit represents a logical unit (sub-interface) configuration
 type Unit struct {
+	VLANID int `json:"vlan-id,omitempty"`
 	// Family holds address family configurations
 	Family map[string]*Family `json:"family,omitempty"`
 }
 
 // Family represents an address family (inet, inet6) configuration
 type Family struct {
+	Input  string `json:"input,omitempty"`
+	Output string `json:"output,omitempty"`
 	// Addresses holds IP addresses in CIDR format
 	Addresses []string `json:"addresses,omitempty"`
 }

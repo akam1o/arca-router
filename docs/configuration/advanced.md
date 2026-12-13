@@ -48,6 +48,66 @@ set protocols evpn vni 10010 remote-vtep 192.0.2.2
 
 Choose exactly one of `remote-vtep` and `multicast-group`. L3 VNIs require an existing routing instance instead of the L2 bridge domain. Compare `arca show evpn` with `sudo vppctl show vxlan tunnel`; tunnel creation alone does not verify remote MAC learning.
 
+## Routed Ethernet and firewall filters (v0.14 development)
+
+This example uses two physical ports from `hardware.yaml`. Configure the peer
+for active LACP and tagged VLAN 20. Enable `lacp_plugin.so` and `acl_plugin.so`
+in VPP. The logical unit number is independent of the VLAN ID.
+
+```text
+set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ge-0/0/2 ether-options 802.3ad ae0
+set interfaces ae0 aggregated-ether-options lacp active
+set interfaces ae0 unit 7 vlan-id 20
+set interfaces ae0 unit 7 family inet address 192.0.2.1/24
+set interfaces ae0 unit 7 family inet6 address 2001:db8:1::1/64
+set firewall family inet filter EDGE term block-telnet from protocol tcp
+set firewall family inet filter EDGE term block-telnet from destination-port 23
+set firewall family inet filter EDGE term block-telnet then discard
+set firewall family inet filter EDGE term rest then accept
+set interfaces ae0 unit 7 family inet filter input EDGE
+set firewall family inet6 filter V6 term control from protocol icmp6
+set firewall family inet6 filter V6 term control then accept
+set firewall family inet6 filter V6 term rest then discard
+set interfaces ae0 unit 7 family inet6 filter input V6
+```
+
+This example permits only ICMPv6 on IPv6 ingress. Terms are evaluated in
+first-declaration order. The first matching `accept` or `discard` wins.
+An attached filter implicitly discards unmatched packets; an unfiltered
+family passes. Use `input` or `output`. Each term can match one source
+and one destination CIDR, one protocol (`tcp`, `udp`, `icmp`, `icmp6`)
+and one numeric source and destination port for TCP or UDP. Rules are
+stateless. Allow required return traffic and IPv6 neighbor discovery.
+
+`arca show interfaces ae0` shows each member. `distributing` requires both
+partners to be synchronized, collecting and distributing. Use
+`arca show interfaces ae0.7` for per-term packet counts. Changing the ACL
+or rolling it back creates fresh counters for that direction. The VPP stats
+socket must be accessible. NETCONF merge replaces the complete ordered
+term list for each supplied filter.
+
+For a standalone routed port, use the same `unit` commands directly on the
+physical interface. Each VLAN ID (1–4094) must be unique per parent.
+Keep tagged units in the default routing table. Do not combine them with
+untagged units or EVPN access circuits on that port. Remove and commit the
+unit or aggregate before changing its VLAN ID or member set.
+
+### Three-router verification
+
+On a dedicated Linux lab host with VPP 26.10, Linux bonding and 802.1Q:
+
+```bash
+go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
+sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
+```
+
+Each isolated VPP routes between a two-member Linux bond on VLAN 20 and
+a destination namespace. The test checks IPv4 and IPv6 forwarding after
+LACP convergence with one member down, input and output discard, packet
+counts, rollback, member recovery, startup adoption, a foreign ACL conflict
+and teardown. It measures forwarding after convergence, not loss during it.
+
 ## QoS
 
 ```text

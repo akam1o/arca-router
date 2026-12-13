@@ -6,6 +6,7 @@ func (c *RouterConfig) Clone() *RouterConfig {
 		return nil
 	}
 	clone := &RouterConfig{}
+	clone.Firewall = c.Firewall.Clone()
 	if c.System != nil {
 		clone.System = c.System.Clone()
 	}
@@ -155,7 +156,7 @@ func (c *InterfaceConfig) Clone() *InterfaceConfig {
 	if c == nil {
 		return nil
 	}
-	clone := &InterfaceConfig{Description: c.Description}
+	clone := &InterfaceConfig{Description: c.Description, Aggregate: c.Aggregate, LACP: c.LACP}
 	if c.Units != nil {
 		clone.Units = make(map[int]*Unit, len(c.Units))
 		for unitNum, unit := range c.Units {
@@ -170,7 +171,7 @@ func (u *Unit) Clone() *Unit {
 	if u == nil {
 		return nil
 	}
-	clone := &Unit{}
+	clone := &Unit{VLANID: u.VLANID}
 	if u.Family != nil {
 		clone.Family = make(map[string]*AddressFamily, len(u.Family))
 		for name, family := range u.Family {
@@ -185,7 +186,7 @@ func (a *AddressFamily) Clone() *AddressFamily {
 	if a == nil {
 		return nil
 	}
-	return &AddressFamily{Addresses: append([]string(nil), a.Addresses...)}
+	return &AddressFamily{Input: a.Input, Output: a.Output, Addresses: append([]string(nil), a.Addresses...)}
 }
 
 // Clone returns a deep copy of the protocol configuration.

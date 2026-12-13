@@ -864,7 +864,8 @@ func interfaceInfosFromProto(interfaces []*apiv1.InterfaceState) []InterfaceInfo
 			RxErrors:    iface.GetRxErrors(),
 			TxErrors:    iface.GetTxErrors(),
 			RxQueues:    rxQueueInfosFromProto(iface.GetRxQueues()),
-			TxQueues:    txQueueInfosFromProto(iface.GetTxQueues()),
+			LACPMembers: iface.GetLacpMembers(), FilterPackets: iface.GetFilterPackets(),
+			TxQueues: txQueueInfosFromProto(iface.GetTxQueues()),
 		})
 	}
 	return infos
@@ -1002,23 +1003,25 @@ type AuditEventInfo struct {
 
 // InterfaceInfo represents interface operational state.
 type InterfaceInfo struct {
-	Name        string
-	AdminStatus string
-	OperStatus  string
-	Speed       uint64
-	MTU         uint32
-	MAC         string
-	QoSProfile  string
-	IPv4TableID uint32
-	IPv6TableID uint32
-	RxPackets   uint64
-	TxPackets   uint64
-	RxBytes     uint64
-	TxBytes     uint64
-	RxErrors    uint64
-	TxErrors    uint64
-	RxQueues    []InterfaceRxQueueInfo
-	TxQueues    []InterfaceTxQueueInfo
+	LACPMembers   map[string]string `json:"lacp_members,omitempty"`
+	FilterPackets map[string]uint64 `json:"filter_packets,omitempty"`
+	Name          string
+	AdminStatus   string
+	OperStatus    string
+	Speed         uint64
+	MTU           uint32
+	MAC           string
+	QoSProfile    string
+	IPv4TableID   uint32
+	IPv6TableID   uint32
+	RxPackets     uint64
+	TxPackets     uint64
+	RxBytes       uint64
+	TxBytes       uint64
+	RxErrors      uint64
+	TxErrors      uint64
+	RxQueues      []InterfaceRxQueueInfo
+	TxQueues      []InterfaceTxQueueInfo
 }
 
 // InterfaceRxQueueInfo maps an RX queue to a VPP worker.

@@ -122,6 +122,7 @@ func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid 
 	p.lcpReconciliation = next.lcpReconciliation
 	p.qosCapabilities = next.qosCapabilities
 	p.ifaceIndex = next.ifaceIndex
+	p.filters, p.bonds, p.etherUndo = next.filters, next.bonds, nil
 	p.vxlanIfIndex = next.vxlanIfIndex
 	p.appliedAddrs = next.appliedAddrs
 	p.removedInterfaces = next.removedInterfaces

@@ -763,18 +763,40 @@ module arca-router {
   // IETF Interfaces Extension (Augmentation)
   // ==================================================================
 
+  container firewall {
+    list filter {
+      key "family name";
+      leaf family { type enumeration { enum inet; enum inet6; } }
+      leaf name { type string; }
+      list term {
+        key "name";
+        ordered-by user;
+        leaf name { type string; }
+        leaf source-address { type string; }
+        leaf destination-address { type string; }
+        leaf protocol { type enumeration { enum icmp; enum icmp6; enum tcp; enum udp; } }
+        leaf source-port { type uint16; }
+        leaf destination-port { type uint16; }
+        leaf action { type enumeration { enum accept; enum discard; } mandatory true; }
+      }
+    }
+  }
+
   augment "/if:interfaces/if:interface" {
     description "Extend IETF interfaces with Arca-specific attributes";
 
     // Note: 'description' is already defined in ietf-interfaces, so we don't redeclare it
     // Instead, we rely on the IETF model's description leaf
 
+    leaf aggregate { type string; }
+    leaf lacp { type enumeration { enum active; } }
     container units {
       description "Logical units (sub-interfaces) for this interface";
 
       list unit {
         key "unit-id";
         description "Logical unit configuration";
+        leaf vlan-id { type uint16 { range "1..4094"; } }
 
         leaf unit-id {
           type uint32;
@@ -786,6 +808,8 @@ module arca-router {
 
           container inet {
             description "IPv4 address family";
+            leaf input { type string; }
+            leaf output { type string; }
 
             leaf-list address {
               type string;
@@ -795,6 +819,8 @@ module arca-router {
 
           container inet6 {
             description "IPv6 address family";
+            leaf input { type string; }
+            leaf output { type string; }
 
             leaf-list address {
               type string;

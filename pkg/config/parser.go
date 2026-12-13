@@ -88,6 +88,8 @@ func (p *Parser) parseStatement(config *Config) error {
 	p.nextToken()
 
 	switch keyword {
+	case "firewall":
+		return p.parseFirewall(config)
 	case "system":
 		return p.parseSystem(config)
 	case "chassis":
@@ -439,6 +441,17 @@ func (p *Parser) parseInterfaces(config *Config) error {
 	switch param {
 	case "description":
 		return p.parseInterfaceDescription(iface)
+	case "ether-options":
+		if !p.take("802.3ad") {
+			return p.error("expected 802.3ad")
+		}
+		return p.readScalar(&iface.Aggregate)
+	case "aggregated-ether-options":
+		if !p.take("lacp") || !p.take("active") {
+			return p.error("expected lacp active")
+		}
+		iface.LACP = true
+		return nil
 	case "unit":
 		return p.parseInterfaceUnit(iface)
 	default:
@@ -471,6 +484,15 @@ func (p *Parser) parseInterfaceUnit(iface *Interface) error {
 	p.nextToken()
 
 	unit := iface.GetOrCreateUnit(unitNum)
+	if p.take("vlan-id") {
+		id, err := strconv.Atoi(p.current.Value)
+		if err != nil || id < 1 || id > 4094 {
+			return p.error("vlan-id must be 1-4094")
+		}
+		unit.VLANID = id
+		p.nextToken()
+		return nil
+	}
 
 	// Expect "family" keyword
 	if p.current.Type != TokenWord || p.current.Value != "family" {
@@ -487,6 +509,15 @@ func (p *Parser) parseInterfaceUnit(iface *Interface) error {
 	p.nextToken()
 
 	family := unit.GetOrCreateFamily(familyName)
+	if p.take("filter") {
+		if p.take("input") {
+			return p.readScalar(&family.Input)
+		}
+		if p.take("output") {
+			return p.readScalar(&family.Output)
+		}
+		return p.error("expected input or output")
+	}
 
 	// Expect "address" keyword
 	if p.current.Type != TokenWord || p.current.Value != "address" {

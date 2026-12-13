@@ -360,7 +360,8 @@ func (a *stateServiceAdapter) GetInterfaces(ctx context.Context, req *apiv1.GetI
 			RxErrors:    iface.RxErrors,
 			TxErrors:    iface.TxErrors,
 			RxQueues:    rxQueuesToProto(iface.RxQueues),
-			TxQueues:    txQueuesToProto(iface.TxQueues),
+			LacpMembers: iface.LACPMembers, FilterPackets: iface.FilterPackets,
+			TxQueues: txQueuesToProto(iface.TxQueues),
 		})
 	}
 	return resp, nil

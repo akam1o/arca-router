@@ -48,7 +48,7 @@ func (c *RouterConfig) Validate() error {
 	if err := c.validateSecurity(); err != nil {
 		return err
 	}
-	return nil
+	return c.ToLegacyConfig().ValidateEthernet()
 }
 
 func (c *RouterConfig) validateSystem() error {
