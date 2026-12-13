@@ -48,7 +48,7 @@ func (c *RouterConfig) Validate() error {
 	if err := c.validateSecurity(); err != nil {
 		return err
 	}
-	return nil
+	return c.ToLegacyConfig().ValidateEthernet()
 }
 
 func (c *RouterConfig) validateSystem() error {
@@ -220,6 +220,9 @@ func (c *RouterConfig) validateRoutingInstances() error {
 			exportTargetCount++
 		}
 		for _, ifName := range instance.Interfaces {
+			if strings.Contains(ifName, ".") {
+				continue // ValidateEthernet checks the parent and tagged unit.
+			}
 			if err := c.validateInterfaceReference(fmt.Sprintf("routing-instance %s", name), ifName); err != nil {
 				return err
 			}
@@ -399,7 +402,7 @@ func (c *RouterConfig) validateEVPNVNI(id int, vni *EVPNVNI) error {
 	}
 	if name := vni.AccessInterface; name != "" {
 		if vni.Type != "l2" || vni.RemoteVTEP != "" || vni.MulticastGroup != "" || name == vni.SourceInterface ||
-			vni.VLANID != 0 || c.Interfaces[name] == nil || len(c.Interfaces[name].Units) != 0 {
+			c.Interfaces[name] == nil || len(c.Interfaces[name].Units) != 0 {
 			return fmt.Errorf("%s: access-interface requires a separate configured port without units on a dynamic L2 VNI", context)
 		}
 	}

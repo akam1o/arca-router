@@ -13,6 +13,7 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 	}
 
 	c := NewRouterConfig()
+	c.Firewall = old.Firewall.Clone()
 
 	// System
 	if old.System != nil {
@@ -73,13 +74,15 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 	// Interfaces
 	for name, iface := range old.Interfaces {
 		ic := &InterfaceConfig{
+			Aggregate: iface.Aggregate, LACP: iface.LACP, LACPPassive: iface.LACPPassive,
 			Description: iface.Description,
 			Units:       make(map[int]*Unit),
 		}
 		for unitNum, unit := range iface.Units {
-			u := &Unit{Family: make(map[string]*AddressFamily)}
+			u := &Unit{VLANID: unit.VLANID, Family: make(map[string]*AddressFamily)}
 			for familyName, family := range unit.Family {
 				af := &AddressFamily{
+					Input: family.Input, Output: family.Output,
 					Addresses: make([]string, len(family.Addresses)),
 				}
 				copy(af.Addresses, family.Addresses)
@@ -389,6 +392,7 @@ func evpnFromLegacy(old *config.EVPNConfig) *EVPNConfig {
 				Type:               vni.Type,
 				BridgeDomain:       vni.BridgeDomain,
 				VLANID:             vni.VLANID,
+				InnerVLANID:        vni.InnerVLANID,
 				RoutingInstance:    vni.RoutingInstance,
 				RouteDistinguisher: vni.RouteDistinguisher,
 				VRFTarget:          vni.VRFTarget,
@@ -415,6 +419,7 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 	}
 
 	old := config.NewConfig()
+	old.Firewall = c.Firewall.Clone()
 
 	// System
 	if c.System != nil {
@@ -477,10 +482,14 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 	for name, ic := range c.Interfaces {
 		iface := old.GetOrCreateInterface(name)
 		iface.Description = ic.Description
+		iface.Aggregate, iface.LACP = ic.Aggregate, ic.LACP
+		iface.LACPPassive = ic.LACPPassive
 		for unitNum, u := range ic.Units {
 			unit := iface.GetOrCreateUnit(unitNum)
+			unit.VLANID = u.VLANID
 			for familyName, af := range u.Family {
 				family := unit.GetOrCreateFamily(familyName)
+				family.Input, family.Output = af.Input, af.Output
 				family.Addresses = append(family.Addresses, af.Addresses...)
 			}
 		}
@@ -707,6 +716,7 @@ func evpnToLegacy(c *EVPNConfig) *config.EVPNConfig {
 				Type:               vni.Type,
 				BridgeDomain:       vni.BridgeDomain,
 				VLANID:             vni.VLANID,
+				InnerVLANID:        vni.InnerVLANID,
 				RoutingInstance:    vni.RoutingInstance,
 				RouteDistinguisher: vni.RouteDistinguisher,
 				VRFTarget:          vni.VRFTarget,

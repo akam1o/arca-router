@@ -48,6 +48,117 @@ set protocols evpn vni 10010 remote-vtep 192.0.2.2
 
 Choose exactly one of `remote-vtep` and `multicast-group`. L3 VNIs require an existing routing instance instead of the L2 bridge domain. Compare `arca show evpn` with `sudo vppctl show vxlan tunnel`; tunnel creation alone does not verify remote MAC learning.
 
+## Routed Ethernet and firewall filters (v0.14)
+
+This example uses two physical ports from `hardware.yaml`. Configure the peer
+for active LACP and tagged VLAN 20. Enable `lacp_plugin.so` and `acl_plugin.so`
+in VPP. The logical unit number is independent of the VLAN ID.
+
+```text
+set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ge-0/0/2 ether-options 802.3ad ae0
+set interfaces ae0 aggregated-ether-options lacp active
+set interfaces ae0 unit 7 vlan-id 20
+set interfaces ae0 unit 7 family inet address 192.0.2.1/24
+set interfaces ae0 unit 7 family inet6 address 2001:db8:1::1/64
+set firewall family inet filter EDGE term block-telnet from protocol tcp
+set firewall family inet filter EDGE term block-telnet from destination-port 23
+set firewall family inet filter EDGE term block-telnet then discard
+set firewall family inet filter EDGE term rest then accept
+set interfaces ae0 unit 7 family inet filter input EDGE
+set firewall family inet6 filter V6 term control from protocol icmp6
+set firewall family inet6 filter V6 term control then accept
+set firewall family inet6 filter V6 term rest then discard
+set interfaces ae0 unit 7 family inet6 filter input V6
+```
+
+This example permits only ICMPv6 on IPv6 ingress. Terms are evaluated in
+first-declaration order. The first matching `accept` or `discard` wins.
+An attached filter implicitly discards unmatched packets; an unfiltered
+family passes. Use `input` or `output`. Each term can match one source
+and one destination CIDR, one protocol (`tcp`, `udp`, `icmp`, `icmp6`)
+and one numeric source and destination port for TCP or UDP. Rules are
+stateless. Allow required return traffic and IPv6 neighbor discovery.
+
+`arca show interfaces ae0` shows each member. `distributing` requires both
+partners to be synchronized, collecting and distributing. Use
+`arca show interfaces ae0.7` for per-term packet counts. During ACL replacement
+and rollback the daemon carries forward counts by unit, direction, family,
+filter and term name, even when the action changes. Renaming starts a new
+counter. This is a best-effort snapshot, not an atomic read: packets during
+the swap may be missed. NETCONF merge replaces the complete ordered term
+list for each supplied filter.
+
+With a file-backed SQLite datastore the daemon saves changed counts beside
+the database (`config.db.acl-counters.json` by default) during reconciliation
+roughly every three seconds, on Ethernet changes and on orderly shutdown.
+It adds only the saved offset when adopting a live ACL, or the last saved
+total when VPP recreates the ACL. Keep the stats socket readable and the
+database directory writable. A crash can lose traffic since the last
+successful sample. The etcd backend keeps offsets in memory.
+
+For a standalone routed port, use the same `unit` commands directly on the
+physical interface. Each VLAN ID (1–4094) must be unique per parent.
+Do not combine tagged units with untagged units or EVPN access circuits
+on the same parent. To use a separate IPv4 and IPv6 routing table and
+negotiate with an active peer, apply these changes to the example:
+
+```text
+set routing-instances BLUE instance-type vrf
+set routing-instances BLUE interface ae0.7
+set interfaces ae0 aggregated-ether-options lacp passive
+```
+
+Bind the unit, not its parent or VLAN ID. Each unit belongs to at most one
+VRF. The VPP unit has no separate Linux LCP peer. At least one LACP partner
+must be active: two passive partners wait for each other. `passive-wait`
+means the local member is passive and sees no active partner. Check the
+peer mode and link. When changing only the mode on a multi-member bond,
+the router reattaches one member at a time. A previously distributing
+member has eight seconds to resume distribution before the change fails.
+The CLI allows two minutes for a commit or rollback by default. Leave time
+for each member to negotiate if setting an explicit client deadline.
+
+Change a VLAN ID or add and remove members in one commit, keeping at least
+one member. For a free target tag, the router creates the new subinterface
+down before retiring the old one. A tag swap between units still requires
+retiring both first. Address migration, neighbor resolution and peer
+negotiation can interrupt traffic. Coordinate the change with the peer.
+Switching between untagged and tagged still requires removal first.
+
+### Three-router verification
+
+On AlmaLinux 10 use the default plugin set with Linux CP and Linux NL enabled
+and VRRP disabled. See the [measurements and EL10 crash limitation](../compatibility.md#ethernet-lab-v0140-candidate).
+
+On a dedicated Linux lab host with VPP 26.10, Linux bonding and 802.1Q:
+
+```bash
+go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
+sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
+```
+
+Each isolated VPP routes between a two-member Linux bond on VLAN 20 and
+a destination namespace. The test checks IPv4 and IPv6 forwarding after
+LACP convergence with one member down, input and output discard, packet
+counts, rollback, member recovery, startup adoption, a foreign ACL conflict
+and teardown. During the failure, it sends 140 probes per family at a nominal
+50 ms interval and polls member state every 200 ms. A flow hashed to the
+failed member can lose packets until LACP converges. TCP listeners and UDP
+echo tests check term order, port matching and implicit discard.
+
+For SQLite upgrade and process recovery tests on Debian 13, place the
+candidate daemon, the v0.13.0 daemon and the candidate CLI outside `/tmp`:
+
+```bash
+sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-routerd ./arca
+```
+
+This runs private VPP and daemon processes with simulated FRR commands. It
+checks configuration recovery without the original file, a single CLI commit
+changing the VLAN ID, LACP mode and membership in a VRF, `rollback 1`,
+daemon SIGKILL and replacement of VPP with changed interface indices.
+
 ## QoS
 
 ```text

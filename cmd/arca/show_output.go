@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -126,6 +128,7 @@ func printInterfaces(ifaces []grpcclient.InterfaceInfo) {
 		fmt.Printf("%-20s %-8s %-8s %-6d %-18s %-10d %-12d %-12d %-16s %-15s %s\n",
 			iface.Name, iface.AdminStatus, iface.OperStatus,
 			iface.MTU, iface.MAC, iface.Speed, iface.RxPackets, iface.TxPackets, interfaceQoSProfile(iface), interfaceTableSummary(iface), interfaceQueueSummary(iface))
+		printEthernetState(iface)
 	}
 }
 
@@ -144,6 +147,15 @@ func interfaceTableSummary(iface grpcclient.InterfaceInfo) string {
 		return fmt.Sprintf("v4/v6:%d", iface.IPv4TableID)
 	}
 	return fmt.Sprintf("v4:%d v6:%d", iface.IPv4TableID, iface.IPv6TableID)
+}
+
+func printEthernetState(iface grpcclient.InterfaceInfo) {
+	for _, name := range slices.Sorted(maps.Keys(iface.LACPMembers)) {
+		fmt.Printf("  LACP member %s: %s\n", name, iface.LACPMembers[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(iface.FilterPackets)) {
+		fmt.Printf("  Filter %s: %d packets\n", name, iface.FilterPackets[name])
+	}
 }
 
 func interfaceQueueSummary(iface grpcclient.InterfaceInfo) string {
@@ -526,6 +538,7 @@ type evpnTelemetryVNI struct {
 	Type               string   `json:"type,omitempty"`
 	BridgeDomain       string   `json:"bridge_domain,omitempty"`
 	VLANID             int      `json:"vlan_id,omitempty"`
+	InnerVLANID        int      `json:"inner_vlan_id,omitempty"`
 	RoutingInstance    string   `json:"routing_instance,omitempty"`
 	RouteDistinguisher string   `json:"route_distinguisher,omitempty"`
 	VRFTarget          string   `json:"vrf_target,omitempty"`
@@ -601,7 +614,7 @@ func printEVPN(snapshot *evpnTelemetrySnapshot) {
 			formatEVPNValue(vni.Type),
 			formatEVPNValue(vni.BridgeDomain),
 			formatEVPNValue(vni.RoutingInstance),
-			formatEVPNVLAN(vni.VLANID),
+			formatEVPNVLAN(vni.VLANID, vni.InnerVLANID),
 			formatEVPNValue(vni.RouteDistinguisher),
 			formatEVPNRouteTargets(vni),
 			formatEVPNSource(vni),
@@ -634,7 +647,10 @@ func formatEVPNValue(value string) string {
 	return value
 }
 
-func formatEVPNVLAN(vlanID int) string {
+func formatEVPNVLAN(vlanID, inner int) string {
+	if inner != 0 {
+		return fmt.Sprintf("%d/%d", vlanID, inner)
+	}
 	if vlanID == 0 {
 		return "-"
 	}

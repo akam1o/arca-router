@@ -3,7 +3,7 @@
 package compat
 
 const (
-	PolicyPhase               = "v0.13.x VPP 26.10"
+	PolicyPhase               = "v0.14.x VPP 26.10"
 	CurrentSQLiteSchema       = 2
 	TelemetryEventSchema      = "arca.telemetry.v1"
 	NMSOperationalSchema      = "arca.nms.operational.v1"
@@ -38,8 +38,8 @@ type ComponentSupport struct {
 func CurrentPolicy() Policy {
 	return Policy{
 		Phase:                         PolicyPhase,
-		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x"},
-		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v0.13.x",
+		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x"},
+		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v0.14.x",
 		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v0.x unless a release note explicitly calls out a change",
 		CLICompatibility:              "documented operational commands remain scriptable; automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available",
 		APIVersioning:                 "gRPC uses arca.router.v1; telemetry and NMS JSON schemas are additive within their v1 schema IDs",

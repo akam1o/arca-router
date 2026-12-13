@@ -62,6 +62,10 @@ func (p *VPPPlugin) prepareIRB(t *testing.T, ns, dir string, nodes []string, ind
 		20010: {VNI: 20010, Type: "l3", RoutingInstance: "BLUE", SourceInterface: port, SourceAddress: nodes[index]},
 	}}}
 	cfg.Protocols.EVPN.VNIs[bd].GatewayAddressV6 = fmt.Sprintf("2001:db8:%d::1/64", index+1)
+	if os.Getenv("ARCA_EVPN_TRUNK") == "1" {
+		cfg.Protocols.EVPN.VNIs[bd].VLANID = 300
+		cfg.Protocols.EVPN.VNIs[bd].InnerVLANID = 20
+	}
 	plans, err := p.evpnVXLANPlanMap(cfg, indices, true)
 	must(err)
 	must(p.addDynamicVNI(ctx, plans[bd], nil))
@@ -241,7 +245,7 @@ func (p *VPPPlugin) recoverLabIRB(ctx context.Context, bd int) error {
 			return fmt.Errorf("resume %d: %w", id, err)
 		}
 		got := next.evpnSync[id]
-		if !got.resumed || got.access.bvi != old.access.bvi {
+		if !got.resumed || got.access.bvi != old.access.bvi || got.subif != old.subif {
 			return fmt.Errorf("failed to resume VNI %d", id)
 		}
 		if old.irb != nil {

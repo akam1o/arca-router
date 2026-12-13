@@ -13,18 +13,20 @@ type OperationalState struct {
 
 // InterfaceState holds live interface counters and status.
 type InterfaceState struct {
-	Name        string             `json:"name"`
-	AdminStatus string             `json:"admin-status"` // "up" | "down"
-	OperStatus  string             `json:"oper-status"`  // "up" | "down"
-	Speed       uint64             `json:"speed,omitempty"`
-	MTU         uint32             `json:"mtu,omitempty"`
-	MAC         string             `json:"mac,omitempty"`
-	QoSProfile  string             `json:"qos-profile,omitempty"`
-	IPv4TableID uint32             `json:"ipv4-table-id,omitempty"`
-	IPv6TableID uint32             `json:"ipv6-table-id,omitempty"`
-	Counters    *InterfaceCounters `json:"counters,omitempty"`
-	Queues      *InterfaceQueues   `json:"queues,omitempty"`
-	LastChange  time.Time          `json:"last-change,omitempty"`
+	LACPMembers   map[string]string  `json:"lacp-members,omitempty"`
+	FilterPackets map[string]uint64  `json:"filter-packets,omitempty"`
+	Name          string             `json:"name"`
+	AdminStatus   string             `json:"admin-status"` // "up" | "down"
+	OperStatus    string             `json:"oper-status"`  // "up" | "down"
+	Speed         uint64             `json:"speed,omitempty"`
+	MTU           uint32             `json:"mtu,omitempty"`
+	MAC           string             `json:"mac,omitempty"`
+	QoSProfile    string             `json:"qos-profile,omitempty"`
+	IPv4TableID   uint32             `json:"ipv4-table-id,omitempty"`
+	IPv6TableID   uint32             `json:"ipv6-table-id,omitempty"`
+	Counters      *InterfaceCounters `json:"counters,omitempty"`
+	Queues        *InterfaceQueues   `json:"queues,omitempty"`
+	LastChange    time.Time          `json:"last-change,omitempty"`
 }
 
 // InterfaceCounters holds packet/byte counters for an interface.

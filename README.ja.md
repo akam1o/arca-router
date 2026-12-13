@@ -17,7 +17,9 @@ arca-router は、高速パケット転送を担う VPP（Vector Packet Processi
 - [既存のルータをアップグレードする](docs/operations/maintenance.ja.md)
 - [マニュアル一覧](docs/README.ja.md)
 
-> **v0.13.x** — VPP **26.10 系** が必須です。`arca-routerd` は接続時にほかの系列を拒否します。[動的 EVPN/VXLAN の検証手順](docs/vxlan-lab.ja.md)を参照してください。
+> **v0.14.x** — VPP **26.10 系** が必須です。`arca-routerd` は接続時にほかの系列を拒否します。[動的 EVPN/VXLAN の検証手順](docs/vxlan-lab.ja.md)を参照してください。
+
+EVPN のアクセス側では 802.1Q と QinQ を使用できます。VRF ごとの L3 VLAN、LACP active/passive、IPv4・IPv6 のステートレスフィルターは [Ethernet の設定例](docs/configuration/advanced.ja.md)を参照してください。
 
 ## 主な機能
 

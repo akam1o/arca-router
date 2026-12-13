@@ -3172,3 +3172,12 @@ func TestApplyCandidateCommandPreservesRoutingInstancePolicyLists(t *testing.T) 
 		}
 	}
 }
+func TestFirewallCandidateOrder(t *testing.T) {
+	const first = "set firewall family inet filter F term z then discard"
+	const second = "set firewall family inet filter F term a then accept"
+	const edit = "set firewall family inet filter F term z then accept"
+	got, err := applyCandidateCommand(first+"\n"+second, edit)
+	if err != nil || got != edit+"\n"+second {
+		t.Fatalf("term order changed: %q %v", got, err)
+	}
+}

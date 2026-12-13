@@ -1378,10 +1378,13 @@ func (c *govppClient) collectTxQueuePlacements(ctx context.Context, svc vppif.RP
 				return fmt.Errorf("operation cancelled: %w", err)
 			}
 			detail, reply, err := stream.Recv()
+			// VPP returns the vector length on success. Only EAGAIN
+			// indicates that the cursor points to another page.
 			if err == io.EOF {
-				if reply != nil {
-					nextCursor = reply.Cursor
-				}
+				return nil
+			}
+			if errors.Is(err, api.EAGAIN) && reply != nil {
+				nextCursor = reply.Cursor
 				break
 			}
 			if err != nil {
@@ -1400,8 +1403,8 @@ func (c *govppClient) collectTxQueuePlacements(ctx context.Context, svc vppif.RP
 			})
 			placements[ifIndex] = placement
 		}
-		if nextCursor == 0 {
-			return nil
+		if nextCursor <= cursor || nextCursor == ^uint32(0) {
+			return fmt.Errorf("TX placement cursor did not advance: %d", nextCursor)
 		}
 		cursor = nextCursor
 	}

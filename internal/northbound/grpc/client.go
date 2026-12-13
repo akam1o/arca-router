@@ -243,7 +243,7 @@ func (c *Client) ReplaceCandidateWithBase(ctx context.Context, sessionID, config
 
 // Commit commits the candidate configuration.
 func (c *Client) Commit(ctx context.Context, sessionID, user, message string) (commitID string, version uint64, err error) {
-	ctx, cancel := contextWithDefaultTimeout(ctx)
+	ctx, cancel := contextWithApplyTimeout(ctx)
 	defer cancel()
 	resp, err := c.config.Commit(ctx, &apiv1.CommitRequest{
 		SessionId: sessionID,
@@ -274,7 +274,7 @@ func (c *Client) Discard(ctx context.Context, sessionID string) error {
 
 // Rollback rolls back running configuration to a previous commit.
 func (c *Client) Rollback(ctx context.Context, sessionID, commitID, user, message string) (newCommitID string, version uint64, err error) {
-	ctx, cancel := contextWithDefaultTimeout(ctx)
+	ctx, cancel := contextWithApplyTimeout(ctx)
 	defer cancel()
 	resp, err := c.config.Rollback(ctx, &apiv1.RollbackRequest{
 		SessionId: sessionID,
@@ -787,6 +787,15 @@ func (s *TelemetryStream) Recv() (*TelemetryEvent, error) {
 	return event, nil
 }
 
+// Configuration writes may renegotiate several LACP links in sequence.
+// Preserve explicit caller deadlines, including shorter automation limits.
+func contextWithApplyTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, 2*time.Minute)
+}
+
 func contextWithDefaultTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
 	if _, ok := ctx.Deadline(); ok {
 		return ctx, func() {}
@@ -864,7 +873,8 @@ func interfaceInfosFromProto(interfaces []*apiv1.InterfaceState) []InterfaceInfo
 			RxErrors:    iface.GetRxErrors(),
 			TxErrors:    iface.GetTxErrors(),
 			RxQueues:    rxQueueInfosFromProto(iface.GetRxQueues()),
-			TxQueues:    txQueueInfosFromProto(iface.GetTxQueues()),
+			LACPMembers: iface.GetLacpMembers(), FilterPackets: iface.GetFilterPackets(),
+			TxQueues: txQueueInfosFromProto(iface.GetTxQueues()),
 		})
 	}
 	return infos
@@ -1002,23 +1012,25 @@ type AuditEventInfo struct {
 
 // InterfaceInfo represents interface operational state.
 type InterfaceInfo struct {
-	Name        string
-	AdminStatus string
-	OperStatus  string
-	Speed       uint64
-	MTU         uint32
-	MAC         string
-	QoSProfile  string
-	IPv4TableID uint32
-	IPv6TableID uint32
-	RxPackets   uint64
-	TxPackets   uint64
-	RxBytes     uint64
-	TxBytes     uint64
-	RxErrors    uint64
-	TxErrors    uint64
-	RxQueues    []InterfaceRxQueueInfo
-	TxQueues    []InterfaceTxQueueInfo
+	LACPMembers   map[string]string `json:"lacp_members,omitempty"`
+	FilterPackets map[string]uint64 `json:"filter_packets,omitempty"`
+	Name          string
+	AdminStatus   string
+	OperStatus    string
+	Speed         uint64
+	MTU           uint32
+	MAC           string
+	QoSProfile    string
+	IPv4TableID   uint32
+	IPv6TableID   uint32
+	RxPackets     uint64
+	TxPackets     uint64
+	RxBytes       uint64
+	TxBytes       uint64
+	RxErrors      uint64
+	TxErrors      uint64
+	RxQueues      []InterfaceRxQueueInfo
+	TxQueues      []InterfaceTxQueueInfo
 }
 
 // InterfaceRxQueueInfo maps an RX queue to a VPP worker.

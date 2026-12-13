@@ -61,6 +61,18 @@ func ConfigToXML(cfg *config.Config, filter *Filter) ([]byte, error) {
 		}
 	}
 
+	if len(cfg.Firewall) > 0 && (filter == nil || filterMatches(filter, "firewall")) {
+		buf.WriteString(`  <firewall xmlns="` + ArcaConfigNS + `">` + "\n")
+		for _, key := range sortedStringKeys(cfg.Firewall) {
+			family, name, _ := strings.Cut(key, "/")
+			data, err := xml.Marshal(xmlFilter{Family: family, Name: name, Terms: cfg.Firewall[key]})
+			if err != nil {
+				return nil, err
+			}
+			buf.Write(data)
+		}
+		buf.WriteString("</firewall>\n")
+	}
 	// Routing options - use IETF routing namespace
 	// Note: XML element is "routing" but internal name is "routing-options"
 	if cfg.RoutingOptions != nil && (filter == nil || filterMatches(filter, "routing") || filterMatches(filter, "routing-options")) {
@@ -255,6 +267,12 @@ func writeChassisXML(buf *bytes.Buffer, chassis *config.ChassisConfig) error {
 	return nil
 }
 
+func escapeXML(value string) string {
+	var b strings.Builder
+	_ = xml.EscapeText(&b, []byte(value))
+	return b.String()
+}
+
 // writeInterfacesXML writes interfaces configuration to XML with IETF namespace.
 func writeInterfacesXML(buf *bytes.Buffer, interfaces map[string]*config.Interface, filter *Filter) error {
 	xpathFilter := outputXPathFilter(filter)
@@ -286,6 +304,12 @@ func writeInterfacesXML(buf *bytes.Buffer, interfaces map[string]*config.Interfa
 			buf.WriteString("\n")
 		}
 
+		if iface.Aggregate != "" {
+			fmt.Fprintf(buf, "      <aggregate>%s</aggregate>\n", escapeXML(iface.Aggregate))
+		}
+		if iface.LACP {
+			fmt.Fprintf(buf, "      <lacp>%s</lacp>\n", iface.LACPMode())
+		}
 		// Units (sub-interfaces)
 		if len(iface.Units) > 0 {
 			for _, unitNum := range sortedIntKeys(iface.Units) {
@@ -294,6 +318,9 @@ func writeInterfacesXML(buf *bytes.Buffer, interfaces map[string]*config.Interfa
 				buf.WriteString("\n")
 
 				fmt.Fprintf(buf, "        <name>%d</name>\n", unitNum)
+				if unit.VLANID != 0 {
+					fmt.Fprintf(buf, "        <vlan-id>%d</vlan-id>\n", unit.VLANID)
+				}
 
 				// Address families
 				if len(unit.Family) > 0 {
@@ -309,6 +336,12 @@ func writeInterfacesXML(buf *bytes.Buffer, interfaces map[string]*config.Interfa
 						buf.WriteString(`</name>`)
 						buf.WriteString("\n")
 
+						if family.Input != "" {
+							fmt.Fprintf(buf, "          <input>%s</input>\n", escapeXML(family.Input))
+						}
+						if family.Output != "" {
+							fmt.Fprintf(buf, "          <output>%s</output>\n", escapeXML(family.Output))
+						}
 						// Addresses
 						if len(family.Addresses) > 0 {
 							for _, addr := range family.Addresses {
@@ -989,6 +1022,9 @@ func writeEVPNXML(buf *bytes.Buffer, evpn *config.EVPNConfig) error {
 		if entry.VLANID != 0 {
 			fmt.Fprintf(buf, "        <vlan-id>%d</vlan-id>\n", entry.VLANID)
 		}
+		if entry.InnerVLANID != 0 {
+			fmt.Fprintf(buf, "        <inner-vlan-id>%d</inner-vlan-id>\n", entry.InnerVLANID)
+		}
 		if entry.RoutingInstance != "" {
 			buf.WriteString(`        <routing-instance>`)
 			if err := xml.EscapeText(buf, []byte(entry.RoutingInstance)); err != nil {
@@ -1427,24 +1463,45 @@ type xmlBFDProtocol struct {
 	} `xml:"peer"`
 }
 
+// Zero represents an omitted tag internally. Reject an explicit zero before
+// it can turn a tagged service into an untagged access port.
+type xmlVLANID int
+
+func (id *xmlVLANID) UnmarshalText(text []byte) error {
+	n, err := strconv.Atoi(strings.TrimSpace(string(text)))
+	if err != nil || n < 1 || n > 4094 {
+		return fmt.Errorf("VLAN ID must be between 1 and 4094")
+	}
+	*id = xmlVLANID(n)
+	return nil
+}
+
+type xmlFilter struct {
+	XMLName xml.Name            `xml:"filter"`
+	Family  string              `xml:"family"`
+	Name    string              `xml:"name"`
+	Terms   []config.FilterTerm `xml:"term"`
+}
+
 type xmlEVPNProtocol struct {
 	VNIs []struct {
-		ID                 int      `xml:"id"`
-		Type               string   `xml:"type"`
-		BridgeDomain       string   `xml:"bridge-domain"`
-		VLANID             int      `xml:"vlan-id"`
-		RoutingInstance    string   `xml:"routing-instance"`
-		RouteDistinguisher string   `xml:"route-distinguisher"`
-		VRFTarget          string   `xml:"vrf-target"`
-		VRFTargetImport    []string `xml:"vrf-target-import"`
-		VRFTargetExport    []string `xml:"vrf-target-export"`
-		SourceInterface    string   `xml:"source-interface"`
-		SourceAddress      string   `xml:"source-address"`
-		MulticastGroup     string   `xml:"multicast-group"`
-		RemoteVTEP         string   `xml:"remote-vtep"`
-		AccessInterface    string   `xml:"access-interface"`
-		GatewayAddress     string   `xml:"gateway-address"`
-		GatewayAddressV6   string   `xml:"gateway-address-v6"`
+		ID                 int       `xml:"id"`
+		Type               string    `xml:"type"`
+		BridgeDomain       string    `xml:"bridge-domain"`
+		VLANID             xmlVLANID `xml:"vlan-id"`
+		InnerVLANID        xmlVLANID `xml:"inner-vlan-id"`
+		RoutingInstance    string    `xml:"routing-instance"`
+		RouteDistinguisher string    `xml:"route-distinguisher"`
+		VRFTarget          string    `xml:"vrf-target"`
+		VRFTargetImport    []string  `xml:"vrf-target-import"`
+		VRFTargetExport    []string  `xml:"vrf-target-export"`
+		SourceInterface    string    `xml:"source-interface"`
+		SourceAddress      string    `xml:"source-address"`
+		MulticastGroup     string    `xml:"multicast-group"`
+		RemoteVTEP         string    `xml:"remote-vtep"`
+		AccessInterface    string    `xml:"access-interface"`
+		GatewayAddress     string    `xml:"gateway-address"`
+		GatewayAddressV6   string    `xml:"gateway-address-v6"`
 	} `xml:"vni"`
 }
 
@@ -1495,7 +1552,8 @@ func evpnConfigFromXML(evpn *xmlEVPNProtocol) *config.EVPNConfig {
 			VNI:                vni.ID,
 			Type:               vni.Type,
 			BridgeDomain:       vni.BridgeDomain,
-			VLANID:             vni.VLANID,
+			VLANID:             int(vni.VLANID),
+			InnerVLANID:        int(vni.InnerVLANID),
 			RoutingInstance:    vni.RoutingInstance,
 			RouteDistinguisher: vni.RouteDistinguisher,
 			VRFTarget:          vni.VRFTarget,
@@ -1610,12 +1668,18 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 				} `xml:"sync"`
 			} `xml:"cluster"`
 		} `xml:"chassis"`
+		Firewall   []xmlFilter `xml:"firewall>filter"`
 		Interfaces []struct {
+			Aggregate   string `xml:"aggregate"`
+			LACP        string `xml:"lacp"`
 			Name        string `xml:"name"`
 			Description string `xml:"description"`
 			Units       []struct {
-				Name   int `xml:"name"`
+				VLANID xmlVLANID `xml:"vlan-id"`
+				Name   int       `xml:"name"`
 				Family []struct {
+					Input     string   `xml:"input"`
+					Output    string   `xml:"output"`
 					Name      string   `xml:"name"`
 					Addresses []string `xml:"address"`
 				} `xml:"family"`
@@ -1778,15 +1842,32 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 	}
 
 	// Interfaces
+	for _, filter := range root.Firewall {
+		if cfg.Firewall == nil {
+			cfg.Firewall = make(config.Firewall)
+		}
+		key := filter.Family + "/" + filter.Name
+		if _, exists := cfg.Firewall[key]; exists {
+			return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "duplicate filter")
+		}
+		cfg.Firewall[key] = filter.Terms
+	}
 	for _, iface := range root.Interfaces {
 		cfgIface := cfg.GetOrCreateInterface(iface.Name)
 		cfgIface.Description = iface.Description
+		if iface.LACP != "" && iface.LACP != "active" && iface.LACP != "passive" {
+			return nil, NewRPCError(ErrorTypeProtocol, ErrorTagInvalidValue, "expected lacp active or passive")
+		}
+		cfgIface.LACP, cfgIface.Aggregate = iface.LACP != "", iface.Aggregate
+		cfgIface.LACPPassive = iface.LACP == "passive"
 
 		for _, unit := range iface.Units {
 			cfgUnit := cfgIface.GetOrCreateUnit(unit.Name)
+			cfgUnit.VLANID = int(unit.VLANID)
 
 			for _, family := range unit.Family {
 				cfgFamily := cfgUnit.GetOrCreateFamily(family.Name)
+				cfgFamily.Input, cfgFamily.Output = family.Input, family.Output
 				cfgFamily.Addresses = append(cfgFamily.Addresses, family.Addresses...)
 			}
 		}
@@ -1959,7 +2040,24 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 }
 
 var allowedConfigElementPaths = map[string]struct{}{
-	"config": {},
+	"config/interfaces/interface/aggregate":           {},
+	"config/interfaces/interface/lacp":                {},
+	"config/interfaces/interface/unit/vlan-id":        {},
+	"config/interfaces/interface/unit/family/input":   {},
+	"config/interfaces/interface/unit/family/output":  {},
+	"config/firewall/filter/family":                   {},
+	"config/firewall/filter/name":                     {},
+	"config/firewall/filter/term/name":                {},
+	"config/firewall/filter/term/source-address":      {},
+	"config/firewall/filter/term/destination-address": {},
+	"config/firewall/filter/term/protocol":            {},
+	"config/firewall/filter/term/source-port":         {},
+	"config/firewall/filter/term/destination-port":    {},
+	"config/firewall/filter/term/action":              {},
+	"config/firewall":                                 {},
+	"config/firewall/filter":                          {},
+	"config/firewall/filter/term":                     {},
+	"config":                                          {},
 
 	"config/system":                                    {},
 	"config/system/host-name":                          {},
@@ -2064,6 +2162,7 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/evpn/vni/type":                    {},
 	"config/protocols/evpn/vni/bridge-domain":           {},
 	"config/protocols/evpn/vni/vlan-id":                 {},
+	"config/protocols/evpn/vni/inner-vlan-id":           {},
 	"config/protocols/evpn/vni/routing-instance":        {},
 	"config/protocols/evpn/vni/route-distinguisher":     {},
 	"config/protocols/evpn/vni/vrf-target":              {},
@@ -2135,6 +2234,20 @@ var allowedConfigElementPaths = map[string]struct{}{
 }
 
 var configTextContentPaths = map[string]struct{}{
+	"config/interfaces/interface/aggregate":            {},
+	"config/interfaces/interface/lacp":                 {},
+	"config/interfaces/interface/unit/vlan-id":         {},
+	"config/interfaces/interface/unit/family/input":    {},
+	"config/interfaces/interface/unit/family/output":   {},
+	"config/firewall/filter/family":                    {},
+	"config/firewall/filter/name":                      {},
+	"config/firewall/filter/term/name":                 {},
+	"config/firewall/filter/term/source-address":       {},
+	"config/firewall/filter/term/destination-address":  {},
+	"config/firewall/filter/term/protocol":             {},
+	"config/firewall/filter/term/source-port":          {},
+	"config/firewall/filter/term/destination-port":     {},
+	"config/firewall/filter/term/action":               {},
 	"config/system/host-name":                          {},
 	"config/system/services/web-ui/enabled":            {},
 	"config/system/services/web-ui/listen-address":     {},
@@ -2212,6 +2325,7 @@ var configTextContentPaths = map[string]struct{}{
 	"config/protocols/evpn/vni/type":                {},
 	"config/protocols/evpn/vni/bridge-domain":       {},
 	"config/protocols/evpn/vni/vlan-id":             {},
+	"config/protocols/evpn/vni/inner-vlan-id":       {},
 	"config/protocols/evpn/vni/routing-instance":    {},
 	"config/protocols/evpn/vni/route-distinguisher": {},
 	"config/protocols/evpn/vni/vrf-target":          {},
@@ -2451,7 +2565,7 @@ func isAllowedConfigNamespace(path []string, namespace string) bool {
 		return namespace == ArcaConfigNS || namespace == IETFInterfacesNS || namespace == IETFRoutingNS
 	}
 	switch path[1] {
-	case "system", "chassis", "protocols", "routing-instances", "class-of-service", "security":
+	case "system", "chassis", "protocols", "routing-instances", "class-of-service", "security", "firewall":
 		return namespace == ArcaConfigNS
 	case "interfaces":
 		return namespace == IETFInterfacesNS
@@ -2510,6 +2624,12 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 
 // mergeConfigs merges edit into existing
 func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
+	for key, terms := range edit.Firewall {
+		if existing.Firewall == nil {
+			existing.Firewall = make(config.Firewall)
+		}
+		existing.Firewall[key] = terms
+	}
 	// Merge system
 	if edit.System != nil {
 		if existing.System == nil {
@@ -2540,6 +2660,13 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 				}
 			}
 			existingIface := existing.Interfaces[name]
+			if editIface.Aggregate != "" {
+				existingIface.Aggregate = editIface.Aggregate
+			}
+			if editIface.LACP {
+				existingIface.LACP = true
+				existingIface.LACPPassive = editIface.LACPPassive
+			}
 
 			if editIface.Description != "" {
 				existingIface.Description = editIface.Description
@@ -2557,6 +2684,9 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 						}
 					}
 					existingUnit := existingIface.Units[unitNum]
+					if editUnit.VLANID != 0 {
+						existingUnit.VLANID = editUnit.VLANID
+					}
 
 					// Merge families
 					if editUnit.Family != nil {
@@ -2570,6 +2700,12 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 								}
 							}
 							existingFamily := existingUnit.Family[familyName]
+							if editFamily.Input != "" {
+								existingFamily.Input = editFamily.Input
+							}
+							if editFamily.Output != "" {
+								existingFamily.Output = editFamily.Output
+							}
 
 							// Merge addresses (append unique)
 							for _, addr := range editFamily.Addresses {
@@ -3153,6 +3289,9 @@ func countConfigElements(cfg *config.Config) int {
 					count++
 				}
 				if vni.VLANID != 0 {
+					count++
+				}
+				if vni.InnerVLANID != 0 {
 					count++
 				}
 				if vni.RoutingInstance != "" {

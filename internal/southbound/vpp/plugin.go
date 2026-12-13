@@ -33,7 +33,12 @@ type VPPPlugin struct {
 	log        *slog.Logger
 
 	// ifaceIndex maps Junos interface name → VPP sw_if_index
-	ifaceIndex map[string]uint32
+	ifaceIndex  map[string]uint32
+	etherUndo   []func(context.Context) error
+	filters     map[string][]pkgvpp.AppliedFilter
+	counterPath string
+	checkpoint  counterCheckpoint
+	bonds       map[string][]string
 
 	// vxlanIfIndex maps EVPN VNI → VPP VXLAN tunnel sw_if_index
 	vxlanIfIndex       map[int]uint32
@@ -88,6 +93,8 @@ func NewVPPPlugin(client pkgvpp.Client, hwConfig *device.HardwareConfig, log *sl
 		hwConfig:          hwConfig,
 		log:               log.With("plugin", "vpp"),
 		ifaceIndex:        make(map[string]uint32),
+		filters:           make(map[string][]pkgvpp.AppliedFilter),
+		bonds:             make(map[string][]string),
 		vxlanIfIndex:      make(map[int]uint32),
 		evpnSync:          make(map[int]*dynamicVNI),
 		appliedAddrs:      make(map[uint32][]*net.IPNet),
@@ -148,6 +155,9 @@ func (p *VPPPlugin) Close() error {
 	defer p.mu.Unlock()
 	ctx := context.Background()
 	probeErr := p.checkProcess(ctx)
+	if probeErr == nil {
+		p.checkpointCounters(ctx)
+	}
 	err := probeErr
 	retain := make(map[string]bool)
 	for _, v := range p.evpnSync {
@@ -167,6 +177,7 @@ func (p *VPPPlugin) Close() error {
 			// The old indices may now belong to unrelated interfaces.
 			if v.access != nil {
 				v.access.attached = false
+				v.subif = 0
 				v.access.bvi, v.access.address, v.access.address6 = 0, nil, nil
 				err = errors.Join(err, p.removeAccess(ctx, v))
 			}
@@ -197,9 +208,14 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 	if err := p.validateEVPNChanges(diff); err != nil {
 		return err
 	}
+	if hasEthernet(diff.OldConfig) || hasEthernet(diff.NewConfig) {
+		if err := checkEthernetChange(diff); err != nil {
+			return err
+		}
+	}
 	// Validate added interfaces exist in hardware config
-	for name := range diff.InterfacesAdded {
-		if !p.hasHardwareConfig(name) {
+	for name, i := range diff.InterfacesAdded {
+		if (i == nil || !i.LACP) && !p.hasHardwareConfig(name) {
 			return fmt.Errorf("interface %s: not found in hardware configuration", name)
 		}
 	}
@@ -244,11 +260,68 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	var rollbackOps []func(context.Context) error
 	p.removedInterfaces = make(map[string]uint32)
 	p.applyFailureRolledBack = false
+	p.etherUndo = nil
+	ether := hasEthernet(diff.OldConfig) || hasEthernet(diff.NewConfig)
+	snapshots := filterSnapshots{}
+	if ether {
+		if err := checkEthernetChange(diff); err != nil {
+			return p.rollbackApplyError(ctx, err, nil)
+		}
+		diff = engine.ComputeDiff(expandUnits(diff.OldConfig), expandUnits(diff.NewConfig))
+	}
 
 	// 1. Create new interfaces
-	for name, ifaceCfg := range diff.InterfacesAdded {
-		if err := p.createInterface(ctx, name, ifaceCfg, &rollbackOps); err != nil {
+	added := portOrder(diff.InterfacesAdded, false)
+	for _, name := range added {
+		ifaceCfg := diff.InterfacesAdded[name]
+		if portKind(name, ifaceCfg) != 0 {
+			continue
+		}
+		if err := p.createPort(ctx, name, ifaceCfg, diff.NewConfig, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("create interface %s: %w", name, err), rollbackOps)
+		}
+	}
+	if ether {
+		staged, err := p.stageTags(ctx, diff.OldConfig, diff.NewConfig, &rollbackOps)
+		if err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+		if err := p.changeMembers(ctx, diff.OldConfig, diff.NewConfig, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+		old, err := p.retireUnits(ctx, diff.OldConfig, diff.NewConfig, &rollbackOps, snapshots)
+		if err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+		if old != diff.OldConfig {
+			diff = engine.ComputeDiff(old, diff.NewConfig)
+			added = portOrder(diff.InterfacesAdded, false)
+		}
+		for _, name := range added {
+			iface := diff.InterfacesAdded[name]
+			if idx, ok := staged[name]; ok {
+				p.ifaceIndex[name] = idx
+				rollbackOps = append(rollbackOps, func(ctx context.Context) error {
+					delete(p.ifaceIndex, name)
+					return p.client.SetInterfaceDown(ctx, idx)
+				})
+				continue
+			}
+			if portKind(name, iface) != 0 {
+				if err := p.createPort(ctx, name, iface, diff.NewConfig, &rollbackOps); err != nil {
+					return p.rollbackApplyError(ctx, fmt.Errorf("create interface %s: %w", name, err), rollbackOps)
+				}
+			}
+		}
+		if err := p.updateFilters(ctx, diff, &rollbackOps, false, snapshots); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+		for _, name := range added {
+			if portKind(name, diff.InterfacesAdded[name]) == 2 {
+				if err := p.client.SetInterfaceUp(ctx, p.ifaceIndex[name]); err != nil {
+					return p.rollbackApplyError(ctx, err, rollbackOps)
+				}
+			}
 		}
 	}
 
@@ -316,12 +389,21 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	}
 
 	// 6. Remove interfaces (remove addresses, LCP, then disable)
-	for _, name := range diff.InterfacesRemoved {
-		if err := p.removeInterface(ctx, name, &rollbackOps); err != nil {
+	if ether {
+		if err := p.updateFilters(ctx, diff, &rollbackOps, true, snapshots); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+	}
+	for _, name := range removedPortOrder(diff) {
+		if err := p.removePort(ctx, name, diff.OldConfig, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("remove interface %s: %w", name, err), rollbackOps)
 		}
 	}
 
+	if ether {
+		p.etherUndo = rollbackOps
+		p.checkpointCounters(ctx)
+	}
 	p.updateLCPReconciliationLocked(ctx)
 	return nil
 }
@@ -333,11 +415,22 @@ func (p *VPPPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 
 	if p.applyFailureRolledBack {
 		p.applyFailureRolledBack = false
+		p.checkpointCounters(ctx)
 		p.updateLCPReconciliationLocked(ctx)
 		return nil
 	}
 	if err := p.checkProcess(ctx); err != nil {
 		return fmt.Errorf("cannot roll back on a different VPP instance: %w", err)
+	}
+	if p.etherUndo != nil {
+		ops := p.etherUndo
+		p.etherUndo = nil
+		err := p.executeRollback(ctx, ops)
+		if err == nil {
+			p.checkpointCounters(ctx)
+		}
+		p.updateLCPReconciliationLocked(ctx)
+		return err
 	}
 
 	var rollbackErr error
@@ -466,12 +559,21 @@ func (p *VPPPlugin) CollectState(ctx context.Context) (map[string]*model.Interfa
 	if err != nil {
 		p.log.Warn("Failed to list VPP interface counters", slog.Any("error", err))
 	}
-	queuesByIndex, err := p.client.ListInterfaceQueuePlacements(ctx)
+	queueCtx, cancel := context.WithTimeout(ctx, time.Second)
+	queuesByIndex, err := p.client.ListInterfaceQueuePlacements(queueCtx)
+	cancel()
 	if err != nil {
 		p.log.Warn("Failed to list VPP interface queue placements", slog.Any("error", err))
 	}
 
 	result := make(map[string]*model.InterfaceState)
+	var lacp map[uint32]string
+	if len(p.bonds) > 0 {
+		lacp, err = p.client.(pkgvpp.LACPClient).LACPState(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, iface := range interfaces {
 		// Find the Junos name for this interface
 		junosName := p.findJunosName(iface.SwIfIndex)
@@ -483,6 +585,22 @@ func (p *VPPPlugin) CollectState(ctx context.Context) (map[string]*model.Interfa
 			Name:       junosName,
 			MAC:        iface.MAC.String(),
 			QoSProfile: iface.QoSProfile,
+		}
+		if members := p.bonds[junosName]; len(members) > 0 {
+			state.LACPMembers = map[string]string{}
+			for _, m := range members {
+				status := lacp[p.ifaceIndex[m]]
+				if status == "" {
+					status = "down"
+				}
+				state.LACPMembers[m] = status
+			}
+		}
+		if filters := p.filters[junosName]; len(filters) > 0 {
+			state.FilterPackets, err = p.client.(pkgvpp.FirewallClient).FilterCounters(filters)
+			if err != nil {
+				p.log.Warn("read filter counters", "interface", junosName, "error", err)
+			}
 		}
 		if tableID, err := p.client.GetInterfaceTable(ctx, iface.SwIfIndex, false); err != nil {
 			p.log.Warn("Failed to get VPP interface IPv4 table", slog.String("interface", junosName), slog.Any("error", err))
@@ -1115,6 +1233,9 @@ func (p *VPPPlugin) ensureLinuxVRF(ctx context.Context, plan routingInstancePlan
 // setLinuxVRFMaster moves the LCP tap of an interface into the Linux VRF of
 // its routing instance, or back to the default VRF when vrfName is empty.
 func (p *VPPPlugin) setLinuxVRFMaster(ctx context.Context, name, vrfName string) error {
+	if strings.Contains(name, ".") {
+		return nil // Routed units are VPP-only; the parent LCP stays in its VRF.
+	}
 	manager, ok := p.client.(linuxVRFManager)
 	if !ok {
 		return nil
@@ -1544,7 +1665,11 @@ func (p *VPPPlugin) executeRollback(ctx context.Context, ops []func(context.Cont
 }
 
 func (p *VPPPlugin) rollbackApplyError(ctx context.Context, operationErr error, rollbackOps []func(context.Context) error) error {
-	rollbackErr := p.executeRollback(ctx, rollbackOps)
+	// A caller can time out during LACP convergence. The undo still needs
+	// a live context to reattach the member and remove staged VLANs.
+	undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	rollbackErr := p.executeRollback(undoCtx, rollbackOps)
 	if rollbackErr == nil {
 		p.applyFailureRolledBack = true
 	}

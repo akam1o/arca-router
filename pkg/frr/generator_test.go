@@ -429,7 +429,8 @@ func TestGenerateFRRConfigFileAllowsPolicyReferences(t *testing.T) {
 func TestBuildInterfaceMapping(t *testing.T) {
 	cfg := &config.Config{
 		Interfaces: map[string]*config.Interface{
-			"ge-0/0/0": {},
+			"ge-0/0/0": {Aggregate: "ae0"},
+			"ae0":      {LACP: true},
 			"xe-1/2/3": {},
 		},
 	}

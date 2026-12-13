@@ -21,12 +21,20 @@ def leaf(binary, index):
     run("ip", "link", "set", "lo", "up")
     run("ip", "link", "set", "uplink", "up")
     conf = Path("/run/vpp/startup.conf")
+    # Exercise the packaged feature graph for routed filters. The EL10
+    # 26.10 build faults in ip6-punt-acl with the reduced EVPN plugin set.
+    ethernet = os.environ.get("ARCA_ETHERNET_LAB") == "1"
+    plugins = ("plugin dpdk_plugin.so { disable } plugin vrrp_plugin.so { disable } "
+               "plugin linux_nl_plugin.so { enable }" if ethernet else
+               "plugin default { disable } plugin ping_plugin.so { enable } "
+               "plugin af_packet_plugin.so { enable } plugin vxlan_plugin.so { enable } "
+               "plugin tap_plugin.so { enable }")
     conf.write_text(f"""unix {{ nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli.sock pidfile /run/vpp/lab.pid }}
 api-segment {{ prefix irb{index} }}
 socksvr {{ socket-name /run/vpp/api.sock }}
 statseg {{ socket-name /run/vpp/stats.sock }}
 buffers {{ buffers-per-numa 4096 page-size 4K }}
-plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin af_packet_plugin.so {{ enable }} plugin vxlan_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} }}
+plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} plugin lacp_plugin.so {{ enable }} }}
 """)
     vpp = sp.Popen(["nice", "-n", "10", "vpp", "-c", conf], stdin=sp.DEVNULL, stdout=sys.stderr)
     try:
@@ -41,7 +49,8 @@ plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugi
         os.environ.update(LC_ALL="C", ARCA_VXLAN_LAB="1", ARCA_EVPN_LAB="1", ARCA_EVPN_IRB="1",
                           LOCAL_VTEP=f"10.97.0.{index}", LAB_VTEPS="10.97.0.1,10.97.0.2,10.97.0.3",
                           VPP_PORT="host-uplink")
-        run(binary, "-test.v", "-test.run", "^TestVXLANLab$", "-test.timeout", "5m")
+        test = "TestEthernetLab" if ethernet else "TestVXLANLab"
+        run(binary, "-test.v", "-test.run", f"^{test}$", "-test.timeout", "5m")
     finally:
         vpp.terminate()
         vpp.wait(timeout=5)
@@ -71,7 +80,8 @@ def fabric(binary, stability, mobility):
             peers[ns] = proc
         opts = argparse.Namespace(evpn=True, irb=True, third=True, mobility=mobility, stability=stability)
         try:
-            runpy.run_path(str(Path(__file__).with_name("vxlan-lab.py")))["synchronize"](opts, peers)
+            if os.environ.get("ARCA_ETHERNET_LAB") != "1":
+                runpy.run_path(str(Path(__file__).with_name("vxlan-lab.py")))["synchronize"](opts, peers)
         finally:
             for proc in peers.values():
                 proc.stdin.close()
@@ -87,7 +97,11 @@ if __name__ == "__main__":
     parser.add_argument("binary", type=Path)
     parser.add_argument("--stability", action="store_true")
     parser.add_argument("--mobility", action="store_true")
+    parser.add_argument("--ethernet", action="store_true", help="run routed VLAN, LACP and filter tests instead of EVPN")
+    parser.add_argument("--trunk", action="store_true", help="share a TAP between 802.1Q and QinQ access circuits")
     args = parser.parse_args()
+    os.environ["ARCA_ETHERNET_LAB"] = str(int(args.ethernet))
+    os.environ["ARCA_EVPN_TRUNK"] = str(int(args.trunk))
     run("unshare", "--mount", "--propagation", "private", "--pid", "--fork", "--kill-child",
         "--mount-proc", "--net", sys.executable, "-c",
         "import runpy,sys; runpy.run_path(sys.argv[1])['fabric'](sys.argv[2],sys.argv[3]=='1',sys.argv[4]=='1')",

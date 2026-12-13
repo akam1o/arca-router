@@ -102,6 +102,7 @@ func TestVXLANLab(t *testing.T) {
 	}
 	var access string
 	var routedTap string
+	trunk := os.Getenv("ARCA_EVPN_TRUNK") == "1" && os.Getenv("ARCA_EVPN_IRB") == "1"
 	if os.Getenv("ARCA_EVPN_LAB") == "1" {
 		run("ip", "netns", "add", tenant)
 		t.Cleanup(func() { run("ip", "netns", "del", tenant) })
@@ -109,8 +110,20 @@ func TestVXLANLab(t *testing.T) {
 		if os.Getenv("ARCA_EVPN_IRB") == "1" {
 			run("ip", "netns", "add", routedTenant)
 			t.Cleanup(func() { run("ip", "netns", "del", routedTenant) })
-			routedTap = createTap(routedTenant)
-			vpp("set", "interface", "state", routedTap, "up")
+			if trunk {
+				routedTap = access
+				run("ip", "-n", tenant, "link", "set", "lan0", "name", "trunk0")
+				run("ip", "-n", tenant, "link", "set", "trunk0", "up")
+				run("ip", "-n", tenant, "link", "add", "link", "trunk0", "name", "lan0", "type", "vlan", "id", "20")
+				run("ip", "-n", tenant, "link", "add", "link", "trunk0", "name", "svc", "type", "vlan", "protocol", "802.1ad", "id", "300")
+				run("ip", "-n", tenant, "link", "set", "svc", "up")
+				run("ip", "-n", tenant, "link", "add", "link", "svc", "name", "customer", "type", "vlan", "id", "20")
+				run("ip", "-n", tenant, "link", "set", "customer", "netns", routedTenant)
+				run("ip", "-n", routedTenant, "link", "set", "customer", "name", "lan0")
+			} else {
+				routedTap = createTap(routedTenant)
+				vpp("set", "interface", "state", routedTap, "up")
+			}
 		}
 		run("ip", "-n", tenant, "link", "set", "lan0", "address", tenantMAC(index))
 		vpp("set", "interface", "state", access, "up")
@@ -152,6 +165,9 @@ func TestVXLANLab(t *testing.T) {
 	if os.Getenv("ARCA_EVPN_LAB") == "1" {
 		cfg.Protocols.EVPN.VNIs[10020] = &model.EVPNVNI{
 			VNI: 10020, Type: "l2", BridgeDomain: "br20", SourceInterface: port, SourceAddress: local.String(), AccessInterface: access,
+		}
+		if trunk {
+			cfg.Protocols.EVPN.VNIs[10020].VLANID = 20
 		}
 	}
 	diff := engine.ComputeDiff(old, cfg)
@@ -487,6 +503,26 @@ func (p *VPPPlugin) testEVPNControlPlane(t *testing.T, ns string, nodes []string
 	t.Cleanup(p.stopReconciliation)
 	awaitVPP(tunnels, func(out string) bool { return strings.Count(out, "vni 10020 ") == len(peers) })
 	barrier("IMET")
+	if routedTap != "" && access == routedTap {
+		// Deliberately reuse customer VLAN 20. Only the exact TPID/VID
+		// stacks may reach either VNI, including during MAC learning.
+		run("ip", "netns", "exec", tenant, "python3", "-c", `
+import socket, sys
+s=socket.socket(socket.AF_PACKET,socket.SOCK_RAW)
+s.bind(("trunk0",0))
+for i,tags in enumerate(["","81000015","88a8012c81000015","88a8012d81000014","8100012c81000014","81000014","88a8012c81000014"]):
+    src=bytes.fromhex("0200ee99")+bytes([int(sys.argv[1]),i])
+    s.send(b"\xff"*6+src+bytes.fromhex(tags+"88b5")+bytes(48))
+`, fmt.Sprint(index))
+		prefix := fmt.Sprintf("02:00:ee:99:%02x:", index)
+		qinq := func() string { return run("vppctl", "show", "l2fib", "bd_id", fmt.Sprint(11001+index)) }
+		awaitVPP(l2fib, func(out string) bool { return strings.Contains(out, prefix+"05") })
+		awaitVPP(qinq, func(out string) bool { return strings.Contains(out, prefix+"06") })
+		if strings.Count(l2fib(), prefix) != 1 || strings.Count(qinq(), prefix) != 1 {
+			t.Fatalf("unexpected VLAN classification: %s\n%s", l2fib(), qinq())
+		}
+		t.Log("VLAN 20 and QinQ 300/20 isolated; five unmatched stacks rejected")
+	}
 	if routedTap != "" {
 		t.Run("SymmetricIRB", func(t *testing.T) {
 			p.testSymmetricIRB(t, ns, dir, nodes, index, run, barrier)
@@ -578,7 +614,7 @@ func (p *VPPPlugin) testEVPNControlPlane(t *testing.T, ns string, nodes []string
 		v := p.evpnSync[10020]
 		bd := evpnBridgeDomain(v.plan)
 		bd.Tag, bd.AgeMinutes = v.tag, 5
-		inv, err := p.client.(evpnInspector).InspectEVPN(t.Context(), bd, v.local, v.plan.accessIndex)
+		inv, err := p.client.(evpnInspector).InspectEVPN(t.Context(), bd, v.local, v.accessPort())
 		p.mu.Unlock()
 		if err != nil || inv == nil || len(inv.Tunnels) != 2 {
 			t.Fatalf("unexpected split horizon membership: %+v %v", inv, err)

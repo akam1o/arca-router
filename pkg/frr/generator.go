@@ -414,7 +414,12 @@ func validateRouteMapASPathReferences(routeMaps []RouteMap, asPathLists []ASPath
 
 // buildInterfaceMapping creates a mapping from Junos interface names to Linux interface names.
 func buildInterfaceMapping(cfg *config.Config, frrConfig *Config) error {
-	for junosName := range cfg.Interfaces {
+	for junosName, iface := range cfg.Interfaces {
+		// VPP owns the aggregate. There is no Linux LCP peer for the
+		// bond, so do not emit a nonexistent FRR interface anchor.
+		if iface != nil && iface.LACP {
+			continue
+		}
 		linuxName, err := vpp.ConvertJunosToLinuxName(junosName)
 		if err != nil {
 			return fmt.Errorf("failed to convert interface name %s: %w", junosName, err)

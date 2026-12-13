@@ -313,6 +313,8 @@ message InterfaceState {
   string qos_profile = 15;
   uint32 ipv4_table_id = 16;
   uint32 ipv6_table_id = 17;
+  map<string,string> lacp_members = 18;
+  map<string,uint64> filter_packets = 19;
 }
 
 message InterfaceRxQueue {

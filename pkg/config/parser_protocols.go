@@ -83,15 +83,19 @@ func (p *Parser) parseEVPN(pc *ProtocolConfig) error {
 		evpnVNI.BridgeDomain = p.current.Value
 		p.nextToken()
 		return nil
-	case "vlan-id":
+	case "vlan-id", "inner-vlan-id":
 		if p.current.Type != TokenNumber {
 			return p.error("expected EVPN VLAN ID")
 		}
 		vlanID, err := strconv.Atoi(p.current.Value)
-		if err != nil {
+		if err != nil || vlanID < 1 || vlanID > 4094 {
 			return p.error(fmt.Sprintf("invalid EVPN VLAN ID: %s", p.current.Value))
 		}
-		evpnVNI.VLANID = vlanID
+		if param == "inner-vlan-id" {
+			evpnVNI.InnerVLANID = vlanID
+		} else {
+			evpnVNI.VLANID = vlanID
+		}
 		p.nextToken()
 		return nil
 	case "routing-instance":

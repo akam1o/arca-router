@@ -35,14 +35,33 @@ func (v *dynamicVNI) bridgeMAC() [6]byte {
 	return [6]byte{2, sum[0], sum[1], sum[2], sum[3], sum[4]}
 }
 
+func (v *dynamicVNI) accessPort() uint32 {
+	if v.plan.vlan.Outer != 0 {
+		return v.subif
+	}
+	return v.plan.accessIndex
+}
+
 func (p *VPPPlugin) attachAccess(ctx context.Context, v *dynamicVNI) error {
 	if v.plan.managedL3 {
 		return nil
 	}
-	if err := p.client.SetInterfaceL2Bridge(ctx, v.plan.accessIndex, v.plan.bridgeID, true); err != nil {
+	if v.plan.vlan.Outer != 0 {
+		idx, err := p.client.(pkgvpp.VLANClient).CreateAccessVLAN(ctx, v.plan.vlan, v.tag)
+		if err != nil {
+			return fmt.Errorf("create VLAN on %s: %w", v.plan.access, err)
+		}
+		v.subif = idx
+	}
+	if err := p.client.SetInterfaceL2Bridge(ctx, v.accessPort(), v.plan.bridgeID, true); err != nil {
 		return err
 	}
 	v.access.attached = true
+	if v.subif != 0 {
+		if err := p.client.(pkgvpp.VLANClient).EnableAccessVLAN(ctx, v.subif, v.plan.vlan); err != nil {
+			return err
+		}
+	}
 	if v.plan.gateway == "" {
 		return nil
 	}
@@ -294,10 +313,16 @@ func (p *VPPPlugin) removeAccess(ctx context.Context, v *dynamicVNI) error {
 		a.bvi = 0
 	}
 	if a.attached {
-		if err := p.client.SetInterfaceL2Bridge(ctx, v.plan.accessIndex, v.plan.bridgeID, false); err != nil {
+		if err := p.client.SetInterfaceL2Bridge(ctx, v.accessPort(), v.plan.bridgeID, false); err != nil {
 			return err
 		}
 		a.attached = false
+	}
+	if v.subif != 0 {
+		if err := p.client.(pkgvpp.VLANClient).DeleteAccessVLAN(ctx, v.subif); err != nil {
+			return err
+		}
+		v.subif = 0
 	}
 	if p.replayAccess[v.plan.vni] != nil {
 		return nil // rollback of a staged replay must not delete live Linux links

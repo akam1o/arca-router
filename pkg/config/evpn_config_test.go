@@ -15,6 +15,8 @@ func TestEVPNConfigRoundTrip(t *testing.T) {
 		"set protocols evpn vni 10020 source-interface ge-0/0/0",
 		"set protocols evpn vni 10020 source-address 192.0.2.1",
 		"set protocols evpn vni 10020 access-interface ge-0/0/1",
+		"set protocols evpn vni 10020 vlan-id 300",
+		"set protocols evpn vni 10020 inner-vlan-id 20",
 		"set routing-instances BLUE instance-type vrf",
 		"set protocols evpn vni 10010 type l2",
 		"set protocols evpn vni 10010 bridge-domain BD-10",
@@ -34,8 +36,8 @@ func TestEVPNConfigRoundTrip(t *testing.T) {
 		t.Fatalf("Validate() error = %v", err)
 	}
 
-	if cfg.Protocols.EVPN.VNIs[10020].AccessInterface != "ge-0/0/1" {
-		t.Fatal("missing access port")
+	if v := cfg.Protocols.EVPN.VNIs[10020]; v.AccessInterface != "ge-0/0/1" || v.VLANID != 300 || v.InnerVLANID != 20 {
+		t.Fatal("missing QinQ access configuration")
 	}
 	l2 := cfg.Protocols.EVPN.VNIs[10010]
 	if l2 == nil || l2.Type != "l2" || l2.BridgeDomain != "BD-10" || l2.VLANID != 10 || l2.SourceInterface != "ge-0/0/0" {
@@ -46,6 +48,34 @@ func TestEVPNConfigRoundTrip(t *testing.T) {
 		t.Fatalf("L3 EVPN VNI = %#v, want routing-instance BLUE", l3)
 	}
 	assertSetCommandRoundTrip(t, cfg)
+}
+
+func TestEVPNTrunkIsolation(t *testing.T) {
+	cfg := parseSetCommands(t,
+		"set routing-options autonomous-system 65000",
+		"set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24",
+		"set interfaces ge-0/0/1 description trunk",
+	)
+	vnis := map[int]*EVPNVNI{}
+	cfg.Protocols = &ProtocolConfig{EVPN: &EVPNConfig{VNIs: vnis}}
+	for id, stack := range map[int][2]int{10020: {20, 0}, 11020: {300, 20}, 11021: {300, 21}} {
+		vnis[id] = &EVPNVNI{VNI: id, Type: "l2", BridgeDomain: "tenant", AccessInterface: "ge-0/0/1", SourceInterface: "ge-0/0/0", SourceAddress: "192.0.2.1", VLANID: stack[0], InnerVLANID: stack[1]}
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	assertSetCommandRoundTrip(t, cfg)
+	for _, bad := range [][2]int{{20, 0}, {300, 20}, {0, 0}, {0, 21}, {4095, 1}, {300, 4095}, {300, -1}} {
+		vnis[11021].VLANID, vnis[11021].InnerVLANID = bad[0], bad[1]
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("accepted ambiguous or invalid trunk stack %v", bad)
+		}
+	}
+	vnis[11021].InnerVLANID = 21
+	vnis[11021].AccessInterface = ""
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("accepted QinQ without an access port")
+	}
 }
 
 func TestManagedIRBGateway(t *testing.T) {

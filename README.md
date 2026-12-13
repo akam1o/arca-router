@@ -17,7 +17,9 @@ With the `arca` CLI, you can configure VPP and FRR using the same Junos-like `se
 - [Upgrade an existing router](docs/operations/maintenance.md)
 - [Browse the manuals](docs/README.md)
 
-> **v0.13.x** — Requires VPP **26.10**. `arca-routerd` rejects other release series at connection time. See the [dynamic EVPN/VXLAN lab](docs/vxlan-lab.md).
+> **v0.14.x** — Requires VPP **26.10**. `arca-routerd` rejects other release series at connection time. See the [dynamic EVPN/VXLAN lab](docs/vxlan-lab.md).
+
+Use 802.1Q or QinQ for EVPN access. For per-VRF routed VLANs, active/passive LACP and stateless IPv4/IPv6 filters, see the [Ethernet examples](docs/configuration/advanced.md).
 
 ## What you can do
 

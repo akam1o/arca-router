@@ -8,6 +8,7 @@ import (
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
+	"github.com/akam1o/arca-router/pkg/config"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
@@ -26,6 +27,7 @@ type evpnVXLANPlan struct {
 	dynamic         bool
 	access          string
 	accessIndex     uint32
+	vlan            pkgvpp.AccessVLAN
 }
 
 // A route distinguisher change can move the BVI to another table without
@@ -103,7 +105,7 @@ func (p *VPPPlugin) evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[str
 	sort.Ints(ids)
 
 	plans := make(map[int]evpnVXLANPlan, len(ids))
-	accessPorts := make(map[string]int)
+	accessPorts := make(config.EVPNAccessPorts)
 	managed := make(map[string]bool)
 	dual := make(map[string]bool)
 	for _, id := range ids {
@@ -114,18 +116,23 @@ func (p *VPPPlugin) evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[str
 				dual[v.RoutingInstance] = true
 			}
 		}
-		if v == nil || v.AccessInterface == "" {
+		if v == nil {
+			continue
+		}
+		if err := accessPorts.Reserve(id, v.AccessInterface, v.VLANID, v.InnerVLANID); err != nil {
+			return nil, err
+		}
+		if v.AccessInterface == "" {
 			continue
 		}
 		name := v.AccessInterface
-		if v.Type != "l2" || v.RemoteVTEP != "" || v.MulticastGroup != "" || v.VLANID != 0 ||
-			cfg.Interfaces[name] == nil || len(cfg.Interfaces[name].Units) != 0 || accessPorts[name] != 0 {
-			return nil, fmt.Errorf("EVPN VNI %d: access-interface %s requires a dedicated untagged port without units on a dynamic L2 VNI", id, name)
+		if v.Type != "l2" || v.RemoteVTEP != "" || v.MulticastGroup != "" ||
+			cfg.Interfaces[name] == nil || len(cfg.Interfaces[name].Units) != 0 {
+			return nil, fmt.Errorf("EVPN VNI %d: access-interface %s requires a port without units on a dynamic L2 VNI", id, name)
 		}
 		if _, ok := ifaceIndex[name]; requireIfIndex && !ok {
 			return nil, fmt.Errorf("EVPN VNI %d: access-interface %s missing in VPP", id, name)
 		}
-		accessPorts[name] = id
 	}
 	for _, id := range ids {
 		vni := cfg.Protocols.EVPN.VNIs[id]
@@ -156,7 +163,7 @@ func (p *VPPPlugin) evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[str
 		if vni.SourceInterface == "" {
 			return nil, fmt.Errorf("EVPN VNI %d: source-interface is required for VPP VXLAN dataplane", id)
 		}
-		if accessPorts[vni.SourceInterface] != 0 {
+		if accessPorts[vni.SourceInterface] != nil {
 			return nil, fmt.Errorf("EVPN VNI %d: source-interface cannot be an access-interface", id)
 		}
 		if cfg.Interfaces == nil || cfg.Interfaces[vni.SourceInterface] == nil {
@@ -175,8 +182,13 @@ func (p *VPPPlugin) evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[str
 					return nil, fmt.Errorf("EVPN VNI %d: missing IRB client or tenant table", id)
 				}
 			}
+			var vlan pkgvpp.AccessVLAN
+			if vni.AccessInterface != "" && vni.VLANID != 0 {
+				vlan = pkgvpp.AccessVLAN{Parent: ifaceIndex[vni.AccessInterface], Outer: uint16(vni.VLANID), Inner: uint16(vni.InnerVLANID)}
+			}
 			plans[id] = evpnVXLANPlan{
-				vni: id, bridgeID: uint32(id), bridgeDomain: vni.BridgeDomain,
+				vlan: vlan,
+				vni:  id, bridgeID: uint32(id), bridgeDomain: vni.BridgeDomain,
 				routingInstance: vni.RoutingInstance, routingTableID: routingTableID,
 				gateway: vni.GatewayAddress, managedL3: vni.Type == "l3" && managed[vni.RoutingInstance],
 				gateway6: vni.GatewayAddressV6, dual: vni.GatewayAddressV6 != "" || (vni.Type == "l3" && dual[vni.RoutingInstance]),
@@ -300,7 +312,7 @@ func evpnPlansEqual(a, b evpnVXLANPlan) bool {
 		a.dynamic == b.dynamic &&
 		a.gateway == b.gateway && a.managedL3 == b.managedL3 &&
 		a.gateway6 == b.gateway6 && a.dual == b.dual &&
-		a.access == b.access && a.accessIndex == b.accessIndex &&
+		a.access == b.access && a.accessIndex == b.accessIndex && a.vlan == b.vlan &&
 		a.bridgeID == b.bridgeID &&
 		a.bridgeDomain == b.bridgeDomain &&
 		a.routingInstance == b.routingInstance &&

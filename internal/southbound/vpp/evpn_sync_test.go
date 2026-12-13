@@ -21,6 +21,125 @@ type accessClient struct {
 	err     error
 }
 
+type trunkClient struct {
+	*pkgvpp.MockClient
+	ports       map[pkgvpp.AccessVLAN]uint32
+	failRewrite bool
+	flushed     uint32
+}
+
+func (c *trunkClient) FlushAccessVLAN(_ context.Context, idx uint32) error {
+	c.flushed = idx
+	return nil
+}
+
+func (c *trunkClient) LearnedMACs(context.Context, uint32, uint32) (map[[6]byte]bool, error) {
+	return map[[6]byte]bool{{2, 0, 0, 0, 0, 1}: true}, nil
+}
+
+func (c *trunkClient) FindAccessVLAN(_ context.Context, v pkgvpp.AccessVLAN, _ string) (uint32, error) {
+	return c.ports[v], nil
+}
+
+func (c *trunkClient) CreateAccessVLAN(ctx context.Context, v pkgvpp.AccessVLAN, owner string) (uint32, error) {
+	port, err := c.CreateInterface(ctx, &pkgvpp.CreateInterfaceRequest{Type: pkgvpp.InterfaceTypeTap, Name: owner})
+	if err != nil {
+		return 0, err
+	}
+	c.ports[v] = port.SwIfIndex
+	return port.SwIfIndex, nil
+}
+
+func (c *trunkClient) EnableAccessVLAN(ctx context.Context, idx uint32, _ pkgvpp.AccessVLAN) error {
+	if c.failRewrite {
+		return errors.New("tag rewrite failed")
+	}
+	return c.SetInterfaceUp(ctx, idx)
+}
+
+func (c *trunkClient) DeleteAccessVLAN(_ context.Context, idx uint32) error {
+	if _, attached := c.L2BridgeDomain(idx); attached {
+		return errors.New("VLAN still attached")
+	}
+	for v, port := range c.ports {
+		if port == idx {
+			delete(c.ports, v)
+			return nil
+		}
+	}
+	return errors.New("unknown VLAN")
+}
+
+func TestEVPNTrunkRollback(t *testing.T) {
+	ctx := t.Context()
+	c := &trunkClient{MockClient: pkgvpp.NewMockClient(), ports: make(map[pkgvpp.AccessVLAN]uint32)}
+	p := NewVPPPlugin(c, nil, testLogger())
+	if err := p.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := p.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	p.evpnCommand = func(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+	const trunk, src = "ge-0/0/1", "ge-0/0/0"
+	initial := model.NewRouterConfig()
+	for _, name := range []string{trunk, src} {
+		port, err := c.CreateInterface(ctx, &pkgvpp.CreateInterfaceRequest{Type: pkgvpp.InterfaceTypeTap, Name: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p.ifaceIndex[name] = port.SwIfIndex
+		initial.Interfaces[name] = &model.InterfaceConfig{}
+	}
+	one := initial.Clone()
+	one.Protocols = &model.ProtocolsConfig{EVPN: &model.EVPNConfig{VNIs: map[int]*model.EVPNVNI{
+		10020: {VNI: 10020, Type: "l2", BridgeDomain: "blue", SourceInterface: src, SourceAddress: "192.0.2.1", AccessInterface: trunk, VLANID: 20},
+	}}}
+	if err := p.ApplyChanges(ctx, engine.ComputeDiff(initial, one)); err != nil {
+		t.Fatal(err)
+	}
+	first := p.evpnSync[10020].accessPort()
+	two := one.Clone()
+	two.Protocols.EVPN.VNIs[11020] = &model.EVPNVNI{VNI: 11020, Type: "l2", BridgeDomain: "red", SourceInterface: src, SourceAddress: "192.0.2.1", AccessInterface: trunk, VLANID: 300, InnerVLANID: 20}
+	diff := engine.ComputeDiff(one, two)
+	c.failRewrite = true
+	if err := p.ApplyChanges(ctx, diff); err == nil || !strings.Contains(err.Error(), "tag rewrite failed") {
+		t.Fatalf("expected rewrite failure: %v", err)
+	}
+	if len(c.ports) != 1 || c.BridgeDomainExists(11020) || p.evpnSync[11020] != nil {
+		t.Fatal("partial QinQ circuit leaked")
+	}
+	c.failRewrite = false
+	if err := p.ApplyChanges(ctx, diff); err != nil {
+		t.Fatal(err)
+	}
+	if len(c.ports) != 2 || p.evpnSync[11020].accessPort() == first {
+		t.Fatal("trunk circuits not independent")
+	}
+	if err := p.ApplyChanges(ctx, engine.ComputeDiff(two, one)); err != nil {
+		t.Fatal(err)
+	}
+	if bd, ok := c.L2BridgeDomain(first); !ok || bd != 10020 || len(c.ports) != 1 {
+		t.Fatal("sibling VLAN disrupted")
+	}
+	if _, ok := c.L2BridgeDomain(p.ifaceIndex[trunk]); ok {
+		t.Fatal("parent was bridged")
+	}
+	if err := c.SetInterfaceDown(ctx, p.ifaceIndex[trunk]); err != nil {
+		t.Fatal(err)
+	}
+	v := p.evpnSync[10020]
+	v.access.advertised[[6]byte{2, 0, 0, 0, 0, 1}] = true
+	if err := p.syncVNI(ctx, v, frr.EVPNState{}); err != nil {
+		t.Fatal(err)
+	}
+	if c.flushed != first || len(v.access.advertised) != 0 {
+		t.Fatal("parent down retained stale VLAN MACs")
+	}
+}
+
 func (c *accessClient) LearnedMACs(context.Context, uint32, uint32) (map[[6]byte]bool, error) {
 	return c.learned, c.err
 }

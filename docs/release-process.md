@@ -90,7 +90,8 @@ arca-router follows a phase-based development model:
 | Phase 10 | v0.10.x | Stabilization, compatibility, upgrade readiness | ✅ Complete |
 | Phase 11 | v0.11.x | Debian lab validation (Debian 12 / 13) | ✅ Complete |
 | Phase 12 | v0.12.x | VPP 26.10 | ✅ Complete |
-| Phase 13 | v0.13.x | Dynamic EVPN/VXLAN and VPP recovery | 🚧 Current |
+| Phase 13 | v0.13.x | Dynamic EVPN/VXLAN and VPP recovery | ✅ Complete |
+| Phase 14 | v0.14.x | Ethernet, LACP and firewall filters | 🚧 Current |
 
 Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
 

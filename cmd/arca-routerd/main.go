@@ -476,6 +476,9 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 		return nil, fmt.Errorf("apply initial config: %w", err)
 	}
 	vppPlugin.SetEVPNStartupRecovery(false)
+	if datastoreConfig.Backend == datastore.BackendSQLite && datastoreConfig.SQLitePath != ":memory:" {
+		vppPlugin.EnableCounterCheckpoints(datastoreConfig.SQLitePath + ".acl-counters.json")
+	}
 	log.Info("Initial configuration applied", slog.String("source", initialSource))
 	vppPlugin.StartReconciliation(ctx, eng)
 

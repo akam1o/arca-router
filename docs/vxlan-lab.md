@@ -60,7 +60,7 @@ learning before applying the remote snapshot and replaces the Linux FDB
 entry so zebra can signal the move. An already advertised local MAC yields
 to a subsequent remote winner. Import-only VNIs retain static tunnel MACs.
 
-## Dynamic EVPN (v0.13)
+## Dynamic EVPN
 
 `arca-routerd` selects synchronization per VNI. A VNI with neither
 `remote-vtep` nor `multicast-group` uses dynamic synchronization and requires
@@ -78,14 +78,37 @@ set protocols evpn vni 10020 access-interface ge-0/0/2
 ```
 
 Leave both `remote-vtep` and `multicast-group` unset. Explicit endpoints
-keep their static behavior. Use a dedicated untagged access port with no
-logical units or `vlan-id`. The daemon needs `ip`, `bridge`, network
+keep their static behavior. Use an access port without logical units.
+Omitting `vlan-id` dedicates the untagged port to one VNI.
+The daemon needs `ip`, `bridge`, network
 administration privileges and access to zebra via `vtysh`. It creates
 `arb10020` (bridge), `arv10020` (VXLAN) and `ara10020` (dummy); existing
 names cause an error except during verified datastore recovery. Without `access-interface`, provision the Linux VNI
 externally; only remote import runs. Check `show evpn vni 10020`
 in FRR for the same local IPv4 VTEP and the imported remote peers.
 Reserve bridge ID 10020 and its remote MAC entries exclusively for this VNI.
+
+### Tagged access (v0.14)
+
+To use a trunk, add VLAN 20 to the example above and configure a second
+service on the same port with outer 802.1ad tag 300 and inner 802.1Q tag 20:
+
+```text
+set protocols evpn vni 10020 vlan-id 20
+set protocols evpn vni 11020 type l2
+set protocols evpn vni 11020 bridge-domain br11020
+set protocols evpn vni 11020 source-interface ge-0/0/1
+set protocols evpn vni 11020 source-address 10.0.13.1
+set protocols evpn vni 11020 access-interface ge-0/0/2
+set protocols evpn vni 11020 vlan-id 300
+set protocols evpn vni 11020 inner-vlan-id 20
+```
+
+VPP matches the exact tag stack, strips the tags on ingress and restores
+them on egress. IDs range from 1 to 4094. Each stack must be unique on
+the port. Do not mix tagged and untagged VNIs on one port or use the
+trunk as a VTEP source. Allow four extra bytes per tag on the access link.
+`arca show evpn` displays `20` and `300/20` respectively.
 
 Every three seconds the worker reads zebra's VNI and MAC JSON via `vtysh`.
 It installs remote, nonduplicate MACs only for discovered unicast VTEPs.
@@ -108,6 +131,13 @@ It uses three VPP processes, so allow at least four CPUs and 4 GiB of free RAM.
 CGO_ENABLED=0 go test -c -tags integration -o vxlan.test ./internal/southbound/vpp
 sudo python3 scripts/irb-lab.py ./vxlan.test --mobility --stability
 ```
+
+Add `--trunk` to share one TAP between VLAN 20 (bridged) and QinQ 300/20
+(routed). The lab checks the two MAC tables with matching and mismatched frames.
+On three isolated leaves on Debian 13, each bridge learned only its matching
+probe. Untagged traffic, VLAN 21, QinQ 300/21, QinQ 301/20 and double
+802.1Q tags did not appear in either table. The test also verified withdrawal
+after the parent port went down and recovery after the VNI was recreated.
 
 With an `access-interface`, the generated BGP EVPN address family enables
 duplicate detection (5 moves in 180 seconds) and a 30-second freeze.
@@ -179,6 +209,10 @@ run a Linux build with SQLite support:
 go build -o ./arca-routerd ./cmd/arca-routerd
 sudo python3 scripts/evpn-crash-lab.py ./arca-routerd
 ```
+
+For VLAN 20, run `sudo env ARCA_EVPN_TRUNK=1 python3 scripts/evpn-crash-lab.py ./arca-routerd`.
+This also checks that a foreign VPP subinterface tag prevents adoption and
+that a clean shutdown removes the owned subinterface.
 
 The script uses private mount, PID and network namespaces, a separate VPP
 and SQLite database, and substitutes controlled `vtysh` responses and a

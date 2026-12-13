@@ -47,6 +47,71 @@ set protocols evpn vni 10010 remote-vtep 192.0.2.2
 
 `remote-vtep` と `multicast-group` はどちらか一方を指定します。L3 VNI には L2 のブリッジドメインの代わりに既存のルーティングインスタンスが必要です。`arca show evpn` と `sudo vppctl show vxlan tunnel` を比較します。トンネルの作成だけでは対向 MAC の学習は確認できません。
 
+## L3 VLAN とファイアウォールフィルター（v0.14）
+
+`hardware.yaml` に登録した物理ポート 2 本を束ねます。対向側は LACP active、タグ付き VLAN 20 とし、VPP で `lacp_plugin.so` と `acl_plugin.so` を有効にします。論理ユニット番号と VLAN ID は別々に指定できます。
+
+```text
+set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ge-0/0/2 ether-options 802.3ad ae0
+set interfaces ae0 aggregated-ether-options lacp active
+set interfaces ae0 unit 7 vlan-id 20
+set interfaces ae0 unit 7 family inet address 192.0.2.1/24
+set interfaces ae0 unit 7 family inet6 address 2001:db8:1::1/64
+set firewall family inet filter EDGE term block-telnet from protocol tcp
+set firewall family inet filter EDGE term block-telnet from destination-port 23
+set firewall family inet filter EDGE term block-telnet then discard
+set firewall family inet filter EDGE term rest then accept
+set interfaces ae0 unit 7 family inet filter input EDGE
+set firewall family inet6 filter V6 term control from protocol icmp6
+set firewall family inet6 filter V6 term control then accept
+set firewall family inet6 filter V6 term rest then discard
+set interfaces ae0 unit 7 family inet6 filter input V6
+```
+
+この例で IPv6 の受信を許可するのは ICMPv6 のみです。各 term の初出順に評価し、最初に一致した `accept` または `discard` を適用します。フィルター適用時は不一致のパケットを破棄し、未適用のアドレスファミリーは通過させます。方向は `input` または `output` です。各 term で送信元・宛先 CIDR を各 1 個、プロトコル（`tcp`、`udp`、`icmp`、`icmp6`）を 1 個、TCP・UDP の送信元・宛先ポート番号を各 1 個指定できます。ステートレスなので、戻り通信や IPv6 近隣探索に必要な通信も許可してください。
+
+`arca show interfaces ae0` で各メンバーを確認します。両端で同期・受信・送信が有効になると `distributing` と表示されます。`arca show interfaces ae0.7` では term ごとのパケット数を確認できます。ACL 変更・ロールバック時はユニット、方向、family、フィルター名、term 名が同じなら、動作を変えても直前の値を引き継ぎます。名前を変更すると新しいカウンターになります。切り替え中のパケットは集計から漏れることがあります。NETCONF の merge では指定したフィルターの term 一覧を順序も含めて置き換えます。
+
+SQLite ファイルを使う場合は、約 3 秒ごとの状態確認、Ethernet 設定変更時、正常終了時に、変化したカウンターをデータベースと同じディレクトリに保存します（既定は `config.db.acl-counters.json`）。稼働中の ACL を引き継ぐ場合は過去の加算分のみ、VPP が ACL を再作成した場合は直近の保存合計を加えます。VPP 統計ソケットの読み取りと保存先への書き込みが必要です。異常終了時は最終保存後の加算分が失われる場合があります。etcd 構成ではメモリー上で保持します。
+
+物理ポート単体でも同じ `unit` 設定を使えます。VLAN ID は親ポートごとに一意な 1～4094 とし、同じポートでタグなしユニットや EVPN アクセス回線と併用できません。上の例で IPv4・IPv6 を別の VRF に割り当て、対向が active の場合に自側を passive にするには、次の設定を追加します。
+
+```text
+set routing-instances BLUE instance-type vrf
+set routing-instances BLUE interface ae0.7
+set interfaces ae0 aggregated-ether-options lacp passive
+```
+
+親や VLAN ID ではなくユニット名を指定し、1 ユニットにつき 1 VRF に割り当てます。VPP のユニット専用の Linux LCP インターフェースは作成しません。
+
+両端が passive だと双方が相手の開始を待つため、少なくとも片側を active にします。`passive-wait` は自側が passive で、active の対向を確認できていない状態です。対向の設定とリンクを確認してください。複数メンバーの LACP モードだけを変更するときは、1 本ずつ再登録します。変更前に `distributing` だったメンバーが 8 秒以内に復帰しない場合は変更を中止します。CLI のコミットとロールバックの既定タイムアウトは 2 分です。クライアント側で期限を指定する場合はメンバーごとの交渉時間を考慮してください。
+
+VLAN ID の変更や、メンバーを 1 本以上残す構成変更は 1 回のコミットで行えます。変更先のタグが空いていれば、旧ユニットの停止前に新しいサブインターフェースを停止状態で作成します。ユニット間でタグを交換する場合は先に両方を撤去します。アドレス移行や近隣解決、対向側との再交渉で通信が途切れる可能性があるため、対向側と変更のタイミングを合わせてください。タグなしとタグ付きの切り替えには、引き続き先にユニットの削除が必要です。
+
+### 3 台のルーターによる検証
+
+Debian 12・13、AlmaLinux 10 の各 VM で 3 台ずつ、計 9 台が合格しました。片系停止の検出は 2.211～3.222 秒、各通信の最大損失は 140 回中 60 回でした。
+
+AlmaLinux 10 の VPP `26.10.0-28~gfc97036` では `plugin default { disable }` でプラグインを絞ると出力 ACL 試験中に `ip6-punt-acl` で異常終了しました。標準のプラグイン構成で Linux CP・Linux NL を有効、VRRP を無効にしてください。TAP 検証では DPDK も無効にしています。[OS 別の測定結果](../compatibility.md#ethernet-lab-v0140-candidate)
+
+VPP 26.10、Linux bonding、802.1Q が使える Linux 検証ホストで実行します。
+
+```bash
+go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
+sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
+```
+
+各 VPP は VLAN 20 を通す 2 本の Linux bond メンバーと、宛先用の名前空間の間をルーティングします。片系停止後の IPv4・IPv6 転送、入出力の破棄、カウンター、ロールバック、メンバー復帰、起動時の引き継ぎ、管理外 ACL との競合、撤去を検証します。切り替え中は各 family で 140 回の ping を約 50 ms 間隔で送信し、200 ms ごとにメンバー状態を確認します。停止側を使う通信では LACP 収束まで損失が発生することがあります。TCP と UDP の通信で term 順序、ポート条件、暗黙の破棄も検証します。
+
+Debian 13 で SQLite の引き継ぎとプロセス復旧を検証する場合は、新旧デーモンと新 CLI を `/tmp` 以外に配置します。旧デーモンには v0.13.0 を使用します。
+
+```bash
+sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-routerd ./arca
+```
+
+隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、VRF 内の VLAN ID・LACP モード・メンバーの一括変更と `rollback 1`、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。
+
 ## QoS
 
 ```text

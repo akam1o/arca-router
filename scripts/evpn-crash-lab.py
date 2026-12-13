@@ -1,7 +1,8 @@
-"""Run as root on a Debian 13 lab host: python3 evpn-crash-lab.py /path/to/arca-routerd."""
+"""Debian 13: python3 evpn-crash-lab.py DAEMON [V013_DAEMON NEW_CLI] as root, binaries outside /tmp."""
 
 import json
 import os
+import re
 from pathlib import Path
 import signal
 import socket
@@ -26,7 +27,7 @@ def wait(proc, condition):
     raise TimeoutError(proc.args[0])
 
 
-def lab(root, daemon):
+def lab(root, daemon, previous=None, client=None):
     run("mount", "-t", "tmpfs", "-o", "mode=0700", "tmpfs", root)
     os.chdir(root)
     # Hide host configuration and sockets before starting either process.
@@ -53,7 +54,7 @@ api-segment {{ prefix {root.name} }}
 socksvr {{ socket-name {root}/api }}
 statseg {{ socket-name {root}/stats }}
 buffers {{ buffers-per-numa 4096 page-size 4K }}
-plugins {{ plugin default {{ disable }} plugin vxlan_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} }}
+plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin vxlan_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} plugin lacp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} }}
 """)
     Path("hardware.yaml").write_text("""interfaces:
   - { name: ge-0/0/0, pci: '0000:00:01.0', driver: af_packet }
@@ -68,20 +69,28 @@ set protocols evpn vni 10020 source-interface ge-0/0/0
 set protocols evpn vni 10020 source-address 192.0.2.1
 set protocols evpn vni 10020 access-interface ge-0/0/1
 """)
-    vpp = sp.Popen(["vpp", "-c", root / "startup.conf"], stderr=sp.DEVNULL)
-
+    tagged = os.environ.get("ARCA_EVPN_TRUNK") == "1"
+    if tagged:
+        with Path("router.conf").open("a") as config:
+            config.write("set protocols evpn vni 10020 vlan-id 20\n")
     def cli(*args):
         return run("vppctl", "-s", root / "cli", *args)
 
-    def start():
-        return sp.Popen([daemon, "--vpp-api-socket", root / "api",
+    def start(binary=daemon):
+        return sp.Popen([binary, "--vpp-api-socket", root / "api",
                          "--vpp-stats-socket", root / "stats", "--grpc-socket", root / "grpc",
                          "--hardware", root / "hardware.yaml", "--config", root / "router.conf",
                          "--datastore", root / "config.db", "--user-db", root / "users.db",
                          "--host-key", root / "hostkey"])
 
+    if previous:
+        ethernet_upgrade(root, previous, client, cli, start)
+        return
+    vpp = sp.Popen(["vpp", "-c", root / "startup.conf"], stderr=sp.DEVNULL)
+
     def installed():
-        return (cli("show", "vxlan", "tunnel").count("vni 10020 ") == 1 and
+        return ((not tagged or "loop78.20" in cli("show", "interface")) and
+                cli("show", "vxlan", "tunnel").count("vni 10020 ") == 1 and
                 cli("show", "l2fib", "bd_id", "10020").count("02:00:00:00:00:02") == 1)
 
     def links():
@@ -123,6 +132,13 @@ set protocols evpn vni 10020 access-interface ge-0/0/1
         raise RuntimeError("state lost on second SIGKILL")
     # A matching name alone must not authorize adoption or deletion.
     alias = json.loads(run("ip", "-j", "-d", "link", "show", "dev", "ara10020"))[0]["ifalias"]
+    if tagged:
+        cli("set", "interface", "tag", "loop78.20", "foreign")
+        refused = start()
+        if refused.wait(timeout=15) != 1 or not installed() or links() != before:
+            raise RuntimeError("unsafe VLAN ownership conflict handling")
+        cli("set", "interface", "tag", "loop78.20", alias)
+        print("PASS: mismatched VLAN ownership rejected without deleting state", flush=True)
     run("ip", "link", "set", "ara10020", "alias", "foreign")
     refused = start()
     if refused.wait(timeout=15) != 1 or not installed() or links() != before:
@@ -143,16 +159,179 @@ set protocols evpn vni 10020 access-interface ge-0/0/1
     proc.terminate()
     if proc.wait(timeout=10) or links() or "vni 10020 " in cli("show", "vxlan", "tunnel"):
         raise RuntimeError("failed graceful cleanup")
+    if tagged and "loop78.20" in cli("show", "interface"):
+        raise RuntimeError("VLAN subinterface leaked")
     print("PASS: SIGKILL, datastore restart, withdrawal, reinstall, cleanup")
 
 
+def ethernet_upgrade(root, previous, client, cli, start):
+    # Keep readline history and the test configuration in this mount namespace.
+    run("mount", "-t", "tmpfs", "tmpfs", "/tmp")
+    run("mount", "-t", "sysfs", "sysfs", "/sys")
+    os.environ["HOME"] = str(root)
+    Path("router.conf").write_text("""set system host-name upgrade-test
+set interfaces ge-0/0/0 description member0
+set interfaces ge-0/0/1 description member1
+set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
+""")
+    with Path("hardware.yaml").open("a") as f:
+        f.write("  - { name: ge-0/0/2, pci: '0000:00:03.0', driver: af_packet }\n")
+    run("ip", "link", "add", "bond0", "type", "bond", "mode", "802.3ad", "lacp_rate", "fast", "miimon", "100")
+    run("ip", "link", "set", "bond0", "up")
+    run("ip", "link", "add", "link", "bond0", "name", "blue", "type", "vlan", "id", "20")
+    run("ip", "link", "set", "blue", "up")
+    run("ip", "addr", "add", "192.0.2.2/24", "dev", "blue")
+    run("ip", "addr", "add", "192.0.2.3/24", "dev", "blue")
+    conf = Path("startup.conf")
+    conf.write_text(conf.read_text().replace(f"{root}/api ", f"{root}/pending "))
+
+    def dataplane(replacement=False):
+        for path in ("pending", "api", "stats", "cli"):
+            Path(path).unlink(missing_ok=True)
+        vpp = sp.Popen(["vpp", "-c", conf], stderr=sp.DEVNULL)
+        wait(vpp, lambda: Path("pending").is_socket() and Path("cli").is_socket())
+        if replacement:
+            cli("create", "loopback", "interface", "instance", "66")
+        for i in range(3):
+            host = f"lab{i}"
+            name = cli("create", "tap", "host-if-name", host)
+            cli("set", "interface", "tag", name, f"pci=0000:00:0{i+1}.0")
+            if i < 2:
+                run("ip", "link", "set", host, "down")
+                run("ip", "link", "set", host, "master", "bond0")
+            run("ip", "link", "set", host, "up")
+        # Publish the new API only after all PCI tags are available.
+        Path("pending").rename("api")
+        return vpp
+
+    args = [client, "--socket", root / "grpc"]
+
+    def ready():
+        try:
+            return "upgrade-test" in run(*args, "show", "configuration")
+        except (sp.CalledProcessError, sp.TimeoutExpired):
+            return False
+
+    def restored():
+        return ("198.51.100.1/24" in cli("show", "interface", "address") and
+                "192.0.2.1/24" in cli("show", "interface", "address") and
+                run(*args, "show", "interfaces", "ae0").count("distributing") == 2 and
+                "input/inet/EDGE/deny" in run(*args, "show", "interfaces", "ae0.7"))
+
+    def hits():
+        state = run(*args, "show", "interfaces", "ae0.7")
+        return int(re.search(r"input/inet/EDGE/deny: (\d+) packets", state)[1])
+
+    def forwarding():
+        before = hits() if proc.poll() is None else None
+        run("ping", "-I", "192.0.2.2", "-c", "3", "-i", "0.2", "-W", "1", "192.0.2.1")
+        deny = sp.run(["ping", "-I", "192.0.2.3", "-c", "1", "-W", "1", "192.0.2.1"],
+                      capture_output=True, timeout=4)
+        if deny.returncode != 1:
+            raise RuntimeError("unexpected filtered ping result")
+        if before is not None and hits() != before + 1:
+            raise RuntimeError("discard counter did not advance by one")
+
+    vpp = dataplane()
+    proc = start(previous)
+    wait(proc, lambda: Path("grpc").is_socket() and ready())
+    before = run(*args, "show", "configuration")
+    proc.kill()
+    proc.wait()
+    Path("router.conf").unlink()
+    proc = start()
+    wait(proc, ready)
+    if run(*args, "show", "configuration") != before or "198.51.100.1/24" not in cli("show", "interface", "address"):
+        raise RuntimeError("v0.13 configuration changed")
+    print("PASS: v0.13 SQLite upgrade without source configuration", flush=True)
+    def commit(lines):
+        commands = f"configure\n{lines}\ncommit and-quit\nexit\n"
+        result = sp.run(args, input=commands, capture_output=True, text=True, timeout=20)
+        if "commit complete" not in result.stdout or "Error:" in result.stderr:
+            raise RuntimeError((result.stdout, result.stderr))
+
+    commit("""
+set interfaces ge-0/0/0 ether-options 802.3ad ae0
+set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ae0 aggregated-ether-options lacp passive
+set interfaces ae0 unit 7 vlan-id 20
+set routing-instances BLUE instance-type vrf
+set routing-instances BLUE interface ae0.7
+set interfaces ae0 unit 7 family inet address 192.0.2.1/24
+set firewall family inet filter EDGE term deny from source-address 192.0.2.3/32
+set firewall family inet filter EDGE term deny then discard
+set firewall family inet filter EDGE term rest then accept
+set interfaces ae0 unit 7 family inet filter input EDGE""")
+    wait(proc, restored)
+    forwarding()
+    commit("""set interfaces ae0 unit 7 vlan-id 21
+set interfaces ae0 aggregated-ether-options lacp active
+delete interfaces ge-0/0/0 ether-options""")
+    if "BondEthernet0.21" not in cli("show", "interface", "address"):
+        raise RuntimeError("missing replacement VLAN")
+    result = sp.run(args, input="configure\nrollback 1\n",
+                    capture_output=True, text=True, timeout=20)
+    if "rollback complete" not in result.stdout or "Error:" in result.stderr:
+        raise RuntimeError((result.stdout, result.stderr))
+    wait(proc, restored)
+    forwarding()
+    print("PASS: CLI retag, mode and member change, rollback 1", flush=True)
+    before_kill = hits()
+    if before_kill != 2:
+        raise RuntimeError(f"lost counter after rollback: {before_kill}")
+    proc.kill()
+    proc.wait()
+    forwarding()
+    proc = start()
+    wait(proc, ready)
+    wait(proc, restored)
+    if hits() != before_kill + 1:
+        raise RuntimeError("daemon restart lost or double-counted live ACL hits")
+    forwarding()
+    print("PASS: daemon SIGKILL, LACP/VLAN/ACL adoption", flush=True)
+    saved = hits()
+    def persisted():
+        path = Path("config.db.acl-counters.json")
+        if not path.exists():
+            return False
+        return json.loads(path.read_text())["ports"]["ae0.7"]["input/inet/EDGE/deny"]["total"] == saved
+    wait(proc, persisted)
+    vpp.terminate()
+    vpp.wait(timeout=8)
+    started = time.monotonic()
+    vpp = dataplane(True)
+    wait(proc, restored)
+    if hits() != saved:
+        raise RuntimeError("VPP restart lost checkpointed hits")
+    forwarding()
+    print(f"PASS: ACL counter continuity through daemon and VPP replacement: {hits()} hits", flush=True)
+    print(f"PASS: replacement VPP, changed indices, LACP/VLAN/ACL replay and forwarding in {time.monotonic()-started:.2f}s", flush=True)
+    saved = hits()
+    proc.terminate()
+    if proc.wait(timeout=10):
+        raise RuntimeError("failed to stop daemon")
+    vpp.terminate()
+    vpp.wait(timeout=8)
+    vpp = dataplane()
+    proc = start()
+    wait(proc, ready)
+    wait(proc, restored)
+    if hits() != saved:
+        raise RuntimeError("cold start failed to restore the shutdown checkpoint")
+    forwarding()
+    print(f"PASS: both processes restarted, counter advanced to {hits()}", flush=True)
+    proc.terminate()
+    if proc.wait(timeout=10):
+        raise RuntimeError("failed to stop daemon after cold start")
+
+
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 4):
         sys.exit(__doc__)
     with tempfile.TemporaryDirectory(prefix="arca-crash-", dir="/run") as tmp:
         # No in-process bypass: only the child of unshare calls lab().
         sp.run(["unshare", "--mount", "--propagation", "private", "--net", "--pid",
                 "--fork", "--kill-child", "--mount-proc", sys.executable, "-c",
                 "import runpy,sys; from pathlib import Path; "
-                "runpy.run_path(sys.argv[1])['lab'](Path(sys.argv[2]),sys.argv[3])",
-                str(Path(__file__).resolve()), tmp, str(Path(sys.argv[1]).resolve())], check=True)
+                "runpy.run_path(sys.argv[1])['lab'](Path(sys.argv[2]),*sys.argv[3:])",
+                str(Path(__file__).resolve()), tmp, *(str(Path(arg).resolve()) for arg in sys.argv[1:])], check=True)

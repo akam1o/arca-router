@@ -37,6 +37,9 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 				}
 			} else {
 				p.syncEVPN(ctx, read)
+				p.mu.Lock()
+				p.checkpointCounters(ctx)
+				p.mu.Unlock()
 			}
 			select {
 			case <-ctx.Done():
@@ -122,6 +125,7 @@ func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid 
 	p.lcpReconciliation = next.lcpReconciliation
 	p.qosCapabilities = next.qosCapabilities
 	p.ifaceIndex = next.ifaceIndex
+	p.filters, p.bonds, p.etherUndo = next.filters, next.bonds, nil
 	p.vxlanIfIndex = next.vxlanIfIndex
 	p.appliedAddrs = next.appliedAddrs
 	p.removedInterfaces = next.removedInterfaces
@@ -129,5 +133,7 @@ func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid 
 	p.evpnSync = next.evpnSync
 	p.log.Info("VPP configuration restored", "old_pid", p.vppPID, "pid", pid, "vnis", len(p.evpnSync))
 	p.vppPID = pid
+	p.restoreCounters()
+	p.checkpointCounters(ctx)
 	return nil
 }

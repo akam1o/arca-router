@@ -708,6 +708,7 @@ func (s *Server) getCollectedInterfaces(ctx context.Context, nameFilter string) 
 			continue
 		}
 		info := InterfaceInfo{
+			LACPMembers: state.LACPMembers, FilterPackets: state.FilterPackets,
 			Name:        name,
 			AdminStatus: state.AdminStatus,
 			OperStatus:  state.OperStatus,
@@ -1557,6 +1558,22 @@ func applyCandidateCommand(candidate, commandText string) (string, error) {
 				return "", fmt.Errorf("'set' requires arguments")
 			}
 			line := "set " + cli.NormalizeConfigPath(parts[1:])
+			// Replacing a match or action must not move the term past a
+			// catch-all. Rewrite the original line at its current position.
+			if len(parts) >= 10 && parts[1] == "firewall" && parts[6] == "term" {
+				key := "set " + cli.NormalizeConfigPath(parts[1:len(parts)-1])
+				replaced := false
+				for i, prev := range lines {
+					if cli.MatchesPrefix(prev, key) {
+						lines[i] = line
+						replaced = true
+						break
+					}
+				}
+				if replaced {
+					continue
+				}
+			}
 			if rules := replacementRules(parts[1:]); len(rules) > 0 {
 				lines = removeMatchingRules(lines, rules)
 			}
@@ -1691,6 +1708,15 @@ func replacementPrefixes(path []string) []string {
 	}
 	if len(path) >= 4 && path[0] == "interfaces" && path[2] == "description" {
 		return prefix(3)
+	}
+	if len(path) == 9 && path[0] == "interfaces" && path[6] == "filter" {
+		return prefix(8)
+	}
+	if len(path) == 6 && path[0] == "interfaces" && path[4] == "vlan-id" {
+		return prefix(5)
+	}
+	if len(path) == 5 && path[0] == "interfaces" && (path[2] == "ether-options" || path[2] == "aggregated-ether-options") {
+		return prefix(4)
 	}
 	if len(path) >= 3 && path[0] == "routing-options" {
 		switch path[1] {

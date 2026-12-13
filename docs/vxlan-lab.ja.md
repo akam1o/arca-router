@@ -24,7 +24,7 @@ A の VPP 転送表から `02:00:00:00:20:ab` を削除し、Type 2 の撤回後
 
 `access-interface` がある場合、対向 MAC は VPP API で登録しますが、送信元ポートを固定する静的フラグは付けません。登録中はエージングせず、VXLAN ポートの学習は無効です。アクセスポートで同じ送信元を学習すると、そのポートに MAC が移り、通常のエージングが始まります。同期処理は対向経路の反映前にアクセス側の学習結果を読み、Linux FDB を更新して zebra に移動を通知します。すでにローカル広告済みの MAC については、その後 zebra が選択した対向経路を優先します。対向情報の取り込み専用 VNI は静的登録を維持します。
 
-## 動的 EVPN（v0.13）
+## 動的 EVPN
 
 `arca-routerd` は VNI ごとに同期の要否を判定します。`remote-vtep` と `multicast-group` を両方省略すると動的 VNI になり、IPv4 の `source-address` が必須です。旧開発版の起動コマンドからは廃止された `--evpn-sync` を削除してください。以下は BGP ピアを設定済みで、`ge-0/0/1` に `10.0.13.1` がある場合の例です。
 
@@ -37,11 +37,28 @@ set protocols evpn vni 10020 source-address 10.0.13.1
 set protocols evpn vni 10020 access-interface ge-0/0/2
 ```
 
-`remote-vtep` と `multicast-group` は省略します。アクセスポートには論理ユニットのない専用ポートを使い、`vlan-id` は指定しません。デーモンには `ip`、`bridge`、ネットワーク管理権限、`vtysh` での zebra へのアクセス権が必要です。`arb10020`（ブリッジ）、`arv10020`（VXLAN）、`ara10020`（ダミー）を自動作成し、データストアからの復旧時に照合できた場合を除き、同名のデバイスがある場合はエラーになります。`access-interface` を省略した場合は Linux 側の VNI を別途用意し、対向情報の取り込みのみ行います。VPP のブリッジ ID 10020 はこの VNI 専用にします。
+`remote-vtep` と `multicast-group` は省略します。アクセスポートには論理ユニットのないポートを使います。`vlan-id` を省略するとタグなしの専用ポートになります。デーモンには `ip`、`bridge`、ネットワーク管理権限、`vtysh` での zebra へのアクセス権が必要です。`arb10020`（ブリッジ）、`arv10020`（VXLAN）、`ara10020`（ダミー）を自動作成し、データストアからの復旧時に照合できた場合を除き、同名のデバイスがある場合はエラーになります。`access-interface` を省略した場合は Linux 側の VNI を別途用意し、対向情報の取り込みのみ行います。VPP のブリッジ ID 10020 はこの VNI 専用にします。
 
 3 秒ごとに `vtysh` で zebra の VNI と MAC の JSON を取得し、発見済みのユニキャスト VTEP に対応する重複のないリモート MAC を登録します。読み取り失敗時や不完全な応答では直前の状態を保持し、正常な空テーブルを受け取れば削除します。反映結果は `vppctl show vxlan tunnel` と `vppctl show l2fib bd_id 10020` で確認します。
 
 VPP のローカル MAC のエージング時間は 5 分です。正常に取得した転送表から MAC が消えると広告を撤回します。
+
+### タグ付きアクセス（v0.14）
+
+上の例に VLAN 20 を追加し、同じポートに外側 802.1ad タグ 300、内側 802.1Q タグ 20 の QinQ 回線を収容します。
+
+```text
+set protocols evpn vni 10020 vlan-id 20
+set protocols evpn vni 11020 type l2
+set protocols evpn vni 11020 bridge-domain br11020
+set protocols evpn vni 11020 source-interface ge-0/0/1
+set protocols evpn vni 11020 source-address 10.0.13.1
+set protocols evpn vni 11020 access-interface ge-0/0/2
+set protocols evpn vni 11020 vlan-id 300
+set protocols evpn vni 11020 inner-vlan-id 20
+```
+
+VPP はタグの組み合わせが完全一致したフレームだけを収容し、受信時にタグを除去、送信時に復元します。各 ID は 1～4094 です。同一ポートでタグの組み合わせを重複させたり、タグなし VNI と混在させたり、VTEP 送信元と兼用したりすることはできません。アクセス回線ではタグごとに 4 バイトの余裕を確保してください。`arca show evpn` の VLAN 欄には `20`、`300/20` と表示されます。
 
 ### 連続移動と Symmetric IRB
 
@@ -51,6 +68,10 @@ L2 試験では 3 台構成の `--evpn` コマンドに `--mobility` を追加�
 CGO_ENABLED=0 go test -c -tags integration -o vxlan.test ./internal/southbound/vpp
 sudo python3 scripts/irb-lab.py ./vxlan.test --mobility --stability
 ```
+
+`--trunk` を追加すると、1 本の TAP で VLAN 20（ブリッジ）と QinQ 300/20（ルーティング）を扱います。タグの一致・不一致に応じて、2 つの MAC テーブルで学習結果を確認します。
+
+Debian 13 上の隔離した 3 台で、各ブリッジは一致する試験フレームだけを学習しました。タグなし、VLAN 21、QinQ 300/21、QinQ 301/20、802.1Q の二重タグはどちらの表にも登録されませんでした。親ポート停止時の MAC 広告撤回と VNI 再作成後の復旧も確認しました。
 
 `access-interface` があると、BGP EVPN アドレスファミリー全体に重複検出（180 秒間に 5 回の移動）と 30 秒間の抑制を設定します。zebra が重複と判定した MAC だけ、解除まで新規ローカル広告と対向 FDB への登録を抑えます。送信元の全通信を遮断する機能ではありません。試験では A・B 間で送信元を交互に移動し、抑制中は両方から送信します。C のシーケンスと転送先、無関係な端末の疎通、解除後に A だけに届くことを確認します。
 
@@ -91,6 +112,8 @@ VPP、FRR、Python 3、`unshare` を導入した検証専用の Debian 13 で、
 go build -o ./arca-routerd ./cmd/arca-routerd
 sudo python3 scripts/evpn-crash-lab.py ./arca-routerd
 ```
+
+VLAN 20 で検証する場合は `sudo env ARCA_EVPN_TRUNK=1 python3 scripts/evpn-crash-lab.py ./arca-routerd` を実行します。VPP サブインターフェースの所有タグが異なる場合の引き継ぎ拒否と、正常終了時の撤去も確認します。
 
 マウント・PID・ネットワーク名前空間、VPP、SQLite を隔離し、名前空間内の `vtysh` は試験用の応答を返し、FRR の再読み込みは模擬します。検証用デーモンを 2 回 `SIGKILL` し、起動設定ファイルなしで再起動します。Unix ソケットの接続、トンネル・MAC の引き継ぎ、Linux リンク番号の維持、停止中の経路撤回の反映、再登録、正常終了時の撤去を確認します。サービスマネージャーの再起動待ち時間は含みません。
 

@@ -3,21 +3,16 @@
 This roadmap covers upcoming work. See [CHANGELOG.md](CHANGELOG.md) for
 released features and fixes.
 
+## Pending validation
+
+- Recheck IPv6 output ACLs on EL10 with a reduced VPP plugin set after
+  the `ip6-punt-acl` crash is resolved. See the [lab results](docs/compatibility.md#ethernet-lab-v0140-candidate).
+
 ## Planned releases
 
 These versions describe the proposed sequence. Each milestone includes a
 forwarding test so that configuration support can be distinguished from
 working dataplane behavior.
-
-### v0.14.0 - Ethernet and Firewall Filters
-
-- Add 802.1Q access and trunk ports, VLAN subinterfaces and QinQ tag
-  handling. Map tagged access circuits to EVPN bridge domains.
-- Support link aggregation with LACP and expose member state in the CLI.
-- Compile ordered, stateless IPv4 and IPv6 firewall filter terms into VPP
-  ACLs. Expose per-term counters and support configuration rollback.
-- **Verify:** On three routers, check VLAN isolation, tag preservation,
-  forwarding after a member link fails and filter behavior after rollback.
 
 ### v0.15.0 - Traffic Management and Visibility
 
