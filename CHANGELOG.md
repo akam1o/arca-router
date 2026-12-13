@@ -1,14 +1,15 @@
 # Changelog
 
-## v0.14.0 - Ethernet and firewall filters (unreleased)
+## v0.14.0 - Ethernet and firewall filters (current)
 
 - **EVPN access**: share a trunk across VNIs using exact 802.1Q or QinQ tag stacks. Access tags are removed on ingress and restored on egress. Untagged access remains dedicated.
 - **Routed Ethernet**: bind tagged logical units on physical ports or active/passive LACP aggregates to a VRF. Prepare free VLAN tags before cutover and roll mode-only changes one member at a time on multi-member aggregates.
 - **Firewall**: apply ordered, stateless IPv4 and IPv6 filters on input or output. Unmatched packets in a filtered family are discarded. Preserve same-name term counters across replacement and rollback, with local restart checkpoints for file-backed SQLite.
 - **Operations**: inspect members and per-term counters with `arca show interfaces`. See the [configuration examples](docs/configuration/advanced.md).
 - **Upgrade**: v0.13.x is a direct upgrade source. SQLite schema 2 and VPP 26.10 remain required. Enable the VPP LACP and ACL plugins for the corresponding features.
+- **EL10**: use the default VPP plugin set for output filters. A reduced plugin set crashed in `ip6-punt-acl` during testing. See the [verified configuration and limitations](docs/compatibility.md#ethernet-lab-v0140-candidate).
 
-## v0.13.0 - Dynamic EVPN/VXLAN and VPP recovery (current)
+## v0.13.0 - Dynamic EVPN/VXLAN and VPP recovery
 
 - **VPP recovery**: `arca-routerd` detects VPP process replacement, rediscovers interfaces and reapplies committed configuration, including on routers without EVPN.
 - **Dynamic EVPN**: omit `remote-vtep` and `multicast-group` and set an IPv4 `source-address` to synchronize remote VTEPs and MACs from FRR. A dedicated untagged `access-interface` enables kernel VNI provisioning, local MAC advertisement and duplicate suppression.
