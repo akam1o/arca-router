@@ -1147,12 +1147,12 @@ func (s *Server) GetClassOfService(ctx context.Context) (*ClassOfServiceInfo, er
 
 	cos := cfg.ClassOfService
 	info.EnforcementStatus = classOfServiceEnforcementIntentOnly
-	policed := cos.PolicedProfile()
-	if policed != "" {
+	policed := cos.PolicedProfiles()
+	if len(policed) != 0 {
 		info.EnforcementStatus = "output-policing"
 	}
 	status := func(name string) string {
-		if policed != "" && name == policed {
+		if policed[name] {
 			return "output-policing"
 		}
 		return classOfServiceEnforcementIntentOnly

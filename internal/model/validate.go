@@ -49,7 +49,7 @@ func (c *RouterConfig) Validate() error {
 		return err
 	}
 	legacy := c.ToLegacyConfig()
-	if legacy.ClassOfService != nil && c.ClassOfService.PolicedProfile() != "" {
+	if len(c.ClassOfService.PolicedProfiles()) != 0 {
 		if err := legacy.ValidatePolicerBindings(); err != nil {
 			return err
 		}

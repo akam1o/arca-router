@@ -1602,7 +1602,6 @@ func (c *Config) ValidatePolicerBindings() error {
 	if c.ClassOfService == nil {
 		return nil
 	}
-	policed := false
 	for ifName := range c.ClassOfService.Interfaces {
 		if err := validateConfiguredInterfaceReference(c, "Class-of-service", ifName); err != nil {
 			return err
@@ -1612,10 +1611,6 @@ func (c *Config) ValidatePolicerBindings() error {
 			return fmt.Errorf("missing class-of-service interface %s", ifName)
 		}
 		if p := c.ClassOfService.TrafficControlProfiles[iface.OutputTrafficControlProfile]; p != nil && p.PolicingRate != 0 {
-			if policed {
-				return fmt.Errorf("only one output policer may be bound")
-			}
-			policed = true
 			port := c.Interfaces[ifName]
 			if port == nil || port.Aggregate != "" || port.LACP || port.Units[0] == nil || port.Units[0].VLANID != 0 {
 				return fmt.Errorf("output policing requires an untagged routed physical interface: %s", ifName)

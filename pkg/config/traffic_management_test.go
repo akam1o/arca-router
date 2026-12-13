@@ -34,7 +34,7 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 		"set class-of-service traffic-control-profile WAN policing-rate 1000001",
 		"set class-of-service traffic-control-profile WAN burst-size 32",
 		"set class-of-service traffic-control-profile WAN mark-dscp 64",
-		"set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24\nset class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN",
+		"set interfaces ge-0/0/1 unit 0 vlan-id 42\nset interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24\nset class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN",
 	} {
 		if c, e := NewParser(strings.NewReader(text + bad + "\n")).Parse(); e == nil && c.Validate() == nil {
 			t.Errorf("accepted %s", bad)

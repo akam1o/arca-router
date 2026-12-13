@@ -342,8 +342,9 @@ type RateLimitConfig struct {
 	PerUser int `json:"per-user,omitempty"`
 }
 
-// PolicedProfile returns the bound profile with a dataplane policer.
-func (c *ClassOfServiceConfig) PolicedProfile() string {
+// PolicedProfiles returns the names of bound profiles with dataplane policers.
+func (c *ClassOfServiceConfig) PolicedProfiles() map[string]bool {
+	names := map[string]bool{}
 	if c != nil {
 		for _, iface := range c.Interfaces {
 			if iface == nil {
@@ -351,11 +352,11 @@ func (c *ClassOfServiceConfig) PolicedProfile() string {
 			}
 			name := iface.OutputTrafficControlProfile
 			if p := c.TrafficControlProfiles[name]; p != nil && p.PolicingRate != 0 {
-				return name
+				names[name] = true
 			}
 		}
 	}
-	return ""
+	return names
 }
 
 // ClassOfServiceConfig represents QoS and traffic-control configuration.

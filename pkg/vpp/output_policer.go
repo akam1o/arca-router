@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strconv"
 	"time"
 
@@ -14,8 +16,10 @@ import (
 	pt "github.com/akam1o/arca-router/pkg/vpp/binapi/policer_types"
 )
 
+type OutputPolicies map[uint32]config.OutputPolicer
+
 type PolicerClient interface {
-	ChangePolicer(context.Context, uint32, config.OutputPolicer, config.OutputPolicer, bool) (bool, error)
+	ChangePolicers(context.Context, OutputPolicies, OutputPolicies, bool) (func(context.Context) error, error)
 }
 
 func policerInfo(p config.OutputPolicer) pt.PolicerConfig {
@@ -29,40 +33,99 @@ func policerInfo(p config.OutputPolicer) pt.PolicerConfig {
 
 // The API exposes policers but not a dump of output attachments. Require
 // exclusive use rather than replacing an unknown interface's policer.
-func (c *govppClient) ChangePolicer(ctx context.Context, index uint32, old, next config.OutputPolicer, adopt bool) (bool, error) {
-	if err := next.Validate(); err != nil {
-		return false, err
+func checkPolicers(ctx context.Context, api policer.RPCService, expected OutputPolicies, allowMissing bool) (OutputPolicies, error) {
+	names := make(map[string]uint32, len(expected))
+	for index := range expected {
+		names[fmt.Sprintf("arca:out:%d", index)] = index
 	}
-	api := policer.NewServiceClient(c.conn)
-	name := fmt.Sprintf("arca:out:%d", index)
 	stream, err := api.PolicerDump(ctx, &policer.PolicerDump{})
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	row, err := stream.Recv()
-	if err != nil && err != io.EOF {
-		return false, err
-	}
-	if row != nil {
-		if _, end := stream.Recv(); end != io.EOF {
-			return false, fmt.Errorf("expected exclusive use of VPP policers, dump end: %v", end)
+	live := OutputPolicies{}
+	var conflict error
+	for {
+		row, err := stream.Recv()
+		if err == io.EOF {
+			break
 		}
-		want := old
-		if adopt && old.PolicingRate == 0 {
-			want = next
+		if err != nil {
+			return nil, err
 		}
+		index, ok := names[row.Name]
+		want := expected[index]
 		got := pt.PolicerConfig{Cir: row.Cir, Eir: row.Eir, Cb: row.Cb, Eb: row.Eb, Type: row.Type, ColorAware: row.ColorAware, RateType: row.RateType, RoundType: row.RoundType, ConformAction: row.ConformAction, ExceedAction: row.ExceedAction, ViolateAction: row.ViolateAction}
-		if want.PolicingRate == 0 || row.Name != name || got != policerInfo(want) {
-			return false, fmt.Errorf("unmanaged or changed VPP policer %q", row.Name)
+		if !ok || got != policerInfo(want) {
+			conflict = fmt.Errorf("unmanaged or changed VPP policer %q", row.Name)
+			continue
 		}
-		if adopt && old.PolicingRate == 0 {
-			// Reapplying a live attachment increments VPP's feature refcount.
-			// A later detach would leave a stale output feature behind.
-			return false, nil
-		}
-	} else if old.PolicingRate != 0 {
-		return false, errors.New("expected output policer missing")
+		delete(names, row.Name)
+		live[index] = want
 	}
+	if conflict != nil {
+		return nil, conflict
+	}
+	if !allowMissing && len(names) > 0 {
+		return nil, fmt.Errorf("missing output policers: %v", slices.Sorted(maps.Keys(names)))
+	}
+	return live, nil
+}
+
+func (c *govppClient) ChangePolicers(ctx context.Context, old, next OutputPolicies, adopt bool) (func(context.Context) error, error) {
+	return changePolicers(ctx, policer.NewServiceClient(c.conn), old, next, adopt)
+}
+
+func changePolicers(ctx context.Context, api policer.RPCService, old, next OutputPolicies, adopt bool) (func(context.Context) error, error) {
+	for _, p := range next {
+		if err := p.Validate(); err != nil {
+			return nil, err
+		}
+	}
+	expected := old
+	adopt = adopt && len(old) == 0
+	if adopt {
+		expected = next
+	}
+	live, err := checkPolicers(ctx, api, expected, adopt)
+	if err != nil {
+		return nil, err
+	}
+	// Leave already attached policies alone: binding twice duplicates
+	// VPP output processing. Undo only changes made by this transaction.
+	indices := maps.Clone(live)
+	maps.Copy(indices, next)
+	var done []uint32
+	undo := func(ctx context.Context) error {
+		var result error
+		for _, idx := range slices.Backward(done) {
+			result = errors.Join(result, replacePolicer(ctx, api, idx, next[idx], live[idx]))
+		}
+		return result
+	}
+	for _, idx := range slices.Sorted(maps.Keys(indices)) {
+		if next[idx] == live[idx] {
+			continue
+		}
+		if err := replacePolicer(ctx, api, idx, live[idx], next[idx]); err != nil {
+			restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			return nil, errors.Join(fmt.Errorf("policer on interface %d: %w", idx, err), undo(restore))
+		}
+		done = append(done, idx)
+	}
+	if len(done) == 0 {
+		return nil, nil
+	}
+	return func(ctx context.Context) error {
+		if _, err := checkPolicers(ctx, api, next, false); err != nil {
+			return err
+		}
+		return undo(ctx)
+	}, nil
+}
+
+func replacePolicer(ctx context.Context, api policer.RPCService, index uint32, old, next config.OutputPolicer) error {
+	name := fmt.Sprintf("arca:out:%d", index)
 	bind := func(ctx context.Context, on bool) error {
 		_, err := api.PolicerOutput(ctx, &policer.PolicerOutput{Name: name, SwIfIndex: it.InterfaceIndex(index), Apply: on})
 		return err
@@ -85,23 +148,23 @@ func (c *govppClient) ChangePolicer(ctx context.Context, index uint32, old, next
 	}
 	if old.PolicingRate != 0 {
 		if err := bind(ctx, false); err != nil {
-			return false, err
+			return err
 		}
 		if err := remove(ctx); err != nil {
 			restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			return false, errors.Join(err, bind(restore, true))
+			return errors.Join(err, bind(restore, true))
 		}
 	}
 	if next.PolicingRate != 0 {
 		if err := create(ctx, next); err != nil {
 			if old.PolicingRate == 0 {
-				return false, err
+				return err
 			}
 			restore, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			return false, errors.Join(err, create(restore, old))
+			return errors.Join(err, create(restore, old))
 		}
 	}
-	return true, nil
+	return nil
 }

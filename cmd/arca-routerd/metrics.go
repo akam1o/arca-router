@@ -270,7 +270,7 @@ func applyClassOfServiceStatus(metrics *routerMetrics, cfg *model.RouterConfig) 
 	metrics.ClassOfServiceConfigured = true
 	metrics.ClassOfServiceStatus = classOfServiceIntentOnlyStatus
 	metrics.ClassOfServiceIntentOnly = true
-	if cfg.ClassOfService.PolicedProfile() != "" {
+	if len(cfg.ClassOfService.PolicedProfiles()) != 0 {
 		metrics.ClassOfServiceStatus = "output-policing"
 		metrics.ClassOfServiceIntentOnly = false
 	}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"sort"
 	"strings"
@@ -989,6 +990,41 @@ func (p *VPPPlugin) applyClassOfServiceChanges(ctx context.Context, oldCoS, newC
 		return fmt.Errorf("new class-of-service: %w", err)
 	}
 
+	policies := func(bindings map[string]pkgvpp.QoSProfile) (pkgvpp.OutputPolicies, error) {
+		out := pkgvpp.OutputPolicies{}
+		for name, profile := range bindings {
+			if profile.PolicingRate == 0 {
+				continue
+			}
+			idx := p.ifaceIndex[name]
+			if idx == 0 || out[idx].PolicingRate != 0 {
+				return nil, fmt.Errorf("missing or duplicate policer interface %s", name)
+			}
+			out[idx] = profile.OutputPolicer
+		}
+		return out, nil
+	}
+	old, err := policies(oldBindings)
+	if err != nil {
+		return err
+	}
+	next, err := policies(newBindings)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(old, next) {
+		c, ok := p.client.(pkgvpp.PolicerClient)
+		if !ok {
+			return errors.New("output policing unavailable")
+		}
+		undo, err := c.ChangePolicers(ctx, old, next, p.resumeEVPN)
+		if err != nil {
+			return err
+		}
+		if undo != nil && rollback != nil {
+			*rollback = append(*rollback, undo)
+		}
+	}
 	for _, change := range classOfServiceBindingChanges(oldBindings, newBindings) {
 		swIfIndex, ok := p.ifaceIndex[change.name]
 		if !ok {
@@ -996,23 +1032,6 @@ func (p *VPPPlugin) applyClassOfServiceChanges(ctx context.Context, oldCoS, newC
 				return fmt.Errorf("interface %s not found in VPP", change.name)
 			}
 			continue
-		}
-		if change.oldProfile.OutputPolicer != change.newProfile.OutputPolicer {
-			c, ok := p.client.(pkgvpp.PolicerClient)
-			if !ok {
-				return errors.New("output policing unavailable")
-			}
-			old, next := change.oldProfile.OutputPolicer, change.newProfile.OutputPolicer
-			changed, err := c.ChangePolicer(ctx, swIfIndex, old, next, p.resumeEVPN)
-			if err != nil {
-				return fmt.Errorf("policer on %s: %w", change.name, err)
-			}
-			if changed && rollback != nil {
-				*rollback = append(*rollback, func(ctx context.Context) error {
-					_, err := c.ChangePolicer(ctx, swIfIndex, next, old, false)
-					return err
-				})
-			}
 		}
 		if change.newSet {
 			if err := p.client.SetQoSProfile(ctx, swIfIndex, change.newProfile); err != nil {
@@ -1057,7 +1076,6 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 	}
 	sort.Strings(interfaceNames)
 
-	policed := false
 	for _, name := range interfaceNames {
 		iface := cfg.Interfaces[name]
 		if iface == nil {
@@ -1070,12 +1088,6 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 		profileCfg := cfg.TrafficControlProfiles[profileName]
 		if profileCfg == nil {
 			return nil, fmt.Errorf("interface %s: output traffic-control-profile %q not found", name, profileName)
-		}
-		if profileCfg.PolicingRate != 0 {
-			if policed {
-				return nil, errors.New("only one output policer may be bound")
-			}
-			policed = true
 		}
 		bindings[name] = classOfServiceQoSProfile(profileName, profileCfg, cfg.ForwardingClasses)
 	}
@@ -1136,10 +1148,6 @@ func classOfServiceBindingChanges(oldBindings, newBindings map[string]pkgvpp.QoS
 			})
 		}
 	}
-	// Release the single policer before moving it to an earlier port.
-	sort.SliceStable(changes, func(i, j int) bool {
-		return changes[i].oldProfile.PolicingRate != 0 && changes[j].oldProfile.PolicingRate == 0
-	})
 	return changes
 }
 
