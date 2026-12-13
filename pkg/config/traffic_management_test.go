@@ -62,3 +62,25 @@ func TestIPFIXLegacySnapshot(t *testing.T) {
 		t.Fatal(f)
 	}
 }
+
+func TestHTBProfile(t *testing.T) {
+	const base = `set interfaces ge-0/0/1 unit 0 family inet address 192.0.2.1/24
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
+set class-of-service traffic-control-profile WAN scheduler-map linux-htb-ef
+`
+	const rate = "set class-of-service traffic-control-profile WAN shaping-rate "
+	for _, bad := range []string{"", rate + "999000", rate + "1000001", rate + "1000001000", rate + "4000000\nset class-of-service traffic-control-profile WAN policing-rate 2000000\nset class-of-service traffic-control-profile WAN burst-size 16000", rate + "4000000\nset interfaces ge-0/0/1 unit 0 vlan-id 20"} {
+		cfg, err := NewParser(strings.NewReader(base + bad + "\n")).Parse()
+		if err == nil && cfg.Validate() == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	cfg, err := NewParser(strings.NewReader(base + rate + "4000000\n")).Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	assertSetCommandRoundTrip(t, cfg)
+}

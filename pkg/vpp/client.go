@@ -137,6 +137,7 @@ type CreateInterfaceRequest struct {
 	// - RDMA: Linux interface name (e.g., "eth1")
 	// - AF_PACKET: Linux interface name (e.g., "ens19")
 	DeviceInstance string
+	QDisc          bool
 
 	// PCIAddress is the original PCI address (optional, for reconciliation)
 	// This is used to store the PCI address for RDMA interfaces where
@@ -185,6 +186,7 @@ type Interface struct {
 
 	// QoSProfile is the bound output QoS profile name, if any.
 	QoSProfile string
+	QDisc      bool
 }
 
 // IPTable represents a VPP IPv4 or IPv6 FIB table.

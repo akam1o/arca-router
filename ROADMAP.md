@@ -16,10 +16,11 @@ working dataplane behavior.
 
 ### v0.15.0 - Traffic Management and Visibility
 
-- Add traffic classification, per-class shaping and priority queues to
-  `class-of-service` in VPP.
-- **Verify:** Saturate a link with competing flows, measure throughput,
-  drops and latency per class, and compare exported records with counters.
+- Extend the fixed EF/default scheduler to configurable class mappings
+  and rates. Investigate native scheduling for ports that bypass Linux.
+- **Verify:** Exercise AF_PACKET shaping through daemon and VPP process
+  replacement. Compare IPFIX ingress records with class counters during
+  simultaneous export and congestion on a physical NIC.
 
 ### v0.16.0 - Internet Edge
 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
+	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/device"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
@@ -235,8 +236,17 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 		}
 	}
 	if diff.ClassOfServiceChanged {
-		if _, err := classOfServiceBindingMap(diff.NewClassOfService); err != nil {
+		bindings, err := classOfServiceBindingMap(diff.NewClassOfService)
+		if err != nil {
 			return err
+		}
+		for name, profile := range bindings {
+			if profile.SchedulerMap == config.LinuxHTBEF {
+				hw := p.getHardwareConfig(name)
+				if hw == nil || hw.Driver != "af_packet" || !hw.QDisc {
+					return fmt.Errorf("%s requires af_packet with qdisc: true on %s", config.LinuxHTBEF, name)
+				}
+			}
 		}
 	}
 
@@ -790,6 +800,7 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 	vppIface, err := p.client.CreateInterface(ctx, &pkgvpp.CreateInterfaceRequest{
 		Type:           ifaceType,
 		DeviceInstance: deviceInstance,
+		QDisc:          hw.QDisc,
 		PCIAddress:     hw.PCI,
 		Name:           name,
 		NumRxQueues:    1,
@@ -1032,10 +1043,27 @@ func (p *VPPPlugin) applyClassOfServiceChanges(ctx context.Context, oldCoS, newC
 	for _, change := range classOfServiceBindingChanges(oldBindings, newBindings) {
 		swIfIndex, ok := p.ifaceIndex[change.name]
 		if !ok {
-			if change.newSet {
+			if change.newSet || change.oldProfile.SchedulerMap == config.LinuxHTBEF {
 				return fmt.Errorf("interface %s not found in VPP", change.name)
 			}
 			continue
+		}
+		if from, to := htbRate(change.oldProfile), htbRate(change.newProfile); from != to {
+			iface, err := p.client.GetInterface(ctx, swIfIndex)
+			if err != nil {
+				return err
+			}
+			if !iface.QDisc || !strings.HasPrefix(iface.Name, "host-") {
+				return fmt.Errorf("recreate %s with AF_PACKET qdisc enabled", change.name)
+			}
+			port := tcPort(strings.TrimPrefix(iface.Name, "host-"))
+			changed, err := port.change(ctx, from, to, p.resumeEVPN || p.replayAccess != nil)
+			if err != nil {
+				return fmt.Errorf("scheduler on %s: %w", change.name, err)
+			}
+			if changed && rollback != nil {
+				*rollback = append(*rollback, func(ctx context.Context) error { _, err := port.change(ctx, to, from, false); return err })
+			}
 		}
 		if change.newSet {
 			if err := p.client.SetQoSProfile(ctx, swIfIndex, change.newProfile); err != nil {
@@ -1092,6 +1120,9 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 		profileCfg := cfg.TrafficControlProfiles[profileName]
 		if profileCfg == nil {
 			return nil, fmt.Errorf("interface %s: output traffic-control-profile %q not found", name, profileName)
+		}
+		if err := config.ValidateScheduler(profileCfg.SchedulerMap, profileCfg.ShapingRate, profileCfg.PolicingRate); err != nil {
+			return nil, err
 		}
 		bindings[name] = classOfServiceQoSProfile(profileName, profileCfg, cfg.ForwardingClasses)
 	}

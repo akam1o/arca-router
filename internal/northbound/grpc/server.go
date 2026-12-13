@@ -1146,12 +1146,13 @@ func (s *Server) GetClassOfService(ctx context.Context) (*ClassOfServiceInfo, er
 	}
 
 	cos := cfg.ClassOfService
-	info.EnforcementStatus = classOfServiceEnforcementIntentOnly
+	info.EnforcementStatus = cos.EnforcementStatus()
 	policed := cos.PolicedProfiles()
-	if len(policed) != 0 {
-		info.EnforcementStatus = "output-policing"
-	}
+	shaped := cos.ShapedProfiles()
 	status := func(name string) string {
+		if shaped[name] {
+			return "linux-htb"
+		}
 		if policed[name] {
 			return "output-policing"
 		}

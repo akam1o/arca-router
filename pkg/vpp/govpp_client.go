@@ -491,6 +491,9 @@ func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateIn
 		NumRxQueues: max(req.NumRxQueues, 1),
 		NumTxQueues: max(req.NumTxQueues, 1),
 	}
+	if req.QDisc {
+		createReq.Flags &^= af_packet.AF_PACKET_API_FLAG_QDISC_BYPASS
+	}
 	if err := isolateAFPacketHostNetdev(ctx, req.DeviceInstance); err != nil {
 		return nil, err
 	}
@@ -507,6 +510,9 @@ func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateIn
 	err := c.ch.SendRequest(createReq).ReceiveReply(reply)
 	switch {
 	case errors.Is(err, api.IF_ALREADY_EXISTS):
+		if req.QDisc {
+			return nil, fmt.Errorf("cannot verify qdisc mode on existing AF_PACKET interface %s; recreate it", req.DeviceInstance)
+		}
 		// A previous attempt created the interface but failed before tagging
 		// it; adopt the existing host-<netdev> interface.
 		existing, findErr := c.findInterfaceByName(ctx, "host-"+req.DeviceInstance)
@@ -524,7 +530,13 @@ func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateIn
 
 	if req.PCIAddress != "" {
 		// Store PCI address in interface tag for reconciliation after restart
-		_ = c.setInterfaceTag(ctx, swIfIndex, fmt.Sprintf("pci=%s", strings.ToLower(req.PCIAddress)))
+		tag, err := formatPortTag(strings.ToLower(req.PCIAddress), "", req.QDisc)
+		if err != nil {
+			return nil, err
+		}
+		if err := c.setInterfaceTag(ctx, swIfIndex, tag); err != nil {
+			return nil, err
+		}
 	}
 
 	// VPP defaults af_packet interfaces to a 9000 byte MTU, but frames larger
@@ -992,7 +1004,7 @@ func (c *govppClient) GetQoSCapabilities(ctx context.Context) (QoSCapabilities, 
 		Policer:             c.ch != nil && c.ch.CheckCompatiblity(&policer.PolicerAdd{}, &policer.PolicerDump{}, &policer.PolicerAddDel{}, &policer.PolicerOutput{}) == nil,
 		OperationalCounters: false,
 		Diagnostics: []string{
-			"Only explicit policing-rate profiles enforce a limit. Shaping and queue scheduling are intent-only.",
+			"Native VPP scheduling unavailable. linux-htb-ef requires AF_PACKET with qdisc enabled and Linux tc.",
 		},
 	}, nil
 }
@@ -1031,7 +1043,7 @@ func (c *govppClient) ClearQoSProfile(ctx context.Context, ifIndex uint32) error
 		return nil
 	}
 
-	tag, err := formatInterfaceTag(iface.PCIAddress, "")
+	tag, err := formatPortTag(iface.PCIAddress, "", iface.QDisc)
 	if err != nil {
 		return err
 	}
@@ -1282,7 +1294,7 @@ func (c *govppClient) interfaceTagWithQoSProfile(ctx context.Context, ifIndex ui
 	if err != nil {
 		return "", fmt.Errorf("get interface for QoS profile binding: %w", err)
 	}
-	return formatInterfaceTag(iface.PCIAddress, profileName)
+	return formatPortTag(iface.PCIAddress, profileName, iface.QDisc)
 }
 
 // ListInterfaceCounters returns packet and byte counters by VPP interface index.
@@ -1693,6 +1705,7 @@ func convertToInterface(msg *vppif.SwInterfaceDetails) *Interface {
 	if fields["pci"] != "" {
 		iface.PCIAddress = fields["pci"]
 	}
+	iface.QDisc = fields["qdisc"] == "1"
 	if fields["qos"] != "" {
 		iface.QoSProfile = fields["qos"]
 	}
@@ -1754,8 +1767,11 @@ func (c *govppClient) clearInterfaceTag(ctx context.Context, ifIndex uint32) err
 	return nil
 }
 
-func formatInterfaceTag(pciAddress, qosProfile string) (string, error) {
+func formatPortTag(pciAddress, qosProfile string, qdisc bool) (string, error) {
 	fields := make([]string, 0, 2)
+	if qdisc {
+		fields = append(fields, "qdisc=1")
+	}
 	if pciAddress != "" {
 		if err := validateInterfaceTagValue("PCI address", pciAddress); err != nil {
 			return "", err

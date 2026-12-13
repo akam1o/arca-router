@@ -159,4 +159,26 @@ set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 
 タグなしの物理 L3 インターフェースごとにプロファイルを割り当てます。同じプロファイルを複数ポートで共有しても、帯域枠とカウンターはポートごとに独立します。共有プロファイルを変更すると、対象ポートすべてに 1 回のコミットで適用されます。
 
-VPP API ではポリサーの一覧は取得できますが、出力への割り当ては照合できないため、ポリサーは arca 専用にして外部から変更しないでください。レート変更時はポリサーが再作成され、カウンターがリセットされます。`arca show class-of-service` と `arca show interfaces` で割り当てを、`vppctl show policer` でパケット数を確認できます。`shaping-rate` とキュー制御は設定の保持のみです。
+VPP API ではポリサーの一覧は取得できますが、出力への割り当ては照合できないため、ポリサーは arca 専用にして外部から変更しないでください。レート変更時はポリサーが再作成され、カウンターがリセットされます。`arca show class-of-service` と `arca show interfaces` で割り当てを、`vppctl show policer` でパケット数を確認できます。
+
+### AF_PACKET のシェーピングと EF 優先制御
+
+VPP がインターフェースを作成する前に、`hardware.yaml` で `qdisc: true` を設定します。既定では Linux のキューを迂回します。既存ポートのソケット設定はデーモンの再起動だけでは変わらないため、メンテナンス時にポートを再作成してください。
+
+```yaml
+interfaces:
+  - { name: ge-0/0/1, pci: '0000:00:03.0', driver: af_packet, qdisc: true }
+```
+
+ポリシングを指定していない別のプロファイルを使います。次の例では出力の合計を 4 Mbit/s に整形します。
+
+```text
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set class-of-service traffic-control-profile EDGE shaping-rate 4000000
+set class-of-service traffic-control-profile EDGE scheduler-map linux-htb-ef
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile EDGE
+```
+
+VPP の転送後に Linux の HTB と FQ-CoDel を使います。IPv4・IPv6 ともに ECN にかかわらず DSCP 46（EF）を優先クラス、それ以外を通常クラスに分類します。各クラスに 25% ずつ帯域を確保し、余剰帯域は EF が優先して使います。片方が空いていればもう一方が全帯域を使用できます。2 クラスは固定で、`forwarding-class` のキュー番号や他のスケジューラーマップは設定の保持のみです。レートは 1 Mbit/s～1 Gbit/s の範囲で 4,000 bit/s 刻みです。
+
+Linux のルート qdisc は arca 専用とし、`/usr/sbin/tc` と HTB・FQ-CoDel・flower が使用できる環境を用意します。デーモン再起動時は既存設定を引き継ぎます。レート変更時はツリーを再作成するためカウンターがリセットされます。`tc -s qdisc show dev <netdev>` で Linux 側の統計（`a710:` が EF、`a720:` が通常）を確認できます。コミット済みの割り当ては `arca show class-of-service` に `linux-htb` と表示されます。

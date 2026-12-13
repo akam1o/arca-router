@@ -52,6 +52,8 @@ plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so
         test = "TestEthernetLab" if ethernet else "TestVXLANLab"
         if os.environ.get("ARCA_IPFIX_LAB") == "1":
             test = "TestIPFIXLab"
+        if os.environ.get("ARCA_HTB_LAB") == "1":
+            test = "TestHTBLab"
         run(binary, "-test.v", "-test.run", f"^{test}$", "-test.timeout", "5m")
     finally:
         vpp.terminate()
@@ -101,9 +103,11 @@ if __name__ == "__main__":
     parser.add_argument("--mobility", action="store_true")
     parser.add_argument("--ethernet", action="store_true", help="run routed VLAN, LACP and filter tests instead of EVPN")
     parser.add_argument("--ipfix", action="store_true", help="compare VPP flowprobe records with traffic")
+    parser.add_argument("--htb", action="store_true", help="measure competing AF_PACKET flows")
     parser.add_argument("--trunk", action="store_true", help="share a TAP between 802.1Q and QinQ access circuits")
     args = parser.parse_args()
-    os.environ["ARCA_ETHERNET_LAB"] = str(int(args.ethernet or args.ipfix))
+    os.environ["ARCA_ETHERNET_LAB"] = str(int(args.ethernet or args.ipfix or args.htb))
+    os.environ["ARCA_HTB_LAB"] = str(int(args.htb))
     os.environ["ARCA_IPFIX_LAB"] = str(int(args.ipfix))
     os.environ["ARCA_EVPN_TRUNK"] = str(int(args.trunk))
     run("unshare", "--mount", "--propagation", "private", "--pid", "--fork", "--kill-child",

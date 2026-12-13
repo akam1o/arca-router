@@ -5,6 +5,22 @@ import (
 	"strconv"
 )
 
+// LinuxHTBEF opts in to the two-class Linux scheduler on AF_PACKET ports.
+const LinuxHTBEF = "linux-htb-ef"
+
+func ValidateScheduler(name string, rate, policing uint64) error {
+	if name != LinuxHTBEF {
+		return nil
+	}
+	if policing != 0 {
+		return fmt.Errorf("%s cannot be combined with output policing", name)
+	}
+	if rate < 1000000 || rate > 1000000000 || rate%4000 != 0 {
+		return fmt.Errorf("%s requires shaping-rate 1000000–1000000000 bits/s in steps of 4000", name)
+	}
+	return nil
+}
+
 // OutputPolicer is independent of shaping: excess traffic is discarded.
 // An empty marking preserves DSCP, while "0" explicitly clears it.
 type OutputPolicer struct {

@@ -600,7 +600,7 @@ set protocols bgp group external import PREFER-CUSTOMER
 <a id="advanced-v06-configuration"></a>
 ## Advanced v0.6 Configuration
 
-以下の hierarchy は v0.6 の management-plane model です。parser、serializer、validation、clone、conversion、diff、candidate command replacement は実装済みです。FRR VRRP 適用、VPP MPLS interface forwarding、VPP routing-instance table plumbing、FRR L3VPN import/export 制御、VPP class-of-service profile binding と operational visibility、NETCONF live interface state、VPP queue placement telemetry は実装済みで、queue scheduler/policer enforcement と operational QoS counters は段階的に実装します。
+以下の hierarchy は v0.6 の management-plane model です。parser、serializer、validation、clone、conversion、diff、candidate command replacement は実装済みです。FRR VRRP 適用、VPP MPLS interface forwarding、VPP routing-instance table plumbing、FRR L3VPN import/export 制御、VPP class-of-service profile binding と operational visibility、NETCONF live interface state、VPP queue placement telemetry は実装済みです。
 
 Class-of-service は VPP インターフェースに出力プロファイル名を記録します。`policing-rate` と `burst-size` を指定するとポリシングを適用し、`mark-dscp` で許容範囲内の IP パケットに DSCP を設定できます。VRRP と L3VPN control-plane configuration は生成した FRR configuration を通じて適用されます。
 
@@ -696,7 +696,7 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 
 Forwarding class queue は `0` から `7` の範囲です。Interface binding は既存の traffic-control profile と設定済み interface を参照する必要があります。
 
-`arca show class-of-service` は転送クラス、プロファイル、割り当て、起動時に検出した VPP の対応機能を表示します。VPP 26.10 のポリサーを専有し、タグなしの物理 L3 ポートごとに独立して適用できます。`output-policing` はコミット済みの割り当てを示し、実際の接続状態は照会しません。シェーピングとキュー制御は `intent-only` です。実測値は `vppctl show policer` で確認します。
+`arca show class-of-service` は転送クラス、プロファイル、割り当て、起動時に検出した VPP の対応機能を表示します。VPP 26.10 のポリサーを専有し、タグなしの物理 L3 ポートごとに独立して適用できます。`qdisc: true` の `af_packet` では、ポリシングの代わりに `linux-htb-ef` を指定できます。Linux が VPP の出力を整形し、余剰帯域を IPv4・IPv6 の DSCP 46 に優先配分します。他のマップは `intent-only` です。`output-policing` と `linux-htb` はコミット済みの割り当てを示し、実際の接続状態は照会しません。実測値は `vppctl show policer` または `tc -s qdisc show dev <netdev>` で確認します。
 
 `forwarding-options ipfix` は既定の VPP エクスポーターから IPv4 で送信し、タグなしの受信ポートごとに `inet`、`inet6`、`dual` を選択できます。収集側の `arca show top-talkers` は固定長 IPFIX の差分レコードを観測ドメイン、受信番号、VRF、送信元ごとに集計します。[設定例](docs/configuration/advanced.ja.md)を参照してください。
 

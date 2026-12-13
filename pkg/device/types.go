@@ -16,6 +16,9 @@ type PhysicalInterface struct {
 	// Driver is the driver type: "avf", "rdma", or "af_packet"
 	Driver string `yaml:"driver" json:"driver"`
 
+	// QDisc routes AF_PACKET transmissions through the Linux scheduler.
+	QDisc bool `yaml:"qdisc,omitempty" json:"qdisc,omitempty"`
+
 	// Description is a human-readable description
 	Description string `yaml:"description,omitempty" json:"description,omitempty"`
 }
@@ -47,6 +50,9 @@ func (p *PhysicalInterface) Validate() error {
 		}
 	}
 
+	if p.QDisc && p.Driver != "af_packet" {
+		return &ValidationError{Field: "qdisc", Message: "requires af_packet"}
+	}
 	return nil
 }
 

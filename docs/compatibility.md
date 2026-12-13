@@ -95,6 +95,22 @@ after `rollback 1`, daemon SIGKILL and restart, replacement of VPP with
 different interface indices, and a cold start of both processes. This
 tests datastore compatibility, not package installation. FRR was simulated.
 
+`scripts/irb-lab.py <test-binary> --htb` routed traffic through VPP to
+an AF_PACKET veth with Linux HTB and FQ-CoDel. On each of the nine routers,
+IPv4 and IPv6 ran separately. Each four-second run offered 8 Mbit/s of
+UDP payload per class (4,000 datagrams of 1,000 bytes) to a 4 Mbit/s link.
+The receiver used the sender's monotonic clock for one-way latency.
+
+| Class | Received | Lost | Mean payload rate | Range of per-run p95 |
+| --- | ---: | ---: | ---: | ---: |
+| EF (DSCP 46, ECN 2) | 25,702 | 46,298 | 2.856 Mbit/s | 6.49–12.38 ms |
+| Default (DSCP 0) | 8,670 | 63,330 | 0.963 Mbit/s | 18.41–37.67 ms |
+
+In all 18 runs, receiver losses matched each leaf qdisc's drop counter.
+The test rejected an existing foreign qdisc, adopted a matching tree,
+rolled an 8 Mbit/s change back to 4 Mbit/s and checked forwarding after
+removal. These measurements cover virtual links, not hardware queues.
+
 ## Ethernet lab (v0.14.0 candidate)
 
 Each VM ran three isolated VPP routers with Linux 802.3ad peers. All nine
@@ -150,7 +166,8 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
   support dual-stack symmetric IRB over an IPv4 underlay.
 - **Class-of-service**: v0.14.x stores intent only. The v0.15 development
   branch supports [output policing and DSCP marking](configuration/advanced.md#qos)
-  with the VPP policer plugin. Scheduling and shaping remain intent-only.
+  with the VPP policer plugin. AF_PACKET ports with Linux scheduling enabled
+  also support the fixed `linux-htb-ef` two-class map.
 
 ## Deferred Gates
 

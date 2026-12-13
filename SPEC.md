@@ -516,7 +516,7 @@ set protocols bgp group external import PREFER-CUSTOMER
 <a id="advanced-v06-configuration"></a>
 ## Advanced v0.6 Configuration
 
-The following hierarchies are part of the v0.6 management-plane model. Parser, serializer, validation, clone, conversion, diff, and candidate command replacement support are implemented. FRR VRRP application, VPP MPLS interface forwarding, VPP routing-instance table plumbing, FRR L3VPN import/export control, VPP class-of-service profile binding and operational visibility, NETCONF live interface state, and VPP queue placement telemetry are implemented; queue scheduler/policer enforcement and operational QoS counters are staged separately.
+The following hierarchies are part of the v0.6 management-plane model. Parser, serializer, validation, clone, conversion, diff, and candidate command replacement support are implemented. FRR VRRP application, VPP MPLS interface forwarding, VPP routing-instance table plumbing, FRR L3VPN import/export control, VPP class-of-service profile binding and operational visibility, NETCONF live interface state, and VPP queue placement telemetry are implemented.
 
 Class-of-service bindings store the output profile name on the VPP interface. An explicit `policing-rate` and `burst-size` apply a single-rate policer, optionally marking conforming IP traffic with `mark-dscp`. VRRP and L3VPN control-plane configuration are applied through the generated FRR configuration.
 
@@ -616,7 +616,7 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 
 Forwarding class queues must be between `0` and `7`. Interface bindings must reference an existing traffic-control profile and a configured interface.
 
-`arca show class-of-service` exposes running forwarding classes, traffic-control profiles, interface bindings and capability diagnostics. The VPP 26.10 backend detects the policer API at initialization. Untagged routed physical ports use independent output policers with exclusive use of the VPP policer pool. `output-policing` describes a committed binding, not a live attachment query. Shaping and queue scheduling remain `intent-only`. Read counters with `vppctl show policer`.
+`arca show class-of-service` exposes running forwarding classes, traffic-control profiles, interface bindings and capability diagnostics. The VPP 26.10 backend detects the policer API at initialization. Untagged routed physical ports use independent output policers with exclusive use of the VPP policer pool. Alternatively, `af_packet` with `qdisc: true` supports the fixed `linux-htb-ef` scheduler map. Linux shapes VPP egress and favors IPv4/IPv6 DSCP 46 over default traffic when sharing spare capacity. Other scheduler maps remain `intent-only`. `output-policing` and `linux-htb` describe committed bindings, not live attachment queries. Read counters with `vppctl show policer` or `tc -s qdisc show dev <netdev>`.
 
 `forwarding-options ipfix` manages the default VPP exporter over IPv4 and selects `inet`, `inet6` or `dual` per untagged ingress port. The collector-side command `arca show top-talkers` groups fixed-width IPFIX delta records by observation domain, ingress, VRF and source. See the [configuration guide](docs/configuration/advanced.md#ipfix-top-talkers).
 

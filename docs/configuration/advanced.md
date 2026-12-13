@@ -233,4 +233,38 @@ policers for arca. The API lists policers but cannot verify output attachments. 
 modify them externally. Updating the rate recreates the policer and resets
 its counters. Inspect bindings with `arca show class-of-service` and
 `arca show interfaces`; use `vppctl show policer` for packet counts.
-`shaping-rate` and queue scheduling remain intent-only.
+
+### AF_PACKET shaping and EF priority
+
+For a Linux-backed port, set `qdisc: true` in `hardware.yaml` **before**
+VPP creates the interface. The default bypasses Linux scheduling. Recreate
+an existing bypass port during a maintenance window; a daemon restart alone
+cannot change its socket flags.
+
+```yaml
+interfaces:
+  - { name: ge-0/0/1, pci: '0000:00:03.0', driver: af_packet, qdisc: true }
+```
+
+Use a separate profile without policing. This example shapes the combined
+egress traffic to 4 Mbit/s:
+
+```text
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set class-of-service traffic-control-profile EDGE shaping-rate 4000000
+set class-of-service traffic-control-profile EDGE scheduler-map linux-htb-ef
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile EDGE
+```
+
+The built-in map uses Linux HTB and FQ-CoDel after VPP forwarding. IPv4
+and IPv6 DSCP 46 (EF) use the priority class regardless of ECN. All other
+traffic uses the default class. Each reserves 25% of the rate; EF borrows
+first and either class can use idle capacity up to the full rate. These
+two classes are fixed. `forwarding-class` queue numbers and other scheduler
+maps are configuration only. Rates are 1 Mbit/s to 1 Gbit/s in 4,000 bit/s steps.
+
+Reserve the Linux root qdisc for arca. Install `/usr/sbin/tc` with HTB,
+FQ-CoDel and flower support. The scheduler persists across daemon restarts;
+changing the rate rebuilds the tree and resets counters. Inspect the Linux
+netdev with `tc -s qdisc show dev <netdev>` (`a710:` EF, `a720:` default).
+`arca show class-of-service` reports `linux-htb` for a committed binding.

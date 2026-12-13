@@ -344,6 +344,28 @@ type RateLimitConfig struct {
 
 // PolicedProfiles returns the names of bound profiles with dataplane policers.
 func (c *ClassOfServiceConfig) PolicedProfiles() map[string]bool {
+	return c.boundProfiles(func(p *TrafficControlProfile) bool { return p.PolicingRate != 0 })
+}
+
+func (c *ClassOfServiceConfig) ShapedProfiles() map[string]bool {
+	return c.boundProfiles(func(p *TrafficControlProfile) bool { return p.SchedulerMap == config.LinuxHTBEF })
+}
+
+func (c *ClassOfServiceConfig) EnforcementStatus() string {
+	p, s := len(c.PolicedProfiles()) != 0, len(c.ShapedProfiles()) != 0
+	switch {
+	case p && s:
+		return "output-policing+linux-htb"
+	case p:
+		return "output-policing"
+	case s:
+		return "linux-htb"
+	default:
+		return "intent-only"
+	}
+}
+
+func (c *ClassOfServiceConfig) boundProfiles(matches func(*TrafficControlProfile) bool) map[string]bool {
 	names := map[string]bool{}
 	if c != nil {
 		for _, iface := range c.Interfaces {
@@ -351,7 +373,7 @@ func (c *ClassOfServiceConfig) PolicedProfiles() map[string]bool {
 				continue
 			}
 			name := iface.OutputTrafficControlProfile
-			if p := c.TrafficControlProfiles[name]; p != nil && p.PolicingRate != 0 {
+			if p := c.TrafficControlProfiles[name]; p != nil && matches(p) {
 				names[name] = true
 			}
 		}

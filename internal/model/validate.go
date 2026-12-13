@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	pkgauth "github.com/akam1o/arca-router/pkg/auth"
+	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/security"
 )
 
@@ -49,7 +50,7 @@ func (c *RouterConfig) Validate() error {
 		return err
 	}
 	legacy := c.ToLegacyConfig()
-	if len(c.ClassOfService.PolicedProfiles()) != 0 {
+	if len(c.ClassOfService.PolicedProfiles()) != 0 || len(c.ClassOfService.ShapedProfiles()) != 0 {
 		if err := legacy.ValidatePolicerBindings(); err != nil {
 			return err
 		}
@@ -682,6 +683,9 @@ func (c *RouterConfig) validateClassOfService() error {
 			return fmt.Errorf("nil profile %s", name)
 		}
 		if err := p.Validate(); err != nil {
+			return fmt.Errorf("profile %s: %w", name, err)
+		}
+		if err := config.ValidateScheduler(p.SchedulerMap, p.ShapingRate, p.PolicingRate); err != nil {
 			return fmt.Errorf("profile %s: %w", name, err)
 		}
 	}
