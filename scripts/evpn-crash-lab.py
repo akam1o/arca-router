@@ -1,4 +1,4 @@
-"""Debian 13: python3 evpn-crash-lab.py DAEMON [V013_DAEMON NEW_CLI] as root, binaries outside /tmp."""
+"""Debian 13: python3 evpn-crash-lab.py DAEMON [PREVIOUS_DAEMON NEW_CLI] as root, binaries outside /tmp."""
 
 import json
 import os
@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 import signal
 import socket
+import struct
 import subprocess as sp
 import sys
 import tempfile
@@ -173,9 +174,11 @@ def ethernet_upgrade(root, previous, client, cli, start):
 set interfaces ge-0/0/0 description member0
 set interfaces ge-0/0/1 description member1
 set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
+set interfaces ge-0/0/3 unit 0 family inet address 203.0.113.1/24
 """)
     with Path("hardware.yaml").open("a") as f:
         f.write("  - { name: ge-0/0/2, pci: '0000:00:03.0', driver: af_packet }\n")
+        f.write("  - { name: ge-0/0/3, pci: '0000:00:04.0', driver: af_packet }\n")
     run("ip", "link", "add", "bond0", "type", "bond", "mode", "802.3ad", "lacp_rate", "fast", "miimon", "100")
     run("ip", "link", "set", "bond0", "up")
     run("ip", "link", "add", "link", "bond0", "name", "blue", "type", "vlan", "id", "20")
@@ -183,7 +186,8 @@ set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
     run("ip", "addr", "add", "192.0.2.2/24", "dev", "blue")
     run("ip", "addr", "add", "192.0.2.3/24", "dev", "blue")
     conf = Path("startup.conf")
-    conf.write_text(conf.read_text().replace(f"{root}/api ", f"{root}/pending "))
+    conf.write_text(conf.read_text().replace(f"{root}/api ", f"{root}/pending ").replace(
+        "plugin default { disable }", "plugin default { disable } plugin flowprobe_plugin.so { enable } plugin policer_plugin.so { enable }"))
 
     def dataplane(replacement=False):
         for path in ("pending", "api", "stats", "cli"):
@@ -192,7 +196,7 @@ set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
         wait(vpp, lambda: Path("pending").is_socket() and Path("cli").is_socket())
         if replacement:
             cli("create", "loopback", "interface", "instance", "66")
-        for i in range(3):
+        for i in range(4):
             host = f"lab{i}"
             name = cli("create", "tap", "host-if-name", host)
             cli("set", "interface", "tag", name, f"pci=0000:00:0{i+1}.0")
@@ -200,6 +204,8 @@ set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
                 run("ip", "link", "set", host, "down")
                 run("ip", "link", "set", host, "master", "bond0")
             run("ip", "link", "set", host, "up")
+            if i >= 2:
+                run("ip", "addr", "add", ("198.51.100.2/24" if i == 2 else "203.0.113.2/24"), "dev", host)
         # Publish the new API only after all PCI tags are available.
         Path("pending").rename("api")
         return vpp
@@ -222,6 +228,32 @@ set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
         state = run(*args, "show", "interfaces", "ae0.7")
         return int(re.search(r"input/inet/EDGE/deny: (\d+) packets", state)[1])
 
+    def traffic_management(port=4739, wan=46, backup=18):
+        # Capture the actual reply TOS, not the configured action string.
+        status = run(*args, "show", "class-of-service")
+        if status.count("output-policing") < 5 or any(f"DSCP {value}," not in status for value in (wan, backup)):
+            raise RuntimeError(f"unexpected policy status: {status}")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as collector, \
+                socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP) as replies:
+            collector.bind(("198.51.100.2", port))
+            collector.settimeout(3)
+            replies.settimeout(2)
+            for target, dscp, count in [("198.51.100.1", wan, 60), ("203.0.113.1", backup, 5)]:
+                run("ping", "-i", "0.01", "-c", str(count), "-W", "1", target)
+                for _ in range(count):
+                    packet, peer = replies.recvfrom(2048)
+                    if peer[0] != target or packet[1] >> 2 != dscp:
+                        raise RuntimeError(f"{peer}: DSCP {packet[1] >> 2}, expected {dscp}")
+            for _ in range(8):
+                data, peer = collector.recvfrom(65535)
+                if peer[0] != "198.51.100.1" or len(data) < 20:
+                    continue
+                version, size = struct.unpack_from("!HH", data)
+                if version == 10 and size == len(data) and struct.unpack_from("!H", data, 16)[0] >= 256:
+                    if socket.inet_aton("198.51.100.2") in data[20:]:
+                        return
+            raise RuntimeError("missing IPv4 IPFIX data set")
+
     def forwarding():
         before = hits() if proc.poll() is None else None
         run("ping", "-I", "192.0.2.2", "-c", "3", "-i", "0.2", "-W", "1", "192.0.2.1")
@@ -242,8 +274,8 @@ set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
     proc = start()
     wait(proc, ready)
     if run(*args, "show", "configuration") != before or "198.51.100.1/24" not in cli("show", "interface", "address"):
-        raise RuntimeError("v0.13 configuration changed")
-    print("PASS: v0.13 SQLite upgrade without source configuration", flush=True)
+        raise RuntimeError("previous configuration changed")
+    print("PASS: SQLite upgrade without source configuration", flush=True)
     def commit(lines):
         commands = f"configure\n{lines}\ncommit and-quit\nexit\n"
         result = sp.run(args, input=commands, capture_output=True, text=True, timeout=20)
@@ -251,6 +283,17 @@ set interfaces ge-0/0/2 unit 0 family inet address 198.51.100.1/24
             raise RuntimeError((result.stdout, result.stderr))
 
     commit("""
+set forwarding-options ipfix source-address 198.51.100.1
+set forwarding-options ipfix collector-address 198.51.100.2
+set forwarding-options ipfix interface ge-0/0/2
+set class-of-service traffic-control-profile WAN policing-rate 10000000
+set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service traffic-control-profile WAN mark-dscp 46
+set class-of-service traffic-control-profile BACKUP policing-rate 2000000
+set class-of-service traffic-control-profile BACKUP burst-size 8000
+set class-of-service traffic-control-profile BACKUP mark-dscp 18
+set class-of-service interfaces ge-0/0/2 output-traffic-control-profile WAN
+set class-of-service interfaces ge-0/0/3 output-traffic-control-profile BACKUP
 set interfaces ge-0/0/0 ether-options 802.3ad ae0
 set interfaces ge-0/0/1 ether-options 802.3ad ae0
 set interfaces ae0 aggregated-ether-options lacp passive
@@ -264,17 +307,24 @@ set firewall family inet filter EDGE term rest then accept
 set interfaces ae0 unit 7 family inet filter input EDGE""")
     wait(proc, restored)
     forwarding()
+    traffic_management()
     commit("""set interfaces ae0 unit 7 vlan-id 21
+set class-of-service traffic-control-profile WAN mark-dscp 0
+set class-of-service traffic-control-profile BACKUP mark-dscp 32
+set forwarding-options ipfix collector-port 4740
 set interfaces ae0 aggregated-ether-options lacp active
 delete interfaces ge-0/0/0 ether-options""")
     if "BondEthernet0.21" not in cli("show", "interface", "address"):
         raise RuntimeError("missing replacement VLAN")
+    traffic_management(4740, 0, 32)
+    print("PASS: live IPFIX port 4740 and DSCP 0/32 before rollback", flush=True)
     result = sp.run(args, input="configure\nrollback 1\n",
                     capture_output=True, text=True, timeout=20)
     if "rollback complete" not in result.stdout or "Error:" in result.stderr:
         raise RuntimeError((result.stdout, result.stderr))
     wait(proc, restored)
     forwarding()
+    traffic_management()
     print("PASS: CLI retag, mode and member change, rollback 1", flush=True)
     before_kill = hits()
     if before_kill != 2:
@@ -287,6 +337,7 @@ delete interfaces ge-0/0/0 ether-options""")
     wait(proc, restored)
     if hits() != before_kill + 1:
         raise RuntimeError("daemon restart lost or double-counted live ACL hits")
+    traffic_management()
     forwarding()
     print("PASS: daemon SIGKILL, LACP/VLAN/ACL adoption", flush=True)
     saved = hits()
@@ -303,6 +354,7 @@ delete interfaces ge-0/0/0 ether-options""")
     wait(proc, restored)
     if hits() != saved:
         raise RuntimeError("VPP restart lost checkpointed hits")
+    traffic_management()
     forwarding()
     print(f"PASS: ACL counter continuity through daemon and VPP replacement: {hits()} hits", flush=True)
     print(f"PASS: replacement VPP, changed indices, LACP/VLAN/ACL replay and forwarding in {time.monotonic()-started:.2f}s", flush=True)
@@ -318,6 +370,8 @@ delete interfaces ge-0/0/0 ether-options""")
     wait(proc, restored)
     if hits() != saved:
         raise RuntimeError("cold start failed to restore the shutdown checkpoint")
+    traffic_management()
+    print("PASS: IPFIX data and independent DSCP 46/18 after rollback, adoption, replacement and cold start", flush=True)
     forwarding()
     print(f"PASS: both processes restarted, counter advanced to {hits()}", flush=True)
     proc.terminate()
