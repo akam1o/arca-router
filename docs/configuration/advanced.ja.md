@@ -104,19 +104,94 @@ sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
 
 各 VPP は VLAN 20 を通す 2 本の Linux bond メンバーと、宛先用の名前空間の間をルーティングします。片系停止後の IPv4・IPv6 転送、入出力の破棄、カウンター、ロールバック、メンバー復帰、起動時の引き継ぎ、管理外 ACL との競合、撤去を検証します。切り替え中は各 family で 140 回の ping を約 50 ms 間隔で送信し、200 ms ごとにメンバー状態を確認します。停止側を使う通信では LACP 収束まで損失が発生することがあります。TCP と UDP の通信で term 順序、ポート条件、暗黙の破棄も検証します。
 
-Debian 13 で SQLite の引き継ぎとプロセス復旧を検証する場合は、新旧デーモンと新 CLI を `/tmp` 以外に配置します。旧デーモンには v0.13.0 を使用します。
+Debian 13 で SQLite の引き継ぎとプロセス復旧を検証する場合は、新旧デーモンと新 CLI を `/tmp` 以外に配置します。旧デーモンには v0.14.0 を使用します。
 
 ```bash
 sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-routerd ./arca
 ```
 
-隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、VRF 内の VLAN ID・LACP モード・メンバーの一括変更と `rollback 1`、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。
+隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、VRF 内の VLAN ID・LACP モード・メンバーの一括変更と `rollback 1`、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。IPFIX データの受信と 2 ポートの DSCP 値も確認します。
+
+## IPFIX の上位送信元
+
+ルーター側で VPP の flowprobe プラグインを有効にし、次のように送信先を設定します。
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set forwarding-options ipfix source-address 192.0.2.1
+set forwarding-options ipfix collector-address 192.0.2.2
+set forwarding-options ipfix collector-port 4739
+set forwarding-options ipfix interface ge-0/0/0
+```
+
+`family` を省略すると `inet`（IPv4）になります。タグなしの受信ポートごとに `interface` を指定できます。例えば、最初の物理ポートで IPv4 と IPv6 の両方を、次のポートで IPv6 だけを監視するには次のように設定します。
+
+```text
+set forwarding-options ipfix interface ge-0/0/0 family dual
+set forwarding-options ipfix interface ge-0/0/1 family inet6
+```
+
+監視するアドレスファミリーをあらかじめ各ポートの unit 0 に設定します。`dual` は VPP の Ethernet 受信プローブを使い、IPv4 と IPv6 を別々のテンプレートで記録します。
+
+全ポートで既定のエクスポーターを共有し、収集先への送信には IPv4 を使います。送信元アドレスはデフォルト経路表のタグなしインターフェースに設定し、同じ経路表から収集先へ到達できるようにします。既定は UDP 4739 です。L3/L4 の記録はパケット単位、テンプレートの送信間隔は 10 秒です。収集ホストの処理能力と転送帯域を確認してください。既存の送信先や監視設定と競合するとコミットは失敗します。停止するには `delete forwarding-options ipfix` を使います。
+
+IPFIX v10 を UDP で送信する機器がある場合、収集ホストで次のコマンドを実行します。`--listen` は収集ホストのローカルアドレスです。テンプレートとデータの両方が届く長さの集計時間を指定してください。
+
+```bash
+arca show top-talkers --listen 192.0.2.2:4739 --exporter 192.0.2.1 --duration 30s --limit 10 --bind-vrf 2=BLUE
+```
+
+観測ドメイン、受信インターフェース番号、VRF ごとに送信元をバイト数の多い順に表示します。レコードの `ingressVRFID` が優先されます。この項目がない VPP flowprobe では `--bind-vrf` を複数指定して受信番号と VRF を対応付けられます。未指定は `unknown` です。VPP 再起動後は番号を再確認してください。
+
+1 回の実行で 1 組の送信元 IP・UDP ポートから受信します。固定長テンプレートの IPv4・IPv6 送信元、受信番号、パケット数・バイト数の差分を集計します。集計対象は期間中に届いたレコードで、UDP の損失やサンプリングの影響を受けます。送信側は別途設定してください。使い捨ての検証環境では `scripts/irb-lab.py <test-binary> --ipfix` で隔離した 3 台の VPP にバイナリー API 経由で flowprobe を設定し、IPv4・IPv6 の双方向の転送カウンターと照合できます。
 
 ## QoS
 
 ```text
-set class-of-service traffic-control-profile WAN shaping-rate 1000000000
-set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set class-of-service traffic-control-profile WAN policing-rate 1000000
+set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service traffic-control-profile WAN mark-dscp 46
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 ```
 
-`arca show class-of-service` と `arca show interfaces` で対応機能とプロファイルの割り当てを確認します。現状は設定の保持のみで、指定した帯域制限は適用されません。
+この例は出力を 1 Mbit/s、バーストを 16,000 バイトに設定し、許容範囲内の IP パケットに EF を付け、超過分を破棄します。`mark-dscp` 省略時は元の DSCP を保持し、`0` 指定時はクリアします。レートは 64 kbit/s～100 Gbit/s を 1,000 bit/s 単位、バーストは 1,500～1,073,741,824 バイトで最大フレーム以上に設定します。
+
+タグなしの物理 L3 インターフェースごとにプロファイルを割り当てます。同じプロファイルを複数ポートで共有しても、帯域枠とカウンターはポートごとに独立します。共有プロファイルを変更すると、対象ポートすべてに 1 回のコミットで適用されます。
+
+VPP API ではポリサーの一覧は取得できますが、出力への割り当ては照合できないため、ポリサーは arca 専用にして外部から変更しないでください。レート変更時はポリサーが再作成され、カウンターがリセットされます。`arca show class-of-service` と `arca show interfaces` で割り当てを、`vppctl show policer` でパケット数を確認できます。
+
+### AF_PACKET のシェーピングと EF 優先制御
+
+VPP がインターフェースを作成する前に、`hardware.yaml` で `qdisc: true` を設定します。既定では Linux のキューを迂回します。既存ポートのソケット設定はデーモンの再起動だけでは変わらないため、メンテナンス時にポートを再作成してください。
+
+```yaml
+interfaces:
+  - { name: ge-0/0/1, pci: '0000:00:03.0', driver: af_packet, qdisc: true }
+```
+
+ポリシングを指定していない別のプロファイルを使います。次の例では出力の合計を 4 Mbit/s に整形します。
+
+```text
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set class-of-service traffic-control-profile EDGE shaping-rate 4000000
+set class-of-service traffic-control-profile EDGE scheduler-map linux-htb-ef
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile EDGE
+```
+
+VPP の転送後に Linux の HTB と FQ-CoDel を使います。IPv4・IPv6 ともに ECN にかかわらず DSCP 46（EF）を優先クラス、それ以外を通常クラスに分類します。各クラスに 25% ずつ帯域を確保し、余剰帯域は EF が優先して使います。片方が空いていればもう一方が全帯域を使用できます。
+
+優先する DSCP と両クラスの保証帯域を選ぶには `linux-htb` を使います。次の例では同じ 4 Mbit/s の回線で AF31 に 1.6 Mbit/s、それ以外に 1.2 Mbit/s を確保します。
+
+```text
+set class-of-service traffic-control-profile CUSTOM shaping-rate 4000000
+set class-of-service traffic-control-profile CUSTOM scheduler-map linux-htb
+set class-of-service traffic-control-profile CUSTOM priority-dscp 26
+set class-of-service traffic-control-profile CUSTOM priority-rate 1600000
+set class-of-service traffic-control-profile CUSTOM default-rate 1200000
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile CUSTOM
+```
+
+`priority-dscp` は 0～63 の値を 1 つ指定し、パケットの値は書き換えません。両クラスの保証帯域はそれぞれ 64,000 bit/s 以上、1,000 bit/s 刻みで指定します。合計は `shaping-rate`（1 Mbit/s～1 Gbit/s、4,000 bit/s 刻み）以下にします。余剰帯域は優先クラスから配分します。`forwarding-class` のキュー番号と上記以外のスケジューラーマップは設定の保持のみです。
+
+Linux のルート qdisc は arca 専用とし、`/usr/sbin/tc` と HTB・FQ-CoDel・flower が使用できる環境を用意します。デーモン再起動時は既存設定を引き継ぎます。レートや分類条件の変更時はツリーを再作成するためカウンターがリセットされます。`tc -s qdisc show dev <netdev>` で Linux 側の統計（`a710:` が優先、`a720:` が通常）を確認できます。コミット済みの割り当ては `arca show class-of-service` に `linux-htb` と表示されます。

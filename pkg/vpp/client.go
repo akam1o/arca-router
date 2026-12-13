@@ -3,6 +3,8 @@ package vpp
 import (
 	"context"
 	"net"
+
+	"github.com/akam1o/arca-router/pkg/config"
 )
 
 // LCPInterface represents a Linux Control Plane interface pair
@@ -135,6 +137,7 @@ type CreateInterfaceRequest struct {
 	// - RDMA: Linux interface name (e.g., "eth1")
 	// - AF_PACKET: Linux interface name (e.g., "ens19")
 	DeviceInstance string
+	QDisc          bool
 
 	// PCIAddress is the original PCI address (optional, for reconciliation)
 	// This is used to store the PCI address for RDMA interfaces where
@@ -183,6 +186,7 @@ type Interface struct {
 
 	// QoSProfile is the bound output QoS profile name, if any.
 	QoSProfile string
+	QDisc      bool
 }
 
 // IPTable represents a VPP IPv4 or IPv6 FIB table.
@@ -194,6 +198,8 @@ type IPTable struct {
 
 // QoSProfile represents output QoS policy intent for a VPP interface.
 type QoSProfile struct {
+	config.HTBClasses
+	config.OutputPolicer
 	Name         string
 	ShapingRate  uint64
 	SchedulerMap string

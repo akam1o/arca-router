@@ -1,4 +1,4 @@
-# arca-router Configuration Specification (v0.14.x)
+# arca-router Configuration Specification (v0.15.x)
 
 This document specifies the configuration syntax and semantics for arca-router.
 
@@ -34,7 +34,7 @@ arca-router uses Junos-like configuration syntax via `set` commands. Configurati
 
 Only the current command names are part of this specification: `arca-routerd` and `arca`. Obsolete command entrypoints are not maintained.
 
-> v0.14.x requires VPP 26.10. Before upgrading:
+> v0.15.x requires VPP 26.10. Before upgrading:
 >
 > 1. [Check compatibility](docs/compatibility.md)
 > 2. [Back up the configuration](docs/operations/maintenance.md)
@@ -516,9 +516,9 @@ set protocols bgp group external import PREFER-CUSTOMER
 <a id="advanced-v06-configuration"></a>
 ## Advanced v0.6 Configuration
 
-The following hierarchies are part of the v0.6 management-plane model. Parser, serializer, validation, clone, conversion, diff, and candidate command replacement support are implemented. FRR VRRP application, VPP MPLS interface forwarding, VPP routing-instance table plumbing, FRR L3VPN import/export control, VPP class-of-service profile binding and operational visibility, NETCONF live interface state, and VPP queue placement telemetry are implemented; queue scheduler/policer enforcement and operational QoS counters are staged separately.
+The following hierarchies are part of the v0.6 management-plane model. Parser, serializer, validation, clone, conversion, diff, and candidate command replacement support are implemented. FRR VRRP application, VPP MPLS interface forwarding, VPP routing-instance table plumbing, FRR L3VPN import/export control, VPP class-of-service profile binding and operational visibility, NETCONF live interface state, and VPP queue placement telemetry are implemented.
 
-Class-of-service interface bindings are applied to managed VPP interfaces as output traffic-control profile intent; class-of-service remains intent-only. VRRP and L3VPN control-plane configuration are applied through the generated FRR configuration.
+Class-of-service bindings store the output profile name on the VPP interface. An explicit `policing-rate` and `burst-size` apply a single-rate policer, optionally marking conforming IP traffic with `mark-dscp`. VRRP and L3VPN control-plane configuration are applied through the generated FRR configuration.
 
 MPLS, VRRP, OSPF, routing-instance, and class-of-service interface references must point to interfaces defined under `interfaces`. Unknown interface references fail validation before southbound apply. Routing-instance VPN import/export settings also fail validation before apply when required import/export targets, route distinguishers, or `routing-options autonomous-system` are missing.
 
@@ -616,7 +616,9 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 
 Forwarding class queues must be between `0` and `7`. Interface bindings must reference an existing traffic-control profile and a configured interface.
 
-`arca show class-of-service` exposes the running forwarding classes, traffic-control profiles, interface bindings, and current enforcement status. VPP scheduler and policer enforcement remains `intent-only` until the supported VPP binapi surface is available. The VPP southbound detects class-of-service dataplane capabilities during initialization and records whether metadata binding, queue scheduler enforcement, policer enforcement, and operational QoS counters are supported; the current VPP 26.10 binapi path supports metadata binding and reports scheduler, policer, and QoS counters as unsupported diagnostics.
+`arca show class-of-service` exposes running forwarding classes, traffic-control profiles, interface bindings and capability diagnostics. The VPP 26.10 backend detects the policer API at initialization. Untagged routed physical ports use independent output policers with exclusive use of the VPP policer pool. Alternatively, `af_packet` with `qdisc: true` supports the fixed `linux-htb-ef` map or `linux-htb` with `priority-dscp`, `priority-rate` and `default-rate`. Linux shapes VPP egress and gives the matching IPv4/IPv6 class first access to spare capacity. Other scheduler maps remain `intent-only`. `output-policing` and `linux-htb` describe committed bindings, not live attachment queries. Read counters with `vppctl show policer` or `tc -s qdisc show dev <netdev>`.
+
+`forwarding-options ipfix` manages the default VPP exporter over IPv4 and selects `inet`, `inet6` or `dual` per untagged ingress port. The collector-side command `arca show top-talkers` groups fixed-width IPFIX delta records by observation domain, ingress, VRF and source. See the [configuration guide](docs/configuration/advanced.md#ipfix-top-talkers).
 
 ---
 
@@ -1226,7 +1228,7 @@ arca show class-of-service
 arca show configuration
 ```
 
-`show interfaces` prints live managed VPP admin/oper status, bound QoS profile, packet counters, and RX/TX queue placement when available. Name filters use configured interface names such as `ge-0/0/0`. `show routes` prints structured IPv4/IPv6 route state from the internal gRPC state API and supports optional `prefix <cidr>` and `protocol <proto>` filters; `show route` retains raw FRR route output. `show bgp neighbors` prints structured BGP neighbor state from the internal gRPC state API, while `show bgp summary` and `show bgp neighbor <ip>` retain raw FRR output. `show ospf neighbor` and `show ospf3 neighbor` print structured OSPF neighbor state from the same gRPC state API. `show vrrp` prints FRR `show vrrp` output through arca-routerd for local HA inspection. `show evpn` renders the `/overlays/evpn` telemetry snapshot as a VNI summary for local overlay inspection. `show lcp` prints the cached VPP LCP reconciliation state used by HA convergence checks. `show ha` prints the same HA convergence summary used by Web UI, Prometheus, and SNMP, including FRR VRRP, configured FRR BFD peer health, and VPP LCP reconciliation status. `show class-of-service` prints running CoS intent, reports `intent-only` for scheduler/policer enforcement while VPP enforcement support is staged separately, and includes VPP QoS capability diagnostics.
+`show interfaces` prints live managed VPP admin/oper status, bound QoS profile, packet counters, and RX/TX queue placement when available. Name filters use configured interface names such as `ge-0/0/0`. `show routes` prints structured IPv4/IPv6 route state from the internal gRPC state API and supports optional `prefix <cidr>` and `protocol <proto>` filters; `show route` retains raw FRR route output. `show bgp neighbors` prints structured BGP neighbor state from the internal gRPC state API, while `show bgp summary` and `show bgp neighbor <ip>` retain raw FRR output. `show ospf neighbor` and `show ospf3 neighbor` print structured OSPF neighbor state from the same gRPC state API. `show vrrp` prints FRR `show vrrp` output through arca-routerd for local HA inspection. `show evpn` renders the `/overlays/evpn` telemetry snapshot as a VNI summary for local overlay inspection. `show lcp` prints the cached VPP LCP reconciliation state used by HA convergence checks. `show ha` prints the same HA convergence summary used by Web UI, Prometheus, and SNMP, including FRR VRRP, configured FRR BFD peer health, and VPP LCP reconciliation status. `show class-of-service` reports output policing and VPP QoS capabilities.
 
 Interactive mode also supports `show history [N]` in configuration mode for commit history.
 
@@ -1381,6 +1383,7 @@ sudo vppctl show interface addr
 
 ## Version History
 
+- **v0.15.x**: IPFIX, top talkers, output policing, DSCP marking and AF_PACKET shaping
 - **v0.14.x**: Tagged EVPN access, per-VRF routed VLANs, active/passive LACP and stateless dual-stack filters
 - **v0.13.x**: Automatic VPP recovery and dynamic EVPN/VXLAN with dual-stack symmetric IRB
 

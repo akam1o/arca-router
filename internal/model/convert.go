@@ -14,6 +14,7 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 
 	c := NewRouterConfig()
 	c.Firewall = old.Firewall.Clone()
+	c.IPFIX = old.IPFIX.Clone()
 
 	// System
 	if old.System != nil {
@@ -276,8 +277,10 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 				continue
 			}
 			c.ClassOfService.TrafficControlProfiles[name] = &TrafficControlProfile{
-				ShapingRate:  profile.ShapingRate,
-				SchedulerMap: profile.SchedulerMap,
+				OutputPolicer: profile.OutputPolicer,
+				ShapingRate:   profile.ShapingRate,
+				SchedulerMap:  profile.SchedulerMap,
+				HTBClasses:    profile.HTBClasses,
 			}
 		}
 		for name, iface := range old.ClassOfService.Interfaces {
@@ -420,6 +423,7 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 
 	old := config.NewConfig()
 	old.Firewall = c.Firewall.Clone()
+	old.IPFIX = c.IPFIX.Clone()
 
 	// System
 	if c.System != nil {
@@ -680,9 +684,11 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 				continue
 			}
 			old.ClassOfService.TrafficControlProfiles[name] = &config.TrafficControlProfile{
-				Name:         name,
-				ShapingRate:  profile.ShapingRate,
-				SchedulerMap: profile.SchedulerMap,
+				OutputPolicer: profile.OutputPolicer,
+				Name:          name,
+				ShapingRate:   profile.ShapingRate,
+				SchedulerMap:  profile.SchedulerMap,
+				HTBClasses:    profile.HTBClasses,
 			}
 		}
 		for name, iface := range c.ClassOfService.Interfaces {

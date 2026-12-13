@@ -647,9 +647,11 @@ func (a *stateServiceAdapter) GetClassOfService(ctx context.Context, _ *apiv1.Ge
 	}
 	for _, profile := range info.TrafficControlProfiles {
 		resp.TrafficControlProfiles = append(resp.TrafficControlProfiles, &apiv1.ClassOfServiceTrafficControlProfile{
-			Name:              profile.Name,
-			ShapingRate:       profile.ShapingRate,
-			SchedulerMap:      profile.SchedulerMap,
+			Name:         profile.Name,
+			ShapingRate:  profile.ShapingRate,
+			PolicingRate: profile.PolicingRate, BurstSize: profile.BurstSize, MarkDscp: profile.MarkDSCP,
+			SchedulerMap: profile.SchedulerMap,
+			PriorityDscp: profile.PriorityDSCP, PriorityRate: profile.PriorityRate, DefaultRate: profile.DefaultRate,
 			EnforcementStatus: profile.EnforcementStatus,
 		})
 	}

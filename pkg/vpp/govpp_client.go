@@ -24,6 +24,7 @@ import (
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/lcp"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/memclnt"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/mpls"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/policer"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/rdma"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vpe"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vrrp"
@@ -490,6 +491,9 @@ func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateIn
 		NumRxQueues: max(req.NumRxQueues, 1),
 		NumTxQueues: max(req.NumTxQueues, 1),
 	}
+	if req.QDisc {
+		createReq.Flags &^= af_packet.AF_PACKET_API_FLAG_QDISC_BYPASS
+	}
 	if err := isolateAFPacketHostNetdev(ctx, req.DeviceInstance); err != nil {
 		return nil, err
 	}
@@ -506,6 +510,9 @@ func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateIn
 	err := c.ch.SendRequest(createReq).ReceiveReply(reply)
 	switch {
 	case errors.Is(err, api.IF_ALREADY_EXISTS):
+		if req.QDisc {
+			return nil, fmt.Errorf("cannot verify qdisc mode on existing AF_PACKET interface %s; recreate it", req.DeviceInstance)
+		}
 		// A previous attempt created the interface but failed before tagging
 		// it; adopt the existing host-<netdev> interface.
 		existing, findErr := c.findInterfaceByName(ctx, "host-"+req.DeviceInstance)
@@ -523,7 +530,13 @@ func (c *govppClient) createAFPacketInterface(ctx context.Context, req *CreateIn
 
 	if req.PCIAddress != "" {
 		// Store PCI address in interface tag for reconciliation after restart
-		_ = c.setInterfaceTag(ctx, swIfIndex, fmt.Sprintf("pci=%s", strings.ToLower(req.PCIAddress)))
+		tag, err := formatPortTag(strings.ToLower(req.PCIAddress), "", req.QDisc)
+		if err != nil {
+			return nil, err
+		}
+		if err := c.setInterfaceTag(ctx, swIfIndex, tag); err != nil {
+			return nil, err
+		}
 	}
 
 	// VPP defaults af_packet interfaces to a 9000 byte MTU, but frames larger
@@ -988,10 +1001,10 @@ func (c *govppClient) GetQoSCapabilities(ctx context.Context) (QoSCapabilities, 
 	return QoSCapabilities{
 		MetadataBinding:     true,
 		QueueScheduler:      false,
-		Policer:             false,
+		Policer:             c.ch != nil && c.ch.CheckCompatiblity(&policer.PolicerAdd{}, &policer.PolicerDump{}, &policer.PolicerAddDel{}, &policer.PolicerOutput{}) == nil,
 		OperationalCounters: false,
 		Diagnostics: []string{
-			"VPP 24.10 binapi set does not expose scheduler or policer services; arca stores output QoS intent in interface metadata",
+			"Native VPP scheduling is not managed. linux-htb and linux-htb-ef require AF_PACKET with qdisc enabled and Linux tc.",
 		},
 	}, nil
 }
@@ -1002,8 +1015,7 @@ func (c *govppClient) SetQoSProfile(ctx context.Context, ifIndex uint32, profile
 		return fmt.Errorf("QoS profile name is required")
 	}
 
-	// The bundled VPP 24.10 binapi set does not expose scheduler/policer
-	// services, so keep the arca profile binding in the interface tag.
+	// Policing is applied separately; retain the profile name for inspection.
 	tag, err := c.interfaceTagWithQoSProfile(ctx, ifIndex, profile.Name)
 	if err != nil {
 		return err
@@ -1031,7 +1043,7 @@ func (c *govppClient) ClearQoSProfile(ctx context.Context, ifIndex uint32) error
 		return nil
 	}
 
-	tag, err := formatInterfaceTag(iface.PCIAddress, "")
+	tag, err := formatPortTag(iface.PCIAddress, "", iface.QDisc)
 	if err != nil {
 		return err
 	}
@@ -1282,7 +1294,7 @@ func (c *govppClient) interfaceTagWithQoSProfile(ctx context.Context, ifIndex ui
 	if err != nil {
 		return "", fmt.Errorf("get interface for QoS profile binding: %w", err)
 	}
-	return formatInterfaceTag(iface.PCIAddress, profileName)
+	return formatPortTag(iface.PCIAddress, profileName, iface.QDisc)
 }
 
 // ListInterfaceCounters returns packet and byte counters by VPP interface index.
@@ -1693,6 +1705,7 @@ func convertToInterface(msg *vppif.SwInterfaceDetails) *Interface {
 	if fields["pci"] != "" {
 		iface.PCIAddress = fields["pci"]
 	}
+	iface.QDisc = fields["qdisc"] == "1"
 	if fields["qos"] != "" {
 		iface.QoSProfile = fields["qos"]
 	}
@@ -1754,8 +1767,11 @@ func (c *govppClient) clearInterfaceTag(ctx context.Context, ifIndex uint32) err
 	return nil
 }
 
-func formatInterfaceTag(pciAddress, qosProfile string) (string, error) {
+func formatPortTag(pciAddress, qosProfile string, qdisc bool) (string, error) {
 	fields := make([]string, 0, 2)
+	if qdisc {
+		fields = append(fields, "qdisc=1")
+	}
 	if pciAddress != "" {
 		if err := validateInterfaceTagValue("PCI address", pciAddress); err != nil {
 			return "", err

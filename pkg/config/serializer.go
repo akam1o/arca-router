@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -113,6 +115,18 @@ func toSetCommandsWithError(cfg *Config, opts serializeOptions) (string, error) 
 	writeChassis(&b, cfg.Chassis)
 	writeInterfaces(&b, cfg.Interfaces)
 	cfg.Firewall.write(&b)
+	if f := cfg.IPFIX; f != nil {
+		writeLine(&b, "set forwarding-options ipfix source-address %s", f.Source)
+		writeLine(&b, "set forwarding-options ipfix collector-address %s", f.Collector)
+		writeLine(&b, "set forwarding-options ipfix collector-port %d", f.Port)
+		for _, name := range slices.Sorted(maps.Keys(f.Interfaces)) {
+			if family := f.Interfaces[name]; family == "inet" {
+				writeLine(&b, "set forwarding-options ipfix interface %s", name)
+			} else {
+				writeLine(&b, "set forwarding-options ipfix interface %s family %s", name, family)
+			}
+		}
+	}
 	writeRoutingOptions(&b, cfg.RoutingOptions)
 	writeRoutingInstances(&b, cfg.RoutingInstances)
 	writeProtocols(&b, cfg.Protocols)
@@ -703,11 +717,29 @@ func writeClassOfService(b *strings.Builder, cos *ClassOfServiceConfig) {
 		if profile == nil {
 			continue
 		}
+		if profile.PolicingRate != 0 {
+			writeLine(b, "set class-of-service traffic-control-profile %s policing-rate %d", name, profile.PolicingRate)
+		}
+		if profile.BurstSize != 0 {
+			writeLine(b, "set class-of-service traffic-control-profile %s burst-size %d", name, profile.BurstSize)
+		}
+		if profile.MarkDSCP != "" {
+			writeLine(b, "set class-of-service traffic-control-profile %s mark-dscp %s", name, profile.MarkDSCP)
+		}
 		if profile.ShapingRate != 0 {
 			writeLine(b, "set class-of-service traffic-control-profile %s shaping-rate %d", name, profile.ShapingRate)
 		}
 		if profile.SchedulerMap != "" {
 			writeLine(b, "set class-of-service traffic-control-profile %s scheduler-map %s", name, profile.SchedulerMap)
+		}
+		if profile.PriorityDSCP != "" {
+			writeLine(b, "set class-of-service traffic-control-profile %s priority-dscp %s", name, profile.PriorityDSCP)
+		}
+		if profile.PriorityRate != 0 {
+			writeLine(b, "set class-of-service traffic-control-profile %s priority-rate %d", name, profile.PriorityRate)
+		}
+		if profile.DefaultRate != 0 {
+			writeLine(b, "set class-of-service traffic-control-profile %s default-rate %d", name, profile.DefaultRate)
 		}
 	}
 	for _, name := range sortedKeys(cos.Interfaces) {

@@ -70,6 +70,7 @@ nav:
   - Development:
       - development.md
       - vxlan-lab.md
+      - physical-nic-lab.md
       - govpp-compatibility.md
       - json-schema-convention.md
       - release-process.md

@@ -148,7 +148,7 @@ failed member can lose packets until LACP converges. TCP listeners and UDP
 echo tests check term order, port matching and implicit discard.
 
 For SQLite upgrade and process recovery tests on Debian 13, place the
-candidate daemon, the v0.13.0 daemon and the candidate CLI outside `/tmp`:
+candidate daemon, the v0.14.0 daemon and the candidate CLI outside `/tmp`:
 
 ```bash
 sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-routerd ./arca
@@ -157,13 +157,132 @@ sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-router
 This runs private VPP and daemon processes with simulated FRR commands. It
 checks configuration recovery without the original file, a single CLI commit
 changing the VLAN ID, LACP mode and membership in a VRF, `rollback 1`,
-daemon SIGKILL and replacement of VPP with changed interface indices.
+daemon SIGKILL and replacement of VPP with changed interface indices. It
+also checks received IPFIX data and DSCP values on two independent ports.
+
+## IPFIX top talkers
+
+Configure the exporter on the router with the VPP flowprobe plugin enabled:
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set forwarding-options ipfix source-address 192.0.2.1
+set forwarding-options ipfix collector-address 192.0.2.2
+set forwarding-options ipfix collector-port 4739
+set forwarding-options ipfix interface ge-0/0/0
+```
+
+The default observation family is `inet` (IPv4). Repeat `interface` for
+each untagged ingress port. For example, to monitor both families on the
+first physical port and IPv6 only on a second port:
+
+```text
+set forwarding-options ipfix interface ge-0/0/0 family dual
+set forwarding-options ipfix interface ge-0/0/1 family inet6
+```
+
+Configure the corresponding address families on unit 0 first. `dual` uses
+VPP's Ethernet input probe with separate IPv4 and IPv6 templates. All ports
+share the default exporter over IPv4. Assign its source to an untagged interface in the default routing
+table and make the collector reachable there. UDP port 4739 is the default.
+L3/L4 records are per packet, with a 10-second template interval. Size the
+collector and export path accordingly. An existing incompatible exporter
+or probe blocks the commit. Use `delete forwarding-options ipfix` to stop.
+
+On the collector host, run the one-shot CLI against an existing IPFIX v10
+UDP exporter. Use the collector's local address and a window long enough
+to receive both templates and data:
+
+```bash
+arca show top-talkers --listen 192.0.2.2:4739 --exporter 192.0.2.1 --duration 30s --limit 10 --bind-vrf 2=BLUE
+```
+
+The command ranks source addresses by octets within each observation
+domain, ingress index and VRF. `ingressVRFID` takes precedence. For VPP
+flowprobe records without that field, repeat `--bind-vrf` for known ingress
+indices; unmapped indices show `unknown`. Check mappings after VPP restarts.
+
+The collector accepts one UDP source address and port per invocation.
+It reads fixed-width templates with IPv4 or IPv6 source, ingress interface,
+packet and octet deltas. Counts cover records received during the window;
+UDP loss and sampling can affect totals. This command does not configure
+the exporter. In a disposable lab, `scripts/irb-lab.py <test-binary> --ipfix`
+configures VPP flowprobe via the binary API and compares exported counts
+with routed IPv4 and IPv6 traffic in both directions on three isolated routers.
 
 ## QoS
 
 ```text
-set class-of-service traffic-control-profile WAN shaping-rate 1000000000
-set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set class-of-service traffic-control-profile WAN policing-rate 1000000
+set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service traffic-control-profile WAN mark-dscp 46
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 ```
 
-Use `arca show class-of-service` and `arca show interfaces` to inspect capabilities and profile bindings. The profile records intent only; it does not enforce a shaping rate.
+This example applies a single-rate output policer at 1 Mbit/s with a
+16,000-byte burst. VPP marks conforming IP packets EF and drops excess
+traffic. Omit `mark-dscp` to preserve DSCP; `0` explicitly clears it.
+Use multiples of 1,000 bit/s (64 kbit/s to 100 Gbit/s) and a burst of
+1,500 to 1,073,741,824 bytes, at least as large as the largest frame.
+
+Bind profiles to untagged routed physical interfaces. Each port has its own
+token bucket and counters, even when two ports share a profile. A change
+to a shared profile updates all its ports in one commit. Reserve VPP
+policers for arca. The API lists policers but cannot verify output attachments. Do not
+modify them externally. Updating the rate recreates the policer and resets
+its counters. Inspect bindings with `arca show class-of-service` and
+`arca show interfaces`; use `vppctl show policer` for packet counts.
+
+### AF_PACKET shaping and EF priority
+
+For a Linux-backed port, set `qdisc: true` in `hardware.yaml` **before**
+VPP creates the interface. The default bypasses Linux scheduling. Recreate
+an existing bypass port during a maintenance window; a daemon restart alone
+cannot change its socket flags.
+
+```yaml
+interfaces:
+  - { name: ge-0/0/1, pci: '0000:00:03.0', driver: af_packet, qdisc: true }
+```
+
+Use a separate profile without policing. This example shapes the combined
+egress traffic to 4 Mbit/s:
+
+```text
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set class-of-service traffic-control-profile EDGE shaping-rate 4000000
+set class-of-service traffic-control-profile EDGE scheduler-map linux-htb-ef
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile EDGE
+```
+
+The built-in map uses Linux HTB and FQ-CoDel after VPP forwarding. IPv4
+and IPv6 DSCP 46 (EF) use the priority class regardless of ECN. All other
+traffic uses the default class. Each reserves 25% of the rate; EF borrows
+first and either class can use idle capacity up to the full rate.
+
+Use `linux-htb` to choose the priority DSCP and both minimum rates. For
+example, reserve 1.6 Mbit/s for AF31 and 1.2 Mbit/s for everything else
+on the same 4 Mbit/s port:
+
+```text
+set class-of-service traffic-control-profile CUSTOM shaping-rate 4000000
+set class-of-service traffic-control-profile CUSTOM scheduler-map linux-htb
+set class-of-service traffic-control-profile CUSTOM priority-dscp 26
+set class-of-service traffic-control-profile CUSTOM priority-rate 1600000
+set class-of-service traffic-control-profile CUSTOM default-rate 1200000
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile CUSTOM
+```
+
+`priority-dscp` matches one codepoint (0–63) without rewriting it.
+Both reservations are required, each at least 64,000 bit/s in 1,000 bit/s
+steps. Their sum must fit within `shaping-rate` (1 Mbit/s to 1 Gbit/s in
+4,000 bit/s steps). The priority class borrows first. `forwarding-class`
+queue numbers and scheduler maps other than these two are configuration only.
+
+Reserve the Linux root qdisc for arca. Install `/usr/sbin/tc` with HTB,
+FQ-CoDel and flower support. The scheduler persists across daemon restarts;
+changing a rate or the classifier rebuilds the tree and resets counters.
+Inspect the Linux netdev with `tc -s qdisc show dev <netdev>` (`a710:`
+priority, `a720:` default).
+`arca show class-of-service` reports `linux-htb` for a committed binding.

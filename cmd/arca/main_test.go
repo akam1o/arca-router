@@ -1098,8 +1098,8 @@ func TestFormatClassOfServicePreflightWarnsOnCapabilityGaps(t *testing.T) {
 		"policer: no",
 		"counters: yes",
 		"warning: capability detection error: capability probe failed",
-		"warning: queue scheduler is unavailable; output QoS remains intent-only",
-		"warning: policer is unavailable; traffic policing remains intent-only",
+		"warning: queue scheduler is unavailable; shaping and queue scheduling remain intent-only",
+		"warning: policer is unavailable; binding a policing-rate profile will fail",
 		"diagnostic: scheduler unsupported",
 	} {
 		if !strings.Contains(got, want) {
@@ -1171,7 +1171,7 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 		"upgrade preflight:",
 		"running config: version 7",
 		"running validation: ok",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x",
 		"datastore schema guard: SQLite schema 1-2 accepted",
 		"rollback archive: latest commit 12345678 available",
 		"rollback archive validation: ok",
@@ -1195,8 +1195,8 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	got := strings.Join(upgradeCompatibilityPreflightLines(), "\n")
 	for _, want := range []string{
-		"compatibility phase: v0.14.x VPP 26.10",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x",
+		"compatibility phase: v0.15.x VPP 26.10",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x",
 		"unsupported direct upgrades: v0.9.x and older",
 		"API compatibility: arca.router.v1, arca.telemetry.v1",
 		"datastore schema guard: SQLite schema 1-2 accepted",

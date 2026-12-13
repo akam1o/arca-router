@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"sort"
 	"strings"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
+	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/device"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
@@ -208,6 +210,14 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 	if err := p.validateEVPNChanges(diff); err != nil {
 		return err
 	}
+	if diff.IPFIXChanged {
+		if err := diff.NewConfig.ToLegacyConfig().ValidateIPFIX(); err != nil {
+			return err
+		}
+		if _, ok := p.client.(pkgvpp.IPFIXClient); !ok {
+			return errors.New("VPP IPFIX unavailable")
+		}
+	}
 	if hasEthernet(diff.OldConfig) || hasEthernet(diff.NewConfig) {
 		if err := checkEthernetChange(diff); err != nil {
 			return err
@@ -226,8 +236,17 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 		}
 	}
 	if diff.ClassOfServiceChanged {
-		if _, err := classOfServiceBindingMap(diff.NewClassOfService); err != nil {
+		bindings, err := classOfServiceBindingMap(diff.NewClassOfService)
+		if err != nil {
 			return err
+		}
+		for name, profile := range bindings {
+			if config.UsesHTB(profile.SchedulerMap) {
+				hw := p.getHardwareConfig(name)
+				if hw == nil || hw.Driver != "af_packet" || !hw.QDisc {
+					return fmt.Errorf("%s requires af_packet with qdisc: true on %s", profile.SchedulerMap, name)
+				}
+			}
 		}
 	}
 
@@ -364,6 +383,11 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
+	if diff.IPFIXChanged {
+		if err := p.applyIPFIX(ctx, diff, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, fmt.Errorf("update IPFIX: %w", err), rollbackOps)
+		}
+	}
 	// 4. Apply class-of-service profile bindings before interfaces are removed.
 	if diff.ClassOfServiceChanged {
 		if err := p.applyClassOfServiceChanges(ctx, diff.OldClassOfService, diff.NewClassOfService, &rollbackOps); err != nil {
@@ -400,12 +424,42 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
-	if ether {
+	if ether || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps
 		p.checkpointCounters(ctx)
 	}
 	p.updateLCPReconciliationLocked(ctx)
 	return nil
+}
+
+func (p *VPPPlugin) applyIPFIX(ctx context.Context, diff *engine.ConfigDiff, undo *[]func(context.Context) error) error {
+	c, ok := p.client.(pkgvpp.IPFIXClient)
+	if !ok {
+		return errors.New("IPFIX unavailable")
+	}
+	var bindings [2]pkgvpp.IPFIXBinding
+	for n, cfg := range []*model.RouterConfig{diff.OldConfig, diff.NewConfig} {
+		if f := cfg.IPFIX; f != nil {
+			ports := make(map[uint32]string, len(f.Interfaces))
+			for name, family := range f.Interfaces {
+				idx := p.ifaceIndex[name]
+				if idx == 0 || ports[idx] != "" {
+					return fmt.Errorf("missing or duplicate IPFIX interface %s", name)
+				}
+				ports[idx] = family
+			}
+			bindings[n] = pkgvpp.IPFIXBinding{Source: f.Source, Collector: f.Collector, Port: f.Port, Interfaces: ports}
+		}
+	}
+	old, next := bindings[0], bindings[1]
+	changed, err := c.ChangeIPFIX(ctx, old, next, p.resumeEVPN && len(old.Interfaces) == 0)
+	if changed {
+		*undo = append(*undo, func(ctx context.Context) error {
+			_, err := c.ChangeIPFIX(ctx, next, old, false)
+			return err
+		})
+	}
+	return err
 }
 
 // RollbackChanges undoes previously applied VPP changes.
@@ -746,6 +800,7 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 	vppIface, err := p.client.CreateInterface(ctx, &pkgvpp.CreateInterfaceRequest{
 		Type:           ifaceType,
 		DeviceInstance: deviceInstance,
+		QDisc:          hw.QDisc,
 		PCIAddress:     hw.PCI,
 		Name:           name,
 		NumRxQueues:    1,
@@ -950,13 +1005,65 @@ func (p *VPPPlugin) applyClassOfServiceChanges(ctx context.Context, oldCoS, newC
 		return fmt.Errorf("new class-of-service: %w", err)
 	}
 
+	policies := func(bindings map[string]pkgvpp.QoSProfile) (pkgvpp.OutputPolicies, error) {
+		out := pkgvpp.OutputPolicies{}
+		for name, profile := range bindings {
+			if profile.PolicingRate == 0 {
+				continue
+			}
+			idx := p.ifaceIndex[name]
+			if idx == 0 || out[idx].PolicingRate != 0 {
+				return nil, fmt.Errorf("missing or duplicate policer interface %s", name)
+			}
+			out[idx] = profile.OutputPolicer
+		}
+		return out, nil
+	}
+	old, err := policies(oldBindings)
+	if err != nil {
+		return err
+	}
+	next, err := policies(newBindings)
+	if err != nil {
+		return err
+	}
+	if !maps.Equal(old, next) {
+		c, ok := p.client.(pkgvpp.PolicerClient)
+		if !ok {
+			return errors.New("output policing unavailable")
+		}
+		undo, err := c.ChangePolicers(ctx, old, next, p.resumeEVPN)
+		if err != nil {
+			return err
+		}
+		if undo != nil && rollback != nil {
+			*rollback = append(*rollback, undo)
+		}
+	}
 	for _, change := range classOfServiceBindingChanges(oldBindings, newBindings) {
 		swIfIndex, ok := p.ifaceIndex[change.name]
 		if !ok {
-			if change.newSet {
+			if change.newSet || config.UsesHTB(change.oldProfile.SchedulerMap) {
 				return fmt.Errorf("interface %s not found in VPP", change.name)
 			}
 			continue
+		}
+		if from, to := htbPlan(change.oldProfile), htbPlan(change.newProfile); from != to {
+			iface, err := p.client.GetInterface(ctx, swIfIndex)
+			if err != nil {
+				return err
+			}
+			if !iface.QDisc || !strings.HasPrefix(iface.Name, "host-") {
+				return fmt.Errorf("recreate %s with AF_PACKET qdisc enabled", change.name)
+			}
+			port := tcPort(strings.TrimPrefix(iface.Name, "host-"))
+			changed, err := port.change(ctx, from, to, p.resumeEVPN || p.replayAccess != nil)
+			if err != nil {
+				return fmt.Errorf("scheduler on %s: %w", change.name, err)
+			}
+			if changed && rollback != nil {
+				*rollback = append(*rollback, func(ctx context.Context) error { _, err := port.change(ctx, to, from, false); return err })
+			}
 		}
 		if change.newSet {
 			if err := p.client.SetQoSProfile(ctx, swIfIndex, change.newProfile); err != nil {
@@ -1014,6 +1121,9 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 		if profileCfg == nil {
 			return nil, fmt.Errorf("interface %s: output traffic-control-profile %q not found", name, profileName)
 		}
+		if err := profileCfg.ValidateScheduler(profileCfg.SchedulerMap, profileCfg.ShapingRate, profileCfg.PolicingRate); err != nil {
+			return nil, err
+		}
 		bindings[name] = classOfServiceQoSProfile(profileName, profileCfg, cfg.ForwardingClasses)
 	}
 	return bindings, nil
@@ -1021,9 +1131,11 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 
 func classOfServiceQoSProfile(name string, profile *model.TrafficControlProfile, forwardingClasses map[string]*model.ForwardingClass) pkgvpp.QoSProfile {
 	result := pkgvpp.QoSProfile{
-		Name:         name,
-		ShapingRate:  profile.ShapingRate,
-		SchedulerMap: profile.SchedulerMap,
+		Name:          name,
+		ShapingRate:   profile.ShapingRate,
+		OutputPolicer: profile.OutputPolicer,
+		SchedulerMap:  profile.SchedulerMap,
+		HTBClasses:    profile.HTBClasses,
 	}
 
 	classNames := make([]string, 0, len(forwardingClasses))
@@ -1076,7 +1188,7 @@ func classOfServiceBindingChanges(oldBindings, newBindings map[string]pkgvpp.QoS
 }
 
 func qosProfileEqual(a, b pkgvpp.QoSProfile) bool {
-	if a.Name != b.Name || a.ShapingRate != b.ShapingRate || a.SchedulerMap != b.SchedulerMap || len(a.Queues) != len(b.Queues) {
+	if a.Name != b.Name || a.HTBClasses != b.HTBClasses || a.OutputPolicer != b.OutputPolicer || a.ShapingRate != b.ShapingRate || a.SchedulerMap != b.SchedulerMap || len(a.Queues) != len(b.Queues) {
 		return false
 	}
 	for i := range a.Queues {

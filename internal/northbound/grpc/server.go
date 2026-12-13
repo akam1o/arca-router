@@ -1146,7 +1146,18 @@ func (s *Server) GetClassOfService(ctx context.Context) (*ClassOfServiceInfo, er
 	}
 
 	cos := cfg.ClassOfService
-	info.EnforcementStatus = classOfServiceEnforcementIntentOnly
+	info.EnforcementStatus = cos.EnforcementStatus()
+	policed := cos.PolicedProfiles()
+	shaped := cos.ShapedProfiles()
+	status := func(name string) string {
+		if shaped[name] {
+			return "linux-htb"
+		}
+		if policed[name] {
+			return "output-policing"
+		}
+		return classOfServiceEnforcementIntentOnly
+	}
 
 	for _, name := range sortedForwardingClassNames(cos.ForwardingClasses) {
 		fc := cos.ForwardingClasses[name]
@@ -1165,10 +1176,12 @@ func (s *Server) GetClassOfService(ctx context.Context) (*ClassOfServiceInfo, er
 			continue
 		}
 		info.TrafficControlProfiles = append(info.TrafficControlProfiles, ClassOfServiceTrafficControlProfileInfo{
-			Name:              name,
-			ShapingRate:       profile.ShapingRate,
-			SchedulerMap:      profile.SchedulerMap,
-			EnforcementStatus: classOfServiceEnforcementIntentOnly,
+			Name:         name,
+			ShapingRate:  profile.ShapingRate,
+			PolicingRate: profile.PolicingRate, BurstSize: profile.BurstSize, MarkDSCP: profile.MarkDSCP,
+			SchedulerMap: profile.SchedulerMap,
+			PriorityDSCP: profile.PriorityDSCP, PriorityRate: profile.PriorityRate, DefaultRate: profile.DefaultRate,
+			EnforcementStatus: status(name),
 		})
 	}
 
@@ -1180,7 +1193,7 @@ func (s *Server) GetClassOfService(ctx context.Context) (*ClassOfServiceInfo, er
 		info.Interfaces = append(info.Interfaces, ClassOfServiceInterfaceInfo{
 			Name:                        name,
 			OutputTrafficControlProfile: iface.OutputTrafficControlProfile,
-			EnforcementStatus:           classOfServiceEnforcementIntentOnly,
+			EnforcementStatus:           status(iface.OutputTrafficControlProfile),
 		})
 	}
 
@@ -1788,6 +1801,12 @@ func replacementPrefixes(path []string) []string {
 			return nil
 		}
 	}
+	if len(path) >= 4 && path[0] == "forwarding-options" && path[1] == "ipfix" {
+		if path[2] == "interface" {
+			return prefix(4)
+		}
+		return prefix(3)
+	}
 	if len(path) >= 4 && path[0] == "class-of-service" {
 		switch path[1] {
 		case "forwarding-class":
@@ -1797,7 +1816,7 @@ func replacementPrefixes(path []string) []string {
 		case "traffic-control-profile":
 			if len(path) >= 4 {
 				switch path[3] {
-				case "shaping-rate", "scheduler-map":
+				case "shaping-rate", "scheduler-map", "policing-rate", "burst-size", "mark-dscp", "priority-dscp", "priority-rate", "default-rate":
 					return prefix(4)
 				}
 			}

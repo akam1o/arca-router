@@ -1,17 +1,18 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.14.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.15.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.14 supports direct, preflighted upgrades from:
+v0.15 supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
 - v0.12.x
 - v0.13.x
+- v0.14.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.14.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.15.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -20,7 +21,11 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.14 retains the v0.13 SQLite schema (2) and VPP 26.10. Enable the VPP
+v0.15 retains SQLite schema 2 and VPP 26.10. Enable `flowprobe` for IPFIX
+and `policer` for output policing. Review the [scheduler prerequisites](configuration/advanced.md#qos)
+if using `linux-htb` or `linux-htb-ef`, which now select active schedulers.
+Remove managed traffic policies and export settings before downgrading.
+Enable the VPP
 `lacp` and `acl` plugins before configuring their features. Keep a pre-upgrade
 backup: v0.13 cannot enforce v0.14 firewall rules. Restore the matching
 configuration and database before bringing an older daemon back into service.
@@ -35,7 +40,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.14.0-*.deb
+  ./arca-router_0.15.0-*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -68,6 +73,66 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. `mgmtd` is not used. `frr-pythontools` is required on Debian; on RHEL `frr-reload.py` ships with the `frr` package. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
+
+## Traffic management lab (v0.15 development)
+
+Three isolated VPP routers per host ran `scripts/irb-lab.py` with `--ipfix`.
+Each monitored two dual-stack ingress ports. Five echo requests and five
+replies per family matched the IPv4 and IPv6 ingress counters and the
+decoded IPFIX records (180 packets, 18,000 octets across nine routers).
+No data sets remained unresolved. The lab also switched to IPv4-only on
+one port and IPv6-only on the other, then removed and restored one probe.
+
+A separate UDP run sent 1,000 packets per router after rolling back to a
+1 Mbit/s output policy with a 16,000-byte burst. Every received packet
+carried DSCP 46. Receiver totals matched VPP conform and violate counters.
+
+| Host | Received | Dropped as excess |
+| --- | ---: | ---: |
+| Debian 12 | 425 | 2,575 |
+| Debian 13 | 422 | 2,578 |
+| AlmaLinux 10 | 420 | 2,580 |
+
+On Debian 13 the candidate daemon reopened the SQLite datastore written
+by the SHA256-verified v0.14.0 DEB daemon. The isolated TAP test received
+IPFIX data and verified distinct DSCP values (46 and 18) on two ports
+after `rollback 1`, daemon SIGKILL and restart, replacement of VPP with
+different interface indices, and a cold start of both processes. This
+tests datastore compatibility, not package installation. FRR was simulated.
+
+The initial `linux-htb-ef` test routed traffic through VPP to
+an AF_PACKET veth with Linux HTB and FQ-CoDel. On each of the nine routers,
+IPv4 and IPv6 ran separately. Each four-second run offered 8 Mbit/s of
+UDP payload per class (4,000 datagrams of 1,000 bytes) to a 4 Mbit/s link.
+The receiver used the sender's monotonic clock for one-way latency.
+
+| Class | Received | Lost | Mean payload rate | Range of per-run p95 |
+| --- | ---: | ---: | ---: | ---: |
+| EF (DSCP 46, ECN 2) | 25,702 | 46,298 | 2.856 Mbit/s | 6.49–12.38 ms |
+| Default (DSCP 0) | 8,670 | 63,330 | 0.963 Mbit/s | 18.41–37.67 ms |
+
+In all 18 runs, receiver losses matched each leaf qdisc's drop counter.
+The test rejected an existing foreign qdisc, adopted a matching tree,
+rolled an 8 Mbit/s change back to 4 Mbit/s and checked forwarding after
+removal. These measurements cover virtual links, not hardware queues.
+
+The current `scripts/irb-lab.py <test-binary> --htb` repeats the load with
+simultaneous dual-stack IPFIX export and a custom `linux-htb` profile.
+The 4 Mbit/s link reserves 1.6 Mbit/s for DSCP 26 and 1.2 Mbit/s for the
+default class. Each class uses a distinct source per family. The collector
+accounted for all 144,000 ingress packets (149,472,000 IP octets) before
+egress shaping. Receiver losses matched the two qdisc drop counters in all
+18 runs. Payload rates exclude headers.
+
+| Class | Received | Lost | Mean payload rate | Range of per-run p95 |
+| --- | ---: | ---: | ---: | ---: |
+| AF31 (DSCP 26, ECN 2) | 23,994 | 48,006 | 2.666 Mbit/s | 6.85–8.42 ms |
+| Default (DSCP 0) | 10,391 | 61,609 | 1.155 Mbit/s | 19.86–33.95 ms |
+
+On Debian 13, `scripts/evpn-crash-lab.py` used a private PCI lookup for a
+veth pair. The real daemon created the AF_PACKET port, changed DSCP 26 to
+34 and rolled it back. The Linux scheduler continued counting echo replies
+after daemon SIGKILL, VPP replacement and restart of both processes.
 
 ## Ethernet lab (v0.14.0 candidate)
 
@@ -122,7 +187,13 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
   from zebra. With `access-interface` it also provisions the kernel VNI
   and advertises MACs learned on that VPP port. Paired access and L3 VNIs
   support dual-stack symmetric IRB over an IPv4 underlay.
-- **Class-of-service**: remains intent-only.
+- **Class-of-service**: v0.14.x stores intent only. v0.15 supports
+  [output policing and DSCP marking](configuration/advanced.md#qos)
+  with the VPP policer plugin. AF_PACKET ports with Linux scheduling enabled
+  also support the fixed `linux-htb-ef` and configurable `linux-htb` maps.
+  VPP's [hardware traffic management framework](https://github.com/FDio/vpp/blob/master/src/vnet/tm/FEATURE.yaml)
+  requires a driver implementation. The presence of `tm_sys` API messages
+  alone does not establish device support.
 
 ## Deferred Gates
 

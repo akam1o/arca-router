@@ -5,6 +5,8 @@ released features and fixes.
 
 ## Pending validation
 
+- [Physical NIC backlog](docs/physical-nic-lab.md): batch the IPFIX congestion
+  test and native VPP traffic management evaluation when hardware is available.
 - Recheck IPv6 output ACLs on EL10 with a reduced VPP plugin set after
   the `ip6-punt-acl` crash is resolved. See the [lab results](docs/compatibility.md#ethernet-lab-v0140-candidate).
 
@@ -13,14 +15,6 @@ released features and fixes.
 These versions describe the proposed sequence. Each milestone includes a
 forwarding test so that configuration support can be distinguished from
 working dataplane behavior.
-
-### v0.15.0 - Traffic Management and Visibility
-
-- Apply `class-of-service` intent in VPP: classification, DSCP marking,
-  policing, shaping and priority queues.
-- Export IPFIX flow records and show top talkers by interface and VRF.
-- **Verify:** Saturate a link with competing flows, measure throughput,
-  drops and latency per class, and compare exported records with counters.
 
 ### v0.16.0 - Internet Edge
 

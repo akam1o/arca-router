@@ -1,6 +1,14 @@
 # Changelog
 
-## v0.14.0 - Ethernet and firewall filters (current)
+## v0.15.0 - Traffic management and visibility (current)
+
+- **IPFIX**: export per-packet IPv4 and IPv6 records from multiple untagged ingress ports over IPv4. Rank sources by domain, ingress and VRF with `arca show top-talkers`.
+- **Policing**: apply independent VPP output policers, optionally mark conforming traffic with DSCP and drop excess packets. Reserve the VPP policer pool for arca.
+- **Shaping**: opt in to Linux HTB and FQ-CoDel on AF_PACKET ports with `qdisc: true`. Use the EF preset or select a priority DSCP and reserve bandwidth for both classes. See the [configuration guide](docs/configuration/advanced.md#qos).
+- **Upgrade**: direct upgrades from v0.14.x retain SQLite schema 2 and VPP 26.10. Review existing scheduler maps named `linux-htb` or `linux-htb-ef` before upgrading: these names now select active schedulers. Other maps remain intent-only.
+- **Validation**: [virtual lab results](docs/compatibility.md#traffic-management-lab-v015-development) cover competing flows, export, rollback and process recovery. Physical NIC qualification and native hardware scheduling are deferred.
+
+## v0.14.0 - Ethernet and firewall filters
 
 - **EVPN access**: share a trunk across VNIs using exact 802.1Q or QinQ tag stacks. Access tags are removed on ingress and restored on egress. Untagged access remains dedicated.
 - **Routed Ethernet**: bind tagged logical units on physical ports or active/passive LACP aggregates to a VRF. Prepare free VLAN tags before cutover and roll mode-only changes one member at a time on multi-member aggregates.

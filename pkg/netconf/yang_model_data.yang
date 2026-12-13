@@ -712,6 +712,12 @@ module arca-router {
         leaf name {
           type string;
         }
+        leaf policing-rate { type uint64 { range "64000..100000000000"; } units "bits/second"; }
+        leaf burst-size { type uint64 { range "1500..1073741824"; } units "bytes"; }
+        leaf mark-dscp { type uint8 { range "0..63"; } }
+        leaf priority-dscp { type uint8 { range "0..63"; } }
+        leaf priority-rate { type uint64 { range "64000..1000000000"; } units "bits/second"; }
+        leaf default-rate { type uint64 { range "64000..1000000000"; } units "bits/second"; }
         leaf shaping-rate {
           type uint64;
         }
@@ -762,6 +768,26 @@ module arca-router {
   // ==================================================================
   // IETF Interfaces Extension (Augmentation)
   // ==================================================================
+
+  container forwarding-options {
+    container ipfix {
+      presence "Enable ingress flow export.";
+      must "interface or observation";
+      leaf-list interface { type string; description "IPv4 ingress ports."; }
+      list observation {
+        key "name";
+        must "not(name = ../interface)";
+        leaf name { type string; }
+        leaf family {
+          type enumeration { enum inet; enum inet6; enum dual; }
+          mandatory true;
+        }
+      }
+      leaf source-address { type string; mandatory true; }
+      leaf collector-address { type string; mandatory true; }
+      leaf collector-port { type uint16 { range "1..65535"; } default 4739; }
+    }
+  }
 
   container firewall {
     list filter {
