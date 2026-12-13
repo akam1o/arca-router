@@ -116,6 +116,7 @@ Show subcommands:
   top-talkers --listen IP:port --exporter IP [--duration 30s] [--limit 10]
                               Rank IPFIX sources by ingress and VRF
   interfaces                  Show interface status
+  nat44 pool|sessions         Show active NAT44 translations and per-address totals
   interfaces <name>           Show specific interface details
   routing-instances [name]    Show routing-instance table mapping
   routes [prefix <cidr>] [protocol <proto>] Show route status
@@ -352,6 +353,12 @@ func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFl
 		fmt.Println(text)
 		return ExitSuccess
 
+	case "nat44":
+		if err := showNAT44(ctx, client, args[1:]); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			return ExitOperationError
+		}
+		return ExitSuccess
 	case "interfaces":
 		nameFilter := ""
 		if len(args) > 1 {

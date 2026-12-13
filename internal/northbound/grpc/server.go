@@ -1824,6 +1824,9 @@ func replacementPrefixes(path []string) []string {
 			return nil
 		}
 	}
+	if len(path) >= 4 && path[0] == "forwarding-options" && path[1] == "nat44" && path[2] != "pool-address" {
+		return prefix(3)
+	}
 	if len(path) >= 4 && path[0] == "forwarding-options" && path[1] == "ipfix" {
 		if path[2] == "interface" {
 			return prefix(4)

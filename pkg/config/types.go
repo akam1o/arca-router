@@ -3,6 +3,7 @@ package config
 // Config represents the complete router configuration
 type Config struct {
 	IPFIX    *IPFIX   `json:"ipfix,omitempty"`
+	NAT44    *NAT44   `json:"nat44,omitempty"`
 	Firewall Firewall `json:"firewall,omitempty"`
 	// System holds system-level configuration
 	System *SystemConfig `json:"system,omitempty"`

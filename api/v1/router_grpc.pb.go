@@ -800,6 +800,7 @@ var SessionService_ServiceDesc = grpc.ServiceDesc{
 
 const (
 	StateService_GetInterfaces_FullMethodName        = "/arca.router.v1.StateService/GetInterfaces"
+	StateService_GetNAT44_FullMethodName             = "/arca.router.v1.StateService/GetNAT44"
 	StateService_GetRoutes_FullMethodName            = "/arca.router.v1.StateService/GetRoutes"
 	StateService_GetBGPNeighbors_FullMethodName      = "/arca.router.v1.StateService/GetBGPNeighbors"
 	StateService_GetOSPFNeighbors_FullMethodName     = "/arca.router.v1.StateService/GetOSPFNeighbors"
@@ -825,6 +826,7 @@ const (
 type StateServiceClient interface {
 	// GetInterfaces returns interface operational state.
 	GetInterfaces(ctx context.Context, in *GetInterfacesRequest, opts ...grpc.CallOption) (*GetInterfacesResponse, error)
+	GetNAT44(ctx context.Context, in *GetNAT44Request, opts ...grpc.CallOption) (*GetNAT44Response, error)
 	// GetRoutes returns the routing table.
 	GetRoutes(ctx context.Context, in *GetRoutesRequest, opts ...grpc.CallOption) (*GetRoutesResponse, error)
 	// GetBGPNeighbors returns BGP neighbor state.
@@ -881,6 +883,16 @@ func (c *stateServiceClient) GetInterfaces(ctx context.Context, in *GetInterface
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetInterfacesResponse)
 	err := c.cc.Invoke(ctx, StateService_GetInterfaces_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *stateServiceClient) GetNAT44(ctx context.Context, in *GetNAT44Request, opts ...grpc.CallOption) (*GetNAT44Response, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetNAT44Response)
+	err := c.cc.Invoke(ctx, StateService_GetNAT44_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -1051,6 +1063,7 @@ func (c *stateServiceClient) GetSystemInfo(ctx context.Context, in *GetSystemInf
 type StateServiceServer interface {
 	// GetInterfaces returns interface operational state.
 	GetInterfaces(context.Context, *GetInterfacesRequest) (*GetInterfacesResponse, error)
+	GetNAT44(context.Context, *GetNAT44Request) (*GetNAT44Response, error)
 	// GetRoutes returns the routing table.
 	GetRoutes(context.Context, *GetRoutesRequest) (*GetRoutesResponse, error)
 	// GetBGPNeighbors returns BGP neighbor state.
@@ -1105,6 +1118,9 @@ type UnimplementedStateServiceServer struct{}
 
 func (UnimplementedStateServiceServer) GetInterfaces(context.Context, *GetInterfacesRequest) (*GetInterfacesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetInterfaces not implemented")
+}
+func (UnimplementedStateServiceServer) GetNAT44(context.Context, *GetNAT44Request) (*GetNAT44Response, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetNAT44 not implemented")
 }
 func (UnimplementedStateServiceServer) GetRoutes(context.Context, *GetRoutesRequest) (*GetRoutesResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetRoutes not implemented")
@@ -1186,6 +1202,24 @@ func _StateService_GetInterfaces_Handler(srv interface{}, ctx context.Context, d
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(StateServiceServer).GetInterfaces(ctx, req.(*GetInterfacesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StateService_GetNAT44_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetNAT44Request)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StateServiceServer).GetNAT44(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StateService_GetNAT44_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StateServiceServer).GetNAT44(ctx, req.(*GetNAT44Request))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -1470,6 +1504,10 @@ var StateService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetInterfaces",
 			Handler:    _StateService_GetInterfaces_Handler,
+		},
+		{
+			MethodName: "GetNAT44",
+			Handler:    _StateService_GetNAT44_Handler,
 		},
 		{
 			MethodName: "GetRoutes",

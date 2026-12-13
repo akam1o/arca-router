@@ -253,6 +253,9 @@ func (f *fakeInteractiveClient) GetRouteText(ctx context.Context, protoFilter, a
 	return f.routeText, nil
 }
 
+func (f *fakeInteractiveClient) GetNAT44(context.Context, bool) (*grpcclient.NAT44Info, error) {
+	return &grpcclient.NAT44Info{}, nil
+}
 func (f *fakeInteractiveClient) GetOriginValidation(context.Context, string, uint32) (string, error) {
 	return "valid", nil
 }

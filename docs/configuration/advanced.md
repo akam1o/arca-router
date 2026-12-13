@@ -160,6 +160,38 @@ changing the VLAN ID, LACP mode and membership in a VRF, `rollback 1`,
 daemon SIGKILL and replacement of VPP with changed interface indices. It
 also checks received IPFIX data and DSCP values on two independent ports.
 
+## Dynamic source NAT44
+
+Use VPP's `nat_plugin.so` (NAT44-ED) on two different untagged unit 0
+ports in the default routing table. The outside address pool must contain
+1–64 unused IPv4 addresses on the outside subnet. Reserve the NAT44-ED
+plugin for arca. Dynamic translations are endpoint-dependent: send traffic
+from the inside first, then test the reply from that same remote endpoint.
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.1/24
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set forwarding-options nat44 inside-interface ge-0/0/0
+set forwarding-options nat44 outside-interface ge-0/0/1
+set forwarding-options nat44 pool-address 198.51.100.10
+set forwarding-options nat44 session-limit 4096
+set forwarding-options nat44 udp-timeout 300
+```
+
+The last two lines show defaults. The limit is per VPP thread (1–65,536);
+the UDP idle timeout is in seconds (1–86,400). Changing NAT44 settings
+recreates the plugin configuration and clears sessions. Rollback restores
+configuration only.
+
+```bash
+arca show nat44 pool
+arca show nat44 sessions
+```
+
+Pool counters sum active dynamic sessions, so totals can fall on expiry.
+The session view shows up to 256 translations, including the original,
+translated and remote endpoints, IP protocol number and idle time.
+
 ## IPFIX top talkers
 
 Configure the exporter on the router with the VPP flowprobe plugin enabled:

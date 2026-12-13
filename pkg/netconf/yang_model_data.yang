@@ -782,6 +782,19 @@ module arca-router {
   // ==================================================================
 
   container forwarding-options {
+    container nat44 {
+      presence "Enable dynamic source NAT44-ED in the default table.";
+      leaf inside-interface { type string; mandatory true; }
+      leaf outside-interface { type string; mandatory true; }
+      leaf-list pool-address {
+        type string;
+        min-elements 1;
+        max-elements 64;
+        ordered-by user;
+      }
+      leaf session-limit { type uint32 { range "1..65536"; } default 4096; }
+      leaf udp-timeout { type uint32 { range "1..86400"; } units "seconds"; default 300; }
+    }
     container ipfix {
       presence "Enable ingress flow export.";
       must "interface or observation";

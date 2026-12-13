@@ -89,6 +89,9 @@ func (p *Parser) parseStatement(config *Config) error {
 
 	switch keyword {
 	case "forwarding-options":
+		if p.current.Value == "nat44" {
+			return p.parseNAT44(config)
+		}
 		return p.parseIPFIX(config)
 	case "firewall":
 		return p.parseFirewall(config)

@@ -112,6 +112,29 @@ sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-router
 
 隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、VRF 内の VLAN ID・LACP モード・メンバーの一括変更と `rollback 1`、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。IPFIX データの受信と 2 ポートの DSCP 値も確認します。
 
+## 動的送信元 NAT44
+
+VPP の `nat_plugin.so`（NAT44-ED）を使用し、デフォルト経路表に属する異なる 2 ポートのタグなし unit 0 を指定します。プールには外側サブネットの未使用 IPv4 アドレスを 1～64 個指定します。NAT44-ED は arca 専用にしてください。変換は通信相手ごとに管理されるため、まず内側から送信し、同じ相手からの応答が戻ることを確認します。
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.1/24
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set forwarding-options nat44 inside-interface ge-0/0/0
+set forwarding-options nat44 outside-interface ge-0/0/1
+set forwarding-options nat44 pool-address 198.51.100.10
+set forwarding-options nat44 session-limit 4096
+set forwarding-options nat44 udp-timeout 300
+```
+
+最後の 2 行は既定値です。セッション上限は VPP スレッドごとに 1～65,536、UDP の無通信タイムアウトは 1～86,400 秒です。NAT44 設定を変更するとプラグイン設定を再構築し、セッションを消去します。ロールバックで復元できるのは設定のみです。
+
+```bash
+arca show nat44 pool
+arca show nat44 sessions
+```
+
+プールの統計は有効な動的セッションの合計で、期限切れにより減少します。セッション一覧では変換前・変換後・通信相手のアドレスとポート、IP プロトコル番号、無通信時間を最大 256 件表示します。
+
 ## IPFIX の上位送信元
 
 ルーター側で VPP の flowprobe プラグインを有効にし、次のように送信先を設定します。

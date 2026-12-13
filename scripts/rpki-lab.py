@@ -1,4 +1,4 @@
-"""Isolated BGP labs: TestRPKILab or --flowspec in private mount/PID/net namespaces."""
+"""TestRPKILab, --flowspec or --nat44 in private mount/PID/net namespaces."""
 
 import contextlib
 import grp
@@ -97,14 +97,17 @@ def start_router(stack):
     sp.run(["mount", "-t", "tmpfs", "tmpfs", "/dev/shm"], check=True)
     sp.run(["mount", "-t", "tmpfs", "tmpfs", "/tmp"], check=True)
     sp.run(["mount", "-t", "sysfs", "sysfs", "/sys"], check=True)
+    extra = "plugin nat_plugin.so { enable }" if nat44 else ""
     (root / "startup.conf").write_text(f"""unix {{ nodaemon nosyslog runtime-dir {root} cli-listen {root}/cli pidfile {root}/vpp.pid }}
 api-segment {{ prefix {root.name} }}
 socksvr {{ socket-name {root}/pending }}
 statseg {{ socket-name {root}/stats }}
 buffers {{ buffers-per-numa 4096 page-size 4K }}
-plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} plugin policer_plugin.so {{ enable }} }}
+plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugin tap_plugin.so {{ enable }} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so {{ enable }} plugin policer_plugin.so {{ enable }} {extra} }}
 """)
-    (root / "hardware.yaml").write_text("interfaces:\n  - { name: ge-0/0/0, pci: '0000:00:01.0', driver: af_packet }\n")
+    taps = ["spare", "external"] if nat44 else ["spare"]
+    (root / "hardware.yaml").write_text("interfaces:\n" + "".join(
+        f"  - {{ name: ge-0/0/{i}, pci: '0000:00:0{i+1}.0', driver: af_packet }}\n" for i in range(len(taps))))
     (root / "router.conf").write_text("set routing-options router-id 192.0.2.1\n")
 
     def wait(proc, socket_name):
@@ -121,8 +124,9 @@ plugins {{ plugin default {{ disable }} plugin ping_plugin.so {{ enable }} plugi
         wait(vpp, "pending")
         wait(vpp, "cli")
         vppctl = ["vppctl", "-s", root / "cli"]
-        tap = sp.check_output(vppctl + ["create", "tap", "host-if-name", "spare"], text=True).strip()
-        sp.run(vppctl + ["set", "interface", "tag", tap, "pci=0000:00:01.0"], check=True)
+        for i, name in enumerate(taps):
+            tap = sp.check_output(vppctl + ["create", "tap", "host-if-name", name], text=True).strip()
+            sp.run(vppctl + ["set", "interface", "tag", tap, f"pci=0000:00:0{i+1}.0"], check=True)
         (root / "pending").rename(root / "api")
         return vpp
 
@@ -394,6 +398,140 @@ exit
         print("PASS FlowSpec", change, "allowed", allowed, "static denies", denied, flush=True)
 
 
+def exercise_nat44(stack, cli, restart):
+    def commit(commands):
+        result = sp.run(cli, input=f"configure\n{commands}\ncommit and-quit\nexit\n",
+                        capture_output=True, text=True, timeout=25)
+        if "commit complete" not in result.stdout or "Error:" in result.stderr:
+            raise RuntimeError((result.stdout, result.stderr))
+
+    def show(name):
+        out = sp.check_output(cli + ["show", "nat44", name], text=True, stderr=sp.STDOUT)
+        print(out, flush=True)
+        return out
+
+    commit("""set interfaces ge-0/0/0 unit 0 family inet address 10.0.0.1/24
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
+set forwarding-options nat44 inside-interface ge-0/0/0
+set forwarding-options nat44 outside-interface ge-0/0/1
+set forwarding-options nat44 pool-address 198.51.100.10
+set forwarding-options nat44 session-limit 64
+set forwarding-options nat44 udp-timeout 8""")
+    hosts = []
+    for dev, addr in [("spare", "10.0.0.2"), ("external", "198.51.100.2")]:
+        proc = stack.enter_context(process(["unshare", "-n", "cat"], stdin=sp.PIPE, stdout=sp.PIPE))
+        proc.stdin.write(b"ready\n")
+        proc.stdin.flush()
+        assert proc.stdout.readline() == b"ready\n"
+        sp.run(["ip", "link", "set", dev, "netns", str(proc.pid)], check=True)
+        ns = ["nsenter", "-t", str(proc.pid), "-n"]
+        hosts.append(ns)
+        sp.run(ns + ["ip", "link", "set", dev, "up"], check=True)
+        sp.run(ns + ["ip", "addr", "add", addr + "/24", "dev", dev], check=True)
+    sp.run(hosts[0] + ["ip", "route", "add", "default", "via", "10.0.0.1"], check=True)
+    server = stack.enter_context(process(hosts[1] + [sys.executable, "-u", "-c", """
+import socket
+s = socket.socket(type=socket.SOCK_DGRAM)
+s.bind(("198.51.100.2", 9000))
+print("ready")
+while True:
+    msg, peer = s.recvfrom(1024)
+    assert peer[0] == "198.51.100.10", peer
+    s.sendto(msg, peer)
+"""], stdout=sp.PIPE))
+    assert server.stdout.readline() == b"ready\n"
+    sp.run(hosts[0] + [sys.executable, "-c", """
+import socket
+s = socket.socket(type=socket.SOCK_DGRAM)
+s.bind(("10.0.0.2", 8000))
+s.settimeout(1)
+for i in range(4):
+    s.sendto(b"nat44", ("198.51.100.2", 9000))
+    try:
+        assert s.recvfrom(1024) == (b"nat44", ("198.51.100.2", 9000))
+        break
+    except TimeoutError:
+        if i == 3:
+            raise
+"""], check=True)
+    assert re.search(r"198\.51\.100\.10\s+1 [2-9]\d* [1-9]", show("pool"))
+    sessions = show("sessions")
+    assert "10.0.0.2:8000" in sessions and "198.51.100.2:9000" in sessions
+    restart("daemon")
+    assert "10.0.0.2:8000" in show("sessions")
+    time.sleep(9)
+    assert "10.0.0.2:8000" not in show("sessions")
+    assert re.search(r"198\.51\.100\.10\s+0 0 0", show("pool"))
+    commit("set forwarding-options nat44 udp-timeout 30")
+    assert "timeout 30s" in show("pool")
+    sp.run(hosts[0] + [sys.executable, "-c", """
+import socket
+for port in range(8100, 8165):
+    with socket.socket(type=socket.SOCK_DGRAM) as s:
+        s.bind(("10.0.0.2", port))
+        s.settimeout(1)
+        s.sendto(b"limit", ("198.51.100.2", 9000))
+        try:
+            assert s.recv(1024) == b"limit" and port < 8164, port
+        except TimeoutError:
+            assert port == 8164, port
+"""], check=True)
+    assert re.search(r"198\.51\.100\.10\s+64 ", show("pool"))
+    if "--exhaust" in sys.argv:
+        # Single VPP thread, one external address and one remote UDP
+        # endpoint. Fill all translated ports before the session ceiling.
+        commit("set forwarding-options nat44 session-limit 65536\n"
+               "set forwarding-options nat44 udp-timeout 300")
+        sp.run(hosts[0] + ["ip", "addr", "add", "10.0.0.3/24", "dev", "spare"], check=True)
+        sp.run(hosts[0] + [sys.executable, "-c", """
+import socket
+def probe(host,port):
+    with socket.socket(type=socket.SOCK_DGRAM) as s:
+        s.bind((host,port))
+        s.settimeout(0.25)
+        for _ in range(3):
+            s.sendto(b"pool", ("198.51.100.2",9000))
+            try:
+                return s.recv(1024) == b"pool"
+            except TimeoutError:
+                continue
+        return False
+for port in range(1024,65536):
+    assert probe("10.0.0.2",port),port
+assert not probe("10.0.0.3",8000)
+assert probe("10.0.0.2",8000)
+"""], check=True, timeout=150)
+        assert re.search(r"198\.51\.100\.10\s+64512 ", show("pool"))
+        detail = sp.check_output(cli + ["show", "nat44", "sessions"], text=True)
+        assert detail.count("10.0.0.2:") == 256 and "Showing first 256" in detail
+        errors = sp.check_output(["vppctl", "-s", cli[-1].parent / "cli", "show", "errors"], text=True)
+        assert "out of ports" in errors.lower(), errors
+        print("PASS NAT44 UDP port exhaustion, existing translation retained")
+        commit("set forwarding-options nat44 session-limit 64\n"
+               "set forwarding-options nat44 udp-timeout 30")
+    depth = 3 if "--exhaust" in sys.argv else 1
+    result = sp.run(cli, input=f"configure\nrollback {depth}\nexit\nexit\n", text=True,
+                    capture_output=True, timeout=25)
+    assert "rollback complete" in result.stdout, result
+    assert "timeout 8s" in show("pool")
+    restart("vpp")
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        try:
+            if re.search(r"198\.51\.100\.10\s+0 0 0", show("pool")):
+                break
+        except sp.CalledProcessError as exc:
+            if "VPP NAT44 state unavailable" not in exc.output:
+                raise
+        time.sleep(1)
+    else:
+        raise TimeoutError("NAT44 configuration not restored")
+    commit("delete forwarding-options nat44")
+    assert "disabled" in show("pool")
+    print("PASS NAT44 translation, reply, counters, restart, expiry, limit, rollback, VPP replay and removal")
+
+
+nat44 = "--nat44" in sys.argv[1:]
 flow = "--flowspec" in sys.argv[1:]
 if "--peer" in sys.argv[1:]:
     print("ready", flush=True)
@@ -460,7 +598,7 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
         time.sleep(0.05)
     args = ["/usr/lib/frr/bgpd", "-S", "-z", zapi, "-P", "0", "--vty_socket", directory,
             "-i", str(path / "bgpd.pid"), "-f", "/dev/null"]
-    if not flow:
+    if not flow and not nat44:
         args += ["-M", "rpki"]
     if os.getenv("FRR_MODULE_DIR"):
         args[1:1] = ["--moduledir", os.environ["FRR_MODULE_DIR"]]
@@ -472,7 +610,9 @@ with socket.socket() as listener, contextlib.ExitStack() as stack:
                     raise TimeoutError("bgpd not ready")
                 time.sleep(0.05)
             cli, restart = start_router(stack) if os.getenv("ARCA_RPKI_DAEMON") else (None, None)
-            if flow:
+            if nat44:
+                exercise_nat44(stack, cli, restart)
+            elif flow:
                 exercise_flow(client, cli, restart)
             else:
                 exercise(listener, proc, client, cli)

@@ -64,6 +64,7 @@ service SessionService {
 service StateService {
   // GetInterfaces returns interface operational state.
   rpc GetInterfaces(GetInterfacesRequest) returns (GetInterfacesResponse);
+  rpc GetNAT44(GetNAT44Request) returns (GetNAT44Response);
 
   // GetRoutes returns the routing table.
   rpc GetRoutes(GetRoutesRequest) returns (GetRoutesResponse);
@@ -287,6 +288,30 @@ message ReleaseLockRequest {
 message ReleaseLockResponse {}
 
 // --- State messages ---
+
+message GetNAT44Request { bool include_sessions = 1; }
+message GetNAT44Response {
+  uint32 session_limit_per_thread = 1;
+  uint32 udp_timeout = 2;
+  repeated NAT44PoolAddress pool = 3;
+  repeated NAT44Session sessions = 4;
+  bool truncated = 5;
+}
+message NAT44PoolAddress {
+  string address = 1;
+  uint64 active_sessions = 2;
+  uint64 packets = 3;
+  uint64 bytes = 4;
+}
+message NAT44Session {
+  string inside = 1;
+  string outside = 2;
+  string remote = 3;
+  uint32 protocol = 4;
+  uint64 packets = 5;
+  uint64 bytes = 6;
+  uint64 idle_seconds = 7;
+}
 
 message GetInterfacesRequest {
   string name_filter = 1;  // optional: filter by interface name

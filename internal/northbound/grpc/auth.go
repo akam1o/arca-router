@@ -38,6 +38,7 @@ var grpcMethodOperations = map[string]string{
 	"/arca.router.v1.SessionService/ReleaseLock":   "unlock",
 
 	"/arca.router.v1.StateService/GetInterfaces":             "get",
+	"/arca.router.v1.StateService/GetNAT44":                  "get",
 	"/arca.router.v1.StateService/GetRoutes":                 "get",
 	"/arca.router.v1.StateService/GetBGPNeighbors":           "get",
 	"/arca.router.v1.StateService/GetOSPFNeighbors":          "get",

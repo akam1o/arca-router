@@ -11,6 +11,7 @@ import (
 	"github.com/akam1o/arca-router/internal/correlation"
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/pkg/datastore"
+	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 	grpcpkg "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -334,6 +335,30 @@ type stateServiceAdapter struct {
 	apiv1.UnimplementedStateServiceServer
 	apiv1.UnimplementedDiagnosticServiceServer
 	server *Server
+}
+
+func (a *stateServiceAdapter) GetNAT44(ctx context.Context, req *apiv1.GetNAT44Request) (*apiv1.GetNAT44Response, error) {
+	source, ok := a.server.stateCollector.(interface {
+		NAT44State(context.Context, bool) (pkgvpp.NAT44State, error)
+	})
+	if !ok {
+		return nil, status.Error(codes.Unavailable, "NAT44 state unavailable")
+	}
+	s, err := source.NAT44State(ctx, req.GetIncludeSessions())
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, stateStatusError(err)
+		}
+		return nil, status.Error(codes.Unavailable, "VPP NAT44 state unavailable")
+	}
+	out := &apiv1.GetNAT44Response{SessionLimitPerThread: s.Limit, UdpTimeout: s.UDPTimeout, Truncated: s.Truncated}
+	for _, p := range s.Pool {
+		out.Pool = append(out.Pool, &apiv1.NAT44PoolAddress{Address: p.Address, ActiveSessions: p.Active, Packets: p.Packets, Bytes: p.Bytes})
+	}
+	for _, r := range s.Sessions {
+		out.Sessions = append(out.Sessions, &apiv1.NAT44Session{Inside: r.Inside, Outside: r.Outside, Remote: r.Remote, Protocol: r.Protocol, Packets: r.Packets, Bytes: r.Bytes, IdleSeconds: r.Idle})
+	}
+	return out, nil
 }
 
 func (a *stateServiceAdapter) GetInterfaces(ctx context.Context, req *apiv1.GetInterfacesRequest) (*apiv1.GetInterfacesResponse, error) {

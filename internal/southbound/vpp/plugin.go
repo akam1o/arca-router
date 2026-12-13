@@ -211,6 +211,14 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 	if err := p.validateEVPNChanges(diff); err != nil {
 		return err
 	}
+	if diff.NAT44Changed {
+		if err := diff.NewConfig.ToLegacyConfig().ValidateNAT44(); err != nil {
+			return err
+		}
+		if _, ok := p.client.(pkgvpp.NAT44Client); !ok {
+			return errors.New("VPP NAT44 unavailable")
+		}
+	}
 	if diff.IPFIXChanged {
 		if err := diff.NewConfig.ToLegacyConfig().ValidateIPFIX(); err != nil {
 			return err
@@ -390,6 +398,11 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
+	if diff.NAT44Changed {
+		if err := p.applyNAT44(ctx, diff, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, fmt.Errorf("update NAT44: %w", err), rollbackOps)
+		}
+	}
 	if diff.IPFIXChanged {
 		if err := p.applyIPFIX(ctx, diff, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("update IPFIX: %w", err), rollbackOps)
@@ -437,7 +450,7 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		p.flow = flowState{binding: binding, recoverRates: p.resumeEVPN && binding.peer != ""}
 		rollbackOps = append(rollbackOps, func(context.Context) error { p.flow = old; return nil })
 	}
-	if ether || diff.IPFIXChanged || diff.ClassOfServiceChanged {
+	if ether || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps
 		p.checkpointCounters(ctx)
 	}

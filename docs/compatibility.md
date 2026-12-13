@@ -74,6 +74,37 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
+## NAT44-ED lab (v0.16 development)
+
+On Debian 13 with VPP `26.10.0-27~g69027bb09`, two isolated Linux
+namespaces use separate TAPs. The outside host has no route back to
+the inside subnet. It checks that UDP from `10.0.0.2:8000` arrives at
+`198.51.100.2:9000` from `198.51.100.10`, then echoes the payload.
+The inside host checks both the payload and the reply endpoint.
+
+The CLI showed one active translation before and after `arca-routerd`
+SIGKILL and SQLite recovery. After the eight-second UDP timeout the
+pool showed zero active sessions, packets and bytes. With the timeout
+changed to 30 seconds, 64 flows received replies (128 packets, 4,224
+bytes); the 65th timed out. Rollback restored the eight-second timeout.
+Replacing VPP restored the pool configuration with an empty session table.
+Deleting `forwarding-options nat44` disabled NAT44-ED.
+
+Add `--exhaust` to test UDP port exhaustion separately. With one VPP
+thread, a 65,536-session limit, one pool address and one remote endpoint,
+all 64,512 UDP ports (1024–65535) received replies. A second inside
+address could not open a new translation. VPP reported `out of ports`
+and an existing translation still received a reply. The pool showed
+64,512 active sessions, 129,026 packets and 4,128,832 bytes.
+
+Run on a disposable Linux host with the binaries outside `/tmp`:
+
+```bash
+sudo env ARCA_RPKI_DAEMON="$(command -v arca-routerd)" ARCA_RPKI_CLI="$(command -v arca)" \
+  unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
+  python3 scripts/rpki-lab.py --nat44
+```
+
 ## IPv4 FlowSpec lab (v0.16 development)
 
 On Debian 13 with FRR 10.3 and VPP `26.10.0-27~g69027bb09`, an isolated

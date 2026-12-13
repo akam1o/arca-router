@@ -15,6 +15,7 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 	c := NewRouterConfig()
 	c.Firewall = old.Firewall.Clone()
 	c.IPFIX = old.IPFIX.Clone()
+	c.NAT44 = old.NAT44.Clone()
 
 	// System
 	if old.System != nil {
@@ -428,6 +429,7 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 	old := config.NewConfig()
 	old.Firewall = c.Firewall.Clone()
 	old.IPFIX = c.IPFIX.Clone()
+	old.NAT44 = c.NAT44.Clone()
 
 	// System
 	if c.System != nil {

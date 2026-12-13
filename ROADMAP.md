@@ -18,8 +18,8 @@ working dataplane behavior.
 
 ### v0.16.0 - Internet Edge
 
-- Add NAT44 and NAT64 with session and address-pool statistics.
-- **Verify:** Test bidirectional translation, including pool exhaustion and
+- Add NAT64 with session and address-pool statistics.
+- **Verify:** Test bidirectional NAT64 translation, including pool exhaustion and
   session expiry.
 
 ### v0.17.0 - Service Provider Routing
