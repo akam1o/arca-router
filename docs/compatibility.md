@@ -241,6 +241,23 @@ On Debian 13 / FRR 10.3, the timer test recorded both IPv4 and IPv6
 BGP announcements, both retained paths were accepted as `unknown`
 after VRP withdrawal and changed to `valid` when the VRPs returned.
 
+The Debian 13 expiry run used FRR 10.3, RTRlib 0.8.0 and VPP
+`26.10.0-27~g69027bb09`. The cache authorized AS 65003 while the
+peer continued advertising AS 65002. Times below start at the last
+RTR update, not at daemon startup.
+
+| Elapsed | Observation for IPv4 and IPv6 |
+| --- | --- |
+| 310 s and 585 s | Both paths remained filtered and neither probe crossed VPP. |
+| 600.6 s | RTRlib logged removal of the expired prefix records. |
+| After the third five-minute tick, still offline | Both paths were `unknown`, installed in both FIBs and reachable through VPP. |
+| 904.7 s | RTRlib sent a Reset Query. A full table authorizing AS 65002 restored `valid` and both probes succeeded. |
+
+The second scheduled refresh preceded record expiry. The third refresh
+checked the retained paths without a new BGP announcement. The test
+policy accepts `unknown`; a policy rejecting it would give a different
+forwarding result.
+
 ## Traffic management lab (v0.15 development)
 
 Three isolated VPP routers per host ran `scripts/irb-lab.py` with `--ipfix`.
