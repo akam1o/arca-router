@@ -2,7 +2,7 @@
 
 English | [日本語](feature-matrix.ja.md)
 
-v0.15.x requires VPP **26.10** and FRR **8.4+**. The runtime column describes implementation scope. The last column is from the [v0.11 Debian lab](../compatibility.md#verified-lab-v011) with VPP **24.10** and FRR 8.4.4 / 10.3. A dash means no evidence in that report.
+v0.16.x requires VPP **26.10** and FRR **8.4+**. The runtime column describes implementation scope. The last column is from the [v0.11 Debian lab](../compatibility.md#verified-lab-v011) with VPP **24.10** and FRR 8.4.4 / 10.3. A dash means no evidence in that report.
 
 | Feature | Configuration | Runtime path | v0.11 lab |
 | --- | --- | --- | --- |
@@ -10,6 +10,8 @@ v0.15.x requires VPP **26.10** and FRR **8.4+**. The runtime column describes im
 | Ethernet | `802.3ad`, `vlan-id`, `inner-vlan-id` | VPP LACP, routed VLANs, tagged EVPN access | — |
 | Firewall | `firewall family`, `filter input/output` | [Stateless IPv4/IPv6 ACLs and counters](../configuration/advanced.md) | — |
 | BGP | `protocols bgp`, `policy-options` | FRR bgpd | eBGP IPv4/IPv6, import/export |
+| RPKI / FlowSpec | `protocols bgp` | Dual-stack origin validation, IPv4 discard and rate limiting | — |
+| NAT | `forwarding-options nat44`, `forwarding-options nat64` | NAT44-ED and stateful NAT64 | — |
 | OSPF | `protocols ospf`, `ospf3` | FRR ospfd / ospf6d | v2, v3 |
 | BFD | `protocols bfd` | FRR bfdd | BFD |
 | VRRP | `protocols vrrp` | FRR vrrpd + macvlan | Failover, preemption |
