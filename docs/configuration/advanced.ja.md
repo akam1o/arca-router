@@ -179,6 +179,19 @@ set class-of-service traffic-control-profile EDGE scheduler-map linux-htb-ef
 set class-of-service interfaces ge-0/0/1 output-traffic-control-profile EDGE
 ```
 
-VPP の転送後に Linux の HTB と FQ-CoDel を使います。IPv4・IPv6 ともに ECN にかかわらず DSCP 46（EF）を優先クラス、それ以外を通常クラスに分類します。各クラスに 25% ずつ帯域を確保し、余剰帯域は EF が優先して使います。片方が空いていればもう一方が全帯域を使用できます。2 クラスは固定で、`forwarding-class` のキュー番号や他のスケジューラーマップは設定の保持のみです。レートは 1 Mbit/s～1 Gbit/s の範囲で 4,000 bit/s 刻みです。
+VPP の転送後に Linux の HTB と FQ-CoDel を使います。IPv4・IPv6 ともに ECN にかかわらず DSCP 46（EF）を優先クラス、それ以外を通常クラスに分類します。各クラスに 25% ずつ帯域を確保し、余剰帯域は EF が優先して使います。片方が空いていればもう一方が全帯域を使用できます。
 
-Linux のルート qdisc は arca 専用とし、`/usr/sbin/tc` と HTB・FQ-CoDel・flower が使用できる環境を用意します。デーモン再起動時は既存設定を引き継ぎます。レート変更時はツリーを再作成するためカウンターがリセットされます。`tc -s qdisc show dev <netdev>` で Linux 側の統計（`a710:` が EF、`a720:` が通常）を確認できます。コミット済みの割り当ては `arca show class-of-service` に `linux-htb` と表示されます。
+優先する DSCP と両クラスの保証帯域を選ぶには `linux-htb` を使います。次の例では同じ 4 Mbit/s の回線で AF31 に 1.6 Mbit/s、それ以外に 1.2 Mbit/s を確保します。
+
+```text
+set class-of-service traffic-control-profile CUSTOM shaping-rate 4000000
+set class-of-service traffic-control-profile CUSTOM scheduler-map linux-htb
+set class-of-service traffic-control-profile CUSTOM priority-dscp 26
+set class-of-service traffic-control-profile CUSTOM priority-rate 1600000
+set class-of-service traffic-control-profile CUSTOM default-rate 1200000
+set class-of-service interfaces ge-0/0/1 output-traffic-control-profile CUSTOM
+```
+
+`priority-dscp` は 0～63 の値を 1 つ指定し、パケットの値は書き換えません。両クラスの保証帯域はそれぞれ 64,000 bit/s 以上、1,000 bit/s 刻みで指定します。合計は `shaping-rate`（1 Mbit/s～1 Gbit/s、4,000 bit/s 刻み）以下にします。余剰帯域は優先クラスから配分します。`forwarding-class` のキュー番号と上記以外のスケジューラーマップは設定の保持のみです。
+
+Linux のルート qdisc は arca 専用とし、`/usr/sbin/tc` と HTB・FQ-CoDel・flower が使用できる環境を用意します。デーモン再起動時は既存設定を引き継ぎます。レートや分類条件の変更時はツリーを再作成するためカウンターがリセットされます。`tc -s qdisc show dev <netdev>` で Linux 側の統計（`a710:` が優先、`a720:` が通常）を確認できます。コミット済みの割り当ては `arca show class-of-service` に `linux-htb` と表示されます。

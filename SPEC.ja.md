@@ -696,7 +696,7 @@ set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 
 Forwarding class queue は `0` から `7` の範囲です。Interface binding は既存の traffic-control profile と設定済み interface を参照する必要があります。
 
-`arca show class-of-service` は転送クラス、プロファイル、割り当て、起動時に検出した VPP の対応機能を表示します。VPP 26.10 のポリサーを専有し、タグなしの物理 L3 ポートごとに独立して適用できます。`qdisc: true` の `af_packet` では、ポリシングの代わりに `linux-htb-ef` を指定できます。Linux が VPP の出力を整形し、余剰帯域を IPv4・IPv6 の DSCP 46 に優先配分します。他のマップは `intent-only` です。`output-policing` と `linux-htb` はコミット済みの割り当てを示し、実際の接続状態は照会しません。実測値は `vppctl show policer` または `tc -s qdisc show dev <netdev>` で確認します。
+`arca show class-of-service` は転送クラス、プロファイル、割り当て、起動時に検出した VPP の対応機能を表示します。VPP 26.10 のポリサーを専有し、タグなしの物理 L3 ポートごとに独立して適用できます。`qdisc: true` の `af_packet` では、ポリシングの代わりに EF 固定の `linux-htb-ef` または `priority-dscp`、`priority-rate`、`default-rate` を指定する `linux-htb` を使えます。Linux が VPP の出力を整形し、指定した DSCP の IPv4・IPv6 パケットに余剰帯域を優先配分します。他のマップは `intent-only` です。`output-policing` と `linux-htb` はコミット済みの割り当てを示し、実際の接続状態は照会しません。実測値は `vppctl show policer` または `tc -s qdisc show dev <netdev>` で確認します。
 
 `forwarding-options ipfix` は既定の VPP エクスポーターから IPv4 で送信し、タグなしの受信ポートごとに `inet`、`inet6`、`dual` を選択できます。収集側の `arca show top-talkers` は固定長 IPFIX の差分レコードを観測ドメイン、受信番号、VRF、送信元ごとに集計します。[設定例](docs/configuration/advanced.ja.md)を参照してください。
 

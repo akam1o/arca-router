@@ -95,7 +95,7 @@ after `rollback 1`, daemon SIGKILL and restart, replacement of VPP with
 different interface indices, and a cold start of both processes. This
 tests datastore compatibility, not package installation. FRR was simulated.
 
-`scripts/irb-lab.py <test-binary> --htb` routed traffic through VPP to
+The initial `linux-htb-ef` test routed traffic through VPP to
 an AF_PACKET veth with Linux HTB and FQ-CoDel. On each of the nine routers,
 IPv4 and IPv6 ran separately. Each four-second run offered 8 Mbit/s of
 UDP payload per class (4,000 datagrams of 1,000 bytes) to a 4 Mbit/s link.
@@ -110,6 +110,24 @@ In all 18 runs, receiver losses matched each leaf qdisc's drop counter.
 The test rejected an existing foreign qdisc, adopted a matching tree,
 rolled an 8 Mbit/s change back to 4 Mbit/s and checked forwarding after
 removal. These measurements cover virtual links, not hardware queues.
+
+The current `scripts/irb-lab.py <test-binary> --htb` repeats the load with
+simultaneous dual-stack IPFIX export and a custom `linux-htb` profile.
+The 4 Mbit/s link reserves 1.6 Mbit/s for DSCP 26 and 1.2 Mbit/s for the
+default class. Each class uses a distinct source per family. The collector
+accounted for all 144,000 ingress packets (149,472,000 IP octets) before
+egress shaping. Receiver losses matched the two qdisc drop counters in all
+18 runs. Payload rates exclude headers.
+
+| Class | Received | Lost | Mean payload rate | Range of per-run p95 |
+| --- | ---: | ---: | ---: | ---: |
+| AF31 (DSCP 26, ECN 2) | 23,994 | 48,006 | 2.666 Mbit/s | 6.85–8.42 ms |
+| Default (DSCP 0) | 10,391 | 61,609 | 1.155 Mbit/s | 19.86–33.95 ms |
+
+On Debian 13, `scripts/evpn-crash-lab.py` used a private PCI lookup for a
+veth pair. The real daemon created the AF_PACKET port, changed DSCP 26 to
+34 and rolled it back. The Linux scheduler continued counting echo replies
+after daemon SIGKILL, VPP replacement and restart of both processes.
 
 ## Ethernet lab (v0.14.0 candidate)
 
@@ -167,7 +185,10 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
 - **Class-of-service**: v0.14.x stores intent only. The v0.15 development
   branch supports [output policing and DSCP marking](configuration/advanced.md#qos)
   with the VPP policer plugin. AF_PACKET ports with Linux scheduling enabled
-  also support the fixed `linux-htb-ef` two-class map.
+  also support the fixed `linux-htb-ef` and configurable `linux-htb` maps.
+  VPP's [hardware traffic management framework](https://github.com/FDio/vpp/blob/master/src/vnet/tm/FEATURE.yaml)
+  requires a driver implementation. The presence of `tm_sys` API messages
+  alone does not establish device support.
 
 ## Deferred Gates
 

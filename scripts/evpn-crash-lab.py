@@ -187,7 +187,7 @@ set interfaces ge-0/0/3 unit 0 family inet address 203.0.113.1/24
     run("ip", "addr", "add", "192.0.2.3/24", "dev", "blue")
     conf = Path("startup.conf")
     conf.write_text(conf.read_text().replace(f"{root}/api ", f"{root}/pending ").replace(
-        "plugin default { disable }", "plugin default { disable } plugin flowprobe_plugin.so { enable } plugin policer_plugin.so { enable }"))
+        "plugin default { disable }", "plugin default { disable } plugin af_packet_plugin.so { enable } plugin flowprobe_plugin.so { enable } plugin policer_plugin.so { enable }"))
 
     def dataplane(replacement=False):
         for path in ("pending", "api", "stats", "cli"):
@@ -228,11 +228,29 @@ set interfaces ge-0/0/3 unit 0 family inet address 203.0.113.1/24
         state = run(*args, "show", "interfaces", "ae0.7")
         return int(re.search(r"input/inet/EDGE/deny: (\d+) packets", state)[1])
 
+    last_packets = 0
+
     def traffic_management(port=4739, wan=46, backup=18):
+        nonlocal last_packets
         # Capture the actual reply TOS, not the configured action string.
         status = run(*args, "show", "class-of-service")
         if status.count("output-policing") < 5 or any(f"DSCP {value}," not in status for value in (wan, backup)):
             raise RuntimeError(f"unexpected policy status: {status}")
+        dscp = 26 if port == 4739 else 34
+        if f"DSCP {dscp}: 1600000 bit/s guaranteed" not in status:
+            raise RuntimeError(f"missing scheduler: {status}")
+
+        def shaped_packets():
+            rows = json.loads(run("tc", "-j", "-s", "qdisc", "show", "dev", "sched0"))
+            return next(row["packets"] for row in rows if row["handle"] == "a720:")
+
+        before = shaped_packets()
+        if before < last_packets:
+            raise RuntimeError("recreated live scheduler during recovery")
+        run("ping", "-I", "sched1", "-c", "4", "-i", "0.05", "-W", "1", "10.89.0.1")
+        if shaped_packets() < before + 3:
+            raise RuntimeError("replies bypassed HTB")
+        last_packets = shaped_packets()
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as collector, \
                 socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP) as replies:
             collector.bind(("198.51.100.2", port))
@@ -271,6 +289,16 @@ set interfaces ge-0/0/3 unit 0 family inet address 203.0.113.1/24
     proc.kill()
     proc.wait()
     Path("router.conf").unlink()
+    # Give the daemon a PCI lookup for a private veth. It must create
+    # the real AF_PACKET socket itself, including after VPP replacement.
+    run("mount", "-t", "tmpfs", "tmpfs", "/sys/bus/pci/devices")
+    Path("/sys/bus/pci/devices/0000:00:05.0/net/sched0").mkdir(parents=True)
+    run("ip", "link", "add", "sched0", "type", "veth", "peer", "name", "sched1")
+    for dev in ("sched0", "sched1"):
+        run("ip", "link", "set", dev, "up")
+    run("ip", "addr", "add", "10.89.0.2/24", "dev", "sched1")
+    with Path("hardware.yaml").open("a") as f:
+        f.write("  - { name: ge-0/0/4, pci: '0000:00:05.0', driver: af_packet, qdisc: true }\n")
     proc = start()
     wait(proc, ready)
     if run(*args, "show", "configuration") != before or "198.51.100.1/24" not in cli("show", "interface", "address"):
@@ -283,6 +311,13 @@ set interfaces ge-0/0/3 unit 0 family inet address 203.0.113.1/24
             raise RuntimeError((result.stdout, result.stderr))
 
     commit("""
+set interfaces ge-0/0/4 unit 0 family inet address 10.89.0.1/24
+set class-of-service traffic-control-profile SHAPED shaping-rate 4000000
+set class-of-service traffic-control-profile SHAPED scheduler-map linux-htb
+set class-of-service traffic-control-profile SHAPED priority-dscp 26
+set class-of-service traffic-control-profile SHAPED priority-rate 1600000
+set class-of-service traffic-control-profile SHAPED default-rate 1200000
+set class-of-service interfaces ge-0/0/4 output-traffic-control-profile SHAPED
 set forwarding-options ipfix source-address 198.51.100.1
 set forwarding-options ipfix collector-address 198.51.100.2
 set forwarding-options ipfix interface ge-0/0/2
@@ -309,6 +344,7 @@ set interfaces ae0 unit 7 family inet filter input EDGE""")
     forwarding()
     traffic_management()
     commit("""set interfaces ae0 unit 7 vlan-id 21
+set class-of-service traffic-control-profile SHAPED priority-dscp 34
 set class-of-service traffic-control-profile WAN mark-dscp 0
 set class-of-service traffic-control-profile BACKUP mark-dscp 32
 set forwarding-options ipfix collector-port 4740
@@ -316,12 +352,14 @@ set interfaces ae0 aggregated-ether-options lacp active
 delete interfaces ge-0/0/0 ether-options""")
     if "BondEthernet0.21" not in cli("show", "interface", "address"):
         raise RuntimeError("missing replacement VLAN")
+    last_packets = 0
     traffic_management(4740, 0, 32)
     print("PASS: live IPFIX port 4740 and DSCP 0/32 before rollback", flush=True)
     result = sp.run(args, input="configure\nrollback 1\n",
                     capture_output=True, text=True, timeout=20)
     if "rollback complete" not in result.stdout or "Error:" in result.stderr:
         raise RuntimeError((result.stdout, result.stderr))
+    last_packets = 0
     wait(proc, restored)
     forwarding()
     traffic_management()
@@ -372,6 +410,7 @@ delete interfaces ge-0/0/0 ether-options""")
         raise RuntimeError("cold start failed to restore the shutdown checkpoint")
     traffic_management()
     print("PASS: IPFIX data and independent DSCP 46/18 after rollback, adoption, replacement and cold start", flush=True)
+    print(f"PASS: HTB retained across daemon and VPP restarts, default class {last_packets} packets", flush=True)
     forwarding()
     print(f"PASS: both processes restarted, counter advanced to {hits()}", flush=True)
     proc.terminate()

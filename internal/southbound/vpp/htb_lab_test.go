@@ -3,16 +3,23 @@
 package vpp
 
 import (
+	"errors"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/akam1o/arca-router/internal/engine"
+	"github.com/akam1o/arca-router/internal/ipfix"
 	"github.com/akam1o/arca-router/internal/model"
 	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/device"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/ipfix_export"
+	"go.fd.io/govpp"
 )
 
 func TestHTBLab(t *testing.T) {
@@ -40,6 +47,7 @@ func TestHTBLab(t *testing.T) {
 	run("vppctl set interface ip address " + tap + " 192.0.2.1/24")
 	run("ip link set src0 up")
 	run("ip addr add 192.0.2.2/24 dev src0")
+	run("ip addr add 192.0.2.3/24 dev src0")
 	run("ip route add 198.51.100.0/24 via 192.0.2.1")
 	run("ip netns add sink")
 	run("ip link add name qos0 type veth peer name dst0 netns sink")
@@ -61,15 +69,44 @@ func TestHTBLab(t *testing.T) {
 	run("vppctl set interface ip address " + tap + " 2001:db8:1::1/64")
 	run("vppctl set interface ip address host-qos0 2001:db8:2::1/64")
 	run("ip -6 addr add 2001:db8:1::2/64 dev src0 nodad")
+	run("ip -6 addr add 2001:db8:1::3/64 dev src0 nodad")
 	run("ip -6 route add 2001:db8:2::/64 via 2001:db8:1::1")
 	run("ip -n sink -6 addr add 2001:db8:2::2/64 dev dst0 nodad")
 	run("ip -n sink -6 route add default via 2001:db8:2::1")
 	run("ping -c 3 -W 1 198.51.100.2")
 	run("ping -6 -c 3 -W 1 2001:db8:2::2")
+	var ingress uint32
+	ports, err := c.ListInterfaces(ctx)
+	must(err)
+	for _, iface := range ports {
+		if iface.Name == tap {
+			ingress = iface.SwIfIndex
+		}
+	}
+	if ingress == 0 {
+		t.Fatal("missing TAP index")
+	}
+	p.ifaceIndex["ge-0/0/0"] = ingress
+	sock, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.ParseIP("192.0.2.2"), Port: 4739})
+	must(err)
+	defer sock.Close()
+	must(sock.SetReadBuffer(4 << 20))
+	conn, err := govpp.Connect("/run/vpp/api.sock")
+	must(err)
+	defer conn.Disconnect()
+	ex := ipfix_export.NewServiceClient(conn)
 	cfg, err := config.NewParser(strings.NewReader(`
+set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:1::1/64
+set forwarding-options ipfix source-address 192.0.2.1
+set forwarding-options ipfix collector-address 192.0.2.2
+set forwarding-options ipfix interface ge-0/0/0 family dual
 set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
 set class-of-service traffic-control-profile WAN shaping-rate 4000000
-set class-of-service traffic-control-profile WAN scheduler-map linux-htb-ef
+set class-of-service traffic-control-profile WAN scheduler-map linux-htb
+set class-of-service traffic-control-profile WAN priority-dscp 26
+set class-of-service traffic-control-profile WAN priority-rate 1600000
+set class-of-service traffic-control-profile WAN default-rate 1200000
 set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 `)).Parse()
 	must(err)
@@ -77,6 +114,7 @@ set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 	active := model.FromLegacyConfig(cfg)
 	base := active.Clone()
 	base.ClassOfService = nil
+	base.IPFIX = nil
 	add := engine.ComputeDiff(base, active)
 	must(p.ValidateChanges(ctx, add))
 	run("tc qdisc add dev qos0 root handle 1234: pfifo limit 20")
@@ -93,6 +131,9 @@ set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 	change := engine.ComputeDiff(active, faster)
 	must(p.ApplyChanges(ctx, change))
 	must(p.RollbackChanges(ctx, change))
+	must(sock.SetReadDeadline(time.Now().Add(26 * time.Second)))
+	done := make(chan error, 1)
+	go func() { done <- checkHTBExport(sock, ingress) }()
 	// Both namespaces use the same monotonic clock. Timestamp at send
 	// and receive to include queueing and forwarding in one-way delay.
 	for _, dst := range []string{"198.51.100.2", "2001:db8:2::2"} {
@@ -103,11 +144,62 @@ set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 		}
 		must(err)
 	}
+	_, err = ex.IpfixFlush(ctx, &ipfix_export.IpfixFlush{})
+	must(err)
+	must(<-done)
+	t.Log("IPFIX: four sources × 4000 packets, IPv4 and IPv6 octets matched")
 	must(p.ApplyChanges(ctx, engine.ComputeDiff(active, base)))
 	if strings.Contains(run("tc qdisc show dev qos0"), "a7ca:") {
 		t.Fatal("HTB tree survived removal")
 	}
 	run("ping -c 2 -W 1 198.51.100.2")
+}
+
+func checkHTBExport(sock *net.UDPConn, ingress uint32) error {
+	sizes := map[string]uint64{"192.0.2.2": 1028, "192.0.2.3": 1028, "2001:db8:1::2": 1048, "2001:db8:1::3": 1048}
+	counts := map[string]uint64{}
+	var decoder ipfix.Decoder
+	buf := make([]byte, 65535)
+	for {
+		n, _, err := sock.ReadFromUDP(buf)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		rows, err := decoder.Decode(buf[:n])
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			src := r.Source.String()
+			if size := sizes[src]; size == 0 || r.Octets != size*r.Packets {
+				continue
+			}
+			if r.Ingress != ingress {
+				return fmt.Errorf("unexpected ingress %d", r.Ingress)
+			}
+			counts[src] += r.Packets
+		}
+		if len(counts) == 4 && decoder.Unresolved == 0 {
+			complete := true
+			for src := range sizes {
+				complete = complete && counts[src] >= 4000
+			}
+			if complete {
+				if err := sock.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for src := range sizes {
+		if counts[src] != 4000 || decoder.Unresolved != 0 {
+			return fmt.Errorf("IPFIX counts %v unresolved %d", counts, decoder.Unresolved)
+		}
+	}
+	return nil
 }
 
 const competingTraffic = `
@@ -133,7 +225,7 @@ while True:
     delays[i].append(1000*(time.monotonic()-stamp))
 rates=[]
 p95=[]
-for label,values in zip(['EF','BE'],delays):
+for label,values in zip(['AF31','BE'],delays):
     assert values
     rates.append(len(values)*8000/4/1e6)
     p95.append(sorted(values)[int(.95*len(values))])
@@ -144,8 +236,9 @@ assert p95[0]<p95[1],p95
 with subprocess.Popen(['ip','netns','exec','sink',sys.executable,'-c',receiver,dst],stdout=subprocess.PIPE,text=True) as r:
     assert r.stdout.readline().strip()=='ready'
     sockets=[]
-    for tos in (186,0):
+    for i,tos in enumerate((106,0)):
         s=socket.socket(socket.AF_INET6 if v6 else socket.AF_INET,socket.SOCK_DGRAM)
+        s.bind((('2001:db8:1::' if v6 else '192.0.2.')+str(i+2),0))
         if v6: s.setsockopt(socket.IPPROTO_IPV6,socket.IPV6_TCLASS,tos)
         else: s.setsockopt(socket.IPPROTO_IP,socket.IP_TOS,tos)
         sockets.append(s)
