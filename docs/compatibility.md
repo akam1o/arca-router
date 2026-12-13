@@ -1,17 +1,18 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.14.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.15.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.14 supports direct, preflighted upgrades from:
+v0.15 supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
 - v0.12.x
 - v0.13.x
+- v0.14.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.14.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.15.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -20,7 +21,11 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.14 retains the v0.13 SQLite schema (2) and VPP 26.10. Enable the VPP
+v0.15 retains SQLite schema 2 and VPP 26.10. Enable `flowprobe` for IPFIX
+and `policer` for output policing. Review the [scheduler prerequisites](configuration/advanced.md#qos)
+if using `linux-htb` or `linux-htb-ef`, which now select active schedulers.
+Remove managed traffic policies and export settings before downgrading.
+Enable the VPP
 `lacp` and `acl` plugins before configuring their features. Keep a pre-upgrade
 backup: v0.13 cannot enforce v0.14 firewall rules. Restore the matching
 configuration and database before bringing an older daemon back into service.
@@ -35,7 +40,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.14.0-*.deb
+  ./arca-router_0.15.0-*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -182,8 +187,8 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
   from zebra. With `access-interface` it also provisions the kernel VNI
   and advertises MACs learned on that VPP port. Paired access and L3 VNIs
   support dual-stack symmetric IRB over an IPv4 underlay.
-- **Class-of-service**: v0.14.x stores intent only. The v0.15 development
-  branch supports [output policing and DSCP marking](configuration/advanced.md#qos)
+- **Class-of-service**: v0.14.x stores intent only. v0.15 supports
+  [output policing and DSCP marking](configuration/advanced.md#qos)
   with the VPP policer plugin. AF_PACKET ports with Linux scheduling enabled
   also support the fixed `linux-htb-ef` and configurable `linux-htb` maps.
   VPP's [hardware traffic management framework](https://github.com/FDio/vpp/blob/master/src/vnet/tm/FEATURE.yaml)
