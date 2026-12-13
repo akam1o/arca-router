@@ -71,9 +71,17 @@ set interfaces ae0 unit 7 family inet6 filter input V6
 
 この例で IPv6 の受信を許可するのは ICMPv6 のみです。各 term の初出順に評価し、最初に一致した `accept` または `discard` を適用します。フィルター適用時は不一致のパケットを破棄し、未適用のアドレスファミリーは通過させます。方向は `input` または `output` です。各 term で送信元・宛先 CIDR を各 1 個、プロトコル（`tcp`、`udp`、`icmp`、`icmp6`）を 1 個、TCP・UDP の送信元・宛先ポート番号を各 1 個指定できます。ステートレスなので、戻り通信や IPv6 近隣探索に必要な通信も許可してください。
 
-`arca show interfaces ae0` で各メンバーを確認します。両端で同期・受信・送信が有効になると `distributing` と表示されます。`arca show interfaces ae0.7` では term ごとのパケット数を確認できます。ACL の変更・ロールバック時は変更した方向のカウンターがリセットされます。VPP の統計ソケットへのアクセスが必要です。NETCONF の merge では指定したフィルターの term 一覧を順序も含めて置き換えます。
+`arca show interfaces ae0` で各メンバーを確認します。両端で同期・受信・送信が有効になると `distributing` と表示されます。`arca show interfaces ae0.7` では term ごとのパケット数を確認できます。ACL 変更・ロールバック時はユニット、方向、family、フィルター名、term 名が同じなら、動作を変えても直前の値を引き継ぎます。名前を変更すると新しいカウンターになります。切り替え中のパケットは集計から漏れることがあります。引き継ぎには VPP 統計ソケットが必要で、加算分はメモリー上に保持するためプロセス再起動をまたぎません。NETCONF の merge では指定したフィルターの term 一覧を順序も含めて置き換えます。
 
-物理ポート単体でも同じ `unit` 設定を使えます。VLAN ID は親ポートごとに一意な 1～4094 とし、デフォルトルーティングテーブルを使います。同じポートでタグなしユニットや EVPN アクセス回線と併用できません。VLAN ID やメンバー構成を変更する場合は、先に対象ユニットまたは集約インターフェースを削除してコミットします。
+物理ポート単体でも同じ `unit` 設定を使えます。VLAN ID は親ポートごとに一意な 1～4094 とし、同じポートでタグなしユニットや EVPN アクセス回線と併用できません。上の例で IPv4・IPv6 を別の VRF に割り当て、対向が active の場合に自側を passive にするには、次の設定を追加します。
+
+```text
+set routing-instances BLUE instance-type vrf
+set routing-instances BLUE interface ae0.7
+set interfaces ae0 aggregated-ether-options lacp passive
+```
+
+親や VLAN ID ではなくユニット名を指定し、1 ユニットにつき 1 VRF に割り当てます。VPP のユニット専用の Linux LCP インターフェースは作成しません。LACP は少なくとも片側を active にします。VLAN ID の変更や、メンバーを 1 本以上残す構成変更は 1 回のコミットで行えます。タグ変更時のユニット再作成やメンバー再交渉で通信が途切れるため、対向側と変更のタイミングを合わせてください。タグなしとタグ付きの切り替えには、引き続き先にユニットの削除が必要です。
 
 ### 3 台のルーターによる検証
 
@@ -96,7 +104,7 @@ Debian 13 で SQLite の引き継ぎとプロセス復旧を検証する場合�
 sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-routerd ./arca
 ```
 
-隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、CLI コミット、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。
+隔離した VPP とデーモンを起動し、FRR コマンドは模擬します。設定ファイルなしでの復元、VRF 内の VLAN ID・LACP モード・メンバーの一括変更と `rollback 1`、デーモンの強制終了、インターフェース番号が変わる VPP 再起動を検証します。
 
 ## QoS
 

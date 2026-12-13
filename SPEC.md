@@ -126,9 +126,11 @@ set system host-name arca-router-01
 ### Aggregation, tagged units and filters
 
 Assign physical members with `ether-options 802.3ad ae0` and configure
-`aggregated-ether-options lacp active` on `ae0`. Members cannot have units.
+`aggregated-ether-options lacp active` or `passive` on `ae0`. At least one
+partner must be active. Members cannot have units.
 On a physical port or aggregate, `unit 7 vlan-id 20` selects VLAN 20 independently
-of the unit number. Tagged units use the default routing table.
+of the unit number. Bind the unit with `set routing-instances BLUE interface ae0.7`.
+Without a binding the unit uses the default routing table.
 
 `firewall family <inet|inet6> filter NAME term TERM` accepts `from` matches
 on source/destination CIDR, protocol and TCP/UDP ports. The first matching
@@ -1379,7 +1381,7 @@ sudo vppctl show interface addr
 
 ## Version History
 
-- **v0.14.x**: Tagged EVPN access, routed VLANs, active LACP and stateless dual-stack filters
+- **v0.14.x**: Tagged EVPN access, per-VRF routed VLANs, active/passive LACP and stateless dual-stack filters
 - **v0.13.x**: Automatic VPP recovery and dynamic EVPN/VXLAN with dual-stack symmetric IRB
 
 - **v0.12.x**: VPP 26.10

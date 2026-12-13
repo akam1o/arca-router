@@ -82,16 +82,32 @@ stateless. Allow required return traffic and IPv6 neighbor discovery.
 
 `arca show interfaces ae0` shows each member. `distributing` requires both
 partners to be synchronized, collecting and distributing. Use
-`arca show interfaces ae0.7` for per-term packet counts. Changing the ACL
-or rolling it back creates fresh counters for that direction. The VPP stats
-socket must be accessible. NETCONF merge replaces the complete ordered
+`arca show interfaces ae0.7` for per-term packet counts. During ACL replacement
+and rollback the daemon carries forward counts by unit, direction, family,
+filter and term name, even when the action changes. Renaming starts a new
+counter. This is a best-effort snapshot, not an atomic read: packets during
+the swap may be missed. Offsets are in memory and require the VPP stats
+socket. They do not survive process restarts. NETCONF merge replaces the complete ordered
 term list for each supplied filter.
 
 For a standalone routed port, use the same `unit` commands directly on the
 physical interface. Each VLAN ID (1–4094) must be unique per parent.
-Keep tagged units in the default routing table. Do not combine them with
-untagged units or EVPN access circuits on that port. Remove and commit the
-unit or aggregate before changing its VLAN ID or member set.
+Do not combine tagged units with untagged units or EVPN access circuits
+on the same parent. To use a separate IPv4 and IPv6 routing table and
+negotiate with an active peer, apply these changes to the example:
+
+```text
+set routing-instances BLUE instance-type vrf
+set routing-instances BLUE interface ae0.7
+set interfaces ae0 aggregated-ether-options lacp passive
+```
+
+Bind the unit, not its parent or VLAN ID. Each unit belongs to at most one
+VRF. The VPP unit has no separate Linux LCP peer. At least one LACP partner
+must be active. Change a VLAN ID or add and remove members in one commit,
+keeping at least one member. VPP recreates retagged units and renegotiates
+changed members. Expect a traffic interruption and coordinate changes with
+the peer. Switching between untagged and tagged still requires removal first.
 
 ### Three-router verification
 
@@ -122,7 +138,8 @@ sudo python3 scripts/evpn-crash-lab.py ./arca-routerd ./old/usr/sbin/arca-router
 ```
 
 This runs private VPP and daemon processes with simulated FRR commands. It
-checks configuration recovery without the original file, a CLI commit,
+checks configuration recovery without the original file, a single CLI commit
+changing the VLAN ID, LACP mode and membership in a VRF, `rollback 1`,
 daemon SIGKILL and replacement of VPP with changed interface indices.
 
 ## QoS

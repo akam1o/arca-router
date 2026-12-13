@@ -129,7 +129,7 @@ set system host-name arca-router-01
 
 ### リンク集約、タグ付きユニット、フィルター
 
-物理メンバーに `ether-options 802.3ad ae0`、集約側に `aggregated-ether-options lacp active` を指定します。メンバーにユニットは設定できません。物理ポートまたは集約側で `unit 7 vlan-id 20` のようにユニット番号と VLAN ID を独立して指定します。タグ付きユニットはデフォルトルーティングテーブルを使用します。
+物理メンバーに `ether-options 802.3ad ae0`、集約側に `aggregated-ether-options lacp active` または `passive` を指定します。少なくとも片側は active にします。メンバーにユニットは設定できません。物理ポートまたは集約側で `unit 7 vlan-id 20` のようにユニット番号と VLAN ID を独立して指定します。`set routing-instances BLUE interface ae0.7` でタグ付きユニットを VRF に割り当てます。省略時はデフォルトルーティングテーブルを使用します。
 
 `firewall family <inet|inet6> filter NAME term TERM` の `from` で送受信 CIDR、プロトコル、TCP・UDP ポートを指定します。宣言順で最初に一致した term の `then accept` または `then discard` を適用します。ユニットの `family <inet|inet6> filter <input|output> NAME` で適用した family は、不一致のパケットを破棄します。接続状態は追跡しません。
 
@@ -1440,7 +1440,7 @@ sudo vppctl show interface addr
 
 ## バージョン履歴
 
-- **v0.14.x**: EVPN タグ付き収容、L3 VLAN、LACP active、IPv4・IPv6 ステートレスフィルター
+- **v0.14.x**: EVPN タグ付き収容、VRF ごとの L3 VLAN、LACP active/passive、IPv4・IPv6 ステートレスフィルター
 - **v0.13.x**: VPP の自動復旧、デュアルスタック Symmetric IRB に対応した動的 EVPN/VXLAN
 
 - **v0.12.x**: VPP 26.10

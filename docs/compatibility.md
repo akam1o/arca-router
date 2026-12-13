@@ -75,6 +75,7 @@ Each VM ran three isolated VPP routers with Linux 802.3ad peers. All nine
 passed the [Ethernet tests](configuration/advanced.md): dual-stack forwarding,
 ordered TCP matches, UDP port checks, implicit discard, counters, ACL rollback
 and teardown. The VM tests do not qualify physical switches or NICs.
+The following measurements are from the initial failover run.
 
 | Host | VPP | Time to observe one distributing member | Worst loss per 140 probes |
 | --- | --- | --- | --- |
@@ -82,11 +83,17 @@ and teardown. The VM tests do not qualify physical switches or NICs.
 | Debian 13 | `26.10.0-27~g69027bb09` | 2.410–3.016 s | 50 |
 | AlmaLinux 10 | `26.10.0-28~gfc97036` | 2.211–3.214 s | 60 |
 
+All nine also passed the extended tests: passive LACP with an active Linux
+peer, live member removal and restoration, IPv4/IPv6 VRF isolation, a VLAN
+20 → 21 → 20 change, counter continuity across action changes and rollback,
+and recovery after a simultaneous member and VLAN change hit a foreign ACL.
+
 On Debian 13, the candidate reopened SQLite from the published v0.13.0
-daemon without the source config. A CLI commit added LACP, VLAN and ACL
-configuration. Forwarding and filtering survived daemon SIGKILL. After VPP
+daemon without the source config. The CLI configured passive LACP, VLAN 20
+in VRF BLUE and an input ACL. One commit changed the tag, mode and membership;
+`rollback 1` restored forwarding. Filtering survived daemon SIGKILL. After VPP
 replacement with different interface indices, the checks including a discard
-counter increment completed in 10.23 s. FRR commands were simulated in this test.
+counter increment completed in 10.11 s. FRR commands were simulated in this test.
 
 **EL10 constraint:** the reduced VPP plugin set (`plugin default { disable }`
 with selected plugins enabled) crashed in `ip6-punt-acl` during the output
