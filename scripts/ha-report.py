@@ -67,6 +67,9 @@ def check_metrics(record, phase, node):
         "arca_router_config_sync_etcd_healthy": 1,
         "arca_router_config_version": status["version"],
     }
+    # During the outage the watch can advance between the two HTTP reads.
+    if phase == "rejoin":
+        required["arca_router_config_sync_running_revision"] = status["revision"]
     seen = set()
     for line in record["metrics"].splitlines():
         key, _, value = line.partition(" ")
@@ -77,6 +80,64 @@ def check_metrics(record, phase, node):
         seen.add(key)
     if missing := required.keys() - seen:
         raise ValueError(f"node {node} {phase}: missing {sorted(missing)}")
+
+
+def check_transition(directory, events):
+    old, new = events["failed_node"], events["survivor"]
+    failure, healthy = events["failure"], events["healthy"]
+    baseline = set()
+    takeover = None
+    for node, role in ((old, "master"), (new, "backup")):
+        last = None
+        previous = None
+        with gzip.open(directory / f"node{node}" / "metrics.jsonl.gz", "rt") as stream:
+            for record in map(json.loads, stream):
+                now = record["monotonic"]
+                if not math.isfinite(now) or (previous is not None and now <= previous):
+                    raise ValueError(f"invalid transition timestamp on node {node}")
+                previous = now
+                if now > healthy:
+                    break
+                status = record["status"]
+                if status["id"] != node:
+                    raise ValueError(f"invalid transition sample on node {node}")
+                if now <= failure:
+                    last = record
+                elif node == old:
+                    raise ValueError("failed node still reporting after failure")
+                elif takeover is not None:
+                    raise ValueError(
+                        "recovery event does not follow first healthy master"
+                    )
+                elif (
+                    status["role"] == "master"
+                    and status["sync"]
+                    and status["ha"]["converged"]
+                ):
+                    takeover = record
+        if last is None or failure - last["monotonic"] > 1:
+            raise ValueError(f"missing pre-failure status on node {node}")
+        status = last["status"]
+        if (
+            status["role"] != role
+            or not status["sync"]
+            or not status["ha"]["converged"]
+        ):
+            raise ValueError(f"unexpected pre-failure state on node {node}")
+        check_metrics(last, "before", node)
+        baseline.add((status["version"], status["revision"]))
+    if len(baseline) != 1 or takeover is None or healthy - takeover["monotonic"] > 1:
+        raise ValueError("inconsistent baseline or missing healthy takeover sample")
+    version, revision = baseline.pop()
+    status = takeover["status"]
+    if not (
+        version >= 2
+        and version == status["version"]
+        and 0 < revision <= status["revision"]
+    ):
+        raise ValueError("unexpected configuration at takeover")
+    check_metrics(takeover, "takeover", new)
+    return version, revision
 
 
 def check_window(records, events, phase, node, role):
@@ -137,6 +198,7 @@ def report(directory, min_hold=0):
     if delay > 15:
         raise ValueError("HA status recovery exceeded fifteen seconds")
     result = check_packets(directory, events)
+    previous_version, previous_revision = check_transition(directory, events)
     revisions = set()
     samples = {}
     for phase, node, role, suffix in (
@@ -156,10 +218,14 @@ def report(directory, min_hold=0):
             "final configuration version or revision differs between windows or nodes"
         )
     version, revision = revisions.pop()
+    if version <= previous_version or revision <= previous_revision:
+        raise ValueError("takeover commit did not advance version and revision")
     return dict(
         result,
         status_ms=round(delay * 1000),
         hold_seconds=hold,
+        previous_version=previous_version,
+        previous_revision=previous_revision,
         version=version,
         revision=revision,
         status_samples=samples,

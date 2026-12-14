@@ -498,6 +498,15 @@ timestamps and polling gaps over ten seconds fail the report.
 The etcd watch may catch up just after the takeover commit; the
 survivor's final revision must match both nodes after rejoin.
 
+Replay requires matching configuration versions and revisions on the
+master and backup within one second before failure. The survivor's first
+healthy master sample must be within one second before the recorded
+recovery event and retain the previous configuration version. The next
+commit must advance both `previous_version` and `previous_revision`.
+After rejoin, each Web revision must match the corresponding Prometheus
+sample. Both Debian 12 and AlmaLinux 10.3 advanced from version 2,
+revision 10 to version 3, revision 14.
+
 The lab creates two isolated FRR/VPP routers with separate real addresses
 and a single disposable etcd member. It verifies a replicated commit, kills
 the master namespace, commits on the surviving router, then rejoins the
