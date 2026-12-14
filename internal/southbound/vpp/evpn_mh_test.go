@@ -90,6 +90,17 @@ func TestEVPNSegmentReconciliation(t *testing.T) {
 	if c.flood[v.tunnels[remote].index] || v.macs[mac] != remote {
 		t.Fatal("non-DF must suppress BUM but retain known unicast")
 	}
+	alias := [6]byte{2, 0, 0, 0, 0, 61}
+	state.Aliases = map[[6]byte]bool{alias: true, {2, 0, 0, 0, 0, 9}: true}
+	sync()
+	if idx, ok := c.EVPNMAC(10100, alias); !ok || idx != port.SwIfIndex || len(v.aliases) != 1 || v.access.advertised[alias] {
+		t.Fatal("peer-only MAC must be delivered locally but never advertised back", v.aliases)
+	}
+	state.Aliases = nil
+	sync()
+	if _, ok := c.EVPNMAC(10100, alias); ok {
+		t.Fatal("peer withdrawal left a static alias")
+	}
 	v.plan.mode = "single-active"
 	sync()
 	if len(v.tunnels) != 0 || len(v.macs) != 0 {

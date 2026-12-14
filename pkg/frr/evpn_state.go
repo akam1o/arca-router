@@ -12,13 +12,18 @@ import (
 
 // EVPNState is one L2 VNI's imported head-end replication and remote MAC state.
 type EVPNState struct {
+	Aliases    map[[6]byte]bool
 	Peers      map[netip.Addr]bool
 	MACs       map[[6]byte]netip.Addr
 	Duplicates map[[6]byte]bool
 }
 
 func ReadEVPNState(ctx context.Context, vni int, local netip.Addr) (EVPNState, error) {
-	return QueryEVPNState(vni, local, func(command string) ([]byte, error) {
+	return ReadSegmentState(ctx, vni, local, "")
+}
+
+func ReadSegmentState(ctx context.Context, vni int, local netip.Addr, esi string) (EVPNState, error) {
+	return queryEVPNState(vni, local, esi, func(command string) ([]byte, error) {
 		daemon := "zebra"
 		if strings.HasPrefix(command, "show bgp ") {
 			daemon = "bgpd"
@@ -29,6 +34,10 @@ func ReadEVPNState(ctx context.Context, vni int, local netip.Addr) (EVPNState, e
 
 // QueryEVPNState accepts an alternate VTY transport for isolated FRR pathspaces.
 func QueryEVPNState(vni int, local netip.Addr, show func(string) ([]byte, error)) (EVPNState, error) {
+	return queryEVPNState(vni, local, "", show)
+}
+
+func queryEVPNState(vni int, local netip.Addr, esi string, show func(string) ([]byte, error)) (EVPNState, error) {
 	var empty EVPNState
 	data, err := show(fmt.Sprintf("show evpn vni %d json", vni))
 	if err != nil {
@@ -85,7 +94,11 @@ func QueryEVPNState(vni int, local netip.Addr, show func(string) ([]byte, error)
 	if *info.NumMacs == 0 {
 		return state, nil // FRR 8.4 returns no JSON for an empty MAC table.
 	}
-	data, err = show(fmt.Sprintf("show evpn mac vni %d json", vni))
+	command := fmt.Sprintf("show evpn mac vni %d json", vni)
+	if esi != "" {
+		command = fmt.Sprintf("show evpn mac vni %d detail json", vni)
+	}
+	data, err = show(command)
 	if err != nil {
 		return empty, fmt.Errorf("read MAC table: %w", err)
 	}
@@ -95,6 +108,9 @@ func QueryEVPNState(vni int, local netip.Addr, show func(string) ([]byte, error)
 			Type        string
 			RemoteVtep  netip.Addr
 			RemoteES    string
+			ESI         string
+			Intf        string
+			PeerActive  bool
 			IsDuplicate bool
 		}
 	}
@@ -106,7 +122,8 @@ func QueryEVPNState(vni int, local netip.Addr, show func(string) ([]byte, error)
 	}
 	var segments map[string][]netip.Addr
 	for key, entry := range table.Macs {
-		if entry.Type == "local" && !entry.IsDuplicate {
+		alias := esi != "" && entry.ESI == esi && entry.PeerActive && entry.Intf == fmt.Sprintf("ara%d", vni)
+		if entry.Type == "local" && !entry.IsDuplicate && !alias {
 			continue
 		}
 		mac, err := net.ParseMAC(key)
@@ -118,6 +135,13 @@ func QueryEVPNState(vni int, local netip.Addr, show func(string) ([]byte, error)
 				state.Duplicates = make(map[[6]byte]bool)
 			}
 			state.Duplicates[[6]byte(mac)] = true
+			continue
+		}
+		if entry.Type == "local" && alias {
+			if state.Aliases == nil {
+				state.Aliases = make(map[[6]byte]bool)
+			}
+			state.Aliases[[6]byte(mac)] = true
 			continue
 		}
 		if entry.Type == "remote" && entry.RemoteES != "" {

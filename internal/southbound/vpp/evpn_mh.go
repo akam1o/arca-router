@@ -56,7 +56,45 @@ func (p *VPPPlugin) syncSegment(ctx context.Context, v *dynamicVNI, state frr.EV
 		delete(state.Peers, peer)
 	}
 	if !up || !segment.Up || (v.plan.mode == "single-active" && !v.df) {
-		return errors.Join(p.reconcileEVPN(ctx, v, frr.EVPNState{}), p.syncLocalMACs(ctx, v, nil, nil))
+		return errors.Join(p.syncAliases(ctx, v, nil, nil, false), p.reconcileEVPN(ctx, v, frr.EVPNState{}), p.syncLocalMACs(ctx, v, nil, nil))
+	}
+	if len(segment.Peers) == 0 {
+		state.Aliases = nil
 	}
 	return p.syncVNI(ctx, v, state)
+}
+
+// A remote VTEP can select either PE even when only one learned the MAC.
+// Static access entries deliver that known unicast on the non-DF without
+// feeding peer-only state back into LearnedMACs and originating a Type 2.
+// Remove obsolete aliases before changing tunnel entries; add them after.
+func (p *VPPPlugin) syncAliases(ctx context.Context, v *dynamicVNI, want, learned map[[6]byte]bool, add bool) error {
+	if v.plan.mode != "all-active" {
+		return nil
+	}
+	entries := v.aliases
+	if add {
+		entries = want
+	}
+	for mac := range entries {
+		if want[mac] == v.aliases[mac] {
+			continue
+		}
+		if learned[mac] {
+			delete(v.aliases, mac)
+			continue
+		}
+		if err := p.client.SetEVPNMAC(ctx, v.accessPort(), v.plan.bridgeID, mac, add, false); err != nil {
+			return fmt.Errorf("update segment alias %x: %w", mac, err)
+		}
+		if add {
+			if v.aliases == nil {
+				v.aliases = make(map[[6]byte]bool)
+			}
+			v.aliases[mac] = true
+		} else {
+			delete(v.aliases, mac)
+		}
+	}
+	return nil
 }

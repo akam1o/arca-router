@@ -338,12 +338,13 @@ func evpnPlansEqual(a, b evpnVXLANPlan) bool {
 
 func evpnBridgeDomain(plan evpnVXLANPlan) pkgvpp.BridgeDomain {
 	return pkgvpp.BridgeDomain{
-		ID:      plan.bridgeID,
-		Tag:     plan.bridgeDomain,
-		Flood:   true,
-		UUFlood: true,
-		Forward: true,
-		Learn:   true,
+		SegmentAliases: plan.mode == "all-active",
+		ID:             plan.bridgeID,
+		Tag:            plan.bridgeDomain,
+		Flood:          true,
+		UUFlood:        true,
+		Forward:        true,
+		Learn:          true,
 	}
 }
 

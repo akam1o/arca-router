@@ -34,6 +34,27 @@ func TestLocalSegmentElection(t *testing.T) {
 	}
 }
 
+func TestEVPNPeerOnlyMACs(t *testing.T) {
+	const esi = "03:02:00:00:00:00:01:00:00:64"
+	state, err := queryEVPNState(10100, netip.MustParseAddr("192.0.2.2"), esi, func(cmd string) ([]byte, error) {
+		switch cmd {
+		case "show evpn vni 10100 json":
+			return []byte(`{"vni":10100,"type":"L2","vtepIp":"192.0.2.2","numMacs":5}`), nil
+		case "show evpn mac vni 10100 detail json":
+			return []byte(`{"numMacs":5,"macs":{
+				"02:fe:00:00:12:3d":{"type":"local","intf":"ara10100","esi":"` + esi + `","peerActive":true,"localInactive":true},
+				"02:fe:00:00:12:3e":{"type":"local","intf":"ara10100","esi":"` + esi + `","peerProxy":true},
+				"02:fe:00:00:12:3f":{"type":"local","intf":"ara10100","esi":"` + esi + `","peerActive":true,"isDuplicate":true},
+				"02:fe:00:00:12:40":{"type":"local","intf":"ara10100","esi":"03:02:00:00:00:00:01:00:00:65","peerActive":true},
+				"02:fe:00:00:12:41":{"type":"local","intf":"ara10101","esi":"` + esi + `","peerActive":true}}}`), nil
+		}
+		return nil, fmt.Errorf("unexpected query %q", cmd)
+	})
+	if err != nil || len(state.Aliases) != 1 || !state.Aliases[[6]byte{2, 254, 0, 0, 18, 61}] || len(state.Duplicates) != 1 {
+		t.Fatalf("unexpected peer MACs: %+v, %v", state, err)
+	}
+}
+
 func TestEVPNMassWithdrawal(t *testing.T) {
 	const esi = "03:02:00:00:00:00:01:00:00:64"
 	const first = `{"vtep_ip":"192.0.2.1","flags":["ead-per-es","ead-per-evi"]}`

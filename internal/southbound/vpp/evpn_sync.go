@@ -20,6 +20,7 @@ type evpnInspector interface {
 }
 
 type dynamicVNI struct {
+	aliases    map[[6]byte]bool
 	df         bool
 	subif      uint32
 	irb        *irbState
@@ -65,7 +66,11 @@ func (p *VPPPlugin) syncEVPN(ctx context.Context, read evpnReader) {
 		if v.irb != nil {
 			routed, err = v.irb.read(query, id, v.local, v.plan.routingInstance, v.plan.routingTableID, v.plan.dual)
 		} else {
-			state, err = read(query, id, v.local)
+			if v.plan.mode == "all-active" {
+				state, err = frr.ReadSegmentState(query, id, v.local, v.plan.esi)
+			} else {
+				state, err = read(query, id, v.local)
+			}
 			if err == nil && v.plan.esi != "" {
 				segment, err = frr.ReadLocalSegment(query, id, v.plan.esi, v.plan.preference)
 			}
@@ -147,7 +152,13 @@ func (p *VPPPlugin) syncVNI(ctx context.Context, v *dynamicVNI, state frr.EVPNSt
 		moves[mac] = true
 		delete(state.MACs, mac)
 	}
+	if err := p.syncAliases(ctx, v, state.Aliases, learned, false); err != nil {
+		return err
+	}
 	err = p.reconcileEVPN(ctx, v, state)
+	if err == nil {
+		err = p.syncAliases(ctx, v, state.Aliases, learned, true)
+	}
 	localCtx, stop := context.WithTimeout(ctx, 2*time.Second)
 	defer stop()
 	return errors.Join(err, p.syncLocalMACs(localCtx, v, learned, moves))
@@ -223,6 +234,7 @@ func (p *VPPPlugin) addDynamicVNI(ctx context.Context, plan evpnVXLANPlan, rollb
 				v.tunnels[peer] = &evpnTunnel{index: index, attached: true, up: true}
 			}
 			v.macs = inv.MACs
+			v.aliases = inv.Aliases
 			v.resumed = true
 			p.evpnSync[plan.vni] = v
 			p.log.Info("Resumed EVPN forwarding state", "vni", plan.vni, "tunnels", len(v.tunnels), "macs", len(v.macs))
@@ -250,6 +262,9 @@ func (p *VPPPlugin) addDynamicVNI(ctx context.Context, plan evpnVXLANPlan, rollb
 }
 
 func (p *VPPPlugin) removeDynamicVNI(ctx context.Context, v *dynamicVNI) error {
+	if err := p.syncAliases(ctx, v, nil, nil, false); err != nil {
+		return err
+	}
 	if v.irb != nil {
 		if err := p.syncIRB(ctx, v, frr.L3VNIState{}); err != nil {
 			return err
