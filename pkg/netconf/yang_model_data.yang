@@ -675,6 +675,47 @@ module arca-router {
       }
     }
 
+    container segment-routing {
+      description "Explicit default-table SR-MPLS and SRv6 paths.";
+      leaf locator { type string; }
+      list local-sid {
+        key "address";
+        leaf address { type string; }
+        leaf behavior {
+          type enumeration { enum end; enum end.dt4; enum end.dt6; }
+          mandatory true;
+        }
+      }
+      list local-label {
+        key "label";
+        description "Without an adjacency, perform IPv4 lookup at bottom of stack.";
+        leaf label { type uint32 { range "16..1048575"; } }
+        leaf interface { type string; }
+        leaf next-hop { type string; }
+        leaf out-label {
+          type uint32 { range "3 | 16..1048575"; }
+          description "Value 3 pops the outer label.";
+        }
+      }
+      list policy {
+        key "name";
+        leaf name { type string; }
+        leaf binding-sid { type string; mandatory true; }
+        leaf source { type string; }
+        leaf-list segment {
+          type string;
+          ordered-by user;
+          min-elements 1;
+          max-elements 16;
+        }
+      }
+      list steering {
+        key "prefix";
+        leaf prefix { type string; }
+        leaf policy { type leafref { path "../../policy/name"; } mandatory true; }
+      }
+    }
+
     container isis {
       presence "Enable IPv4 level-2 IS-IS.";
       leaf net {

@@ -1778,6 +1778,13 @@ func replacementPrefixes(path []string) []string {
 					}
 				}
 			}
+		case "segment-routing":
+			switch path[2] {
+			case "locator":
+				return prefix(3)
+			case "local-sid", "local-label", "policy", "steering":
+				return prefix(4)
+			}
 		case "isis":
 			switch path[2] {
 			case "net":

@@ -774,6 +774,12 @@ func writeProtocolsXML(buf *bytes.Buffer, protocols *config.ProtocolConfig) erro
 		}
 	}
 
+	if protocols.SegmentRouting != nil {
+		if err := xml.NewEncoder(buf).EncodeElement(protocols.SegmentRouting, xml.StartElement{Name: xml.Name{Local: "segment-routing"}}); err != nil {
+			return err
+		}
+		buf.WriteByte('\n')
+	}
 	if protocols.ISIS != nil {
 		if err := xml.NewEncoder(buf).EncodeElement(protocols.ISIS, xml.StartElement{Name: xml.Name{Local: "isis"}}); err != nil {
 			return err
@@ -1851,12 +1857,13 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 					} `xml:"neighbor"`
 				} `xml:"group"`
 			} `xml:"bgp"`
-			EVPN  *xmlEVPNProtocol   `xml:"evpn"`
-			OSPF  *xmlOSPFProtocol   `xml:"ospf"`
-			OSPF3 *xmlOSPFProtocol   `xml:"ospf3"`
-			ISIS  *config.ISISConfig `xml:"isis"`
-			LDP   *config.LDPConfig  `xml:"ldp"`
-			MPLS  *struct {
+			EVPN           *xmlEVPNProtocol             `xml:"evpn"`
+			OSPF           *xmlOSPFProtocol             `xml:"ospf"`
+			OSPF3          *xmlOSPFProtocol             `xml:"ospf3"`
+			ISIS           *config.ISISConfig           `xml:"isis"`
+			SegmentRouting *config.SegmentRoutingConfig `xml:"segment-routing"`
+			LDP            *config.LDPConfig            `xml:"ldp"`
+			MPLS           *struct {
 				Interfaces []string `xml:"interface"`
 			} `xml:"mpls"`
 			VRRP *struct {
@@ -2139,6 +2146,7 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 		}
 
 		cfg.Protocols.ISIS = root.Protocols.ISIS
+		cfg.Protocols.SegmentRouting = root.Protocols.SegmentRouting
 		cfg.Protocols.LDP = root.Protocols.LDP
 		// MPLS
 		if root.Protocols.MPLS != nil {
@@ -2422,22 +2430,42 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/ospf3/area/interface/priority":    {},
 	"config/protocols/ospf3/area/interface/bfd":         {},
 	"config/protocols/ospf3/area/interface/bfd-profile": {},
-	"config/protocols/isis":                             {},
-	"config/protocols/isis/net":                         {},
-	"config/protocols/isis/interface":                   {},
-	"config/protocols/isis/passive-interface":           {},
-	"config/protocols/ldp":                              {},
-	"config/protocols/ldp/transport-address":            {},
-	"config/protocols/ldp/interface":                    {},
-	"config/protocols/mpls":                             {},
-	"config/protocols/mpls/interface":                   {},
-	"config/protocols/vrrp":                             {},
-	"config/protocols/vrrp/group":                       {},
-	"config/protocols/vrrp/group/name":                  {},
-	"config/protocols/vrrp/group/interface":             {},
-	"config/protocols/vrrp/group/virtual-address":       {},
-	"config/protocols/vrrp/group/priority":              {},
-	"config/protocols/vrrp/group/preempt":               {},
+
+	"config/protocols/segment-routing":                       {},
+	"config/protocols/segment-routing/locator":               {},
+	"config/protocols/segment-routing/local-sid":             {},
+	"config/protocols/segment-routing/local-sid/address":     {},
+	"config/protocols/segment-routing/local-sid/behavior":    {},
+	"config/protocols/segment-routing/local-label":           {},
+	"config/protocols/segment-routing/local-label/label":     {},
+	"config/protocols/segment-routing/local-label/interface": {},
+	"config/protocols/segment-routing/local-label/next-hop":  {},
+	"config/protocols/segment-routing/local-label/out-label": {},
+	"config/protocols/segment-routing/policy":                {},
+	"config/protocols/segment-routing/policy/name":           {},
+	"config/protocols/segment-routing/policy/binding-sid":    {},
+	"config/protocols/segment-routing/policy/source":         {},
+	"config/protocols/segment-routing/policy/segment":        {},
+	"config/protocols/segment-routing/steering":              {},
+	"config/protocols/segment-routing/steering/prefix":       {},
+	"config/protocols/segment-routing/steering/policy":       {},
+
+	"config/protocols/isis":                       {},
+	"config/protocols/isis/net":                   {},
+	"config/protocols/isis/interface":             {},
+	"config/protocols/isis/passive-interface":     {},
+	"config/protocols/ldp":                        {},
+	"config/protocols/ldp/transport-address":      {},
+	"config/protocols/ldp/interface":              {},
+	"config/protocols/mpls":                       {},
+	"config/protocols/mpls/interface":             {},
+	"config/protocols/vrrp":                       {},
+	"config/protocols/vrrp/group":                 {},
+	"config/protocols/vrrp/group/name":            {},
+	"config/protocols/vrrp/group/interface":       {},
+	"config/protocols/vrrp/group/virtual-address": {},
+	"config/protocols/vrrp/group/priority":        {},
+	"config/protocols/vrrp/group/preempt":         {},
 
 	"config/class-of-service":                                                                {},
 	"config/class-of-service/forwarding-classes":                                             {},
@@ -2613,17 +2641,32 @@ var configTextContentPaths = map[string]struct{}{
 	"config/protocols/ospf3/area/interface/priority":    {},
 	"config/protocols/ospf3/area/interface/bfd":         {},
 	"config/protocols/ospf3/area/interface/bfd-profile": {},
-	"config/protocols/isis/net":                         {},
-	"config/protocols/isis/interface":                   {},
-	"config/protocols/isis/passive-interface":           {},
-	"config/protocols/ldp/transport-address":            {},
-	"config/protocols/ldp/interface":                    {},
-	"config/protocols/mpls/interface":                   {},
-	"config/protocols/vrrp/group/name":                  {},
-	"config/protocols/vrrp/group/interface":             {},
-	"config/protocols/vrrp/group/virtual-address":       {},
-	"config/protocols/vrrp/group/priority":              {},
-	"config/protocols/vrrp/group/preempt":               {},
+
+	"config/protocols/segment-routing/locator":               {},
+	"config/protocols/segment-routing/local-sid/address":     {},
+	"config/protocols/segment-routing/local-sid/behavior":    {},
+	"config/protocols/segment-routing/local-label/label":     {},
+	"config/protocols/segment-routing/local-label/interface": {},
+	"config/protocols/segment-routing/local-label/next-hop":  {},
+	"config/protocols/segment-routing/local-label/out-label": {},
+	"config/protocols/segment-routing/policy/name":           {},
+	"config/protocols/segment-routing/policy/binding-sid":    {},
+	"config/protocols/segment-routing/policy/source":         {},
+	"config/protocols/segment-routing/policy/segment":        {},
+	"config/protocols/segment-routing/steering/prefix":       {},
+	"config/protocols/segment-routing/steering/policy":       {},
+
+	"config/protocols/isis/net":                   {},
+	"config/protocols/isis/interface":             {},
+	"config/protocols/isis/passive-interface":     {},
+	"config/protocols/ldp/transport-address":      {},
+	"config/protocols/ldp/interface":              {},
+	"config/protocols/mpls/interface":             {},
+	"config/protocols/vrrp/group/name":            {},
+	"config/protocols/vrrp/group/interface":       {},
+	"config/protocols/vrrp/group/virtual-address": {},
+	"config/protocols/vrrp/group/priority":        {},
+	"config/protocols/vrrp/group/preempt":         {},
 
 	"config/class-of-service/forwarding-classes/forwarding-class/name":                       {},
 	"config/class-of-service/forwarding-classes/forwarding-class/queue":                      {},
@@ -3169,6 +3212,19 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 			mergeOSPFConfig(&existing.Protocols.OSPF3, edit.Protocols.OSPF3)
 		}
 
+		if s := edit.Protocols.SegmentRouting.Clone(); s != nil {
+			if existing.Protocols.SegmentRouting == nil {
+				existing.Protocols.SegmentRouting = &config.SegmentRoutingConfig{}
+			}
+			dst := existing.Protocols.SegmentRouting
+			if s.Locator != "" {
+				dst.Locator = s.Locator
+			}
+			dst.LocalSIDs = mergeSegments(dst.LocalSIDs, s.LocalSIDs, func(v config.LocalSID) string { return v.Address })
+			dst.Labels = mergeSegments(dst.Labels, s.Labels, func(v config.SegmentLabel) uint32 { return v.Label })
+			dst.Policies = mergeSegments(dst.Policies, s.Policies, func(v config.SegmentPolicy) string { return v.Name })
+			dst.Steering = mergeSegments(dst.Steering, s.Steering, func(v config.SegmentSteering) string { return v.Prefix })
+		}
 		if i := edit.Protocols.ISIS; i != nil {
 			if existing.Protocols.ISIS == nil {
 				existing.Protocols.ISIS = &config.ISISConfig{}
@@ -3289,6 +3345,23 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 	}
 
 	return existing, nil
+}
+
+// A keyed path is atomic: never concatenate the new segment list to the old path.
+func mergeSegments[T any, K comparable](dst, edits []T, key func(T) K) []T {
+	index := make(map[K]int, len(dst))
+	for i, item := range dst {
+		index[key(item)] = i
+	}
+	for _, item := range edits {
+		if i, ok := index[key(item)]; ok {
+			dst[i] = item
+			delete(index, key(item))
+		} else {
+			dst = append(dst, item)
+		}
+	}
+	return dst
 }
 
 func mergeCoreLinks(dst, src []string) []string {
@@ -3467,6 +3540,9 @@ func calculateConfigDepth(cfg *config.Config) int {
 		}
 		if cfg.Protocols.OSPF3 != nil && len(cfg.Protocols.OSPF3.Areas) > 0 {
 			maxDepth = max(maxDepth, 5)
+		}
+		if cfg.Protocols.SegmentRouting != nil {
+			maxDepth = max(maxDepth, 4)
 		}
 		if cfg.Protocols.ISIS != nil || cfg.Protocols.LDP != nil {
 			maxDepth = max(maxDepth, 3)
@@ -3826,6 +3902,12 @@ func countConfigElements(cfg *config.Config) int {
 						count++
 					}
 				}
+			}
+		}
+		if s := cfg.Protocols.SegmentRouting; s != nil {
+			count += 2 + 3*len(s.LocalSIDs) + 5*len(s.Labels) + 3*len(s.Steering)
+			for _, policy := range s.Policies {
+				count += 4 + len(policy.Segments)
 			}
 		}
 		if i := cfg.Protocols.ISIS; i != nil {
