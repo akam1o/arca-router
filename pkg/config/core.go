@@ -164,6 +164,7 @@ func (c *Config) ValidateCore() error {
 }
 
 func (c *Config) validateVPNPeers(bgp *BGPConfig) error {
+	var vpnSource string
 	for name, g := range bgp.Groups {
 		if g == nil || (!g.VPNv4 && !g.VPNv6) {
 			continue
@@ -181,6 +182,16 @@ func (c *Config) validateVPNPeers(bgp *BGPConfig) error {
 			}
 			if ip == bgp.FlowPeer {
 				return fmt.Errorf("VPN neighbor %s cannot also be the FlowSpec peer", ip)
+			}
+			if g.VPNv6 {
+				local, err := netip.ParseAddr(peer.LocalAddress)
+				if err != nil || !local.Is4() || !local.IsGlobalUnicast() || local == addr {
+					return fmt.Errorf("VPNv6 neighbor %s requires an IPv4 local-address", ip)
+				}
+				if vpnSource != "" && vpnSource != peer.LocalAddress {
+					return fmt.Errorf("VPNv6 neighbors must share one IPv4 local-address for VPN export")
+				}
+				vpnSource = peer.LocalAddress
 			}
 			for other, group := range bgp.Groups {
 				if other != name && group != nil && group.Neighbors[ip] != nil {

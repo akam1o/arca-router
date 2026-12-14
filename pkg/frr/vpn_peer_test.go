@@ -59,6 +59,8 @@ func TestVPNFamilyIsolation(t *testing.T) {
 		t.Fatal(text)
 	}
 	for _, invalid := range []string{
+		strings.Replace(vpnPeers, " local-address 192.0.2.1", " peer-as 65000", 1),
+		vpnPeers + "set protocols bgp group CORE neighbor 192.0.2.4 peer-as 65000\nset protocols bgp group CORE neighbor 192.0.2.4 local-address 192.0.2.2\n",
 		strings.Replace(vpnPeers, "type internal", "type external", 1),
 		strings.Replace(vpnPeers, "peer-as 65000", "peer-as 65001", 1),
 		vpnPeers + "set protocols bgp group WAN neighbor 192.0.2.3 peer-as 65001\n",
@@ -100,6 +102,7 @@ set routing-instances BLUE interface ge-0/0/1
 		}
 		if !strings.Contains(text, "network 10.10.1.0/24") ||
 			strings.Contains(text, "network 2001:db8:10::/64") != v6 ||
+			strings.Contains(text, "nexthop vpn export ::ffff:192.0.2.1") != v6 ||
 			strings.Contains(text, "network 10.99.1.0/24") ||
 			!strings.Contains(text, "rt vpn export 65000:100") {
 			t.Fatal(text)

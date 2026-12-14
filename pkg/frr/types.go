@@ -244,6 +244,8 @@ type VRRPGroup struct {
 
 // VRFConfig represents FRR VRF/L3VPN route leaking configuration.
 type VRFConfig struct {
+	VPNRouterID        string
+	VPNv6NextHop       netip.Addr
 	VPNNetworks        []netip.Prefix
 	Name               string
 	ASN                uint32

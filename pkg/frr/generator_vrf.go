@@ -47,6 +47,9 @@ func GenerateVRFConfig(vrfs []VRFConfig) (string, error) {
 		if vrfHasVPNConfig(vrf) {
 			for _, family := range []string{"ipv4", "ipv6"} {
 				fmt.Fprintf(&b, "router bgp %d vrf %s\n", vrf.ASN, vrf.Name)
+				if vrf.VPNRouterID != "" {
+					fmt.Fprintf(&b, " bgp router-id %s\n", vrf.VPNRouterID)
+				}
 				b.WriteString(" !\n")
 				fmt.Fprintf(&b, " address-family %s unicast\n", family)
 				if len(vrf.ExportTargets) > 0 {
@@ -59,13 +62,18 @@ func GenerateVRFConfig(vrfs []VRFConfig) (string, error) {
 						return "", NewInvalidConfigError(fmt.Sprintf("VRF %s: route-distinguisher is required for VPN export", vrf.Name))
 					}
 					fmt.Fprintf(&b, "  rd vpn export %s\n", vrf.RouteDistinguisher)
-					b.WriteString("  export vpn\n")
+					if family == "ipv6" && vrf.VPNv6NextHop.Is4() {
+						// RFC 4659: a VPNv6 route over an IPv4 LSP carries
+						// the PE transport address as an IPv4-mapped next hop.
+						fmt.Fprintf(&b, "  nexthop vpn export ::ffff:%s\n", vrf.VPNv6NextHop)
+					}
 					b.WriteString("  label vpn export auto\n")
 					fmt.Fprintf(&b, "  rt vpn export %s\n", strings.Join(vrf.ExportTargets, " "))
+					b.WriteString("  export vpn\n")
 				}
 				if len(vrf.ImportTargets) > 0 {
-					b.WriteString("  import vpn\n")
 					fmt.Fprintf(&b, "  rt vpn import %s\n", strings.Join(vrf.ImportTargets, " "))
+					b.WriteString("  import vpn\n")
 				}
 				if vrf.ImportRouteMap != "" {
 					fmt.Fprintf(&b, "  route-map vpn import %s\n", vrf.ImportRouteMap)
@@ -114,6 +122,22 @@ func convertVRFConfigWithPolicyChains(cfg *config.Config, routeMaps []RouteMap) 
 
 	vrfs := make([]VRFConfig, 0, len(names))
 	var extraRouteMaps []RouteMap
+	var vpnSource netip.Addr
+	var routerID string
+	if cfg.Protocols != nil && cfg.Protocols.BGP != nil {
+		for _, group := range cfg.Protocols.BGP.Groups {
+			if group != nil && (group.VPNv4 || group.VPNv6) && cfg.RoutingOptions != nil {
+				routerID = cfg.RoutingOptions.RouterID
+			}
+			if group != nil && group.VPNv6 {
+				for _, peer := range group.Neighbors {
+					if peer != nil {
+						vpnSource, _ = netip.ParseAddr(peer.LocalAddress)
+					}
+				}
+			}
+		}
+	}
 	for _, name := range names {
 		instance := cfg.RoutingInstances[name]
 		if instance == nil {
@@ -145,6 +169,8 @@ func convertVRFConfigWithPolicyChains(cfg *config.Config, routeMaps []RouteMap) 
 		extraRouteMaps = append(extraRouteMaps, importExtra...)
 		extraRouteMaps = append(extraRouteMaps, exportExtra...)
 		vrfs = append(vrfs, VRFConfig{
+			VPNRouterID:        routerID,
+			VPNv6NextHop:       vpnSource,
 			VPNNetworks:        vpnNetworks(cfg, instance),
 			Name:               name,
 			ASN:                asn,

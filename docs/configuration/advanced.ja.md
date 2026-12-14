@@ -32,6 +32,8 @@ set protocols bgp group CORE neighbor 192.0.2.3 peer-as 65000
 set protocols bgp group CORE neighbor 192.0.2.3 local-address 192.0.2.1
 ```
 
+VPNv6 の全ピアには同一の IPv4 `local-address` を指定します。FRR は IPv4 MPLS コア上で、この PE アドレスを IPv4 射影 IPv6 アドレスとしてネクストホップに設定します。Linux 側の LCP 上りポートでは `net.ipv4.conf.<interface>.arp_announce=2` を設定し、ARP 要求の送信元に PE の /32 ではなくリンク上のアドレスを使います。
+
 このピアでは VPN 経路だけを交換します。経路の受け渡しは `vrf-target import` と `vrf-target export` で制御し、RD は PE・VRF ごとに異なる値を使います。VPN ファミリーを有効にすると、エクスポート先を指定した各 VRF で、そのファミリーの所属インターフェースに設定済みのサブネットを広告します。コミット前に全 VRF のエクスポート先を確認してください。両端の PE で `vtysh` の `show bgp ipv4 vpn` と `show bgp ipv6 vpn` を確認します。
 
 ## MPLS

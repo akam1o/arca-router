@@ -34,6 +34,11 @@ set protocols bgp group CORE neighbor 192.0.2.3 peer-as 65000
 set protocols bgp group CORE neighbor 192.0.2.3 local-address 192.0.2.1
 ```
 
+All VPNv6 peers must share one IPv4 `local-address`. FRR advertises this
+PE address as an IPv4-mapped IPv6 next hop over the IPv4 MPLS core.
+On Linux LCP uplinks, set `net.ipv4.conf.<interface>.arp_announce=2`
+so ARP requests use the on-link address rather than the PE /32.
+
 These peers exchange VPN routes only. Use `vrf-target import` and
 `vrf-target export` to control membership. Use a different route
 distinguisher per PE and VRF. Enabling a VPN family originates the
