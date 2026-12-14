@@ -337,6 +337,11 @@ counter deltas, rollback marker and test completion on all three leaves.
 It requires a test binary that logs the discard hits. It does not identify
 the VPP build or grade losses during LACP failover.
 
+On EL10, the standard TAP profile with the installed library and the
+reduced profile without policer with the patched library each recorded
+18 discard hits: three probes per family on each of three leaves.
+Both runs restored forwarding and cleared the egress counters.
+
 For a separate lab comparison, append `--reduced-ethernet` to the second
 command. This profile enables ping, AF_PACKET, VXLAN, TAP, Linux CP, ACL,
 LACP and policer with other plugins disabled by default. Before traffic,

@@ -244,6 +244,8 @@ sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet >ethernet.log 2>&1
 
 正常終了後に `python3 scripts/ethernet-report.py ethernet.log` を実行します。試験ごとに別のログを使います。全 3 リーフで処理ノードの状態遷移、破棄カウンターの増分、復元の記録、試験の完了を再検証します。破棄件数を出力する試験バイナリが必要です。VPP のビルド識別や LACP 切替中の欠損判定はこの集計には含みません。
 
+EL10 では、既存ライブラリの標準 TAP 構成と、修正候補のライブラリを使った policer なしの限定構成で、各 18 件の破棄を記録しました（3 リーフ × 2 アドレスファミリー × 3 件）。両試験で復元後の転送再開と送信側カウンターの消去を確認しました。
+
 比較試験では 2 行目に `--reduced-ethernet` を追加します。この構成はプラグインを既定で無効にし、ping、AF_PACKET、VXLAN、TAP、Linux CP、ACL、LACP、policer を有効にします。送信前に `vppctl show features` の `ip4-punt` と `ip6-punt` で、ACL、policer、redirect の順に並び、末尾が `error-punt` であることを検査します。登録順の確認であり、帯域制限は設定しません。運用環境では標準構成を使ってください。
 
 AlmaLinux 10.3 で policer を有効にして 3 回実行し、punt の登録順 18 件（各リーフで IPv4・IPv6）と出力 ACL の状態 54 件（適用前・適用中・復元後）の検査にすべて合格しました。policer を含まない元の限定構成では `ip6-punt-acl` が `error-punt` より後に登録され、引き続きサポート対象外です。

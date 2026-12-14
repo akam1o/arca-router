@@ -594,6 +594,15 @@ Both passed on all three leaves, including foreign ACL preservation
 and partial-apply rollback. Across the three profiles, all 15 leaf tests
 and 90 egress ACL state checks passed.
 
+Two subsequent counter tests compared the installed library with the
+standard TAP profile against the private library without policer in the
+reduced profile. In each run, all three leaves recorded exactly three
+IPv4 and three IPv6 discard hits apiece (18 per run). After rollback
+the egress counters disappeared and both families forwarded again.
+`scripts/ethernet-report.py` confirmed the 36 feature states and 36
+discard hits across the two logs. The earlier runs did not record these
+counter deltas.
+
 Build on a disposable builder VM with no routing services. A private
 mount namespace does not isolate memory. In the full RPM build of this
 revision, `build/external/packages/ipsec-mb.mk` invokes `make -j` without
