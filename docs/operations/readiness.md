@@ -113,8 +113,13 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   --evidence-dir "$lab/run-01" >"$lab/churn.log" 2>&1
 sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
   --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf \
-  --require-resource-windows
+  --require-resource-windows --require-uptime
 ```
+
+`--require-uptime` requires `arca_routerd_uptime_seconds` in every
+churn scrape. The daemon must stay up throughout the measured cycles.
+Planned restarts before churn are excluded. Check `daemon_uptime` for
+the number of verified cycles and the first and last readings.
 
 `post_warmup` reports the fourth-quarter median minus the second-quarter
 median in each metric's original units. `increased_each_quarter` means

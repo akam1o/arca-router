@@ -12,6 +12,34 @@ import statistics
 from pathlib import Path
 
 
+def uptime_summary(samples, uptimes):
+    """Compare two elapsed clocks, excluding setup and planned restarts."""
+    if all(value is None for value in uptimes):
+        return None
+    if len(uptimes) != len(samples):
+        raise ValueError("missing daemon uptime in some churn scrapes")
+    offsets = []
+    previous = -1
+    for sample, uptime in zip(samples, uptimes, strict=True):
+        if uptime is None:
+            raise ValueError(f"missing uptime at cycle {sample['cycle']}")
+        if not math.isfinite(uptime) or uptime < 0 or uptime <= previous:
+            raise ValueError(
+                f"invalid or reset daemon uptime at cycle {sample['cycle']}"
+            )
+        offsets.append(uptime - sample["elapsed"])
+        previous = uptime
+    spread = max(offsets) - min(offsets)
+    if spread > 1:
+        raise ValueError("daemon uptime and churn elapsed time diverge by over 1s")
+    return {
+        "verified_cycles": len(uptimes),
+        "first_seconds": uptimes[0],
+        "last_seconds": uptimes[-1],
+        "offset_range_ms": round(1000 * spread, 3),
+    }
+
+
 def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=None):
     env = json.loads((directory / "environment.json").read_text())
     options = argparse.ArgumentParser(add_help=False)
@@ -56,6 +84,7 @@ def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=No
         for _ in range(setup - 1):
             read_scrape()
         daemon = env["binaries"][package + "/usr/sbin/arca-routerd"]
+        uptimes = []
         for row in samples:
             record = read_scrape()
             if record["package"] != package:
@@ -80,12 +109,18 @@ def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=No
                         f"management version mismatch at cycle {row['cycle']}"
                     )
             pending = names.copy()
+            uptime = None
             for line in record["metrics"].splitlines():
                 name, _, value = line.partition(" ")
+                if name == "arca_routerd_uptime_seconds":
+                    if uptime is not None:
+                        raise ValueError(f"duplicate uptime at cycle {row['cycle']}")
+                    uptime = float(value)
                 if name in names:
                     key = pending.pop(name, None)
                     if not key or int(value) != row[key]:
                         raise ValueError(f"{name} mismatch at cycle {row['cycle']}")
+            uptimes.append(uptime)
             if pending:
                 raise ValueError(
                     f"missing metrics at cycle {row['cycle']}: {list(pending)}"
@@ -93,6 +128,7 @@ def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=No
         if next(stream, None) is not None:
             raise ValueError("extra scrapes after last cycle")
     return {
+        "daemon_uptime": uptime_summary(samples, uptimes),
         "verified_scrapes": len(samples),
         "verified_management_cycles": len(samples) if paired else 0,
         "verified_netconf_cycles": len(samples) if markers else 0,
@@ -290,6 +326,11 @@ if __name__ == "__main__":
         help="require all resource medians including fresh GC data in quarters 2–4",
     )
     parser.add_argument(
+        "--require-uptime",
+        action="store_true",
+        help="require a consistent Prometheus daemon uptime for every churn cycle",
+    )
+    parser.add_argument(
         "--require-netconf",
         action="store_true",
         help="require the NETCONF running description for every churn commit",
@@ -316,6 +357,8 @@ if __name__ == "__main__":
         parser.error("--package-dir requires --evidence-dir")
     if args.require_netconf and not args.evidence_dir:
         parser.error("--require-netconf requires --evidence-dir")
+    if args.require_uptime and not args.evidence_dir:
+        parser.error("--require-uptime requires --evidence-dir")
     try:
         with args.log.open() as stream:
             report = summarize(
@@ -325,6 +368,8 @@ if __name__ == "__main__":
                 args.min_seconds,
                 args.package_dir,
             )
+        if args.require_uptime and not report["daemon_uptime"]:
+            parser.error("missing per-cycle daemon uptime")
         if (
             args.require_netconf
             and report["verified_netconf_cycles"] != report["cycles"]

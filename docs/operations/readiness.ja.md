@@ -87,8 +87,10 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   --evidence-dir "$lab/run-01" >"$lab/churn.log" 2>&1
 sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
   --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf \
-  --require-resource-windows
+  --require-resource-windows --require-uptime
 ```
+
+`--require-uptime` は負荷試験の各サイクルで `arca_routerd_uptime_seconds` を必須とし、デーモンの稼働時間が連続しているか確認します。負荷試験前の計画再起動は対象外です。`daemon_uptime` で照合したサイクル数と最初・最後の稼働時間を確認してください。
 
 `post_warmup` の `delta` は第 4 区間の中央値から第 2 区間の中央値を引いた値で、単位は各指標と同じです。第 2 → 第 3 → 第 4 区間で中央値が毎回増加すると `increased_each_quarter` が `true` になります。`--require-resource-windows` はこの 3 区間のどこかで中央値が欠けた場合に失敗します。新たな GC がない区間も対象です。SQLite にはコミット履歴の蓄積も含まれるため、プロセスのメモリーとは分けて評価します。
 

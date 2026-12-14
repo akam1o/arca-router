@@ -211,6 +211,8 @@ Go 指標のあるビルドで `--seconds` を指定し、12 サイクル以上�
 
 `--min-seconds` では RTT 統計を必須とし、試験の開始・終了を含むサンプル間隔の上限を 10 秒（測定周期の 2 倍）とします。`peaks` と試験終了時の件数ベースの区間中央値はログから再計算して照合します。別途表示する `quarters` は経過時間で区切り、生存ヒープの古い測定値を除きます。
 
+`--evidence-dir` を指定すると、準備作業と計画再起動を除き、各サイクルで Prometheus のデーモン稼働時間と試験の経過時間を照合します。`daemon_uptime.offset_range_ms` は「稼働時間 − 経過時間」の最大値と最小値の差です。起動時刻による一定の差は正常です。稼働時間の停滞・逆行、重複・一部欠落、差の変動幅が 1 秒を超える場合は不合格です。取得からサイクル記録までの長い遅延でも不一致が起こり得ます。`--require-uptime` は稼働時間がまったくない旧証跡も拒否します。
+
 <a id="four-hour-configuration-churn"></a>
 
 #### 4 時間の設定変更試験
@@ -280,7 +282,8 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 
 ```bash
 python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf \
-  --evidence-dir "$lab/run-01" --package-dir "$lab/dev"
+  --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-uptime \
+  --require-resource-windows
 ```
 
 <a id="test-static-route-scale"></a>

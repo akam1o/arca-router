@@ -5,9 +5,10 @@ import runpy
 import unittest
 from pathlib import Path
 
-summarize = runpy.run_path(
+report = runpy.run_path(
     str(Path(__file__).resolve().parents[1] / "scripts/churn-report.py")
-)["summarize"]
+)
+summarize = report["summarize"]
 
 
 def log(ping_time, seconds=60):
@@ -40,6 +41,24 @@ def log(ping_time, seconds=60):
 
 
 class ChurnDuration(unittest.TestCase):
+    def test_daemon_clock_is_relative_to_churn_not_setup(self):
+        samples = [{"cycle": i + 1, "elapsed": i * 5 + 0.1} for i in range(3)]
+        check = report["uptime_summary"]
+        self.assertIsNone(check(samples, []))
+        self.assertIsNone(check(samples, [None, None, None]))
+        with self.assertRaisesRegex(ValueError, "missing uptime at cycle 2"):
+            check(samples, [30, None, 40])
+        self.assertEqual(check(samples, [30, 35.02, 40])["offset_range_ms"], 20)
+        for values in (
+            [30, 35],
+            [30, 35, 1],
+            [30, 35, 35],
+            [30, 35, 42],
+            [30, float("nan"), 40],
+        ):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                check(samples, values)
+
     def test_ping_tail_does_not_extend_churn(self):
         result = summarize(log("time 65000ms"), False, min_seconds=60)
         self.assertEqual(result["ping_elapsed_ms"], 65000)

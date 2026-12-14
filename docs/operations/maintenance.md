@@ -373,6 +373,15 @@ ten seconds (two sampling intervals). `peaks` and the lab's count-based
 quarter medians are recomputed from the log. The separate `quarters`
 comparison uses elapsed time and excludes stale heap readings.
 
+With `--evidence-dir`, replay also compares the Prometheus daemon uptime
+with the lab's elapsed time on every churn cycle, excluding setup and
+planned restarts. `daemon_uptime.offset_range_ms` is the range (maximum
+minus minimum) of uptime minus elapsed time. A constant startup offset
+is normal. Replay rejects non-increasing uptime, duplicate or partially
+missing readings, and a range over one second. A long delay between
+scraping and recording a cycle can also cause a timing mismatch.
+`--require-uptime` rejects older evidence with no uptime readings at all.
+
 On Debian 13, a 30-minute run of `97cc416` completed 360 commits with
 `/interfaces` telemetry and 90,100/90,100 ICMP replies (mean RTT 17.799 ms,
 maximum 24.354 ms). Median descriptors and sockets were 20 and 5 in every
@@ -499,7 +508,8 @@ and review the resource trends before signing off.
 
 ```bash
 python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf \
-  --evidence-dir "$lab/run-01" --package-dir "$lab/dev"
+  --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-uptime \
+  --require-resource-windows
 ```
 
 ```bash
