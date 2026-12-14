@@ -674,6 +674,17 @@ loss between reads. Check `max_sample_gap_ms` and `unsampled_tail_ms`
 (last sample to commit return). These kernel counts are separate from
 lost ICMP probes during ARP recovery.
 
+In four additional pairs of pinned Debian 12 runs (10,000 routes),
+all eight forwarded after convergence. The clean gate passed 2/4 with
+the default buffer and 4/4 with an effective 4 MiB. During one default
+add, the sampler saw 49 drops on the old socket and resumed on the new
+inode after a 2,000.799 ms observation gap. During another run's
+withdrawal, the last sample preceded the commit response by 274.335 ms.
+It showed zero drops and no replacement, but the post-convergence inode
+differed and the log recorded a polling error. Check `socket_replaced`
+and the log even when `sampled_replacements` is zero. Observation gaps
+do not measure forwarding downtime.
+
 #### Debian 12 buffer comparison
 
 On Debian 12 (`73daaf8`, FRR 8.4.4, VPP 26.10), 12 runs alternated
