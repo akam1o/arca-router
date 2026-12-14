@@ -99,7 +99,7 @@ func (c *govppClient) SetSegmentPolicy(ctx context.Context, p SegmentPolicy, add
 		_, err := m.SrMplsPolicyAdd(ctx, &sr_mpls.SrMplsPolicyAdd{Bsid: p.BindingLabel, Weight: 1, Segments: p.Labels})
 		return err
 	}
-	if !segmentAddress(p.BindingSID) || !segmentAddress(p.Source) || len(p.SIDs) == 0 || len(p.SIDs) > 16 {
+	if !segmentAddress(p.BindingSID) || !segmentAddress(p.Source) || len(p.SIDs) == 0 || len(p.SIDs) > 4 {
 		return fmt.Errorf("invalid SRv6 policy")
 	}
 	v := sr.NewServiceClient(c.conn)

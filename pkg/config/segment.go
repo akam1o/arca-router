@@ -234,6 +234,7 @@ func (c *Config) ValidateSegmentRouting() error {
 		}
 	}
 	policies := map[string]bool{}
+	var underlay []netip.Addr
 	for _, p := range s.Policies {
 		_, exists := policies[p.Name]
 		if exists || !segmentName.MatchString(p.Name) || len(p.Segments) == 0 || len(p.Segments) > 16 || local[p.BindingSID] {
@@ -241,6 +242,11 @@ func (c *Config) ValidateSegmentRouting() error {
 		}
 		v6 := segmentIPv6(p.BindingSID)
 		if v6 {
+			// 40-byte outer header + 8-byte SRH + 4*16 bytes leaves
+			// room for Ethernet in VPP's 128-byte packet headroom.
+			if len(p.Segments) > 4 {
+				return fmt.Errorf("SRv6 policy %s exceeds four SIDs", p.Name)
+			}
 			if !loc.Contains(netip.MustParseAddr(p.BindingSID)) || !segmentIPv6(p.Source) || !c.localSegmentSource(p.Source) || c.localSegmentSource(p.BindingSID) {
 				return fmt.Errorf("policy %s requires a binding SID in the locator and local IPv6 source", p.Name)
 			}
@@ -254,11 +260,15 @@ func (c *Config) ValidateSegmentRouting() error {
 				return fmt.Errorf("policy %s requires a local first-hop label and a payload label", p.Name)
 			}
 		}
-		for _, seg := range p.Segments {
+		for i, seg := range p.Segments {
+			if slices.Contains(p.Segments[:i], seg) {
+				return fmt.Errorf("policy %s repeats segment %q", p.Name, seg)
+			}
 			if v6 {
-				if !segmentIPv6(seg) || loc.Contains(netip.MustParseAddr(seg)) {
+				if !segmentIPv6(seg) || loc.Contains(netip.MustParseAddr(seg)) || c.localSegmentSource(seg) {
 					return fmt.Errorf("invalid remote SID %q", seg)
 				}
+				underlay = append(underlay, netip.MustParseAddr(seg))
 			} else if _, err := segmentLabel(seg); err != nil {
 				return err
 			}
@@ -272,6 +282,9 @@ func (c *Config) ValidateSegmentRouting() error {
 		v6, ok := policies[r.Policy]
 		if !ok || err != nil || dst != dst.Masked() || dst.String() != r.Prefix || dst.Addr().Is4In6() || !dst.Addr().IsGlobalUnicast() || (!v6 && !dst.Addr().Is4()) || seen[r.Prefix] || dst.Overlaps(loc) {
 			return fmt.Errorf("invalid steering prefix %q or policy %q", r.Prefix, r.Policy)
+		}
+		if slices.ContainsFunc(underlay, dst.Contains) {
+			return fmt.Errorf("steering %s covers an SRv6 underlay SID", r.Prefix)
 		}
 		seen[r.Prefix] = true
 	}
