@@ -1,0 +1,21 @@
+Local lab candidate for FD.io VPP 26.10 at fc97036 (Apache-2.0).
+
+Order each punt ACL before redirect even when the optional policer
+plugin is absent. Otherwise the ACL can sort after error-punt and
+become the default end node selected by vnet_config_init.
+
+diff --git a/src/vnet/ip/ip_in_out_acl.c b/src/vnet/ip/ip_in_out_acl.c
+--- a/src/vnet/ip/ip_in_out_acl.c
++++ b/src/vnet/ip/ip_in_out_acl.c
+@@ -800,4 +800,5 @@
+ VNET_FEATURE_INIT (ip4_punt_acl_feature) = {
+   .arc_name = "ip4-punt",
+   .node_name = "ip4-punt-acl",
++  .runs_before = VNET_FEATURES ("ip4-punt-redirect"),
+ };
+@@ -870,4 +871,5 @@
+ VNET_FEATURE_INIT (ip6_punt_acl_feature) = {
+   .arc_name = "ip6-punt",
+   .node_name = "ip6-punt-acl",
++  .runs_before = VNET_FEATURES ("ip6-punt-redirect"),
+ };

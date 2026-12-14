@@ -550,8 +550,8 @@ FRR commands were simulated in this test.
 **EL10 constraint:** the reduced VPP plugin set (`plugin default { disable }`
 with selected plugins enabled) crashed in `ip6-punt-acl` during the output
 ACL test. Use the default plugin set with Linux CP and Linux NL enabled and
-VRRP disabled. The lab also disables DPDK for TAP-based testing. The underlying
-VPP fault remains unresolved.
+VRRP disabled. The lab also disables DPDK for TAP-based testing. The
+unmodified EL10 build remains affected.
 
 With the default plugins and the lab overrides above, all three AlmaLinux
 10.3 routers on `26.10.0-28~gfc97036` passed 18 feature checks in total.
@@ -568,6 +568,49 @@ and finally `error-punt`. All three leaves passed in each of three runs:
 The policer plugin registers ordering constraints even
 without a configured rate limit. This is a lab workaround, not a fix for
 the original profile. Use `--ethernet --reduced-ethernet` to repeat it.
+
+#### EL10 punt ordering: isolated VPP candidate
+
+In `src/vnet/config.c`, `vnet_config_init` uses the last registered
+feature in the sorted arc as its default end node. Without the optional
+policer the ACL lost its ordering constraint relative to redirect.
+The [local VPP patch](../build/vpp/vpp-26.10-punt-acl.patch) orders
+each punt ACL directly before its family's redirect in the dependency
+graph. Other features may still appear between them. This changes
+`libvnet`, not the output ACL plugin or the arca-router packages.
+
+On AlmaLinux 10.3, the original reduced plugin list **without policer**
+passed three runs of three leaves with the patched library. All 18
+punt arcs showed Linux CP, ACL, redirect and `error-punt` in that order.
+All 54 egress state checks matched the expected off/on/off sequence.
+The probes confirmed blocking and recovery, and rollback preserved the
+foreign ACL. With the installed library, the guard rejected all three
+leaves before traffic. The private build has not been validated as a
+distribution package; keep the default plugin set in production.
+
+For a lab comparison, use a disposable copy of the matching VPP
+`26.10.0-28~gfc97036` source with its build dependencies. From the VPP
+source root, with `ARCA` pointing to the arca-router checkout:
+
+```bash
+git apply --check "$ARCA/build/vpp/vpp-26.10-punt-acl.patch"
+git apply "$ARCA/build/vpp/vpp-26.10-punt-acl.patch"
+CC=clang CXX=clang++ cmake -S src -B obj -G Ninja -DCMAKE_BUILD_TYPE=release
+ninja -C obj -j3 vnet
+```
+
+Use a dedicated EL10 lab host and the Ethernet integration test binary.
+Keep the library, script and binary outside `/tmp`, `/var/tmp` and
+`/run`, which the lab masks. In the following example `TEST` is the
+absolute path to the test binary. The mount exists only in the private
+namespace; the command does not install the library.
+
+```bash
+sudo unshare --mount --propagation private bash -ec '
+  mount --bind "$1" /usr/lib64/libvnet.so.26.10.0
+  python3 "$2" "$3" --ethernet --reduced-ethernet --without-policer
+' lab "$PWD/obj/lib64/libvnet.so.26.10.0" "$ARCA/scripts/irb-lab.py" "$TEST"
+```
 
 ## Verified Lab (v0.11)
 
