@@ -20,6 +20,7 @@ type evpnInspector interface {
 }
 
 type dynamicVNI struct {
+	df         bool
 	subif      uint32
 	irb        *irbState
 	plan       evpnVXLANPlan
@@ -58,20 +59,28 @@ func (p *VPPPlugin) syncEVPN(ctx context.Context, read evpnReader) {
 		// replace this VNI even if it reuses the same numeric ID.
 		query, cancel := context.WithTimeout(ctx, 2*time.Second)
 		var state frr.EVPNState
+		var segment frr.LocalSegment
 		var routed frr.L3VNIState
 		var err error
 		if v.irb != nil {
 			routed, err = v.irb.read(query, id, v.local, v.plan.routingInstance, v.plan.routingTableID, v.plan.dual)
 		} else {
 			state, err = read(query, id, v.local)
+			if err == nil && v.plan.esi != "" {
+				segment, err = frr.ReadLocalSegment(query, id, v.plan.esi, v.plan.preference)
+			}
 		}
 		cancel()
-		if err == nil {
+		if err == nil || v.plan.esi != "" {
 			p.mu.Lock()
 			if p.evpnSync[id] == v && ctx.Err() == nil {
-				if err = p.checkProcess(ctx); err == nil {
+				if processErr := p.checkProcess(ctx); processErr != nil {
+					err = processErr
+				} else {
 					if v.irb != nil {
 						err = p.syncIRB(ctx, v, routed)
+					} else if v.plan.esi != "" {
+						err = p.syncSegment(ctx, v, state, segment, err)
 					} else {
 						err = p.syncVNI(ctx, v, state)
 					}
@@ -156,6 +165,9 @@ func (p *VPPPlugin) addDynamicVNI(ctx context.Context, plan evpnVXLANPlan, rollb
 		macs:    make(map[[6]byte]netip.Addr),
 	}
 	key := fmt.Sprintf("%d/%s/%s/%s/%s", plan.vni, v.local, plan.sourceInterface, plan.access, plan.bridgeDomain)
+	if plan.esi != "" {
+		key += fmt.Sprintf("/es/%s/%s/%d", plan.esi, plan.mode, plan.preference)
+	}
 	if plan.vlan.Outer != 0 {
 		key += fmt.Sprintf("/vlan/%d/%d", plan.vlan.Outer, plan.vlan.Inner)
 	}
@@ -328,6 +340,11 @@ func (p *VPPPlugin) ensureEVPNTunnel(ctx context.Context, v *dynamicVNI, peer ne
 			return err
 		}
 		tunnel.attached = true
+	}
+	if v.plan.esi != "" {
+		if err := p.client.(pkgvpp.MultihomingClient).SetEVPNFlood(ctx, tunnel.index, v.df); err != nil {
+			return err
+		}
 	}
 	if !tunnel.up {
 		if err := p.client.SetInterfaceUp(ctx, tunnel.index); err != nil {
