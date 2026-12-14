@@ -602,6 +602,20 @@ With dynamic ARP, every run lost replies between the first and last response.
 | Pinned | 9 | 1,045 | 5,759 / 5,764 | 0 | 5 | 63.84 ms |
 | Dynamic | 11 | 3,296 | 5,821 / 5,847 | 22 | 4 | 92.55 ms |
 
+Repeating the six pairs with `--netlink-buffer 4m` (8 MiB effective on
+the disposable VPP socket) passed both `--require-clean-netlink` and
+`--require-lossless-traffic` in all 12 runs. No socket replacements or
+Netlink drops were observed. All ten unanswered requests were at shutdown,
+at most one per run.
+
+| Neighbors | ICMP received / sent | Internal gaps (packets) | Unanswered tail | Max reply interval | Peak sampled receive allocation (bytes) |
+|---|---:|---:|---:|---:|---:|
+| Pinned | 5,418 / 5,422 | 0 | 4 | 88.03 ms | 2,954,240 |
+| Dynamic | 5,398 / 5,404 | 0 | 6 | 90.10 ms | 2,583,040 |
+
+This was a per-socket override, not a VPP startup setting. These runs do
+not establish a minimum safe buffer size or persistence across a resync.
+
 The current check requires every `/32` to be selected and installed by
 zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must
 resolve through that address on `host-link2` with one load-balancing bucket.
