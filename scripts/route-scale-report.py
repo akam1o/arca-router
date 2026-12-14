@@ -69,7 +69,8 @@ def netlink_replay(samples, mode):
             if type(value) is not int or value < (0 if key == "drops" else 1):
                 raise ValueError(f"invalid Netlink {key}")
     before, after = samples["before"], samples["after"]
-    requested = lab["NETLINK_BUFFER_BYTES"][mode]
+    startup = lab["NETLINK_STARTUP_BYTES"].get(mode)
+    requested = None if startup else lab["NETLINK_BUFFER_BYTES"][mode]
     expected = 2 * requested if requested is not None else before["initial_bytes"]
     if (
         before["effective_bytes"] != expected
@@ -81,13 +82,17 @@ def netlink_replay(samples, mode):
         after["effective_bytes"] != expected or after["drops"] < before["drops"]
     ):
         raise ValueError("inconsistent Netlink measurements on the same socket")
-    return {
+    summary = {
         "mode": mode,
         "before_bytes": expected,
         "after_bytes": after["effective_bytes"],
         "socket_replaced": replaced,
         "drop_delta": None if replaced else after["drops"] - before["drops"],
     }
+    if startup:
+        summary["startup_request_bytes"] = startup
+        summary["below_requested_size"] = expected < 2 * startup
+    return summary
 
 
 def netlink_trace(data, replaced):
@@ -177,9 +182,23 @@ def replay(
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--routes", required=True, type=int)
     options.add_argument("--dynamic-arp", action="store_true")
-    options.add_argument("--netlink-buffer", choices=lab["NETLINK_BUFFER_BYTES"])
+    options.add_argument("--netlink-buffer", choices=lab["NETLINK_MODES"])
     options.add_argument("--sample-netlink", action="store_true")
     settings = options.parse_known_args(args)[0]
+    startup = lab["NETLINK_STARTUP_BYTES"].get(settings.netlink_buffer)
+    conf = directory / "route-startup.conf"
+    if startup:
+        lines = [
+            line
+            for line in conf.read_text().splitlines()
+            if "nl-rx-buffer-size" in line
+        ]
+        if lines != [f"linux-nl {{ nl-rx-buffer-size {startup} }}"]:
+            raise ValueError(
+                "Netlink startup configuration differs from requested mode"
+            )
+    elif conf.exists():
+        raise ValueError("unexpected Netlink startup configuration")
     if settings.sample_netlink and not settings.netlink_buffer:
         raise ValueError("Netlink sampling requires a buffer mode")
     if require_netlink_samples and not settings.sample_netlink:
@@ -262,7 +281,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--expect-netlink-buffer",
-        choices=lab["NETLINK_BUFFER_BYTES"],
+        choices=lab["NETLINK_MODES"],
         help="require socket evidence from the specified lab mode",
     )
     parser.add_argument(

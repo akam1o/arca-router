@@ -592,9 +592,22 @@ the requested size including bookkeeping: 1, 2, 4, 8 or 16 MiB respectively.
 Replay each run with `--expect-netlink-buffer` and the same mode.
 
 All modes require Linux `pidfd_getfd` (glibc 2.36+) and permission to
-inspect the lab child. Explicit sizes additionally require `CAP_NET_ADMIN`.
-The lab sets the size only on the disposable VPP route socket before
-each commit. No host sysctl is changed.
+inspect the lab child. The five sizes above use `SO_RCVBUFFORCE` with
+`CAP_NET_ADMIN` on the disposable VPP route socket before each commit.
+No host sysctl is changed.
+
+To test VPP startup settings instead, use `--netlink-buffer vpp-64k`,
+`vpp-2m` or `vpp-8m`. The lab writes `linux-nl { nl-rx-buffer-size N }`
+in bytes and does not override the socket. Replay checks the saved
+`route-startup.conf` against the requested mode. `below_requested_size`
+means the effective size before the commit was less than twice
+`startup_request_bytes`. A clean run does not guarantee the requested
+capacity was granted.
+
+On Debian 12 with `net.core.rmem_max` at 212,992 bytes, a 65,536-byte
+startup request yielded 131,072 bytes. Requests for 2 MiB and 8 MiB
+both yielded 425,984 bytes, the same as the default. The effective
+4 MiB comparison below used `2m`, **not** `vpp-2m`.
 
 For regression checks, add `--require-clean-netlink` to the replay
 command. It requires buffer evidence, the same socket inode and zero

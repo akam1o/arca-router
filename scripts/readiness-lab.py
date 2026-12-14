@@ -135,7 +135,7 @@ def fabric(count=2):
     return nodes
 
 
-def start_vpp(node_id=1):
+def start_vpp(node_id=1, *, nl_rx_bytes=None):
     Path(
         "vpp.conf"
     ).write_text("""unix { nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }
@@ -146,6 +146,9 @@ buffers { buffers-per-numa 4096 page-size 4K }
 plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } plugin vrrp_plugin.so { disable } }
 linux-cp { lcp-sync }
 """)
+    if nl_rx_bytes is not None:
+        with Path("vpp.conf").open("a") as conf:
+            conf.write(f"linux-nl {{ nl-rx-buffer-size {nl_rx_bytes} }}\n")
     proc = sp.Popen(["vpp", "-c", "/run/lab/vpp.conf"], stdout=sys.stderr)
     wait(Path("/run/vpp/cli").exists, "VPP", proc)
     for i in (1, 2):
@@ -995,6 +998,10 @@ NETLINK_BUFFER_BYTES = {
     "8m": 8 << 20,
 }
 
+# Requests via VPP startup.conf use ordinary SO_RCVBUF and can be capped.
+NETLINK_STARTUP_BYTES = {"vpp-64k": 65536, "vpp-2m": 2 << 20, "vpp-8m": 8 << 20}
+NETLINK_MODES = (*NETLINK_BUFFER_BYTES, *NETLINK_STARTUP_BYTES)
+
 
 def netlink_sample(vpp, mode="default"):
     """Inspect only the disposable VPP child's multicast route socket."""
@@ -1036,7 +1043,9 @@ def netlink_sample(vpp, mode="default"):
         ):
             raise RuntimeError("VPP Netlink socket changed during measurement")
         before = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
-        requested = NETLINK_BUFFER_BYTES[mode]
+        requested = (
+            None if mode in NETLINK_STARTUP_BYTES else NETLINK_BUFFER_BYTES[mode]
+        )
         if requested is not None:
             # Linux doubles the requested bytes. No global sysctl changes.
             sock.setsockopt(
@@ -1252,8 +1261,8 @@ def main():
     )
     parser.add_argument(
         "--netlink-buffer",
-        choices=NETLINK_BUFFER_BYTES,
-        help="measure the VPP route socket; sizes are requests, Linux reports twice the bytes",
+        choices=NETLINK_MODES,
+        help="measure the route socket; vpp-* uses startup.conf, other sizes use SO_RCVBUFFORCE",
     )
     parser.add_argument("--iperf-root", type=Path)
     parser.add_argument(
@@ -1274,10 +1283,13 @@ def main():
     evidence = args.evidence_dir.absolute() if args.evidence_dir else None
     lock = isolate()
     nodes = fabric()
-    vpp = start_vpp()
+    nl_rx_bytes = NETLINK_STARTUP_BYTES.get(args.netlink_buffer)
+    vpp = start_vpp(nl_rx_bytes=nl_rx_bytes)
     frr = start_frr()
     if evidence:
         record_environment(evidence, [root, other] if other else [root])
+        if nl_rx_bytes is not None:
+            shutil.copyfile("vpp.conf", evidence / "route-startup.conf")
     token = prepare()
     try:
         daemon = start_router(root)

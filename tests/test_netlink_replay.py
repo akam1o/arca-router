@@ -10,6 +10,18 @@ report = runpy.run_path(
 
 
 class NetlinkReplay(unittest.TestCase):
+    def test_startup_request_is_not_a_forced_socket_size(self):
+        samples = self.data["netlink"]
+        capped = report["netlink_replay"](samples, "vpp-2m")
+        self.assertEqual(capped["startup_request_bytes"], 2097152)
+        self.assertTrue(capped["below_requested_size"])
+        with self.assertRaises(ValueError):
+            report["netlink_replay"](samples, "2m")
+        for sample in samples.values():
+            sample.update(initial_bytes=4194304, effective_bytes=4194304)
+        full = report["netlink_replay"](samples, "vpp-2m")
+        self.assertFalse(full["below_requested_size"])
+
     def test_clean_gate_covers_interval_between_commits(self):
         check = report["check_clean_netlink"]
         zero = {"inode": 123, "drops": 0}
