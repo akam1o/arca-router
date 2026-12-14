@@ -134,6 +134,14 @@ delay. It enables `--require-kernel-routes`, `--require-netlink-followup`,
 Check `verified_default_10k` in the final record. The gate checks the
 workload; confirm the OS and VPP build separately in `environment.json`.
 
+With the same `73daaf8` binaries and 425,984-byte socket buffer, Debian 13
+passed 3/3 runs and Debian 12 passed 0/6. On Debian 13 the median add /
+withdraw times were 13,555 / 4,725 ms. No socket replacements, Netlink
+drops or ARP warm-up losses were observed. Continuous CE traffic received
+3,403/3,405 replies with two requests outstanding at shutdown and no
+internal sequence gaps. The longest reply interval was 80.08 ms.
+These results do not isolate the cause of the platform difference.
+
 ## Debian 12 restart regression on `73daaf8`
 
 In a separate isolated run, routerd, FRR and VPP became ready in 390,

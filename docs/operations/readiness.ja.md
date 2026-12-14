@@ -84,6 +84,8 @@ python3 scripts/route-scale-report.py "$lab/scale.log" \
 
 パッケージ内の両バイナリの一致、追加・撤回各 1 コミット、動的 ARP、受信バッファ・処理件数・待ち時間をラボで上書きしていないことを要求します。`--require-kernel-routes`、`--require-netlink-followup`、`--require-clean-netlink`、`--require-lossless-traffic` も同時に有効になります。最後の記録で `verified_default_10k` を確認してください。試験条件の検査とは別に、対象 OS と VPP ビルドを `environment.json` で確認してください。
 
+同じ `73daaf8` のバイナリと実効 425,984 バイトの受信バッファで、Debian 13 は 3/3 回、Debian 12 は 0/6 回合格しました。Debian 13 の追加 / 撤回の中央値は 13,555 / 4,725 ms で、ソケット交換、Netlink 欠損、ARP 準備中の欠損は観測されませんでした。CE 間の連続通信では 3,405 件中 3,403 件が応答し、残り 2 件は停止時の応答待ちでした。応答間の連番欠損はなく、最大応答間隔は 80.08 ms でした。この比較だけでは環境による差の原因は特定できません。
+
 ## `73daaf8` の Debian 12 再起動回帰試験
 
 別の隔離試験で routerd、FRR、VPP の準備完了は順に 390、85、1,358 ms でした。欠損は VPP 再起動時のみ 55 件、最大応答間隔は 1,359.83 ms でした。SQLite の起動時消去も再検証に合格しました。
