@@ -899,6 +899,24 @@ def route_batch(count):
     return prefixes, probes
 
 
+ROUTE_STEPS = (1, 2, 5, 10)
+
+
+def route_stages(count, steps):
+    if steps not in ROUTE_STEPS or count % steps or count // steps < 3:
+        raise ValueError(
+            "route steps must divide the route count into groups of at least three"
+        )
+    size = count // steps
+    for direction, levels in (
+        ("add", range(1, steps + 1)),
+        ("withdraw", range(steps - 1, -1, -1)),
+    ):
+        for i, level in enumerate(levels, 1):
+            action = direction if steps == 1 else f"{direction}-{i}"
+            yield action, level * size
+
+
 def kernel_routes_match(routes, expected):
     # This namespace has exactly two connected routes plus the test batch.
     connected = {"10.42.1.0/24": "ge0-0-0", "10.42.2.0/24": "ge0-0-1"}
@@ -1179,8 +1197,9 @@ def route_scale(
     vpp=None,
     buffer=None,
     sample=False,
+    steps=1,
 ):
-    prefixes, probes = route_batch(count)
+    _, probes = route_batch(count)
     if not dynamic:
         pin_lcp_neighbors()
     for addr in probes:
@@ -1238,11 +1257,12 @@ def route_scale(
             rib, fib, expected
         )
 
-    config = "".join(
-        f"set routing-options static route {prefix} next-hop 10.42.2.2\n"
-        for prefix in sorted(prefixes)
-    )
-    for action, extra in (("add", config), ("withdraw", "")):
+    for action, target in route_stages(count, steps):
+        expected = route_batch(target)[0] if target else set()
+        extra = "".join(
+            f"set routing-options static route {prefix} next-hop 10.42.2.2\n"
+            for prefix in sorted(expected)
+        )
         baseline = neighbor_tables()
         if evidence:
             (evidence / f"routes-{action}-before.txt").write_text(baseline)
@@ -1251,7 +1271,6 @@ def route_scale(
             raise ValueError(f"{action}: invalid baseline CE neighbors")
         netlink_before = netlink_sample(vpp, buffer) if buffer else None
         start = time.monotonic()
-        expected = prefixes if extra else set()
         snapshot.clear()
         committed = None
         try:
@@ -1297,6 +1316,7 @@ def route_scale(
                 {
                     "routes": count,
                     "action": action,
+                    "target_routes": target,
                     "commit_ms": round(1000 * (committed - start)),
                     "converged_ms": round(1000 * (finished - start)),
                     **resources(daemon),
@@ -1327,8 +1347,9 @@ def route_scale(
             )
             if evidence:
                 (evidence / f"routes-{action}-{addr}.ping").write_text(result.stdout)
-            assert result.returncode == (0 if extra else 1), result.stdout
-            check_route_probe(result.stdout, addr, bool(extra))
+            installed = addr + "/32" in expected
+            assert result.returncode == (0 if installed else 1), result.stdout
+            check_route_probe(result.stdout, addr, installed)
 
 
 def main():
@@ -1339,11 +1360,18 @@ def main():
     parser.add_argument("--restarts", action="store_true")
     parser.add_argument("--throughput", action="store_true")
     parser.add_argument("--routes", type=int, default=0)
+    parser.add_argument(
+        "--route-steps",
+        type=int,
+        choices=ROUTE_STEPS,
+        default=1,
+        help="split addition and withdrawal into this many separate commits each",
+    )
     parser.add_argument("--dynamic-arp", action="store_true")
     parser.add_argument(
         "--sample-netlink",
         action="store_true",
-        help="sample the original socket queue and drops during each commit",
+        help="sample route socket queues and drops through convergence",
     )
     parser.add_argument(
         "--netlink-buffer",
@@ -1363,6 +1391,10 @@ def main():
     args = parser.parse_args()
     if args.routes and not 3 <= args.routes <= 10000:
         parser.error("--routes must be 3..10000")
+    if args.route_steps > 1 and (
+        args.routes % args.route_steps or args.routes // args.route_steps < 3
+    ):
+        parser.error("--route-steps requires equal groups of at least three routes")
     if args.dynamic_arp and not args.routes:
         parser.error("--dynamic-arp requires --routes")
     if args.netlink_buffer and not (args.routes and args.evidence_dir):
@@ -1424,6 +1456,7 @@ def main():
                 vpp=vpp,
                 buffer=args.netlink_buffer,
                 sample=args.sample_netlink,
+                steps=args.route_steps,
             )
         if other:
             with traffic(nodes[0], 8):

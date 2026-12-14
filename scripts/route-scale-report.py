@@ -162,12 +162,12 @@ def netlink_error_type(line):
     return match[1] if match else None
 
 
-def check_clean_netlink(snapshots, errors):
+def check_clean_netlink(snapshots, errors, steps=1):
     if errors:
         raise ValueError("Netlink socket errors: " + ", ".join(sorted(errors)))
-    if len(snapshots) != 2:
+    if len(snapshots) != 2 * steps:
         raise ValueError("clean Netlink check requires --netlink-buffer evidence")
-    # Include the interval between the two commits, not just each delta.
+    # Include intervals between commits, not just each delta.
     inode = snapshots[0]["before"]["inode"]
     for snapshot in snapshots:
         for sample in snapshot.values():
@@ -188,12 +188,13 @@ def replay(
     expect_netlink_batch_size=None,
     require_netlink_followup=False,
     require_kernel_routes=False,
+    expect_route_steps=1,
 ):
     records = []
     snapshots = []
     versions = []
     netlink_errors = set()
-    complete = False
+    completed_records = None
     for line in lines:
         # VPP can emit both the original error and a callback message.
         # Console order alone cannot attribute the event to a specific commit.
@@ -204,15 +205,20 @@ def replay(
         elif line.startswith('{"routes":'):
             records.append(json.loads(line))
         elif line.startswith("PASS management and forwarding "):
-            complete = len(records) == 2
-    if not complete or len(records) != 2:
-        raise ValueError("expected add, withdrawal and final PASS")
+            if completed_records is not None:
+                raise ValueError("duplicate final PASS")
+            completed_records = len(records)
+    if completed_records != len(records):
+        raise ValueError("missing final PASS after route changes")
     env = json.loads((directory / "environment.json").read_text())
     if package_dir:
         verify_build(directory, env, package_dir, versions)
     args = env["arguments"]
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--routes", required=True, type=int)
+    options.add_argument(
+        "--route-steps", type=int, choices=lab["ROUTE_STEPS"], default=1
+    )
     options.add_argument("--dynamic-arp", action="store_true")
     options.add_argument("--netlink-buffer", choices=lab["NETLINK_MODES"])
     options.add_argument(
@@ -250,10 +256,24 @@ def replay(
     if require_pinned_baseline and settings.dynamic_arp:
         raise ValueError("expected a pinned run, got dynamic ARP")
     count = settings.routes
-    prefixes, probes = lab["route_batch"](count)
+    if settings.route_steps != expect_route_steps:
+        raise ValueError(
+            f"recorded --route-steps {settings.route_steps}, expected {expect_route_steps}"
+        )
+    if len(records) != 2 * expect_route_steps:
+        raise ValueError("incomplete or repeated route stages")
+    _, probes = lab["route_batch"](count)
+    stages = lab["route_stages"](count, settings.route_steps)
     previous = 0
-    for action, record in zip(("add", "withdraw"), records):
-        if record["action"] != action or record["routes"] != count:
+    for (action, target), record in zip(stages, records, strict=True):
+        if (
+            record["action"] != action
+            or record["routes"] != count
+            or record.get(
+                "target_routes", target if settings.route_steps == 1 else None
+            )
+            != target
+        ):
             raise ValueError("unexpected route count or action")
         record["verified_package_binaries"] = bool(package_dir)
         record["netlink_error_in_run"] = bool(netlink_errors)
@@ -289,7 +309,6 @@ def replay(
         ):
             raise ValueError(f"{action}: inconsistent timing")
         previous = finished
-        added = action == "add"
         if settings.dynamic_arp:
             record["arp"] = arp_replay(directory, action)
         else:
@@ -303,33 +322,40 @@ def replay(
                 require_pinned_baseline or record["verified_pinned_baseline"]
             ) and not lab["pinned_neighbors"](before.read_text()):
                 raise ValueError(f"{action}: invalid baseline pinned CE neighbors")
-        expected = prefixes if added else set()
+        expected = lab["route_batch"](target)[0] if target else set()
         if not lab["routes_match"](data["rib"], data["fib"], expected):
             raise ValueError(f"{action}: unexpected zebra or VPP routes")
         record["verified_kernel_routes"] = "kernel_routes" in data
         if "kernel_routes" in data:
             if not lab["kernel_routes_match"](data["kernel_routes"], expected):
                 raise ValueError(f"{action}: unexpected Linux main table")
-        elif require_kernel_routes:
+        elif require_kernel_routes or settings.route_steps > 1:
             raise ValueError(f"{action}: missing Linux main table")
         for addr in probes:
             output = (directory / f"routes-{action}-{addr}.ping").read_text()
-            lab["check_route_probe"](output, addr, added)
-    if records[0]["verified_kernel_routes"] != records[1]["verified_kernel_routes"]:
+            lab["check_route_probe"](output, addr, addr + "/32" in expected)
+    if len({record["verified_kernel_routes"] for record in records}) != 1:
         raise ValueError("incomplete Linux main table evidence")
     if require_clean_netlink:
-        check_clean_netlink(snapshots, netlink_errors)
+        check_clean_netlink(snapshots, netlink_errors, settings.route_steps)
     return records
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument(
+        "--expect-route-steps",
+        type=int,
+        choices=lab["ROUTE_STEPS"],
+        default=1,
+        help="expected separate commits per direction (default: one)",
+    )
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument(
         "--require-kernel-routes",
         action="store_true",
-        help="require matching Linux main table snapshots after both changes",
+        help="require matching Linux main table snapshots after every change",
     )
     parser.add_argument(
         "--require-clean-netlink",
@@ -339,7 +365,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--require-netlink-followup",
         action="store_true",
-        help="require observations during and after both route commits",
+        help="require observations during and after every route commit",
     )
     parser.add_argument(
         "--require-netlink-samples",
@@ -383,6 +409,7 @@ if __name__ == "__main__":
                         args.expect_netlink_batch_size,
                         args.require_netlink_followup,
                         args.require_kernel_routes,
+                        args.expect_route_steps,
                     ),
                     indent=2,
                 )

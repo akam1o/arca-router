@@ -538,6 +538,18 @@ replacement occurred during the dynamic ARP add and the pinned withdrawal.
 With an effective 8 MiB, both runs passed `--require-clean-netlink`.
 Matching final tables alone does not rule out a Netlink resync.
 
+For a staged comparison use `--routes 10000 --route-steps 2` and replay
+with `--expect-route-steps 2`. Each direction uses 1 (default), 2, 5 or
+10 separate commits. The total must divide evenly into groups of at
+least three. With two steps the targets are 5,000 → 10,000 → 5,000 → 0.
+Each step verifies zebra, Linux and VPP before probing the same three
+addresses against the prefixes still installed. `--require-clean-netlink`
+checks one socket across **all** steps, including between commits.
+Replay defaults to one step so a staged run cannot pass as a single
+burst. `converged_ms` is per step and excludes the probes between steps.
+Intermediate configurations are visible and there is no single atomic
+rollback across these commits.
+
 The current check requires every `/32` to be selected and installed by
 zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must
 resolve through that address on `host-link2` with one load-balancing bucket.

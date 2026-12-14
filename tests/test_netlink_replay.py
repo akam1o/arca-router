@@ -12,6 +12,39 @@ report = runpy.run_path(
 
 
 class NetlinkReplay(unittest.TestCase):
+    def test_staged_routes_and_retained_probe_targets(self):
+        lab = report["lab"]
+        plan = list(lab["route_stages"](10000, 2))
+        self.assertEqual(
+            plan,
+            [
+                ("add-1", 5000),
+                ("add-2", 10000),
+                ("withdraw-1", 5000),
+                ("withdraw-2", 0),
+            ],
+        )
+        _, probes = lab["route_batch"](10000)
+        half, _ = lab["route_batch"](5000)
+        self.assertEqual(
+            [addr + "/32" in half for addr in probes], [True, False, False]
+        )
+        for count, steps in ((10001, 2), (10, 5), (10000, 3)):
+            with self.assertRaises(ValueError):
+                list(lab["route_stages"](count, steps))
+
+    def test_staged_gate_checks_intermediate_socket_changes(self):
+        check = report["check_clean_netlink"]
+        zero = {"inode": 1, "drops": 0}
+        clean = {"before": zero, "after": zero}
+        check([clean] * 4, set(), 2)
+        with self.assertRaises(ValueError):
+            check([clean] * 2, set(), 2)
+        with self.assertRaisesRegex(ValueError, "replaced"):
+            check(
+                [clean, clean, clean | {"after": zero | {"inode": 2}}, clean], set(), 2
+            )
+
     def test_linux_main_table_requires_exact_routes_and_connected_baseline(self):
         check = report["lab"]["kernel_routes_match"]
         connected = [
