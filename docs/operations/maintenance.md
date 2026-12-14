@@ -64,6 +64,7 @@ Use a disposable Debian 13 VM with VPP 26.10 (AF_PACKET and Linux CP), FRR 10.3,
 
 ```bash
 lab=$(mktemp -d /var/tmp/arca-test.XXXXXXXX)
+sudo mkdir -p /var/lib/arca-router  # mount point for private lab state
 dpkg-deb -x arca-router_0.19.0-1.debian13_amd64.deb "$lab/old"
 dpkg-deb -x arca-router_0.20.0-1.debian13_amd64.deb "$lab/new"
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
@@ -75,3 +76,28 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 The first run keeps VPP and FRR running, checks the rollback archive, stops the daemon, copies its SQLite database and switches binaries. It then restores the previous database and binaries and verifies a fresh commit. `ready_ms` ends at the first successful configuration read, not the first forwarded packet. This tests binary and datastore compatibility; package scripts and systemd are outside the lab.
 
 The second run sends 1,200-byte ICMP payloads every 20 ms between two namespaces and changes an interface description every five seconds. Each cycle checks CLI, telemetry, NETCONF, Web/NMS and metrics, then reports daemon RSS, descriptors and sockets. Compare samples after warm-up. A short run cannot establish 24-hour stability. With v0.19 and v0.20, OpenSSH can exit 255 after `close-session`; the lab reports this separately and still requires all three NETCONF messages including the final OK.
+
+### Measure recovery
+
+Enable the VPP Linux Netlink plugin and install iperf3 for the TCP test. Use `--throughput` for two sequential ten-second single-stream tests, one per direction. `--restarts` measures the longest gap between consecutive ICMP replies during each independent restart.
+
+```bash
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/readiness-lab.py "$lab/new" --throughput --restarts
+```
+
+The readiness checks differ: after `SIGKILL` of arca-routerd, read the previously committed setting; after restarting the four FRR processes, find the connected prefix in zebra; after restarting VPP, find the replayed egress address. The lab recreates the two tagged AF_PACKET ports for VPP, while the daemon restores the IP configuration. The test uses directly connected networks. The maximum reply gap includes probe spacing and scheduling delay; it is not a routing-protocol convergence guarantee.
+
+### Test static route scale
+
+Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a batch of IPv4 host routes through a single next hop. The lab compares all prefixes in zebra and VPP, then probes the first, middle and last addresses before and after withdrawal. `converged_ms` includes the commit and table reads.
+
+On a four-vCPU Debian 13 VM (FRR 10.3, VPP 26.10, development build `97cc416`), the following single runs passed:
+
+| Routes | Add to both tables | Withdraw from both tables |
+| ---: | ---: | ---: |
+| 100 | 275 ms | 197 ms |
+| 1,000 | 1,347 ms | 561 ms |
+| 10,000 | 12,319 ms | 4,219 ms |
+
+10,000 is the largest batch tested. In a separate run, iperf3 measured 2,950.05 and 2,547.36 Mbit/s across virtual links. The largest reply gaps during daemon, FRR and VPP restarts were 32.02, 35.93 and 1,420.03 ms respectively. Only the VPP restart lost probes (58). After recovery, 12 configuration changes completed with 3,100/3,100 replies, 20 descriptors and five sockets at each sample. These figures describe the VM, not physical port capacity.

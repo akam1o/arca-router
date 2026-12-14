@@ -64,6 +64,7 @@ commit comment "Restore known good configuration" and-quit
 
 ```bash
 lab=$(mktemp -d /var/tmp/arca-test.XXXXXXXX)
+sudo mkdir -p /var/lib/arca-router  # 試験専用の状態を置くマウント先
 dpkg-deb -x arca-router_0.19.0-1.debian13_amd64.deb "$lab/old"
 dpkg-deb -x arca-router_0.20.0-1.debian13_amd64.deb "$lab/new"
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
@@ -75,3 +76,28 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 最初の試験では VPP・FRR を稼働させたまま、履歴を確認し、デーモン停止後に SQLite を退避してバイナリを更新します。続いて旧 DB と旧バイナリに戻し、新規コミットを確認します。`ready_ms` は停止要求から設定を読み出せるまでの時間です。転送断の長さとは異なります。パッケージスクリプトや systemd の試験は別途必要です。
 
 次の試験では 2 つの名前空間の間で 1,200 バイトの ICMP ペイロードを 20 ms 間隔で送り、5 秒ごとにインターフェースの説明を更新します。毎回 CLI、テレメトリー、NETCONF、Web/NMS、メトリクスを確認し、デーモンの RSS・ファイル記述子数・ソケット数を記録します。起動直後を除いて推移を比較してください。短時間の結果だけでは 24 時間の安定性は判定できません。v0.19・v0.20 で `close-session` 後に OpenSSH が 255 で終了した場合は別途記録し、最後の OK を含む NETCONF メッセージ 3 件の受信を必須とします。
+
+### 復旧時間を測る
+
+VPP の Linux Netlink プラグインを有効にし、TCP 試験用に iperf3 を導入します。`--throughput` では単一 TCP ストリームで片方向ずつ 10 秒間測定します。`--restarts` では各サービスを個別に再起動し、連続する ICMP 応答間の最大間隔を記録します。
+
+```bash
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/readiness-lab.py "$lab/new" --throughput --restarts
+```
+
+復旧判定は、arca-routerd の `SIGKILL` 後は直前にコミットした設定の読み出し、FRR の 4 プロセス再起動後は zebra の直結経路、VPP 再起動後は送出アドレスの復元です。VPP のタグ付き AF_PACKET ポート 2 本は試験スクリプトが再作成し、IP 設定はデーモンが復元します。直結ネットワークでの最大応答間隔にはプローブ間隔やスケジューリング遅延が含まれ、経路制御プロトコルの収束時間を保証する値ではありません。
+
+### 静的経路数を増やして測る
+
+`--throughput --restarts` を `--routes 1000` に置き換えると、同じネクストホップを使う IPv4 ホスト経路を一括追加・撤回します。zebra と VPP の全対象プレフィックスを照合し、先頭・中間・末尾の宛先について撤回前後の疎通を確認します。`converged_ms` にはコミットとテーブル読み出しの時間を含みます。
+
+4 vCPU の Debian 13 VM（FRR 10.3、VPP 26.10、開発版 `97cc416`）で各条件を 1 回ずつ測定しました。
+
+| 経路数 | 両テーブルに追加 | 両テーブルから撤回 |
+| ---: | ---: | ---: |
+| 100 | 275 ms | 197 ms |
+| 1,000 | 1,347 ms | 561 ms |
+| 10,000 | 12,319 ms | 4,219 ms |
+
+試験した最大件数は 10,000 件です。別の試験では仮想リンク間の iperf3 で往路 2,950.05、復路 2,547.36 Mbit/s を記録しました。デーモン・FRR・VPP 再起動時の最大応答間隔は順に 32.02、35.93、1,420.03 ms で、欠損は VPP 再起動時の 58 件のみでした。復旧後に設定を 12 回変更し、3,100/3,100 応答、各測定時のファイル記述子は 20、ソケットは 5 でした。これらは仮想環境での値で、物理ポートの性能値ではありません。

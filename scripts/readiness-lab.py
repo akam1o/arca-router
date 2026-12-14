@@ -3,16 +3,19 @@
 import argparse
 import fcntl
 import grp
+import ipaddress
 import json
 import os
 import re
 import secrets
 import shutil
+import signal
 import subprocess as sp
 import sys
 import time
 import urllib.request
 from contextlib import contextmanager
+from itertools import pairwise
 from pathlib import Path
 
 
@@ -46,11 +49,14 @@ def isolate():
         "/run",
         "/dev/shm",
         "/tmp",
+        "/var/lib/arca-router",
         "/etc/frr",
         "/var/log/frr",
         "/var/lib/frr",
         "/var/tmp/frr",
     ):
+        if path == "/var/lib/arca-router" and not Path(path).is_dir():
+            sys.exit("create /var/lib/arca-router as a mount point before running")
         if not Path(path).is_dir():
             continue
         run("mount", "-t", "tmpfs", "tmpfs", path)
@@ -120,7 +126,8 @@ api-segment { prefix readiness }
 socksvr { socket-name /run/vpp/api.sock }
 statseg { socket-name /run/vpp/stats.sock }
 buffers { buffers-per-numa 4096 page-size 4K }
-plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } }
+plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } }
+linux-cp { lcp-sync }
 """)
     proc = sp.Popen(["vpp", "-c", "/run/lab/vpp.conf"], stdout=sys.stderr)
     wait(Path("/run/vpp/cli").exists, "VPP", proc)
@@ -171,6 +178,7 @@ set interfaces ge-0/0/1 unit 0 family inet address 10.42.2.1/24
 
 
 def start_router(root):
+    Path("/run/arca-router/routerd.sock").unlink(missing_ok=True)
     args = [
         root / "usr/sbin/arca-routerd",
         "--hardware",
@@ -272,9 +280,10 @@ def exercise(root, token):
                 assert json.loads(payload)
 
 
-def commit(token, description):
+def commit(token, description, extra=""):
     text = Path("router.conf").read_text()
     text += f"set interfaces ge-0/0/0 description {description}\n"
+    text += extra
     request = urllib.request.Request(
         "http://127.0.0.1:8080/api/config/commit",
         data=json.dumps({"config_text": text, "message": description}).encode(),
@@ -283,7 +292,7 @@ def commit(token, description):
             "Authorization": "Bearer " + token,
         },
     )
-    with urllib.request.urlopen(request, timeout=10) as reply:
+    with urllib.request.urlopen(request, timeout=90) as reply:
         result = json.load(reply)
         assert result["commit_id"]
         return result["version"]
@@ -401,13 +410,231 @@ def churn(root, token, daemon, node, seconds):
             time.sleep(max(0, min(start + seconds, before + 5) - time.monotonic()))
 
 
+@contextmanager
+def interruption(node, name):
+    path = Path(f"{name}.ping")
+    with path.open("w") as log:
+        ping = sp.Popen(
+            [
+                "nsenter",
+                "-t",
+                str(node.pid),
+                "-n",
+                "ping",
+                "-D",
+                "-i",
+                "0.02",
+                "10.42.2.2",
+            ],
+            env={**os.environ, "LC_ALL": "C"},
+            stdout=log,
+        )
+        try:
+            wait(lambda: path.read_text().count("bytes from") >= 10, "baseline", ping)
+            start = time.monotonic()
+            yield
+            ready = time.monotonic() - start
+            previous = path.read_text().count("bytes from")
+            wait(
+                lambda: path.read_text().count("bytes from") >= previous + 20,
+                "forwarding recovery",
+                ping,
+            )
+        finally:
+            ping.send_signal(signal.SIGINT)
+            ping.wait(timeout=3)
+    replies = re.findall(
+        r"\[([\d.]+)\] \d+ bytes from .*?icmp_seq=(\d+)", path.read_text()
+    )
+    times = [float(t) for t, _ in replies]
+    seq = {int(n) for _, n in replies}
+    loss = max(seq) - min(seq) + 1 - len(seq)
+    gap = max(b - a for a, b in pairwise(times))
+    print(
+        json.dumps(
+            {
+                "restart": name,
+                "ready_ms": round(ready * 1000),
+                "max_reply_gap_ms": round(gap * 1000, 2),
+                "lost_between_replies": loss,
+                "received": len(seq),
+            }
+        )
+    )
+    assert len(seq) == len(replies) and (name == "vpp" or loss == 0)
+
+
+def restarts(root, token, node, daemon, frr, vpp):
+    commit(token, "survive-restart")
+    with interruption(node, "routerd"):
+        daemon.kill()
+        daemon.wait(timeout=5)
+        daemon = start_router(root)
+        assert "survive-restart" in run(root / "usr/bin/arca", "show", "configuration")
+    exercise(root, token)
+    with interruption(node, "frr"):
+        for proc in reversed(frr):
+            proc.terminate()
+            proc.wait(timeout=5)
+        frr = start_frr()
+        print(run("ip", "-br", "address"))
+        wait(
+            lambda: (
+                "10.42.2.0/24"
+                in sp.run(
+                    ["vtysh", "-d", "zebra", "-c", "show ip route"],
+                    capture_output=True,
+                    text=True,
+                    timeout=3,
+                    check=False,
+                ).stdout
+            ),
+            "FRR connected route",
+        )
+    exercise(root, token)
+    with interruption(node, "vpp"):
+        vpp.terminate()
+        vpp.wait(timeout=8)
+        Path("/run/vpp/cli").unlink(missing_ok=True)
+        vpp = start_vpp()
+        wait(
+            lambda: "10.42.2.1/24" in cli("show interface address"),
+            "address replay",
+            daemon,
+        )
+    exercise(root, token)
+    assert all(proc.poll() is None for proc in [daemon, vpp, *frr])
+    assert commit(token, "after-restarts")
+    return daemon, frr, vpp
+
+
+def throughput(nodes, prefix):
+    env = os.environ.copy()
+    if prefix:
+        env["LD_LIBRARY_PATH"] = str(prefix / "usr/lib/x86_64-linux-gnu")
+    binary = prefix / "usr/bin/iperf3" if prefix else "iperf3"
+    client, server = (["nsenter", "-t", str(node.pid), "-n", binary] for node in nodes)
+    for reverse in (False, True):
+        with sp.Popen([*server, "-s", "-1"], env=env, stdout=sp.DEVNULL) as listener:
+            try:
+                wait(
+                    lambda: "5201" in run(*server[:-1], "ss", "-ltn"),
+                    "iperf3",
+                    listener,
+                )
+                args = [*client, "-c", "10.42.2.2", "-t", "10", "-J"]
+                if reverse:
+                    args.append("-R")
+                result = json.loads(
+                    sp.check_output(args, env=env, timeout=20, text=True)
+                )["end"]
+                assert listener.wait(timeout=3) == 0
+            finally:
+                if listener.poll() is None:
+                    listener.kill()
+        bps = result["sum_received"]["bits_per_second"]
+        assert bps > 0
+        print(
+            json.dumps(
+                {
+                    "reverse": reverse,
+                    "tcp_mbps": round(bps / 1e6, 2),
+                    "retransmits": result["sum_sent"]["retransmits"],
+                }
+            )
+        )
+
+
+def route_scale(nodes, token, daemon, count):
+    first = ipaddress.IPv4Address("198.18.0.1")
+    destinations = {str(first + i) for i in range(count)}
+    probes = (str(first), str(first + count // 2), str(first + count - 1))
+    for addr in probes:
+        run(
+            "nsenter",
+            "-t",
+            str(nodes[1].pid),
+            "-n",
+            "ip",
+            "addr",
+            "add",
+            addr + "/32",
+            "dev",
+            "edge",
+        )
+
+    def converged(expected):
+        rib = json.loads(run("vtysh", "-d", "zebra", "-c", "show ip route static json"))
+        present = {prefix.split("/")[0] for prefix in rib}
+        fib = set(re.findall(r"(?m)^(198\.1[89]\.\d+\.\d+)/32\b", cli("show ip fib")))
+        return present & destinations == expected and fib & destinations == expected
+
+    config = "".join(
+        f"set routing-options static route {addr}/32 next-hop 10.42.2.2\n"
+        for addr in sorted(destinations)
+    )
+    for action, extra in (("add", config), ("withdraw", "")):
+        start = time.monotonic()
+        commit(token, "routes-" + action, extra)
+        committed = time.monotonic()
+        expected = destinations if extra else set()
+        wait(
+            lambda expected=expected: converged(expected),
+            action + " FRR/VPP routes",
+            daemon,
+        )
+        print(
+            json.dumps(
+                {
+                    "routes": count,
+                    "action": action,
+                    "commit_ms": round(1000 * (committed - start)),
+                    "converged_ms": round(1000 * (time.monotonic() - start)),
+                    **resources(daemon),
+                }
+            )
+        )
+        for addr in probes:
+            result = sp.run(
+                [
+                    "nsenter",
+                    "-t",
+                    str(nodes[0].pid),
+                    "-n",
+                    "ping",
+                    "-c",
+                    "3",
+                    "-i",
+                    "0.1",
+                    "-W",
+                    "1",
+                    addr,
+                ],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+            assert result.returncode == (0 if extra else 1), result.stdout
+            assert ("3 received" if extra else "0 received") in result.stdout, (
+                result.stdout
+            )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("package", type=Path)
     parser.add_argument("--seconds", type=int, default=0)
     parser.add_argument("--upgrade", type=Path)
+    parser.add_argument("--restarts", action="store_true")
+    parser.add_argument("--throughput", action="store_true")
+    parser.add_argument("--routes", type=int, default=0)
+    parser.add_argument("--iperf-root", type=Path)
     args = parser.parse_args()
+    if args.routes and not 3 <= args.routes <= 10000:
+        parser.error("--routes must be 3..10000")
     root = args.package.resolve()
+    prefix = args.iperf_root.resolve() if args.iperf_root else None
     other = args.upgrade.resolve() if args.upgrade else None
     lock = isolate()
     nodes = fabric()
@@ -437,11 +664,17 @@ def main():
             )
         )
         exercise(root, token)
+        if args.throughput:
+            throughput(nodes, prefix)
+        if args.routes:
+            route_scale(nodes, token, daemon, args.routes)
         if other:
             with traffic(nodes[0], 8):
                 daemon = upgrade(root, other, daemon, token)
                 daemon = upgrade(other, root, daemon, token, rollback=True)
                 assert commit(token, "restored")
+        if args.restarts:
+            daemon, frr, vpp = restarts(root, token, nodes[0], daemon, frr, vpp)
         if args.seconds:
             churn(root, token, daemon, nodes[0], args.seconds)
         print(
