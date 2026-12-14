@@ -214,6 +214,15 @@ MAC. The higher DF preference wins for flooded traffic. A remote leaf
 selects one eligible tunnel per destination MAC. Reserve the aggregate
 for this VNI; omit VLAN tags, gateway addresses and static endpoints.
 
+For `redundancy-mode single-active`, configure a CE that selects one
+aggregator across two distinct LACP partner systems (tested with Linux
+802.3ad, fast timers, stable selection). Each leaf uses its own actor MAC.
+Only the distributing attachment can forward. The CE selects the active
+link; DF preference does not force CE failback. FRR 10.3 advertises
+all-active ESI labels in both modes. This is CE-selected single-active
+forwarding, not signaling of the single-active bit to third-party PEs.
+Remove the aggregate and its VNI together before changing actor identity.
+
 `arca show evpn` shows configuration. Check the elected forwarder and
 the two Ethernet Auto-Discovery advertisements per attachment separately:
 

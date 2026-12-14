@@ -172,6 +172,8 @@ set protocols evpn vni 10100 df-preference 500
 
 リーフ 2 は 2 か所の IPv4 アドレスを `192.0.2.2`、優先度を `400` にします。VNI、モード、タイプ 3 ESI は両リーフで揃えます。ESI はシステム MAC `02:00:00:00:00:01` と 3 バイトの識別子（`00:00:64` = 100）を含みます。all-active ではこの MAC を両リーフの LACP で共有します。フラッド通信は DF 優先度の高い側が転送します。遠端リーフは宛先 MAC ごとに有効なトンネルを 1 本選びます。集約はこの VNI 専用とし、VLAN タグ・ゲートウェイ・静的な終端は指定しません。
 
+`redundancy-mode single-active` では、異なる 2 つの LACP 対向システムから 1 つの集約を選択する CE を使います。Linux 802.3ad の高速タイマーと stable 選択で検証しています。各リーフは固有の actor MAC を使い、`distributing` の接続だけが転送します。使用回線は CE が選ぶため、DF 優先度では元の回線に切り戻せません。FRR 10.3 の ESI ラベルは両モードで all-active です。single-active は CE の選択で実現し、他社 PE への single-active ビットの通知には対応しません。actor の識別情報を変更するときは、先に集約と VNI を同時に削除してください。
+
 `arca show evpn` は設定値を表示します。実際の DF と、接続ごとに 2 種類の Ethernet Auto-Discovery 経路が揃っていることは次のコマンドで確認します。
 
 ```bash
