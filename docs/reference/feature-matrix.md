@@ -18,7 +18,7 @@ v0.17.x requires VPP **26.10** and FRR **8.4+**. The runtime column describes im
 | VRF | `routing-instances` | Separate routing tables | VRF |
 | IS-IS | `protocols isis` | FRR level-2 IPv4 point-to-point and passive interfaces; VPP LCP OSI forwarding | — |
 | MPLS / LDP | `protocols mpls`, `protocols ldp` | IPv4 label distribution and VPP transit forwarding via Linux netlink | Enablement only |
-| MP-BGP | `protocols bgp group … family` | Dedicated VPNv4/VPNv6 iBGP sessions and VRF route targets | — |
+| MP-BGP | `protocols bgp group … family` | VPNv4/VPNv6 iBGP, VRF route targets and VPP service labels (FRR 10.3, patched VPP) | — |
 | EVPN/VXLAN | `protocols evpn` | Static VXLAN and [dynamic EVPN and symmetric IRB](../vxlan-lab.md) | — |
 | QoS | `class-of-service` | VPP output policing and DSCP marking; Linux HTB on AF_PACKET with `qdisc: true` | — |
 | IPFIX | `forwarding-options ipfix` | IPv4/IPv6 ingress records and `arca show top-talkers` | — |

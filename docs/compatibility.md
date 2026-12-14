@@ -134,6 +134,43 @@ The measured time includes IS-IS and LDP recovery. It is a single
 observation, not a convergence guarantee. This run used Linux edge
 routers and `ethtool` to turn off veth TX checksum offload.
 
+## MPLS L3VPN lab
+
+Use the same test executable with FRR 10.3 `bgpd` and the patched VPP
+plugin described above. On Debian amd64, `ARCA_CORE_LINUX_NL` can point
+to a matching, locally rebuilt `linux_nl_plugin.so`. The test bind-mounts
+it inside each router's private mount namespace. Omit this variable if
+the installed plugin already includes the fix.
+
+```bash
+sudo modprobe vrf
+sudo modprobe mpls_router
+sudo modprobe mpls_iptunnel
+sudo env ARCA_CORE_LAB="$PWD/scripts/core-lab.py" \
+  ARCA_CORE_VPN=1 ARCA_CORE_PE=1 ARCA_CORE_VPP=1 \
+  ARCA_CORE_LINUX_NL=/absolute/path/to/linux_nl_plugin.so \
+  ./core.test -test.run '^TestCoreLab$' -test.v
+```
+
+All three routers use VPP AF_PACKET and LCP. Linux IP forwarding is
+disabled. Four customer namespaces reuse `10.100.1.2` and `10.100.3.2`
+and the corresponding `2001:db8:1::2` and `2001:db8:3::2` addresses.
+BLUE uses RT `65000:100` and initial TTL/hop limit 64; RED uses
+`65000:101` and 128. The test checks the responding tenant, not just
+reachability. The PE worker runs the same FRR readers and GoVPP
+reconciliation as `arca-routerd`.
+
+On Debian 13, FRR 10.3 and VPP `26.10.0-27~g69027bb09` with the
+`linux_nl` backport, the full run took 203.68 seconds:
+
+| Event | Observed result |
+| --- | --- |
+| Initial forwarding | All 24 replies received. BLUE returned TTL 62 and RED 126 for both address families. Each of the four service-label counters on each PE advanced by six. |
+| Right PE uplink disabled | The remote /32 and transit label disappeared. The left PE withdrew the remote IPv4 and IPv6 prefixes in both VRFs. |
+| Link restored | Both transport labels were ready after 28.58 seconds. All 24 replies and the eight service-label counter checks passed again. |
+| BLUE import disabled on the left PE | Neither family reached the remote BLUE host. RED still returned three replies per family at the same destinations. Re-enabling import restored both BLUE prefixes. |
+| Both PE reconciliation workers restarted with VPP running | Selective withdrawal and restoration passed again. All 24 final replies and all eight counter checks passed. |
+
 ## NAT64 lab (v0.16 development)
 
 On Debian 13 with VPP `26.10.0-27~g69027bb09`, an IPv6-only client

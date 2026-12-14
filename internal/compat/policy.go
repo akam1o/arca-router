@@ -60,13 +60,13 @@ func ComponentMatrix() []ComponentSupport {
 			Component: "VPP",
 			Supported: "26.10 release series",
 			Required:  "vpp, vpp-plugin-core (DEB) or vpp-plugins (RPM), linux-cp plugin; vpp-drivers for avf",
-			Notes:     "binapi is generated from VPP 26.10; other release series need regenerated binapi",
+			Notes:     "binapi is generated from VPP 26.10; other release series need regenerated binapi; MPLS requires the linux_nl last-label fix (FD.io 02ee58d565)",
 		},
 		{
 			Component: "FRR",
 			Supported: "8.4+",
 			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-pythontools",
-			Notes:     "configuration is applied through frr.conf and frr-reload.py; verified with Debian 12 FRR 8.4 and Debian 13 FRR 10.3",
+			Notes:     "configuration is applied through frr.conf and frr-reload.py; verified with Debian 12 FRR 8.4 and Debian 13 FRR 10.3; use FRR 10.3 for MPLS L3VPN and enable isisd and ldpd for the core",
 		},
 		{
 			Component: "SQLite datastore",
