@@ -4,7 +4,9 @@
 set -eu
 limit=/proc/sys/net/core/rmem_max
 floor=4194304
-if ! read -r current < "$limit"; then
+# dash's read can issue one-byte reads; some proc sysctls return EOF
+# on a second read at a nonzero offset. Read the value in one operation.
+if ! current=$(cat "$limit"); then
     echo "arca-router: cannot read net.core.rmem_max; check VPP Netlink capacity" >&2
     exit 1
 fi

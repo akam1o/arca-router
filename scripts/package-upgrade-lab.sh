@@ -237,7 +237,7 @@ from pathlib import Path
 
 initial = int(sys.argv[1])
 limit = int(Path("/proc/sys/net/core/rmem_max").read_text())
-assert limit == max(initial, 4194304)
+assert limit == max(initial, 4194304), (initial, limit)
 pid = int(subprocess.check_output(["systemctl", "show", "vpp", "-p", "MainPID", "--value"]))
 files = subprocess.check_output(["vppctl", "show", "file"], text=True)
 row, = [line.split() for line in files.splitlines() if "linux-cp netlink route socket" in line]
