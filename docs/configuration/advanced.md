@@ -320,13 +320,22 @@ The Ethernet lab runs `vppctl show interface features` on the egress TAP.
 On each router, look for `enabled=false`, `true`, then `false` for both
 `acl-plugin-out-ip4-fa` and `acl-plugin-out-ip6-fa`. These checks confirm
 attachment and rollback on the intended interface alongside the packet probes.
+During the deny phase, `output/inet/OUT/probe` and `output/inet6/OUT/probe`
+must each gain exactly three hits on that TAP. After rollback, the egress
+port must report no filter counters and forwarding must resume.
 
 On a dedicated Linux lab host with VPP 26.10, Linux bonding and 802.1Q:
 
 ```bash
 go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
-sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
+sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet >ethernet.log 2>&1
 ```
+
+After a successful exit, run `python3 scripts/ethernet-report.py ethernet.log`.
+Use a separate log per run. Replay checks the ordered feature states,
+counter deltas, rollback marker and test completion on all three leaves.
+It requires a test binary that logs the discard hits. It does not identify
+the VPP build or grade losses during LACP failover.
 
 For a separate lab comparison, append `--reduced-ethernet` to the second
 command. This profile enables ping, AF_PACKET, VXLAN, TAP, Linux CP, ACL,

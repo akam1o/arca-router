@@ -233,12 +233,16 @@ AlmaLinux 10 の VPP `26.10.0-28~gfc97036` では `plugin default { disable }` �
 
 Ethernet 試験では送信側 TAP に対して `vppctl show interface features` を実行します。各ルーターで `acl-plugin-out-ip4-fa` と `acl-plugin-out-ip6-fa` の両方が `enabled=false` → `true` → `false` と遷移することを確認します。疎通試験と併せて、対象インターフェースへの適用とロールバックを検証します。
 
+遮断中は同じ TAP の `output/inet/OUT/probe` と `output/inet6/OUT/probe` がそれぞれ正確に 3 件増えることを要求します。ロールバック後は送信側ポートのフィルターカウンターがなくなり、転送が再開することを確認します。
+
 VPP 26.10、Linux bonding、802.1Q が使える Linux 検証ホストで実行します。
 
 ```bash
 go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
-sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
+sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet >ethernet.log 2>&1
 ```
+
+正常終了後に `python3 scripts/ethernet-report.py ethernet.log` を実行します。試験ごとに別のログを使います。全 3 リーフで処理ノードの状態遷移、破棄カウンターの増分、復元の記録、試験の完了を再検証します。破棄件数を出力する試験バイナリが必要です。VPP のビルド識別や LACP 切替中の欠損判定はこの集計には含みません。
 
 比較試験では 2 行目に `--reduced-ethernet` を追加します。この構成はプラグインを既定で無効にし、ping、AF_PACKET、VXLAN、TAP、Linux CP、ACL、LACP、policer を有効にします。送信前に `vppctl show features` の `ip4-punt` と `ip6-punt` で、ACL、policer、redirect の順に並び、末尾が `error-punt` であることを検査します。登録順の確認であり、帯域制限は設定しません。運用環境では標準構成を使ってください。
 

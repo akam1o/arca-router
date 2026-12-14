@@ -288,10 +288,34 @@ set firewall family inet6 filter EDGE term rest then accept
 	checkOutput(false)
 	must(p.ApplyChanges(ctx, outDiff))
 	checkOutput(true)
+	outputCounts := func() map[string]uint64 {
+		t.Helper()
+		state, err := p.CollectState(ctx)
+		must(err)
+		port := state["ge-0/0/2"]
+		if port == nil {
+			t.Fatal("missing egress port state")
+		}
+		return port.FilterPackets
+	}
+	beforeDrop := outputCounts()
 	probe(false)
+	afterDrop := outputCounts()
+	for _, family := range []string{"inet", "inet6"} {
+		key := "output/" + family + "/OUT/probe"
+		before, found := beforeDrop[key]
+		after, present := afterDrop[key]
+		if !found || !present || after < before || after-before != 3 {
+			t.Fatalf("%s: expected three egress discard hits, before=%v after=%v", key, beforeDrop, afterDrop)
+		}
+		t.Logf("%s %s discard hits: %d -> %d", egressTap, key, before, after)
+	}
 	must(p.RollbackChanges(ctx, outDiff))
 	checkOutput(false)
 	probe(true)
+	if counts := outputCounts(); len(counts) != 0 {
+		t.Fatalf("unexpected egress counters after rollback: %v", counts)
+	}
 	t.Log("foreign ACL preserved, partial apply reversed, output filters rolled back")
 	testTransportFilters(t, p, active, probe)
 	// A Linux active partner also negotiates with a passive VPP bond.
