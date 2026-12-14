@@ -559,6 +559,15 @@ On each egress TAP, `ip4-output` and `ip6-output` showed their respective
 ACL plugin nodes only while the filters were applied. Both address families
 blocked the test probes and resumed forwarding after rollback.
 
+On the same EL10 build, `vppctl show features` listed `ip6-punt-acl`
+**after** `error-punt` in the original reduced profile. Adding only
+`policer_plugin.so` to that profile placed `ip6-punt-acl` before
+`ip6-punt-policer`, followed by `linux-cp-punt-l3`, `ip6-punt-redirect`
+and finally `error-punt`. All three leaves passed the Ethernet test with
+this ordering. The policer plugin registers ordering constraints even
+without a configured rate limit. This is a lab workaround, not a fix for
+the original profile. Use `--ethernet --reduced-ethernet` to repeat it.
+
 ## Verified Lab (v0.11)
 
 v0.11 was validated on two KVM virtual machines, Debian 13.8 with FRR 10.3 and

@@ -328,6 +328,14 @@ go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
 sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
 ```
 
+For a separate lab comparison, append `--reduced-ethernet` to the second
+command. This profile enables ping, AF_PACKET, VXLAN, TAP, Linux CP, ACL,
+LACP and policer with other plugins disabled by default. Before traffic,
+the lab checks `vppctl show features` for both `ip4-punt` and `ip6-punt`.
+The ACL must precede the policer, then redirect, with `error-punt` last.
+This checks registration order; it does not configure a rate limit.
+Keep the standard profile for deployment.
+
 Each isolated VPP routes between a two-member Linux bond on VLAN 20 and
 a destination namespace. The test checks IPv4 and IPv6 forwarding after
 LACP convergence with one member down, input and output discard, packet

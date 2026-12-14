@@ -1261,7 +1261,10 @@ set interfaces ge-0/0/1 unit 10 family inet6 filter output EDGE
 			if strings.Contains(text, "ip6-punt-acl") {
 				t.Fatal(text)
 			}
-		} else if strings.Count(text, "ip6-punt-acl") != 1 || !strings.Contains(text, "IPv6 output ACL on ge-0/0/1.10, ge-0/0/2.0: for EL10") {
+		} else if strings.Count(text, "ip6-punt-acl") != 1 ||
+			!strings.Contains(text, "IPv6 output ACL on ge-0/0/1.10, ge-0/0/2.0: for EL10") ||
+			!strings.Contains(text, "vppctl show features") ||
+			!strings.Contains(text, "ip6-punt-acl before ip6-punt-policer and error-punt last") {
 			t.Fatal(text)
 		}
 	}

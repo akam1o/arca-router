@@ -15,6 +15,26 @@ def run(*args):
     sp.run(args, check=True)
 
 
+def check_punt_order(features):
+    # Without the policer dependency, VPP 26.10 can place the ACL after
+    # the terminal error-punt node. Check registration before sending probes.
+    for family in ("ip4", "ip6"):
+        arc = family + "-punt"
+        nodes = []
+        active = False
+        for line in features.splitlines():
+            if not line.strip():
+                continue
+            if not line[0].isspace():
+                active = line.strip() == arc + ":"
+            elif active:
+                nodes.append(line.strip())
+        required = [arc + "-acl", arc + "-policer", arc + "-redirect", "error-punt"]
+        if not nodes or nodes[-1] != "error-punt" or [n for n in nodes if n in required] != required:
+            raise RuntimeError(f"unexpected {arc} feature order: {nodes}")
+        print(f"{arc}: {' '.join(nodes)}", flush=True)
+
+
 def leaf(binary, index):
     for path in ("/run/vpp", "/run/frr", "/run/netns"):
         run("mount", "-t", "tmpfs", "tmpfs", path)
@@ -25,11 +45,14 @@ def leaf(binary, index):
     # Exercise the packaged feature graph for routed filters. The EL10
     # 26.10 build faults in ip6-punt-acl with the reduced EVPN plugin set.
     ethernet = os.environ.get("ARCA_ETHERNET_LAB") == "1"
+    reduced = os.environ.get("ARCA_REDUCED_ETHERNET") == "1"
     plugins = ("plugin dpdk_plugin.so { disable } plugin vrrp_plugin.so { disable } "
-               "plugin linux_nl_plugin.so { enable }" if ethernet else
+               "plugin linux_nl_plugin.so { enable }" if ethernet and not reduced else
                "plugin default { disable } plugin ping_plugin.so { enable } "
                "plugin af_packet_plugin.so { enable } plugin vxlan_plugin.so { enable } "
                "plugin tap_plugin.so { enable }")
+    if reduced:
+        plugins += " plugin policer_plugin.so { enable }"
     conf.write_text(f"""unix {{ nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli.sock pidfile /run/vpp/lab.pid }}
 api-segment {{ prefix irb{index} }}
 socksvr {{ socket-name /run/vpp/api.sock }}
@@ -44,6 +67,8 @@ plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so
             if vpp.poll() is not None or time.monotonic() > limit:
                 raise RuntimeError("private VPP did not start")
             time.sleep(0.1)
+        if reduced:
+            check_punt_order(sp.check_output(["vppctl", "show", "features"], text=True))
         run("vppctl", "create", "host-interface", "name", "uplink")
         run("vppctl", "set", "interface", "state", "host-uplink", "up")
         run("vppctl", "set", "interface", "ip", "address", "host-uplink", f"10.97.0.{index}/24")
@@ -111,10 +136,18 @@ if __name__ == "__main__":
     parser.add_argument("--cycles", type=int, default=1, help="dual-stack Type 5 withdrawal/restore cycles")
     parser.add_argument("--mobility", action="store_true")
     parser.add_argument("--ethernet", action="store_true", help="run routed VLAN, LACP and filter tests instead of EVPN")
+    parser.add_argument("--reduced-ethernet", action="store_true",
+                        help="with --ethernet, test the reduced plugin set plus policer")
     parser.add_argument("--ipfix", action="store_true", help="compare VPP flowprobe records with traffic")
     parser.add_argument("--htb", action="store_true", help="measure competing AF_PACKET flows")
     parser.add_argument("--trunk", action="store_true", help="share a TAP between 802.1Q and QinQ access circuits")
     args = parser.parse_args()
+    if args.reduced_ethernet and (
+        not args.ethernet or args.ipfix or args.htb or args.trunk
+        or args.mobility or args.stability
+    ):
+        parser.error("--reduced-ethernet requires --ethernet alone")
+    os.environ["ARCA_REDUCED_ETHERNET"] = str(int(args.reduced_ethernet))
     if not 1 <= args.cycles <= 1000:
         parser.error("--cycles must be 1..1000")
     os.environ["ARCA_IRB_CYCLES"] = str(args.cycles)

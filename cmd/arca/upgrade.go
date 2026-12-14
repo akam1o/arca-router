@@ -58,7 +58,8 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 			}
 			if units := ipv6OutputFilterUnits(cfg); len(units) != 0 {
 				lines, warnings = appendUpgradePreflightWarning(lines, warnings,
-					"IPv6 output ACL on "+strings.Join(units, ", ")+": for EL10 use the default VPP plugin set with Linux CP and Linux NL enabled and vrrp_plugin.so disabled; reduced plugins crashed in ip6-punt-acl on 26.10.0-28~gfc97036")
+					"IPv6 output ACL on "+strings.Join(units, ", ")+": for EL10 use the default VPP plugin set with Linux CP and Linux NL enabled and vrrp_plugin.so disabled; "+
+						"reduced plugins crashed on 26.10.0-28~gfc97036. On the router, check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer and error-punt last")
 			}
 			// The CLI can run remotely. Never infer the router's sysctls
 			// from the client host or assume which driver backs the port.
