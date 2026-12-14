@@ -601,7 +601,7 @@ responsible for persistent sysctls and reverse-path filtering on the macvlan.
 The [managed IRB lab](vxlan-lab.md)
 tests a cold FRR and VPP upgrade with overlapping dual-stack tenants.
 The [four-hour churn tests](operations/maintenance.md#four-hour-configuration-churn)
-on Debian 12 and AlmaLinux 10.3 each completed 2,880 commits without
+on Debian 12, Debian 13 and AlmaLinux 10.3 each completed 2,880 commits without
 ICMP loss during churn. The results cover the listed builds and topologies
 only. The 24-hour resource check is still open.
 

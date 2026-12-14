@@ -283,20 +283,28 @@ long-term memory plateau.
 
 #### Four-hour configuration churn
 
-Each run of `4be93d7` completed 2,880 commits in 14,400 seconds and
+Each run completed 2,880 commits in 14,400 seconds and
 received all 720,100 ICMP replies. Arrows compare second-hour and
 last-hour medians. Heap counts include only samples after a new GC.
 
-| Measurement | Debian 12 | AlmaLinux 10.3 (SELinux enforcing) |
-| --- | ---: | ---: |
-| Mean / maximum RTT (ms) | 17.020 / 25.233 | 4.112 / 7.083 |
-| Longest sample gap (s) | 5.052 | 5.070 |
-| Peak RSS (KiB) | 120,612 | 123,676 |
-| RSS (KiB) | 67,960 → 68,252 | 64,376 → 64,816 |
-| Live heap (bytes) | 3,009,704 → 3,015,896 | 3,045,720 → 3,054,132 |
-| Fresh heap samples (second / last hour) | 210 / 207 | 212 / 216 |
-| File descriptors | 22 → 20 | 20 → 20 |
-| Sockets / goroutines (both hours) | 5 / 46 | 5 / 46 |
+| Measurement | Debian 12 | Debian 13 | AlmaLinux 10.3 (SELinux enforcing) |
+| --- | ---: | ---: | ---: |
+| Build | `4be93d7` | `d52c2bb` | `4be93d7` |
+| Mean / maximum RTT (ms) | 17.020 / 25.233 | 17.526 / 25.659 | 4.112 / 7.083 |
+| Longest sample gap (s) | 5.052 | 5.079 | 5.070 |
+| Peak RSS (KiB) | 120,612 | 121,848 | 123,676 |
+| RSS (KiB) | 67,960 → 68,252 | 64,538 → 64,756 | 64,376 → 64,816 |
+| Live heap (bytes) | 3,009,704 → 3,015,896 | 3,028,276 → 3,044,848 | 3,045,720 → 3,054,132 |
+| Fresh heap samples (second / last hour) | 210 / 207 | 218 / 218 | 212 / 216 |
+| File descriptors | 22 → 20 | 22 → 20 | 20 → 20 |
+| Sockets / goroutines (both hours) | 5 / 46 | 5 / 46 | 5 / 46 |
+
+Debian 13 recorded 2,880 matching Prometheus scrapes. The archive predates
+per-API version records (`verified_management_cycles: 0`). Median logical
+SQLite size including WAL and shared memory rose from 7,053,464 to
+10,772,728 bytes. Web commit p50 / p95 / p99 / maximum was
+2.434 / 5.157 / 7.098 / 13.694 ms. The subsequent management checks
+took 130.323 / 141.592 / 148.020 / 197.206 ms.
 
 Before the AlmaLinux churn window, separate routerd, FRR and VPP restarts
 took 288, 177 and 1,312 ms to become ready. The first two lost no probes.

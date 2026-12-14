@@ -14,8 +14,6 @@ released features and fixes.
 
 ### v1.0.0 - Production Readiness
 
-- Run sustained traffic and configuration churn across supported platforms.
-  Publish throughput, latency, convergence and resource-use measurements.
 - **Release criteria:** Document tested scale limits, recovery objectives,
   compatibility guarantees and known limitations with reproducible results.
 
