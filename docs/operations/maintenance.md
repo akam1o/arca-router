@@ -29,6 +29,15 @@ After a successful commit, `and-quit` releases the configuration lock and return
 
 Use a new file in a private directory. Backups can contain secrets and the CLI refuses overwrites. `check upgrade backup` checks the destination; `backup configuration` writes the file.
 
+Use a filesystem that supports hard links. The CLI writes a mode `0600`
+temporary file in the same directory, syncs and closes it, then links it
+to the requested name without replacing an existing entry. Preflight
+checks hard-link support and treats dangling symlinks as occupied names.
+If the CLI is killed, check for sensitive `.arca-backup-*.tmp` files
+before sharing the directory. A secret replaced by `<redacted>` cannot
+be restored; the CLI rejects such exports and flags them in rollback
+archives. Use `backup configuration` rather than redirecting `show` output.
+
 With `-grpc-address`, the backup destination is on the CLI host. The CLI
 checks the router's running configuration over TCP and warns that package
 checks were skipped. Run `arca check upgrade` again on the router using

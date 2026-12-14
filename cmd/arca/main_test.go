@@ -1349,6 +1349,45 @@ func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	}
 }
 
+func TestUpgradeBackupPreflightRejectsDanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "before.conf")
+	target := filepath.Join(dir, "missing")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	lines, warnings := appendUpgradeBackupPathCheck(nil, 0, path)
+	if warnings != 1 || !strings.Contains(lines[0], "backup path already exists") {
+		t.Fatal(lines)
+	}
+	if err := writeConfigBackupFile(path, "set system host-name edge"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected existing link error, got %v", err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected link target: %v", err)
+	}
+}
+
+func TestUpgradePreflightDistinguishesRedactedDisplayFromArchive(t *testing.T) {
+	const redacted = "set system services snmp community \"<redacted>\"\n"
+	client := &fakeInteractiveClient{
+		runningText:   redacted,
+		history:       []grpcclient.CommitInfo{{CommitID: "current"}},
+		commitDetails: map[string]grpcclient.CommitInfo{"current": {ConfigText: redacted}},
+	}
+	lines, err := upgradePreflightLines(context.Background(), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(lines, "\n")
+	if !strings.Contains(got, "running validation: ok") || !strings.Contains(got, "archive validation failed: redacted") {
+		t.Fatal(got)
+	}
+	if warnings := commitRollbackArchiveWarnings(context.Background(), client); len(warnings) != 1 || !strings.Contains(warnings[0], "redacted") {
+		t.Fatal(warnings)
+	}
+}
+
 func TestRemoteUpgradePreflightSkipsLocalPackagePaths(t *testing.T) {
 	backup := filepath.Join(t.TempDir(), "before.conf")
 	options, err := parseUpgradePreflightOptions(&cliFlags{grpcAddress: "router:443"}, []string{"upgrade", "backup", backup})

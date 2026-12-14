@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/akam1o/arca-router/internal/compat"
 	"github.com/akam1o/arca-router/internal/model"
@@ -88,7 +87,7 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 		lines, warnings = appendUpgradePreflightWarning(lines, warnings, "latest rollback archive has no config text")
 	} else {
 		lines = append(lines, fmt.Sprintf("  rollback archive: latest commit %s available", shortCommitID(rollbackCommitID)))
-		if err := validateConfigurationText(rollbackConfigText); err != nil {
+		if err := validateRestorableConfigurationText(rollbackConfigText); err != nil {
 			lines, warnings = appendUpgradePreflightWarning(lines, warnings, "latest rollback archive validation failed: "+err.Error())
 		} else {
 			lines = append(lines, "  rollback archive validation: ok")
@@ -321,31 +320,44 @@ func appendUpgradeBackupPathCheck(lines []string, warnings int, path string) ([]
 	if strings.TrimSpace(path) == "" {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path must not be empty")
 	}
-	if _, err := os.Stat(path); err == nil {
+	if _, err := os.Lstat(path); err == nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path already exists: "+path)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path cannot be checked: "+err.Error())
 	}
 
-	dir := filepath.Dir(path)
+	dir, name := filepath.Split(path)
+	if name == "" {
+		return appendUpgradePreflightWarning(lines, warnings, "backup path must name a file: "+path)
+	}
+	if dir == "" {
+		dir = "."
+	}
 	if info, err := os.Stat(dir); err != nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup directory unavailable: "+err.Error())
 	} else if !info.IsDir() {
 		return appendUpgradePreflightWarning(lines, warnings, "backup directory is not a directory: "+dir)
 	}
 
-	probePath := filepath.Join(dir, fmt.Sprintf(".arca-upgrade-preflight-%d-%d.tmp", os.Getpid(), time.Now().UnixNano()))
-	file, err := os.OpenFile(probePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := os.CreateTemp(dir, ".arca-upgrade-preflight-*.tmp")
 	if err != nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup directory is not writable: "+err.Error())
 	}
 	closeErr := file.Close()
+	probePath := file.Name()
+	linkErr := os.Link(probePath, probePath+".link")
 	removeErr := os.Remove(probePath)
+	if linkErr == nil {
+		removeErr = errors.Join(removeErr, os.Remove(probePath+".link"))
+	}
 	if closeErr != nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path probe close failed: "+closeErr.Error())
 	}
-	if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+	if removeErr != nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path probe cleanup failed: "+removeErr.Error())
+	}
+	if linkErr != nil {
+		return appendUpgradePreflightWarning(lines, warnings, "backup directory must support hard links: "+linkErr.Error())
 	}
 
 	return append(lines, "  backup path: writable "+path), warnings
@@ -362,7 +374,7 @@ func commitRollbackArchiveWarnings(ctx context.Context, client showClient) []str
 	if strings.TrimSpace(configText) == "" {
 		return []string{"commit safety warning: latest rollback archive has no config text"}
 	}
-	if err := validateConfigurationText(configText); err != nil {
+	if err := validateRestorableConfigurationText(configText); err != nil {
 		return []string{"commit safety warning: latest rollback archive validation failed: " + err.Error()}
 	}
 	return nil

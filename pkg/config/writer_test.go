@@ -1,11 +1,47 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestBackupConcurrentPublish(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "before.conf")
+	configs := []string{"set system host-name first", "set system host-name second"}
+	results := make(chan error, len(configs))
+	for _, text := range configs {
+		go func() { results <- WriteConfigBackupFile(path, text) }()
+	}
+	success := 0
+	for range configs {
+		if err := <-results; err == nil {
+			success++
+		} else if !errors.Is(err, os.ErrExist) {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || success != 1 || (string(data) != configs[0]+"\n" && string(data) != configs[1]+"\n") {
+		t.Fatalf("successful writers = %d, data = %q, err = %v", success, data, err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatalf("unexpected staging files: %v, err = %v", entries, err)
+	}
+}
+
+func TestBackupRejectsRedactedSecretsOnly(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "before.conf")
+	if err := WriteConfigBackupFile(path, `set system services snmp community "<redacted>"`); err == nil {
+		t.Fatal("accepted an unrestorable secret")
+	}
+	if err := WriteConfigBackupFile(path, `set interfaces ge-0/0/0 description "<redacted>"`); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestWriteConfigBackupFileCreatesSecureFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "backup.conf")
