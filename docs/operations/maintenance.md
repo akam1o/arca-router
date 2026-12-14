@@ -776,6 +776,16 @@ preceded the commit response by 4.248 seconds, so the original socket's
 final drop count is unknown. At 4 MiB, all 12 runs completed without
 socket replacement, logged Netlink errors or warm-up loss.
 
+**4 MiB did not prevent every error.** In a later dynamic ARP run with
+10,000 routes, the add logged `Error reading netlink socket (fd 20): Out
+of memory (-5)`. VPP replaced the socket and the effective buffer fell
+from 4,194,304 to 425,984 bytes. The sampled peak was 3,545,600 bytes;
+zero sampled drops cannot rule out loss across the 2,001.657 ms gap.
+Two of three ARP warm-up probes were lost. The lab reapplied the buffer
+before withdrawal. Both phases passed route, Ethernet rewrite and
+post-convergence probe checks, but the run failed `--require-clean-netlink`.
+The paired pinned run passed that gate.
+
 #### Debian 12 with pinned neighbors
 
 Six more pairs alternated the order of the default and effective 4 MiB
