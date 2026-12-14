@@ -52,6 +52,58 @@ def scrape_clock_summary(samples, timestamps, started):
     return summary
 
 
+def lab_arguments(env):
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument("--seconds", type=int, required=True)
+    options.add_argument("--upgrade")
+    options.add_argument("--restarts", action="store_true")
+    return options.parse_known_args(env["arguments"])[0]
+
+
+def setup_scrapes(args):
+    # One initial check, then one per binary switch and per daemon restart.
+    return 1 + (2 if args.upgrade else 0) + (3 if args.restarts else 0)
+
+
+def verify_snapshots(log, directory, snapshots, cycles):
+    """Compare complete records, not gzip headers or compression boundaries."""
+    environment = (directory / "environment.json").read_bytes()
+    setup = setup_scrapes(lab_arguments(json.loads(environment)))
+    verified = []
+    for earlier_log, earlier_dir in snapshots:
+        if (earlier_dir / "environment.json").read_bytes() != environment:
+            raise ValueError(f"{earlier_dir}: different lab environment")
+        count = 0
+        with earlier_log.open("rb") as earlier, log.open("rb") as current:
+            for line in earlier:
+                if not line.endswith(b"\n") or line != next(current, None):
+                    raise ValueError(f"{earlier_log}: log prefix mismatch")
+                if line.startswith(b'{"cycle":'):
+                    count += 1
+                elif line.startswith(
+                    (b'{"resources":', b"PASS management and forwarding ")
+                ):
+                    raise ValueError(f"{earlier_log}: expected unfinished snapshot")
+        if not (verified[-1] if verified else 0) < count <= cycles:
+            raise ValueError(
+                f"{earlier_log}: expected increasing snapshot cycle counts"
+            )
+        with (
+            gzip.open(earlier_dir / "metrics.jsonl.gz", "rb") as earlier,
+            gzip.open(directory / "metrics.jsonl.gz", "rb") as current,
+        ):
+            for i in range(setup + count):
+                record = next(earlier, None)
+                if not record or record != next(current, None):
+                    raise ValueError(
+                        f"{earlier_dir}: scrape prefix mismatch at record {i + 1}"
+                    )
+            if next(earlier, None) is not None:
+                raise ValueError(f"{earlier_dir}: extra snapshot scrapes")
+        verified.append(count)
+    return verified
+
+
 def verify_scrapes(
     directory,
     samples,
@@ -62,16 +114,11 @@ def verify_scrapes(
     require_scrape_clock=False,
 ):
     env = json.loads((directory / "environment.json").read_text())
-    options = argparse.ArgumentParser(add_help=False)
-    options.add_argument("--seconds", type=int, required=True)
-    options.add_argument("--upgrade")
-    options.add_argument("--restarts", action="store_true")
-    args, _ = options.parse_known_args(env["arguments"])
+    args = lab_arguments(env)
     if passed and (duration < args.seconds or traffic[0] != (args.seconds + 2) * 50):
         raise ValueError("duration or traffic count differs from requested run")
 
-    # One initial check, then one per binary switch and per daemon restart.
-    setup = 1 + (2 if args.upgrade else 0) + (3 if args.restarts else 0)
+    setup = setup_scrapes(args)
     names = {
         "arca_router_config_version": "version",
         "arca_routerd_go_gc_cycles_total": "gc_cycles_total",
@@ -390,6 +437,14 @@ if __name__ == "__main__":
         "--evidence-dir", type=Path, help="check archived Prometheus samples"
     )
     parser.add_argument(
+        "--prior-snapshot",
+        nargs=2,
+        type=Path,
+        action="append",
+        metavar=("LOG", "EVIDENCE_DIR"),
+        help="verify an earlier log and scrape prefix; repeat in increasing cycle order",
+    )
+    parser.add_argument(
         "--require-resource-windows",
         action="store_true",
         help="require all resource medians including fresh GC data in quarters 2–4",
@@ -425,6 +480,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.min_seconds < 0:
         parser.error("--min-seconds cannot be negative")
+    if args.prior_snapshot and not args.evidence_dir:
+        parser.error("--prior-snapshot requires --evidence-dir")
     if args.require_resource_windows and args.partial:
         parser.error("--require-resource-windows requires a completed run")
     if args.package_dir and not args.evidence_dir:
@@ -442,6 +499,10 @@ if __name__ == "__main__":
                 args.min_seconds,
                 args.package_dir,
                 require_scrape_clock=args.require_scrape_clock,
+            )
+        if args.prior_snapshot:
+            report["verified_snapshot_cycles"] = verify_snapshots(
+                args.log, args.evidence_dir, args.prior_snapshot, report["cycles"]
             )
         if args.require_uptime and not report["daemon_uptime"]:
             parser.error("missing per-cycle daemon uptime")

@@ -164,6 +164,15 @@ reading was recorded in that hour. These fixed windows exclude the
 unfinished hour and any ping time after churn; they do not certify run
 duration. Quarter boundaries move as a partial run grows.
 
+To check that earlier snapshots are preserved in the current evidence,
+add `--prior-snapshot "$old/soak.log" "$old/evidence"` to the replay
+command with `--evidence-dir`. Repeat in increasing cycle order. Each
+snapshot must have an identical `environment.json`, complete console
+lines matching the start of the current log, and exactly the matching
+decompressed Prometheus records for setup and the recorded cycles.
+`verified_snapshot_cycles` lists the matched cycle counts. They overlap:
+do not sum their durations or use them as separate runs.
+
 `post_warmup` reports the fourth-quarter median minus the second-quarter
 median in each metric's original units. `increased_each_quarter` means
 the median rose from Q2 to Q3 and again from Q3 to Q4. The flag above

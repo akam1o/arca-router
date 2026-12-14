@@ -1,7 +1,9 @@
 """Churn duration and fixed-count ping duration must stand independently."""
 
+import gzip
 import json
 import runpy
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -41,6 +43,46 @@ def log(ping_time, seconds=60):
 
 
 class ChurnDuration(unittest.TestCase):
+    def test_snapshot_matches_full_log_and_decompressed_scrapes(self):
+        check = report["verify_snapshots"]
+        with tempfile.TemporaryDirectory() as tmp:
+            current = Path(tmp)
+            old = current / "old"
+            old.mkdir()
+            env = json.dumps({"arguments": ["--seconds", "60", "--restarts"]})
+            for path in (old, current):
+                (path / "environment.json").write_text(env)
+            log_path = current / "log"
+            log_path.write_text('setup\n{"cycle": 1}\n{"cycle": 2}\n')
+            prior = old / "log"
+            prior.write_text('setup\n{"cycle": 1}\n')
+            # Four setup scrapes, then one per cycle.
+            records = b"initial\nrouterd\nfrr\nvpp\nfirst\n"
+            (current / "metrics.jsonl.gz").write_bytes(
+                gzip.compress(records + b"second\n")
+            )
+            metrics = old / "metrics.jsonl.gz"
+            metrics.write_bytes(gzip.compress(records, compresslevel=1))
+            snapshots = [(prior, old)]
+            self.assertEqual(check(log_path, current, snapshots, 2), [1])
+            with self.assertRaisesRegex(ValueError, "increasing"):
+                check(log_path, current, snapshots * 2, 2)
+            for bad in (
+                records[:-6],
+                records + b"second\n",
+                records.replace(b"frr", b"other"),
+            ):
+                metrics.write_bytes(gzip.compress(bad))
+                with self.assertRaisesRegex(ValueError, "scrape"):
+                    check(log_path, current, snapshots, 2)
+            metrics.write_bytes(gzip.compress(records))
+            prior.write_text('setup\n{"cycle": 1}')
+            with self.assertRaisesRegex(ValueError, "log prefix"):
+                check(log_path, current, snapshots, 2)
+            (old / "environment.json").write_text("{}")
+            with self.assertRaisesRegex(ValueError, "environment"):
+                check(log_path, current, snapshots, 2)
+
     def test_hourly_windows_are_stable_across_partial_snapshots(self):
         lines = []
         for i, (elapsed, gc, heap) in enumerate(
