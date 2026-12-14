@@ -521,7 +521,14 @@ The readiness checks differ: after `SIGKILL` of arca-routerd, read the previousl
 
 ### Test static route scale
 
-Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a batch of IPv4 host routes through a single next hop. The lab compares all prefixes in zebra and VPP, then probes the first, middle and last addresses before and after withdrawal. `converged_ms` includes the commit and table reads.
+Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a batch of IPv4 host routes through a single next hop. The lab compares all prefixes in zebra, Linux and VPP, then probes the first, middle and last addresses before and after withdrawal. `converged_ms` includes the commit and table reads.
+
+`--require-kernel-routes` on replay requires both snapshots from
+`ip -j -4 route show table main` in the isolated namespace. Linux must
+retain both connected networks, plus exactly the requested static routes
+via `10.42.2.2` on `ge0-0-1` until withdrawal. Older runs report
+`verified_kernel_routes: false` and omit this extra table read from their
+timings. The three tables are read in sequence, not atomically.
 
 The current check requires every `/32` to be selected and installed by
 zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must

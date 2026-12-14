@@ -12,6 +12,42 @@ report = runpy.run_path(
 
 
 class NetlinkReplay(unittest.TestCase):
+    def test_linux_main_table_requires_exact_routes_and_connected_baseline(self):
+        check = report["lab"]["kernel_routes_match"]
+        connected = [
+            {
+                "dst": f"10.42.{i}.0/24",
+                "dev": f"ge0-0-{i - 1}",
+                "protocol": "kernel",
+                "scope": "link",
+            }
+            for i in (1, 2)
+        ]
+        route = {
+            "dst": "198.18.0.1",
+            "protocol": "static",
+            "dev": "ge0-0-1",
+            "gateway": "10.42.2.2",
+        }
+        expected = {"198.18.0.1/32", "198.18.0.2/32"}
+        second = route | {"dst": "198.18.0.2/32"}
+        self.assertTrue(check(connected + [route, second], expected))
+        self.assertTrue(check(connected, set()))
+        self.assertFalse(check([], set()))
+        self.assertFalse(check(connected + [route], set()))
+        self.assertFalse(check(connected[:1] * 2, set()))
+        for change in (
+            {"dst": second["dst"]},
+            {"gateway": "10.42.2.3"},
+            {"dev": "ge0-0-0"},
+            {"protocol": "bgp"},
+            {"flags": ["linkdown"]},
+            {"type": "blackhole"},
+            {"nexthops": [route]},
+        ):
+            with self.subTest(change=change):
+                self.assertFalse(check(connected + [route | change, second], expected))
+
     def test_route_requires_matching_zebra_and_vpp_egress(self):
         check = report["lab"]["routes_match"]
         prefix = "198.18.0.1/32"

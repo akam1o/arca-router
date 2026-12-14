@@ -899,6 +899,41 @@ def route_batch(count):
     return prefixes, probes
 
 
+def kernel_routes_match(routes, expected):
+    # This namespace has exactly two connected routes plus the test batch.
+    connected = {"10.42.1.0/24": "ge0-0-0", "10.42.2.0/24": "ge0-0-1"}
+    if not isinstance(routes, list) or len(routes) != len(expected) + len(connected):
+        return False
+    seen = set()
+    for route in routes:
+        if not isinstance(route, dict) or not isinstance(route.get("dst"), str):
+            return False
+        if route.get("flags") or route.get("type", "unicast") != "unicast":
+            return False
+        dst = route["dst"]
+        if dst in connected:
+            if (
+                route.get("protocol") != "kernel"
+                or route.get("scope") != "link"
+                or route.get("dev") != connected.pop(dst)
+                or "gateway" in route
+            ):
+                return False
+            continue
+        prefix = dst if "/" in dst else dst + "/32"
+        if (
+            prefix not in expected
+            or prefix in seen
+            or route.get("protocol") != "static"
+            or route.get("gateway") != "10.42.2.2"
+            or route.get("dev") != "ge0-0-1"
+            or "nexthops" in route
+        ):
+            return False
+        seen.add(prefix)
+    return not connected and seen == expected
+
+
 def routes_match(rib, fib, expected):
     # This isolated zebra instance has no other static routes. A prefix key
     # alone does not mean the route won selection or reached the kernel.
@@ -1195,9 +1230,12 @@ def route_scale(
             if not dynamic_neighbors(neighbor_tables()):
                 return False
         rib = json.loads(run("vtysh", "-d", "zebra", "-c", "show ip route static json"))
+        kernel = json.loads(run("ip", "-j", "-4", "route", "show", "table", "main"))
         fib = cli("show ip fib")
-        snapshot.update(rib=rib, fib=fib)
-        return routes_match(rib, fib, expected)
+        snapshot.update(rib=rib, kernel_routes=kernel, fib=fib)
+        return kernel_routes_match(kernel, expected) and routes_match(
+            rib, fib, expected
+        )
 
     config = "".join(
         f"set routing-options static route {prefix} next-hop 10.42.2.2\n"
@@ -1226,7 +1264,7 @@ def route_scale(
                         )
                     wait(
                         lambda expected=expected: converged(expected),
-                        action + " FRR/VPP routes",
+                        action + " FRR/Linux/VPP routes",
                         daemon,
                     )
                 finally:

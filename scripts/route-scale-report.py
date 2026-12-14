@@ -187,6 +187,7 @@ def replay(
     require_clean_netlink=False,
     expect_netlink_batch_size=None,
     require_netlink_followup=False,
+    require_kernel_routes=False,
 ):
     records = []
     snapshots = []
@@ -302,13 +303,20 @@ def replay(
                 require_pinned_baseline or record["verified_pinned_baseline"]
             ) and not lab["pinned_neighbors"](before.read_text()):
                 raise ValueError(f"{action}: invalid baseline pinned CE neighbors")
-        if not lab["routes_match"](
-            data["rib"], data["fib"], prefixes if added else set()
-        ):
+        expected = prefixes if added else set()
+        if not lab["routes_match"](data["rib"], data["fib"], expected):
             raise ValueError(f"{action}: unexpected zebra or VPP routes")
+        record["verified_kernel_routes"] = "kernel_routes" in data
+        if "kernel_routes" in data:
+            if not lab["kernel_routes_match"](data["kernel_routes"], expected):
+                raise ValueError(f"{action}: unexpected Linux main table")
+        elif require_kernel_routes:
+            raise ValueError(f"{action}: missing Linux main table")
         for addr in probes:
             output = (directory / f"routes-{action}-{addr}.ping").read_text()
             lab["check_route_probe"](output, addr, added)
+    if records[0]["verified_kernel_routes"] != records[1]["verified_kernel_routes"]:
+        raise ValueError("incomplete Linux main table evidence")
     if require_clean_netlink:
         check_clean_netlink(snapshots, netlink_errors)
     return records
@@ -318,6 +326,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
+    parser.add_argument(
+        "--require-kernel-routes",
+        action="store_true",
+        help="require matching Linux main table snapshots after both changes",
+    )
     parser.add_argument(
         "--require-clean-netlink",
         action="store_true",
@@ -369,6 +382,7 @@ if __name__ == "__main__":
                         args.require_clean_netlink,
                         args.expect_netlink_batch_size,
                         args.require_netlink_followup,
+                        args.require_kernel_routes,
                     ),
                     indent=2,
                 )
