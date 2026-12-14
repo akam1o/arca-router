@@ -43,6 +43,10 @@ test -s before.conf
 
 コアルータでは更新先の CLI から稼働中のデーモンに対して `arca check upgrade` を実行します。稼働設定に応じて手動確認項目が表示されます。`/etc/frr/daemons` で IS-IS には `isisd=yes`、LDP には `ldpd=yes` が必要です。MPLS では更新先の VPP ビルド記録で[最終ラベル撤回時の修正](../compatibility.md#mpls-prerequisite)を確認してください。`26.10` というバージョンだけではバックポートの有無を判別できません。SR-MPLS では更新先の検証機で `vppctl show plugins` に `srmpls_plugin.so` があることも確認します。CLI はリモートのファイルを検査しないため、確認後も警告は残ります。
 
+IPv6 出力フィルターを適用している場合は、対象の論理インターフェースが表示されます。EL10 では更新先の VPP 起動設定と[既知のプラグイン制約](../compatibility.md#ethernet-lab-v0140-candidate)を照合します。標準のプラグイン構成で Linux CP と Linux NL を有効にし、VPP の `vrrp_plugin.so` を無効にしてください。FRR の `vrrpd` とは別の設定です。
+
+`arca show telemetry paths live` と更新先 CLI の `arca show telemetry paths` を比較します。事前検査はイベントスキーマ・エンコーディングの相違、パスの重複、共通パスのペイロードスキーマ・集計単位の変更を警告します。負荷試験で使う `/system`、`/interfaces`、`/config/running` の欠落も検出します。ほかのパスの追加だけでは警告しません。
+
 ## ファイルまたは履歴から復元
 
 バックアップ先で `arca` を起動します。復元すると未コミットの編集を含む候補設定全体が置き換わります。履歴を使う場合はシェルで `arca show configuration rollback 1` を確認し、以下の復元行を `restore configuration rollback 1` に置き換えます。

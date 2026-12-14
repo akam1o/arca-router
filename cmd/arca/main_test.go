@@ -1199,6 +1199,74 @@ set protocols ldp interface ge-0/0/0
 	}
 }
 
+func TestUpgradePreflightTelemetryCompatibility(t *testing.T) {
+	catalog := grpcclient.NewTelemetryCatalog()
+	catalog.Paths = slices.DeleteFunc(catalog.Paths, func(p grpcclient.TelemetryPathInfo) bool {
+		return p.Path != "/system" && p.Path != "/config/running" && p.Path != "/interfaces"
+	})
+	catalog.Paths = append(catalog.Paths, grpcclient.TelemetryPathInfo{Path: "/vendor/extra"})
+	if issues := upgradeTelemetryIssues(catalog); len(issues) != 0 {
+		t.Fatalf("additive paths flagged: %v", issues)
+	}
+	catalog.EventSchemaVersion = "arca.telemetry.v2"
+	catalog.Paths = slices.DeleteFunc(catalog.Paths, func(p grpcclient.TelemetryPathInfo) bool {
+		return p.Path == "/interfaces"
+	})
+	for i, path := range catalog.Paths {
+		switch path.Path {
+		case "/system":
+			catalog.Paths[i].PayloadSchema = "unknown"
+		case "/config/running":
+			catalog.Paths[i].Cardinality = "per-interface"
+		}
+	}
+	catalog.Paths = append(catalog.Paths, grpcclient.TelemetryPathInfo{Path: "/vendor/extra"})
+	client := &fakeInteractiveClient{runningText: "set system host-name edge\n", telemetryCatalog: catalog}
+	lines, err := upgradePreflightLines(context.Background(), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{"telemetry event format differs", "missing telemetry path /interfaces", "telemetry /system advertises", "telemetry /config/running advertises", "duplicate telemetry path"} {
+		if !strings.Contains(text, "warning: "+want) {
+			t.Fatalf("missing %q in %s", want, text)
+		}
+	}
+}
+
+func TestUpgradePreflightIPv6OutputFilter(t *testing.T) {
+	const base = `set firewall family inet6 filter EDGE term default then accept
+set firewall family inet filter V4 term default then accept
+set interfaces ge-0/0/2 unit 0 family inet address 192.0.2.1/24
+set interfaces ge-0/0/2 unit 0 family inet filter output V4
+set interfaces ge-0/0/2 unit 0 family inet6 address 2001:db8:2::1/64
+set interfaces ge-0/0/2 unit 0 family inet6 filter input EDGE
+set interfaces ge-0/0/1 unit 10 vlan-id 100
+set interfaces ge-0/0/1 unit 10 family inet6 address 2001:db8:1::1/64
+`
+	const outputs = `set interfaces ge-0/0/2 unit 0 family inet6 filter output EDGE
+set interfaces ge-0/0/1 unit 10 family inet6 filter output EDGE
+`
+	for _, extra := range []string{"", outputs} {
+		client := &fakeInteractiveClient{runningText: base + extra}
+		lines, err := upgradePreflightLinesWithOptions(context.Background(), client, upgradePreflightOptions{Remote: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(lines, "\n")
+		if !strings.Contains(text, "running validation: ok") {
+			t.Fatal(text)
+		}
+		if extra == "" {
+			if strings.Contains(text, "ip6-punt-acl") {
+				t.Fatal(text)
+			}
+		} else if strings.Count(text, "ip6-punt-acl") != 1 || !strings.Contains(text, "IPv6 output ACL on ge-0/0/1.10, ge-0/0/2.0: for EL10") {
+			t.Fatal(text)
+		}
+	}
+}
+
 func TestUpgradePreflightVRRPHostRequirements(t *testing.T) {
 	client := &fakeInteractiveClient{runningText: `set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.2/24
 set protocols vrrp group 10 interface ge-0/0/0

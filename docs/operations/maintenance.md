@@ -57,6 +57,18 @@ The `26.10` version string cannot identify the backport. For SR-MPLS,
 check `vppctl show plugins` for `srmpls_plugin.so` on the staged router.
 The CLI does not inspect remote files or clear these warnings automatically.
 
+If the running configuration attaches an IPv6 output filter, preflight
+lists the affected logical units. For EL10, check the target VPP startup
+configuration against the [known plugin constraint](../compatibility.md#ethernet-lab-v0140-candidate).
+Keep the default plugin set, enable Linux CP and Linux NL, and disable
+`vrrp_plugin.so`. This refers to VPP, not FRR's `vrrpd`.
+
+Compare `arca show telemetry paths live` with the target CLI's
+`arca show telemetry paths`. Preflight warns about a different event schema
+or encoding, duplicate paths, and changes to payload schemas or cardinality
+on shared paths. It requires `/system`, `/interfaces` and `/config/running`
+for the readiness probes. Other paths may be added without a warning.
+
 ## Restore a file or a revision
 
 Start `arca` in the backup directory. Restore replaces the entire candidate, including pending edits. To use history instead, inspect `arca show configuration rollback 1` from the shell and substitute `restore configuration rollback 1` for the file restore below.

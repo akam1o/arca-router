@@ -14,6 +14,7 @@ import (
 
 	"github.com/akam1o/arca-router/internal/compat"
 	"github.com/akam1o/arca-router/internal/model"
+	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 )
 
 func upgradePreflightLines(ctx context.Context, client showClient) ([]string, error) {
@@ -55,6 +56,10 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 			lines = append(lines, "  running validation: ok")
 			for _, requirement := range coreUpgradeRequirements(cfg) {
 				lines, warnings = appendUpgradePreflightWarning(lines, warnings, requirement)
+			}
+			if units := ipv6OutputFilterUnits(cfg); len(units) != 0 {
+				lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+					"IPv6 output ACL on "+strings.Join(units, ", ")+": for EL10 use the default VPP plugin set with Linux CP and Linux NL enabled and vrrp_plugin.so disabled; reduced plugins crashed in ip6-punt-acl on 26.10.0-28~gfc97036")
 			}
 			// The CLI can run remotely. Never infer the router's sysctls
 			// from the client host or assume which driver backs the port.
@@ -98,6 +103,9 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 	} else {
 		lines = append(lines, fmt.Sprintf("  telemetry catalog: %d paths, schema %s, encoding %s",
 			len(catalog.Paths), catalog.EventSchemaVersion, catalog.Encoding))
+		for _, issue := range upgradeTelemetryIssues(catalog) {
+			lines, warnings = appendUpgradePreflightWarning(lines, warnings, issue)
+		}
 	}
 
 	cosInfo, err := client.GetClassOfService(ctx)
@@ -141,6 +149,38 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 	return lines, nil
 }
 
+func upgradeTelemetryIssues(live grpcclient.TelemetryCatalog) []string {
+	target := grpcclient.NewTelemetryCatalog()
+	var issues []string
+	if live.EventSchemaVersion != target.EventSchemaVersion || live.Encoding != target.Encoding {
+		issues = append(issues, fmt.Sprintf("telemetry event format differs from target %s (%s)", target.EventSchemaVersion, target.Encoding))
+	}
+	// Additive paths in either version are fine. Require the three paths
+	// used by the readiness probes and compare contracts for shared paths.
+	paths := make(map[string]grpcclient.TelemetryPathInfo, len(live.Paths))
+	for _, path := range live.Paths {
+		if _, exists := paths[path.Path]; exists {
+			issues = append(issues, fmt.Sprintf("duplicate telemetry path %q", path.Path))
+		}
+		paths[path.Path] = path
+	}
+	for _, want := range target.Paths {
+		got, ok := paths[want.Path]
+		if !ok {
+			switch want.Path {
+			case "/system", "/interfaces", "/config/running":
+				issues = append(issues, "missing telemetry path "+want.Path)
+			}
+			continue
+		}
+		if got.PayloadSchema != want.PayloadSchema || got.Cardinality != want.Cardinality {
+			issues = append(issues, fmt.Sprintf("telemetry %s advertises %q (%q); target expects %s (%s)",
+				want.Path, got.PayloadSchema, got.Cardinality, want.PayloadSchema, want.Cardinality))
+		}
+	}
+	return issues
+}
+
 // The version string cannot identify a vendor backport. Report only the
 // prerequisites selected by the validated running configuration.
 func coreUpgradeRequirements(cfg *model.RouterConfig) []string {
@@ -162,6 +202,19 @@ func coreUpgradeRequirements(cfg *model.RouterConfig) []string {
 		checks = append(checks, "SR-MPLS: verify srmpls_plugin.so is enabled on the target router")
 	}
 	return checks
+}
+
+func ipv6OutputFilterUnits(cfg *model.RouterConfig) []string {
+	var units []string
+	for name, iface := range cfg.Interfaces {
+		for unit, logical := range iface.Units {
+			if inet6 := logical.Family["inet6"]; inet6 != nil && inet6.Output != "" {
+				units = append(units, fmt.Sprintf("%s.%d", name, unit))
+			}
+		}
+	}
+	slices.Sort(units)
+	return units
 }
 
 type upgradePackageCheck struct {
