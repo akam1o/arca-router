@@ -184,6 +184,46 @@ set protocols evpn vni 10010 remote-vtep 192.0.2.2
 
 Choose exactly one of `remote-vtep` and `multicast-group`. L3 VNIs require an existing routing instance instead of the L2 bridge domain. Compare `arca show evpn` with `sudo vppctl show vxlan tunnel`; tunnel creation alone does not verify remote MAC learning.
 
+### EVPN multihoming
+
+Connect a CE to two leaves using one dedicated untagged LACP aggregate
+per leaf. Configure EVPN peers and IPv4 reachability between VTEPs first.
+The example uses FRR 10.3 (`mgmtd`, `zebra`, `bgpd`), Linux bonding and
+VPP 26.10 with LACP and VXLAN. Configure the aggregate and VNI together.
+
+```text
+set routing-options autonomous-system 65000
+set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ae0 aggregated-ether-options lacp active
+set protocols evpn vni 10100 type l2
+set protocols evpn vni 10100 bridge-domain TENANT
+set protocols evpn vni 10100 source-interface ge-0/0/0
+set protocols evpn vni 10100 source-address 192.0.2.1
+set protocols evpn vni 10100 access-interface ae0
+set protocols evpn vni 10100 esi 03:02:00:00:00:00:01:00:00:64
+set protocols evpn vni 10100 redundancy-mode all-active
+set protocols evpn vni 10100 df-preference 500
+```
+
+On leaf 2 use `192.0.2.2` for both IPv4 addresses and preference `400`.
+Use the same VNI, mode and type 3 ESI on both leaves. The ESI contains
+the shared system MAC `02:00:00:00:00:01` and a three-byte discriminator
+(`00:00:64` = 100). In all-active mode both leaves use that LACP system
+MAC. The higher DF preference wins for flooded traffic. A remote leaf
+selects one eligible tunnel per destination MAC. Reserve the aggregate
+for this VNI; omit VLAN tags, gateway addresses and static endpoints.
+
+`arca show evpn` shows configuration. Check the elected forwarder and
+the two Ethernet Auto-Discovery advertisements per attachment separately:
+
+```bash
+sudo vtysh -c 'show evpn es detail json'
+sudo vtysh -c 'show bgp l2vpn evpn es-evi vni 10100 json detail'
+sudo vppctl show lacp
+sudo vppctl show l2fib verbose
+```
+
 ## Routed Ethernet and firewall filters (v0.14)
 
 This example uses two physical ports from `hardware.yaml`. Configure the peer

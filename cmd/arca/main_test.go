@@ -2728,6 +2728,10 @@ func TestCountEVPNVNIs(t *testing.T) {
 }
 
 func TestFormatEVPNEndpoint(t *testing.T) {
+	segment := evpnTelemetryVNI{AccessInterface: "ae0", ESI: "03:02:00:00:00:00:01:00:00:64", RedundancyMode: "all-active", DFPreference: 500}
+	if got := formatEVPNEndpoint(segment); got != "dynamic:ae0 esi:03:02:00:00:00:00:01:00:00:64 all-active df-preference:500" {
+		t.Fatalf("formatEVPNEndpoint(segment) = %q", got)
+	}
 	if got := formatEVPNEndpoint(evpnTelemetryVNI{MulticastGroup: "239.0.0.10"}); got != "multicast:239.0.0.10" {
 		t.Fatalf("formatEVPNEndpoint(multicast) = %q", got)
 	}
