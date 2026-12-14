@@ -1415,6 +1415,9 @@ func (c *govppClient) collectTxQueuePlacements(ctx context.Context, svc vppif.RP
 			// VPP returns the vector length on success. Only EAGAIN
 			// indicates that the cursor points to another page.
 			if err == io.EOF {
+				if reply == nil {
+					return fmt.Errorf("receive TX queue placement reply: %w", io.ErrUnexpectedEOF)
+				}
 				return nil
 			}
 			if errors.Is(err, api.EAGAIN) && reply != nil {

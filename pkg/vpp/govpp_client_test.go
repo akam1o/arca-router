@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,6 +22,76 @@ import (
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vpe"
 	"go.fd.io/govpp/api"
 )
+
+type txPlacementService struct {
+	vppif.RPCService
+	cursors []uint32
+	pages   []*txPlacementPage
+}
+
+type txPlacementPage struct {
+	api.Stream
+	detail *vppif.SwInterfaceTxPlacementDetails
+	reply  *vppif.SwInterfaceTxPlacementGetReply
+	err    error
+}
+
+func (s *txPlacementService) SwInterfaceTxPlacementGet(_ context.Context, req *vppif.SwInterfaceTxPlacementGet) (vppif.RPCService_SwInterfaceTxPlacementGetClient, error) {
+	if len(s.pages) == 0 {
+		return nil, fmt.Errorf("unexpected extra request at cursor %d", req.Cursor)
+	}
+	s.cursors = append(s.cursors, req.Cursor)
+	page := s.pages[0]
+	s.pages = s.pages[1:]
+	return page, nil
+}
+
+func (p *txPlacementPage) Recv() (*vppif.SwInterfaceTxPlacementDetails, *vppif.SwInterfaceTxPlacementGetReply, error) {
+	if detail := p.detail; detail != nil {
+		p.detail = nil
+		return detail, nil, nil
+	}
+	return nil, p.reply, p.err
+}
+
+func TestTxPlacementFollowsOnlyEAGAIN(t *testing.T) {
+	svc := &txPlacementService{pages: []*txPlacementPage{
+		{detail: &vppif.SwInterfaceTxPlacementDetails{SwIfIndex: 7, QueueID: 0},
+			reply: &vppif.SwInterfaceTxPlacementGetReply{Cursor: 1}, err: api.EAGAIN},
+		{detail: &vppif.SwInterfaceTxPlacementDetails{SwIfIndex: 7, QueueID: 1},
+			reply: &vppif.SwInterfaceTxPlacementGetReply{Cursor: 2}, err: io.EOF},
+	}}
+	got := make(map[uint32]InterfaceQueuePlacements)
+	if err := (&govppClient{}).collectTxQueuePlacements(t.Context(), svc, got); err != nil {
+		t.Fatal(err)
+	}
+	if len(svc.cursors) != 2 || svc.cursors[0] != 0 || svc.cursors[1] != 1 {
+		t.Fatalf("unexpected cursors: %v", svc.cursors)
+	}
+	if tx := got[7].Tx; len(tx) != 2 || tx[0].QueueID != 0 || tx[1].QueueID != 1 {
+		t.Fatalf("unexpected queues: %v", tx)
+	}
+}
+
+func TestTxPlacementRejectsIncompletePages(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		page txPlacementPage
+		want string
+	}{
+		{"truncated", txPlacementPage{err: io.EOF}, "unexpected EOF"},
+		{"stalled", txPlacementPage{reply: &vppif.SwInterfaceTxPlacementGetReply{}, err: api.EAGAIN}, "cursor did not advance"},
+		{"invalid", txPlacementPage{reply: &vppif.SwInterfaceTxPlacementGetReply{Cursor: ^uint32(0)}, err: api.EAGAIN}, "cursor did not advance"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &txPlacementService{pages: []*txPlacementPage{&tc.page}}
+			err := (&govppClient{}).collectTxQueuePlacements(t.Context(), svc, make(map[uint32]InterfaceQueuePlacements))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
 
 // TestParsePCIAddress tests PCI address parsing
 func TestParsePCIAddress(t *testing.T) {

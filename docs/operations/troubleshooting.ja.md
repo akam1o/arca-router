@@ -54,6 +54,10 @@ ip -br addr
 
 VPP にポートがなければ PCI アドレスと `hardware.yaml` を照合します。`avf` では `vfio-pci` と `iavf` を含むパッケージも確認します。Linux 側だけなければ `linux_cp_plugin.so` と `linux_nl_plugin.so` を確認します。EL10 でアドレスが消える場合は [NetworkManager の除外設定](../setup-rhel10.md)を確認します。
 
+`arca show lcp` と `arca show routes` は応答するのに `arca show interfaces` がタイムアウトする場合、`journalctl -u arca-routerd` で `receive TX queue placement: context canceled` を確認します。ポート障害と判断する前に `sudo vppctl show interface` と `sudo vppctl show interface address` を照合し、転送の成否は受信端でも確認してください。
+
+VPP 26.10 では TX キューの取得に成功してもカーソルがゼロでない場合があります。v0.12.0 のデーモンは RPC がタイムアウトするまで同じページを要求し続けることがあります。v1.0 開発版は `EAGAIN` が返りカーソルが進んだ場合だけ次のページを要求し、最終応答のないストリーム終了は情報の欠落として扱います。CLI だけでなくデーモンのバージョンも確認してください。
+
 ## FRR に経路があるのに転送できない
 
 例として `203.0.113.1` 宛ての経路とネクストホップをデフォルトの経路表で順に照合します。

@@ -84,6 +84,18 @@ ip -br addr
 
 If missing in VPP, match PCI addresses against `hardware.yaml`. For `avf`, check `vfio-pci` and the `iavf` driver package. If only the Linux side is missing, check `linux_cp_plugin.so` and `linux_nl_plugin.so`. For disappearing addresses on EL10 check [NetworkManager exclusions](../setup-rhel10.md).
 
+If `arca show interfaces` times out but `arca show lcp` and `arca show
+routes` respond, check `journalctl -u arca-routerd` for `receive TX queue
+placement: context canceled`. Compare `sudo vppctl show interface` and
+`sudo vppctl show interface address` before concluding that the port is
+down. Verify forwarding separately at the receiving endpoint.
+
+With VPP 26.10, a successful TX queue reply can contain a nonzero cursor.
+The v0.12.0 daemon can request that page repeatedly until the RPC times
+out. The v1.0 development daemon requests another page only on `EAGAIN`
+with an advancing cursor. It treats a stream that ends without the final
+reply as incomplete. Check the **daemon** version, not just the CLI.
+
 ## FRR has a route but packets do not pass
 
 Trace the same destination and next hop through the default routing table, for example `203.0.113.1`:
