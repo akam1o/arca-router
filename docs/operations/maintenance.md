@@ -104,6 +104,18 @@ On a four-vCPU Debian 13 VM (FRR 10.3, VPP 26.10, development build `97cc416`), 
 
 On Debian 12 with FRR 8.4.4, the same development build added and withdrew 1,000 routes in 1,049 and 566 ms. TCP measured 3,352.74 and 2,779.57 Mbit/s. The maximum reply gaps were 35.96, 35.95 and 1,316.09 ms respectively, with 54 probes lost during VPP restart. After recovery all 3,100 probes succeeded across 12 configuration changes.
 
+On AlmaLinux 10.3 (FRR 10.6.1, VPP 26.10, SELinux enforcing), `97cc416`
+added and withdrew 1,000 routes in 1,494 and 644 ms. TCP measured 3,148.55
+and 2,964.14 Mbit/s without retransmits. The reply gaps were 25.34, 26.99
+and 1,093 ms; only the VPP restart lost probes (51). All 3,100 probes
+succeeded across 12 subsequent changes. Use `--iperf-root` for an extracted
+iperf3 RPM tree with dependencies under `usr/lib64`.
+
+In a separate run, the switch from the extracted v0.20.0 EL10 RPM to
+`97cc416` and restoration took 324 and 377 ms respectively (400/400 replies).
+Extract each verified RPM into a separate empty directory with
+`rpm2cpio /path/to/package.rpm | cpio -idm --no-absolute-filenames`.
+
 ### Test IPv4 gateway failover
 
 Use the development build, `vrrpd`, `tc`, `bridge` and an etcd executable

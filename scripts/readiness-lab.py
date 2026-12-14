@@ -523,7 +523,9 @@ def restarts(root, token, node, daemon, frr, vpp):
 def throughput(nodes, prefix):
     env = os.environ.copy()
     if prefix:
-        env["LD_LIBRARY_PATH"] = str(prefix / "usr/lib/x86_64-linux-gnu")
+        env["LD_LIBRARY_PATH"] = os.pathsep.join(
+            str(prefix / lib) for lib in ("usr/lib/x86_64-linux-gnu", "usr/lib64")
+        )
     binary = prefix / "usr/bin/iperf3" if prefix else "iperf3"
     client, server = (["nsenter", "-t", str(node.pid), "-n", binary] for node in nodes)
     for reverse in (False, True):
