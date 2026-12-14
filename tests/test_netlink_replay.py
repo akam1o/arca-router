@@ -12,6 +12,55 @@ report = runpy.run_path(
 
 
 class NetlinkReplay(unittest.TestCase):
+    def test_continuous_traffic_covers_changes_and_counts_only_internal_loss(self):
+        check = report["route_traffic"]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            timing = {
+                "before": 10,
+                "at_ready": 12,
+                "start_ns": 10**9,
+                "ready_ns": 11 * 10**9,
+            }
+            (directory / "route-traffic.timing.json").write_text(json.dumps(timing))
+            for lost in (0, 2):
+                seq = list(range(1, 11)) + list(range(11 + lost, 33 + lost))
+                trace = (
+                    "".join(
+                        f"[{n}.000000] 64 bytes from 10.42.2.2: icmp_seq={n} ttl=63 time=1 ms\n"
+                        for n in seq
+                    )
+                    + f"{33 + lost} packets transmitted, 32 received, "
+                )
+                (directory / "route-traffic.ping").write_text(trace)
+                logged = [
+                    {
+                        "route_traffic": {
+                            "elapsed_ms": 10000,
+                            "received": 32,
+                            "lost_between_replies": lost,
+                            "max_reply_gap_ms": (lost + 1) * 1000,
+                        }
+                    }
+                ]
+                self.assertEqual(
+                    check(directory, logged, 2, 10, False)["lost_between_replies"], lost
+                )
+                if lost:
+                    with self.assertRaisesRegex(ValueError, "missing continuous"):
+                        check(directory, logged, 2, 10, True)
+                else:
+                    check(directory, logged, 2, 10, True)
+                for start, end in ((0, 10), (2, 12)):
+                    with self.assertRaisesRegex(ValueError, "cover all changes"):
+                        check(directory, logged, start, end, False)
+                with self.assertRaisesRegex(ValueError, "console log"):
+                    check(directory, logged * 2, 2, 10, False)
+                with self.assertRaisesRegex(ValueError, "shorter"):
+                    report["lab"]["interruption_summary"](
+                        "route-traffic", trace, timing | {"ready_ns": 60 * 10**9}
+                    )
+
     def test_staged_routes_and_retained_probe_targets(self):
         lab = report["lab"]
         plan = list(lab["route_stages"](10000, 2))

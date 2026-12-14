@@ -576,6 +576,20 @@ drops and two lost warm-up probes. Median summed add / withdrawal times
 were 9,926 / 3,609 ms for one step and 16,650 / 10,608 ms for five.
 Splitting updates did not eliminate the failure.
 
+To monitor an existing path throughout the run, add `--route-traffic`
+with `--evidence-dir`. This sends ICMP every 20 ms from CE1 to CE2
+(`10.42.2.2`), including between stages. The destination is directly
+connected to the router, not one of the changing `/32` routes. Continuous
+probes can trigger ARP learning, so compare like workloads.
+
+Replay checks `route-traffic.ping` and `route-traffic.timing.json` against
+the console and requires the measurement to span all route changes.
+The final record's `traffic_in_run` reports the maximum reply interval
+and missing sequence numbers between replies across the whole run.
+An outstanding request at shutdown is excluded. `--require-lossless-traffic`
+rejects missing evidence or any internal sequence gap. This is independent
+of `--require-clean-netlink` and the per-stage destination checks.
+
 The current check requires every `/32` to be selected and installed by
 zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must
 resolve through that address on `host-link2` with one load-balancing bucket.

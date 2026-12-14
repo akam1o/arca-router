@@ -8,7 +8,7 @@ import runpy
 from pathlib import Path
 
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
-restart_summary = lab["restart_summary"]
+restart_summary = lab["interruption_summary"]
 
 
 def replay(directory, lines, require_cleanup=False):

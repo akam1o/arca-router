@@ -26,7 +26,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from itertools import pairwise
 from pathlib import Path
 
@@ -611,7 +611,7 @@ def churn(root, token, daemon, node, seconds):
         print(json.dumps({"resources": report}))
 
 
-def restart_summary(name, output, timing):
+def interruption_summary(name, output, timing):
     replies = re.findall(
         r"^\[(\d+)\.(\d{6})\] \d+ bytes from 10\.42\.2\.2: icmp_seq=(\d+) ",
         output,
@@ -643,6 +643,20 @@ def restart_summary(name, output, timing):
     loss = seq[-1] - seq[0] + 1 - len(seq)
     gap = max(b - a for a, b in pairwise(times))
     ready = timing["ready_ns"] - timing["start_ns"]
+    if name == "route-traffic":
+        if ready <= 0 or seq[0] != 1 or after <= before:
+            raise ValueError("invalid route traffic window")
+        # Compare durations only: ping -D timestamps use the wall clock.
+        if (times[-1] - times[0]) * 1000 < ready:
+            raise ValueError("ping trace shorter than route traffic window")
+        return {
+            "route_traffic": {
+                "elapsed_ms": round(ready / 1_000_000),
+                "max_reply_gap_ms": round(gap / 1000, 2),
+                "lost_between_replies": loss,
+                "received": len(seq),
+            }
+        }
     if not 0 < ready <= 5_000_000_000:
         raise ValueError(f"{name}: invalid or late readiness")
     if name == "vpp":
@@ -696,7 +710,7 @@ def interruption(node, name, evidence):
             ping.wait(timeout=3)
     if evidence:
         (evidence / f"{name}.timing.json").write_text(json.dumps(timing) + "\n")
-    print(json.dumps(restart_summary(name, path.read_text(), timing)))
+    print(json.dumps(interruption_summary(name, path.read_text(), timing)))
 
 
 def durable_state(db):
@@ -1361,6 +1375,11 @@ def main():
     parser.add_argument("--throughput", action="store_true")
     parser.add_argument("--routes", type=int, default=0)
     parser.add_argument(
+        "--route-traffic",
+        action="store_true",
+        help="measure continuous CE ping across all route changes and probes",
+    )
+    parser.add_argument(
         "--route-steps",
         type=int,
         choices=ROUTE_STEPS,
@@ -1391,6 +1410,8 @@ def main():
     args = parser.parse_args()
     if args.routes and not 3 <= args.routes <= 10000:
         parser.error("--routes must be 3..10000")
+    if args.route_traffic and not (args.routes and args.evidence_dir):
+        parser.error("--route-traffic requires --routes and --evidence-dir")
     if args.route_steps > 1 and (
         args.routes % args.route_steps or args.routes // args.route_steps < 3
     ):
@@ -1446,18 +1467,24 @@ def main():
         if args.throughput:
             throughput(nodes, prefix)
         if args.routes:
-            route_scale(
-                nodes,
-                token,
-                daemon,
-                args.routes,
-                evidence,
-                args.dynamic_arp,
-                vpp=vpp,
-                buffer=args.netlink_buffer,
-                sample=args.sample_netlink,
-                steps=args.route_steps,
+            monitor = (
+                interruption(nodes[0], "route-traffic", evidence)
+                if args.route_traffic
+                else nullcontext()
             )
+            with monitor:
+                route_scale(
+                    nodes,
+                    token,
+                    daemon,
+                    args.routes,
+                    evidence,
+                    args.dynamic_arp,
+                    vpp=vpp,
+                    buffer=args.netlink_buffer,
+                    sample=args.sample_netlink,
+                    steps=args.route_steps,
+                )
         if other:
             with traffic(nodes[0], 8):
                 daemon = upgrade(root, other, daemon, token)

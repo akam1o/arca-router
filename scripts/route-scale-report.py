@@ -177,6 +177,20 @@ def check_clean_netlink(snapshots, errors, steps=1):
                 raise ValueError("nonzero Netlink drop counter")
 
 
+def route_traffic(directory, logged, start, end, require_lossless):
+    timing = json.loads((directory / "route-traffic.timing.json").read_text())
+    if not timing["start_ns"] / 1e9 <= start <= end <= timing["ready_ns"] / 1e9:
+        raise ValueError("route traffic does not cover all changes")
+    trace = (directory / "route-traffic.ping").read_text()
+    summary = lab["interruption_summary"]("route-traffic", trace, timing)
+    if logged != [summary]:
+        raise ValueError("route traffic differs from console log")
+    result = summary["route_traffic"]
+    if require_lossless and result["lost_between_replies"]:
+        raise ValueError("missing continuous route traffic replies")
+    return result
+
+
 def replay(
     directory,
     lines,
@@ -189,8 +203,10 @@ def replay(
     require_netlink_followup=False,
     require_kernel_routes=False,
     expect_route_steps=1,
+    require_lossless_traffic=False,
 ):
     records = []
+    traffic = []
     snapshots = []
     versions = []
     netlink_errors = set()
@@ -204,6 +220,8 @@ def replay(
             versions.append(line.strip())
         elif line.startswith('{"routes":'):
             records.append(json.loads(line))
+        elif line.startswith('{"route_traffic":'):
+            traffic.append(json.loads(line))
         elif line.startswith("PASS management and forwarding "):
             if completed_records is not None:
                 raise ValueError("duplicate final PASS")
@@ -216,6 +234,7 @@ def replay(
     args = env["arguments"]
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--routes", required=True, type=int)
+    options.add_argument("--route-traffic", action="store_true")
     options.add_argument(
         "--route-steps", type=int, choices=lab["ROUTE_STEPS"], default=1
     )
@@ -226,6 +245,12 @@ def replay(
     )
     options.add_argument("--sample-netlink", action="store_true")
     settings = options.parse_known_args(args)[0]
+    if require_lossless_traffic and not settings.route_traffic:
+        raise ValueError("missing --route-traffic evidence")
+    if not settings.route_traffic and (
+        traffic or any(directory.glob("route-traffic.*"))
+    ):
+        raise ValueError("unexpected continuous route traffic evidence")
     startup = lab["NETLINK_STARTUP_BYTES"].get(settings.netlink_buffer)
     batch = settings.netlink_batch_size
     if batch and not settings.netlink_buffer:
@@ -265,6 +290,7 @@ def replay(
     _, probes = lab["route_batch"](count)
     stages = lab["route_stages"](count, settings.route_steps)
     previous = 0
+    first_start = None
     for (action, target), record in zip(stages, records, strict=True):
         if (
             record["action"] != action
@@ -302,6 +328,8 @@ def replay(
         elif "netlink_samples" in data or "netlink_followup" in data:
             raise ValueError("unexpected Netlink samples")
         start, committed, finished = data["start"], data["committed"], data["finished"]
+        if first_start is None:
+            first_start = start
         if not (
             previous < start <= committed <= finished
             and round(1000 * (committed - start)) == record["commit_ms"]
@@ -336,6 +364,11 @@ def replay(
             lab["check_route_probe"](output, addr, addr + "/32" in expected)
     if len({record["verified_kernel_routes"] for record in records}) != 1:
         raise ValueError("incomplete Linux main table evidence")
+    if settings.route_traffic:
+        # One run-wide trace, not a separate loss count for every stage.
+        records[-1]["traffic_in_run"] = route_traffic(
+            directory, traffic, first_start, previous, require_lossless_traffic
+        )
     if require_clean_netlink:
         check_clean_netlink(snapshots, netlink_errors, settings.route_steps)
     return records
@@ -344,6 +377,11 @@ def replay(
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument(
+        "--require-lossless-traffic",
+        action="store_true",
+        help="require continuous CE ping without holes between replies",
+    )
     parser.add_argument(
         "--expect-route-steps",
         type=int,
@@ -410,6 +448,7 @@ if __name__ == "__main__":
                         args.require_netlink_followup,
                         args.require_kernel_routes,
                         args.expect_route_steps,
+                        args.require_lossless_traffic,
                     ),
                     indent=2,
                 )
