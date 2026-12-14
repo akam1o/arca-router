@@ -88,6 +88,35 @@ externally; only remote import runs. Check `show evpn vni 10020`
 in FRR for the same local IPv4 VTEP and the imported remote peers.
 Reserve bridge ID 10020 and its remote MAC entries exclusively for this VNI.
 
+### Two-leaf multihoming
+
+Run on a disposable Linux host with Python 3.13, iproute2, ethtool,
+iputils, util-linux, FRR 10.3 and VPP 26.10. Build `mh.test` for the
+host architecture and place it beside the Python script. Run serially.
+
+```bash
+CGO_ENABLED=0 go test -c -o scripts/mh.test ./internal/southbound/vpp
+sudo unshare -n -m --propagation private -p -f --kill-child --mount-proc python3 -u scripts/evpn-mh-lab.py
+sudo env ARCA_MH_MODE=single-active unshare -n -m --propagation private -p -f --kill-child --mount-proc python3 -u scripts/evpn-mh-lab.py
+```
+
+Three isolated leaves run FRR and VPP. Leaves 1 and 2 share VNI 10100
+and a type 3 ESI; leaf 3 connects a remote host. Separate veth fabrics
+carry BGP and VXLAN with the same VTEP addresses. The access links are
+VPP AF_PACKET ports. A private Linux bridge, VXLAN device and bond
+(`arb10100`, `arv10100`, `ara10100` with dummy member `arm10100`) supply
+zebra with attachment and MAC events. Their internal PVID 100 is local
+to the bridge and adds no customer tag.
+
+The lab restarts the active and remote reconciliation workers, then
+interrupts the CE link and isolates a leaf by disconnecting its CE,
+BGP and VXLAN links. `TRANSITION` measures time to the expected DF,
+remote tunnel count and successful bidirectional pings. A separate
+broadcast stream every 50 ms counts loss, duplicates and reflected
+frames. After each change verify both Type 1 routes per eligible PE,
+one copy of each flooded frame and known unicast delivery. Final
+withdrawal of both CE links must remove the remote MAC from VPP.
+
 ### Tagged access (v0.14)
 
 To use a trunk, add VLAN 20 to the example above and configure a second

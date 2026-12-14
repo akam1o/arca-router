@@ -226,13 +226,14 @@ type QoSCapabilities struct {
 
 // BridgeDomain represents a VPP bridge-domain.
 type BridgeDomain struct {
-	AgeMinutes uint8
-	ID         uint32
-	Tag        string
-	Flood      bool
-	UUFlood    bool
-	Forward    bool
-	Learn      bool
+	SegmentAliases bool
+	AgeMinutes     uint8
+	ID             uint32
+	Tag            string
+	Flood          bool
+	UUFlood        bool
+	Forward        bool
+	Learn          bool
 }
 
 // VXLANRequest represents the parameters for one VXLAN tunnel.

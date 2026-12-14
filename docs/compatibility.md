@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.18.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.19.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.18 supports direct, preflighted upgrades from:
+v0.19 supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
@@ -14,8 +14,9 @@ v0.18 supports direct, preflighted upgrades from:
 - v0.15.x
 - v0.16.x
 - v0.17.x
+- v0.18.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.18.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.19.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -24,7 +25,9 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.18 retains SQLite schema 2 and VPP 26.10. Enable `srmpls_plugin.so`
+v0.19 retains SQLite schema 2 and VPP 26.10. For EVPN multihoming use
+FRR 10.3 with `mgmtd`, `zebra` and `bgpd`, Linux bonding and the VPP
+LACP and VXLAN plugins. Enable `srmpls_plugin.so`
 for SR-MPLS. Enable `isisd` and `ldpd`
 before applying the corresponding [core protocols](configuration/advanced.md#mpls).
 Enable `flowprobe` for IPFIX
@@ -46,7 +49,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.18.0-*.deb
+  ./arca-router_0.19.0-*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -100,6 +103,27 @@ make pkg-deb
 
 Install the matching VPP and core plugin packages together and restart
 VPP. The arca-router package does not replace system VPP plugins.
+
+## EVPN multihoming lab
+
+The [isolated EVPN lab](vxlan-lab.md) ran on Debian 13,
+FRR 10.3 and VPP 26.10.0-27~g69027bb09. Each cell shows seconds to
+the expected DF, tunnel count and bidirectional ping, followed by lost
+broadcasts at 50 ms intervals. These are individual runs, not upper bounds.
+
+| Attachment | CE link down | Link up | Leaf isolated | Leaf restored |
+| --- | --- | --- | --- | --- |
+| All-active | 7.138 / 131 | 6.136 / 23 | 5.139 / 63 | 7.741 / 23 |
+| CE-selected single-active | 6.938 / 126 | 0.530 / 0 | 5.139 / 86 | 4.942 / 0 |
+
+No duplicate or reflected broadcast was observed in the eight transitions.
+Both modes resumed forwarding state after worker restart and removed remote
+MACs after both attachments withdrew. The non-DF delivered a destination
+learned only on its all-active partner. Leaf isolation disconnected the
+CE, control and VXLAN links; it was not a host reboot. The lab used
+1/3-second BGP keepalive/hold timers and disabled the FRR MH startup delay.
+Single-active relies on stable CE aggregator selection, not a BGP
+single-active label. Only one untagged L2 VNI per segment is supported.
 
 ## Segment routing diamond
 

@@ -13,6 +13,9 @@ import (
 )
 
 type evpnVXLANPlan struct {
+	esi             string
+	mode            string
+	preference      int
 	gateway         string
 	gateway6        string
 	dual            bool
@@ -170,6 +173,11 @@ func (p *VPPPlugin) evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[str
 			return nil, fmt.Errorf("EVPN VNI %d: source-interface %s is not configured", id, vni.SourceInterface)
 		}
 		if dynamic {
+			if vni.ESI != "" {
+				if _, ok := p.client.(pkgvpp.MultihomingClient); !ok {
+					return nil, fmt.Errorf("EVPN VNI %d: missing multihoming client", id)
+				}
+			}
 			src := net.ParseIP(vni.SourceAddress).To4()
 			if src == nil || !src.IsGlobalUnicast() {
 				return nil, fmt.Errorf("EVPN VNI %d: dynamic %s requires an IPv4 source-address", id, vni.Type)
@@ -187,6 +195,7 @@ func (p *VPPPlugin) evpnVXLANPlanMap(cfg *model.RouterConfig, ifaceIndex map[str
 				vlan = pkgvpp.AccessVLAN{Parent: ifaceIndex[vni.AccessInterface], Outer: uint16(vni.VLANID), Inner: uint16(vni.InnerVLANID)}
 			}
 			plans[id] = evpnVXLANPlan{
+				esi: vni.ESI, mode: vni.RedundancyMode, preference: vni.DFPreference,
 				vlan: vlan,
 				vni:  id, bridgeID: uint32(id), bridgeDomain: vni.BridgeDomain,
 				routingInstance: vni.RoutingInstance, routingTableID: routingTableID,
@@ -313,6 +322,7 @@ func evpnPlansEqual(a, b evpnVXLANPlan) bool {
 		a.gateway == b.gateway && a.managedL3 == b.managedL3 &&
 		a.gateway6 == b.gateway6 && a.dual == b.dual &&
 		a.access == b.access && a.accessIndex == b.accessIndex && a.vlan == b.vlan &&
+		a.esi == b.esi && a.mode == b.mode && a.preference == b.preference &&
 		a.bridgeID == b.bridgeID &&
 		a.bridgeDomain == b.bridgeDomain &&
 		a.routingInstance == b.routingInstance &&
@@ -328,12 +338,13 @@ func evpnPlansEqual(a, b evpnVXLANPlan) bool {
 
 func evpnBridgeDomain(plan evpnVXLANPlan) pkgvpp.BridgeDomain {
 	return pkgvpp.BridgeDomain{
-		ID:      plan.bridgeID,
-		Tag:     plan.bridgeDomain,
-		Flood:   true,
-		UUFlood: true,
-		Forward: true,
-		Learn:   true,
+		SegmentAliases: plan.mode == "all-active",
+		ID:             plan.bridgeID,
+		Tag:            plan.bridgeDomain,
+		Flood:          true,
+		UUFlood:        true,
+		Forward:        true,
+		Learn:          true,
 	}
 }
 

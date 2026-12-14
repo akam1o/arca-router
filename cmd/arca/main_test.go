@@ -1181,7 +1181,7 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 		"upgrade preflight:",
 		"running config: version 7",
 		"running validation: ok",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x",
 		"datastore schema guard: SQLite schema 1-2 accepted",
 		"rollback archive: latest commit 12345678 available",
 		"rollback archive validation: ok",
@@ -1205,8 +1205,8 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	got := strings.Join(upgradeCompatibilityPreflightLines(), "\n")
 	for _, want := range []string{
-		"compatibility phase: v0.18.x VPP 26.10",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x",
+		"compatibility phase: v0.19.x VPP 26.10",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x",
 		"unsupported direct upgrades: v0.9.x and older",
 		"API compatibility: arca.router.v1, arca.telemetry.v1",
 		"datastore schema guard: SQLite schema 1-2 accepted",
@@ -2728,6 +2728,10 @@ func TestCountEVPNVNIs(t *testing.T) {
 }
 
 func TestFormatEVPNEndpoint(t *testing.T) {
+	segment := evpnTelemetryVNI{AccessInterface: "ae0", ESI: "03:02:00:00:00:00:01:00:00:64", RedundancyMode: "all-active", DFPreference: 500}
+	if got := formatEVPNEndpoint(segment); got != "dynamic:ae0 esi:03:02:00:00:00:00:01:00:00:64 all-active df-preference:500" {
+		t.Fatalf("formatEVPNEndpoint(segment) = %q", got)
+	}
 	if got := formatEVPNEndpoint(evpnTelemetryVNI{MulticastGroup: "239.0.0.10"}); got != "multicast:239.0.0.10" {
 		t.Fatalf("formatEVPNEndpoint(multicast) = %q", got)
 	}

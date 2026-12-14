@@ -124,7 +124,13 @@ func (p *VPPPlugin) provisionAccess(ctx context.Context, v *dynamicVNI) error {
 		{br, "type", "bridge"},
 		{vx, "type", "vxlan", "id", id, "local", v.local.String(), "dstport", "4789", "nolearning"},
 	}
-	if !v.plan.managedL3 {
+	if v.plan.esi != "" {
+		// Zebra associates an ES with its EVI through bridge VLAN membership.
+		// Each VNI owns a distinct bridge, so this private VID can be reused.
+		links[0] = append(links[0], "vlan_filtering", "1", "vlan_default_pvid", "100")
+		links = append(links, []string{port, "type", "bond", "mode", "active-backup", "miimon", "100"},
+			[]string{"arm" + id, "type", "dummy"})
+	} else if !v.plan.managedL3 {
 		links = append(links, []string{port, "type", "dummy"})
 	}
 	if v.plan.routingInstance != "" {
@@ -137,11 +143,20 @@ func (p *VPPPlugin) provisionAccess(ctx context.Context, v *dynamicVNI) error {
 			return err
 		}
 		a.links = append(a.links, args[0])
-		set := []string{"link", "set", args[0], "alias", v.tag, "up"}
-		if args[0] != br {
-			set = append(set, "master", br)
-		} else if v.plan.routingInstance != "" {
-			set = append(set, "master", v.plan.routingInstance)
+		set := []string{"link", "set", args[0], "alias", v.tag}
+		if args[0] == "arm"+id {
+			// Bonding brings slaves up itself and refuses an already-up link.
+			set = append(set, "master", port)
+		} else if args[0] == port && v.plan.esi != "" {
+			// Wait for a distributing VPP LACP member before advertising.
+			set = append(set, "down", "master", br)
+		} else {
+			set = append(set, "up")
+			if args[0] != br {
+				set = append(set, "master", br)
+			} else if v.plan.routingInstance != "" {
+				set = append(set, "master", v.plan.routingInstance)
+			}
 		}
 		if err := p.runEVPN(ctx, "ip", set...); err != nil {
 			return err
@@ -183,17 +198,39 @@ func (p *VPPPlugin) resumeAccess(ctx context.Context, v *dynamicVNI) error {
 		return err
 	}
 	want := map[string]string{br: "bridge", vx: "vxlan", port: "dummy"}
+	if v.plan.esi != "" {
+		want[port], want["arm"+id] = "bond", "dummy"
+	}
 	if v.plan.managedL3 {
 		delete(want, port)
 	}
 	for _, link := range links {
 		kind, ok := want[link.IfName]
-		if !ok && link.Master != br {
+		if !ok && link.Master != br && (v.plan.esi == "" || link.Master != port) {
 			continue
 		}
+		master := br
+		if link.IfName == "arm"+id {
+			master = port
+		}
 		if !ok || link.IfAlias != v.tag || link.LinkInfo.Kind != kind ||
-			(kind != "bridge" && link.Master != br) || (kind == "bridge" && link.Master != v.plan.routingInstance) {
+			(kind != "bridge" && link.Master != master) || (kind == "bridge" && link.Master != v.plan.routingInstance) {
 			return fmt.Errorf("conflicting EVPN link %s", link.IfName)
+		}
+		if kind == "bridge" && v.plan.esi != "" {
+			var attrs struct {
+				Filtering int `json:"vlan_filtering"`
+				PVID      int `json:"vlan_default_pvid"`
+			}
+			if json.Unmarshal(link.LinkInfo.Data, &attrs) != nil || attrs.Filtering != 1 || attrs.PVID != 100 {
+				return fmt.Errorf("conflicting Ethernet segment VLAN on %s", br)
+			}
+		}
+		if kind == "bond" {
+			var attrs struct{ Mode string }
+			if json.Unmarshal(link.LinkInfo.Data, &attrs) != nil || attrs.Mode != "active-backup" {
+				return fmt.Errorf("conflicting Ethernet segment bond on %s", port)
+			}
 		}
 		if kind == "bridge" && v.plan.routingInstance != "" {
 			mac := v.bridgeMAC()
@@ -259,6 +296,9 @@ func (p *VPPPlugin) resumeAccess(ctx context.Context, v *dynamicVNI) error {
 		return err
 	}
 	v.access = &evpnAccess{links: []string{br, vx, port}, attached: true, advertised: advertised}
+	if v.plan.esi != "" {
+		v.access.links = append(v.access.links, "arm"+id)
+	}
 	return nil
 }
 
@@ -342,8 +382,11 @@ func (p *VPPPlugin) syncLocalMACs(ctx context.Context, v *dynamicVNI, want, move
 	a := v.access
 	id := strconv.Itoa(v.plan.vni)
 	update := func(op string, mac [6]byte) error {
-		err := p.runEVPN(ctx, "bridge", "fdb", op, net.HardwareAddr(mac[:]).String(),
-			"dev", "ara"+id, "master", "static")
+		args := []string{"fdb", op, net.HardwareAddr(mac[:]).String(), "dev", "ara" + id, "master", "static"}
+		if v.plan.esi != "" {
+			args = append(args, "vlan", "100")
+		}
+		err := p.runEVPN(ctx, "bridge", args...)
 		if err != nil {
 			// Zebra may already have moved the entry to the VXLAN port.
 			// Only accept a failed update after verifying the dummy FDB.
@@ -374,8 +417,10 @@ func (p *VPPPlugin) syncLocalMACs(ctx context.Context, v *dynamicVNI, want, move
 			continue
 		}
 		op := "add"
-		if moves[mac] {
-			op = "replace" // supersede the previous VTEP in the Linux FDB
+		// Zebra may have synchronized the other leaf's MAC onto this
+		// segment already. Promote it to a local static entry atomically.
+		if moves[mac] || v.plan.esi != "" {
+			op = "replace"
 		}
 		if err := update(op, mac); err != nil {
 			result = errors.Join(result, err)

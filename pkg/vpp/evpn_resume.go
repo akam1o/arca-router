@@ -13,6 +13,7 @@ import (
 
 // EVPNInventory contains only forwarding state on a verified managed bridge.
 type EVPNInventory struct {
+	Aliases   map[[6]byte]bool
 	BVI       uint32
 	RouterMAC [6]byte
 	Tunnels   map[netip.Addr]uint32
@@ -107,6 +108,13 @@ func (c *govppClient) InspectEVPN(ctx context.Context, bd BridgeDomain, local ne
 			return nil, err
 		}
 		if m.BdID != bd.ID || (access != 0 && uint32(m.SwIfIndex) == access && !m.StaticMac) {
+			continue
+		}
+		if bd.SegmentAliases && access != 0 && uint32(m.SwIfIndex) == access && m.StaticMac && !m.FilterMac && !m.BviMac && m.Mac != [6]byte{} && m.Mac[0]&1 == 0 {
+			if inv.Aliases == nil {
+				inv.Aliases = make(map[[6]byte]bool)
+			}
+			inv.Aliases[m.Mac] = true
 			continue
 		}
 		if inv.BVI != 0 && uint32(m.SwIfIndex) == inv.BVI && m.BviMac && m.StaticMac && !m.FilterMac && inv.RouterMAC == [6]byte{} {

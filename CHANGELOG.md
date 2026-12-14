@@ -1,6 +1,14 @@
 # Changelog
 
-## v0.18.0 - Segment Routing (current)
+## v0.19.0 - EVPN Multihoming (current)
+
+- **Two-leaf attachment**: configure a type 3 ESI, redundancy mode and DF preference on a dedicated untagged LACP aggregate. See the [configuration example](docs/configuration/advanced.md#evpn-multihoming).
+- **Forwarding**: use FRR Type 1 and Type 4 routes, DF election and mass withdrawal to control VPP flooding and per-MAC next hops. Deliver peer-only MACs through either all-active PE.
+- **Single-active**: the CE selects one of two LACP systems. FRR 10.3 uses all-active ESI labels; the single-active bit is not signaled to other PEs.
+- **Upgrade**: direct upgrades from v0.18.x retain SQLite schema 2 and VPP 26.10. Multihoming needs Linux bonding and FRR 10.3 with `mgmtd`, `zebra` and `bgpd`.
+- **Validation**: the [three-leaf lab](docs/compatibility.md#evpn-multihoming-lab) verified worker restarts, link and leaf loss, recovery, MAC aliasing and withdrawal.
+
+## v0.18.0 - Segment Routing
 
 - **SR-MPLS**: configure explicit label stacks, transit swap or pop and IPv4 lookup at the egress.
 - **SRv6**: configure a locator, End, End.DT4 and End.DT6 local SIDs, an encapsulation source and up to four ordered SIDs.

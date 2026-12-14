@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 // parseProtocols parses protocols configuration
@@ -150,6 +151,25 @@ func (p *Parser) parseEVPN(pc *ProtocolConfig) error {
 			return p.error("expected EVPN gateway address with prefix length")
 		}
 		evpnVNI.GatewayAddress = p.current.Value
+		p.nextToken()
+		return nil
+	case "esi", "redundancy-mode":
+		if p.current.Type != TokenWord {
+			return p.error("expected EVPN " + param)
+		}
+		if param == "esi" {
+			evpnVNI.ESI = strings.ToLower(p.current.Value)
+		} else {
+			evpnVNI.RedundancyMode = p.current.Value
+		}
+		p.nextToken()
+		return nil
+	case "df-preference":
+		n, err := strconv.Atoi(p.current.Value)
+		if p.current.Type != TokenNumber || err != nil || n < 1 || n > 65535 {
+			return p.error("expected EVPN df-preference 1-65535")
+		}
+		evpnVNI.DFPreference = n
 		p.nextToken()
 		return nil
 	case "access-interface":

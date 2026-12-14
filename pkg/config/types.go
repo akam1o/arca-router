@@ -310,6 +310,9 @@ type EVPNVNI struct {
 	MulticastGroup     string   `json:"multicast-group,omitempty"`
 	RemoteVTEP         string   `json:"remote-vtep,omitempty"`
 	AccessInterface    string   `json:"access-interface,omitempty"`
+	ESI                string   `json:"esi,omitempty"`
+	RedundancyMode     string   `json:"redundancy-mode,omitempty"`
+	DFPreference       int      `json:"df-preference,omitempty"`
 	GatewayAddress     string   `json:"gateway-address,omitempty"`
 	GatewayAddressV6   string   `json:"gateway-address-v6,omitempty"`
 }

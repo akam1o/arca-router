@@ -99,6 +99,8 @@ type EVPNConfig struct {
 
 // EVPNVNI represents one EVPN VNI in FRR format.
 type EVPNVNI struct {
+	ESI                string
+	DFPreference       int
 	GatewayAddress     string
 	GatewayAddressV6   string
 	VNI                int

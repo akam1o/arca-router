@@ -561,6 +561,9 @@ type evpnTelemetryVNI struct {
 	MulticastGroup     string   `json:"multicast_group,omitempty"`
 	RemoteVTEP         string   `json:"remote_vtep,omitempty"`
 	AccessInterface    string   `json:"access_interface,omitempty"`
+	ESI                string   `json:"esi,omitempty"`
+	RedundancyMode     string   `json:"redundancy_mode,omitempty"`
+	DFPreference       int      `json:"df_preference,omitempty"`
 	GatewayAddress     string   `json:"gateway_address,omitempty"`
 	GatewayAddressV6   string   `json:"gateway_address_v6,omitempty"`
 }
@@ -707,6 +710,9 @@ func formatEVPNEndpoint(vni evpnTelemetryVNI) string {
 		return "remote:" + vni.RemoteVTEP
 	case vni.AccessInterface != "":
 		endpoint := "dynamic:" + vni.AccessInterface
+		if vni.ESI != "" {
+			endpoint += fmt.Sprintf(" esi:%s %s df-preference:%d", vni.ESI, vni.RedundancyMode, vni.DFPreference)
+		}
 		if vni.GatewayAddress != "" {
 			endpoint += " gw:" + vni.GatewayAddress
 		}

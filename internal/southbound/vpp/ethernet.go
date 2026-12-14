@@ -12,6 +12,7 @@ import (
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
+	"github.com/akam1o/arca-router/pkg/config"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
@@ -49,6 +50,19 @@ func members(cfg *model.RouterConfig, name string) []string {
 	return names
 }
 
+func bondESI(cfg *model.RouterConfig, name string) string {
+	if cfg.Protocols != nil && cfg.Protocols.EVPN != nil {
+		for _, v := range cfg.Protocols.EVPN.VNIs {
+			// Single-active uses distinct LACP systems so the CE selects
+			// exactly one aggregator. Only all-active shares the actor MAC.
+			if v != nil && v.AccessInterface == name && v.RedundancyMode == "all-active" {
+				return v.ESI
+			}
+		}
+	}
+	return ""
+}
+
 func checkEthernetChange(diff *engine.ConfigDiff) error {
 	old, next := diff.OldConfig, diff.NewConfig
 	if old == nil || next == nil {
@@ -61,6 +75,9 @@ func checkEthernetChange(diff *engine.ConfigDiff) error {
 		prev := old.Interfaces[name]
 		if prev != nil && prev.LACP != i.LACP {
 			return fmt.Errorf("%s: cannot convert between physical and aggregate interfaces", name)
+		}
+		if prev != nil && i.LACP && bondESI(old, name) != bondESI(next, name) {
+			return fmt.Errorf("%s: remove the aggregate and its VNI before changing the LACP segment identity", name)
 		}
 		for n, u := range i.Units {
 			if prev != nil && prev.Units[n] != nil && (prev.Units[n].VLANID == 0) != (u.VLANID == 0) {
@@ -420,7 +437,19 @@ func (p *VPPPlugin) createPort(ctx context.Context, name string, i *model.Interf
 		if err != nil {
 			return err
 		}
-		idx, created, err = c.EnsureLACP(ctx, uint32(id), indices, i.LACPPassive)
+		if esi := bondESI(cfg, name); esi != "" {
+			mh, ok := p.client.(pkgvpp.MultihomingClient)
+			if !ok {
+				return fmt.Errorf("%s: EVPN multihoming unavailable", name)
+			}
+			system, _, parseErr := config.ParseType3ESI(esi)
+			if parseErr != nil {
+				return parseErr
+			}
+			idx, created, err = mh.EnsureSegmentLACP(ctx, uint32(id), indices, i.LACPPassive, system)
+		} else {
+			idx, created, err = c.EnsureLACP(ctx, uint32(id), indices, i.LACPPassive)
+		}
 		if err != nil {
 			return err
 		}

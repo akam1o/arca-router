@@ -151,6 +151,38 @@ set protocols evpn vni 10010 remote-vtep 192.0.2.2
 
 `remote-vtep` と `multicast-group` はどちらか一方を指定します。L3 VNI には L2 のブリッジドメインの代わりに既存のルーティングインスタンスが必要です。`arca show evpn` と `sudo vppctl show vxlan tunnel` を比較します。トンネルの作成だけでは対向 MAC の学習は確認できません。
 
+### EVPN マルチホーミング
+
+CE を 2 台のリーフに接続し、各リーフにタグなしの専用 LACP 集約を作ります。先に EVPN ピアと VTEP 間の IPv4 到達性を設定します。この例では FRR 10.3（`mgmtd`、`zebra`、`bgpd`）、Linux bonding、LACP と VXLAN を有効にした VPP 26.10 を使います。集約と VNI は同時に設定します。
+
+```text
+set routing-options autonomous-system 65000
+set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
+set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ae0 aggregated-ether-options lacp active
+set protocols evpn vni 10100 type l2
+set protocols evpn vni 10100 bridge-domain TENANT
+set protocols evpn vni 10100 source-interface ge-0/0/0
+set protocols evpn vni 10100 source-address 192.0.2.1
+set protocols evpn vni 10100 access-interface ae0
+set protocols evpn vni 10100 esi 03:02:00:00:00:00:01:00:00:64
+set protocols evpn vni 10100 redundancy-mode all-active
+set protocols evpn vni 10100 df-preference 500
+```
+
+リーフ 2 は 2 か所の IPv4 アドレスを `192.0.2.2`、優先度を `400` にします。VNI、モード、タイプ 3 ESI は両リーフで揃えます。ESI はシステム MAC `02:00:00:00:00:01` と 3 バイトの識別子（`00:00:64` = 100）を含みます。all-active ではこの MAC を両リーフの LACP で共有します。フラッド通信は DF 優先度の高い側が転送します。遠端リーフは宛先 MAC ごとに有効なトンネルを 1 本選びます。集約はこの VNI 専用とし、VLAN タグ・ゲートウェイ・静的な終端は指定しません。
+
+`redundancy-mode single-active` では、異なる 2 つの LACP 対向システムから 1 つの集約を選択する CE を使います。Linux 802.3ad の高速タイマーと stable 選択で検証しています。各リーフは固有の actor MAC を使い、`distributing` の接続だけが転送します。使用回線は CE が選ぶため、DF 優先度では元の回線に切り戻せません。FRR 10.3 の ESI ラベルは両モードで all-active です。single-active は CE の選択で実現し、他社 PE への single-active ビットの通知には対応しません。actor の識別情報を変更するときは、先に集約と VNI を同時に削除してください。
+
+`arca show evpn` は設定値を表示します。実際の DF と、接続ごとに 2 種類の Ethernet Auto-Discovery 経路が揃っていることは次のコマンドで確認します。
+
+```bash
+sudo vtysh -c 'show evpn es detail json'
+sudo vtysh -c 'show bgp l2vpn evpn es-evi vni 10100 json detail'
+sudo vppctl show lacp
+sudo vppctl show l2fib verbose
+```
+
 ## L3 VLAN とファイアウォールフィルター（v0.14）
 
 `hardware.yaml` に登録した物理ポート 2 本を束ねます。対向側は LACP active、タグ付き VLAN 20 とし、VPP で `lacp_plugin.so` と `acl_plugin.so` を有効にします。論理ユニット番号と VLAN ID は別々に指定できます。

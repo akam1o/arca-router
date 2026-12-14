@@ -99,12 +99,19 @@ func NewFileApplierWithPreparer(reloader *Reloader, preparer VRRPSystemPreparer)
 
 // ApplyConfig writes, validates, and reloads the generated FRR config file.
 func (a *FileApplier) ApplyConfig(ctx context.Context, configContent string, cfg *Config) error {
-	if cfg != nil && (cfg.ISIS != nil || cfg.LDP != nil) {
+	if cfg != nil && (cfg.ISIS != nil || cfg.LDP != nil || cfg.hasEthernetSegments()) {
 		out, err := runVtyshCommand(ctx, "show daemons")
 		if err != nil {
 			return fmt.Errorf("check core routing daemons: %w", err)
 		}
 		daemons := strings.Fields(string(out))
+		if cfg.hasEthernetSegments() {
+			for _, daemon := range []string{"mgmtd", "zebra", "bgpd"} {
+				if !slices.Contains(daemons, daemon) {
+					return fmt.Errorf("EVPN multihoming requires %s", daemon)
+				}
+			}
+		}
 		if cfg.ISIS != nil && !slices.Contains(daemons, "isisd") {
 			return fmt.Errorf("IS-IS unavailable: enable isisd in /etc/frr/daemons")
 		}

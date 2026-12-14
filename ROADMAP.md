@@ -16,14 +16,6 @@ These versions describe the proposed sequence. Each milestone includes a
 forwarding test so that configuration support can be distinguished from
 working dataplane behavior.
 
-### v0.19.0 - EVPN Multihoming
-
-- Build on LACP and EVPN with Ethernet Segment Identifiers, Type 1 and
-  Type 4 routes, designated forwarder election and mass withdrawal.
-- Support single-active and all-active attachment across two leaves.
-- **Verify:** Fail a link and then a leaf. Measure convergence and check
-  for duplicate delivery, loops and stale MAC entries after recovery.
-
 ### v0.20.0 - Path Diagnostics and Optimization
 
 - Measure delay, jitter and loss with TWAMP. Use the measurements to

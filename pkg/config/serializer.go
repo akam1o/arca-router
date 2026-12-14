@@ -529,6 +529,11 @@ func writeEVPN(b *strings.Builder, evpn *EVPNConfig) {
 		if entry.AccessInterface != "" {
 			writeLine(b, "%s access-interface %s", base, entry.AccessInterface)
 		}
+		if entry.ESI != "" {
+			writeLine(b, "%s esi %s", base, entry.ESI)
+			writeLine(b, "%s redundancy-mode %s", base, entry.RedundancyMode)
+			writeLine(b, "%s df-preference %d", base, entry.DFPreference)
+		}
 		if entry.GatewayAddress != "" {
 			writeLine(b, "%s gateway-address %s", base, entry.GatewayAddress)
 		}

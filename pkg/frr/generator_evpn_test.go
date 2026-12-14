@@ -7,6 +7,21 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 )
 
+func TestGenerateEthernetSegment(t *testing.T) {
+	cfg := &Config{BGP: &BGPConfig{ASN: 65000, RouterID: "192.0.2.1", EVPN: &EVPNConfig{VNIs: []EVPNVNI{
+		{VNI: 10100, Type: "l2", BridgeDomain: "TENANT", ESI: "03:02:00:00:00:00:01:01:00:64", DFPreference: 500},
+		{VNI: 10200, Type: "l2", BridgeDomain: "OTHER"},
+	}}}}
+	got, err := GenerateFRRConfigFile(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "interface ara10100\n evpn mh es-df-pref 500\n evpn mh es-id 65636\n evpn mh es-sys-mac 02:00:00:00:00:01\nexit\n"
+	if !strings.Contains(got, want) || strings.Contains(got, "ara10200") {
+		t.Fatalf("unexpected Ethernet segment config:\n%s", got)
+	}
+}
+
 func TestGenerateBGPConfigWithEVPN(t *testing.T) {
 	got, err := GenerateBGPConfig(&BGPConfig{
 		ASN:      65000,

@@ -43,6 +43,20 @@ set protocols evpn vni 10020 access-interface ge-0/0/2
 
 VPP のローカル MAC のエージング時間は 5 分です。正常に取得した転送表から MAC が消えると広告を撤回します。
 
+### 2 リーフのマルチホーミング
+
+Python 3.13、iproute2、ethtool、iputils、util-linux、FRR 10.3、VPP 26.10 を用意した検証用 Linux ホストで実行します。`mh.test` はホストと同じアーキテクチャ向けにビルドし、Python スクリプトと同じディレクトリに置きます。2 モードは順番に実行します。
+
+```bash
+CGO_ENABLED=0 go test -c -o scripts/mh.test ./internal/southbound/vpp
+sudo unshare -n -m --propagation private -p -f --kill-child --mount-proc python3 -u scripts/evpn-mh-lab.py
+sudo env ARCA_MH_MODE=single-active unshare -n -m --propagation private -p -f --kill-child --mount-proc python3 -u scripts/evpn-mh-lab.py
+```
+
+3 台の隔離リーフで FRR と VPP を起動します。リーフ 1・2 は VNI 10100 とタイプ 3 ESI を共有し、リーフ 3 に遠端ホストを接続します。BGP と VXLAN は同じ VTEP アドレスを使い、別々の veth 網で通信します。アクセス回線は VPP の AF_PACKET ポートです。Linux の `arb10100`、`arv10100`、`ara10100`（ダミーメンバー `arm10100`）は接続状態と MAC を zebra に通知します。内部 PVID 100 は各ブリッジ内だけで使い、顧客フレームにはタグを付けません。
+
+転送中のリーフと遠端の同期ワーカーを再起動した後、CE 回線を切断・復旧します。次に CE・BGP・VXLAN の 3 回線を切ってリーフを隔離し、復旧します。`TRANSITION` は DF と遠端トンネル数が期待値になり、双方向の ping が成功するまでの時間です。別途 50 ms 間隔で連番付きブロードキャストを送り、欠損・重複・折り返しを数えます。切り替えごとに有効な各 PE の Type 1 経路 2 種類、フラッド通信の一重配送、既知ユニキャストの転送を確認します。最後に CE の両回線を切断し、遠端 VPP から MAC が消えることを確認します。
+
 ### タグ付きアクセス（v0.14）
 
 上の例に VLAN 20 を追加し、同じポートに外側 802.1ad タグ 300、内側 802.1Q タグ 20 の QinQ 回線を収容します。
