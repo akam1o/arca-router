@@ -128,6 +128,21 @@ def netlink_error_type(line):
     return match[1] if match else None
 
 
+def check_clean_netlink(snapshots, errors):
+    if errors:
+        raise ValueError("Netlink socket errors: " + ", ".join(sorted(errors)))
+    if len(snapshots) != 2:
+        raise ValueError("clean Netlink check requires --netlink-buffer evidence")
+    # Include the interval between the two commits, not just each delta.
+    inode = snapshots[0]["before"]["inode"]
+    for snapshot in snapshots:
+        for sample in snapshot.values():
+            if sample["inode"] != inode:
+                raise ValueError("Netlink socket replaced during route test")
+            if sample["drops"]:
+                raise ValueError("nonzero Netlink drop counter")
+
+
 def replay(
     directory,
     lines,
@@ -135,8 +150,10 @@ def replay(
     package_dir=None,
     expect_netlink_buffer=None,
     require_netlink_samples=False,
+    require_clean_netlink=False,
 ):
     records = []
+    snapshots = []
     versions = []
     netlink_errors = set()
     complete = False
@@ -186,6 +203,7 @@ def replay(
             record["netlink"] = netlink_replay(
                 data.get("netlink"), settings.netlink_buffer
             )
+            snapshots.append(data["netlink"])
         elif "netlink" in data or "netlink" in record:
             raise ValueError("unexpected Netlink measurements without --netlink-buffer")
         if settings.sample_netlink:
@@ -223,6 +241,8 @@ def replay(
         for addr in probes:
             output = (directory / f"routes-{action}-{addr}.ping").read_text()
             lab["check_route_probe"](output, addr, added)
+    if require_clean_netlink:
+        check_clean_netlink(snapshots, netlink_errors)
     return records
 
 
@@ -230,6 +250,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
+    parser.add_argument(
+        "--require-clean-netlink",
+        action="store_true",
+        help="require one socket, zero drop counters and no logged Netlink errors",
+    )
     parser.add_argument(
         "--require-netlink-samples",
         action="store_true",
@@ -262,6 +287,7 @@ if __name__ == "__main__":
                         args.package_dir,
                         args.expect_netlink_buffer,
                         args.require_netlink_samples,
+                        args.require_clean_netlink,
                     ),
                     indent=2,
                 )

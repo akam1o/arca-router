@@ -592,6 +592,14 @@ inspect the lab child. Explicit sizes additionally require `CAP_NET_ADMIN`.
 The lab sets the size only on the disposable VPP route socket before
 each commit. No host sysctl is changed.
 
+For regression checks, add `--require-clean-netlink` to the replay
+command. It requires buffer evidence, the same socket inode and zero
+drop counters at all four checkpoints (before and after both changes),
+and no logged polling or read errors. It catches a replacement between
+commits even when both individual deltas are zero. Save stdout and
+stderr together. Omit this flag to inspect a failed run. This check
+does not cover ARP warm-up loss or events after the final checkpoint.
+
 Compare `netlink.before_bytes` and `after_bytes` with the ARP warm-up
 losses. If VPP reopens its socket, `socket_replaced` is true and
 `drop_delta` is null: the new counter cannot measure the old socket's

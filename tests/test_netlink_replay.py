@@ -10,6 +10,21 @@ report = runpy.run_path(
 
 
 class NetlinkReplay(unittest.TestCase):
+    def test_clean_gate_covers_interval_between_commits(self):
+        check = report["check_clean_netlink"]
+        zero = {"inode": 123, "drops": 0}
+        clean = {"before": zero, "after": zero}
+        check([clean, clean], set())
+        for change in ({"inode": 456}, {"drops": 1}):
+            # Both individual deltas are zero despite an intervening event.
+            second = {"before": zero | change, "after": zero | change}
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check([clean, second], set())
+        with self.assertRaises(ValueError):
+            check([], set())
+        with self.assertRaisesRegex(ValueError, "reading"):
+            check([clean, clean], {"reading"})
+
     def test_read_error_without_poll_callback(self):
         classify = report["netlink_error_type"]
         self.assertEqual(
