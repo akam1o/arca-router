@@ -587,6 +587,12 @@ original binaries and database under traffic. Use a matching database
 backup for rollback. These runs do not exercise package scripts, systemd
 or an in-place downgrade of the modified database.
 
+The separate KVM guest test installs the actual v0.20.0 package, upgrades
+to a development package, and restores the old package and database.
+It exercises maintainer scripts and the systemd service with the packaged
+user and permissions. Debian 12 and 13 each received 1,500/1,500 ICMP replies.
+AlmaLinux 10.3 received 4,500/4,500 with SELinux enforcing.
+
 For IPv4 VRRP on AF_PACKET, review the [host prerequisites](configuration/routing.md#vrrp)
 before switching either peer. The daemon checks the effective LCP parent
 `arp_ignore` setting when applying the group. The operator remains

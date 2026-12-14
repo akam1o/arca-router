@@ -16,7 +16,6 @@ released features and fixes.
 
 - Run sustained traffic and configuration churn across supported platforms.
   Publish throughput, latency, convergence and resource-use measurements.
-- Verify packaged upgrades and rollback with service management enabled.
 - **Release criteria:** Document tested scale limits, recovery objectives,
   compatibility guarantees and known limitations with reproducible results.
 

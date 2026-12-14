@@ -1,5 +1,5 @@
 #!/bin/bash
-# NoCloud user-data for a disposable Debian 13 guest only.
+# NoCloud user-data for disposable Debian and AlmaLinux guests only.
 set -euo pipefail
 [[ $(cat /sys/class/dmi/id/product_serial) == arca-disposable-upgrade ]]
 [[ ! -e /etc/arca-router && ! -e /var/lib/arca-router ]]
@@ -13,23 +13,44 @@ mkdir /mnt/packages
 mount -o ro /dev/disk/by-label/cidata /mnt/packages
 cd /mnt/packages
 sha256sum -c checksums
-old=$(dpkg-deb -f ./arca-router_0.20.0-*.deb Version)
-new=$(dpkg-deb -f ./arca-router_1.*.deb Version)
-dpkg --compare-versions "$new" gt "$old"
 # The package otherwise reserves up to 2 GiB in hugepages during install.
 # This small guest uses 4 KiB buffers and only starts VPP after configuration.
-export VPP_INSTALL_SKIP_SYSCTL=1
 systemctl mask --runtime vpp.service
-if [[ -e offline ]]; then
-    packages=()
-    for file in ./*.deb; do
-        [[ $file == ./arca-router_1.* ]] || packages+=("$file")
-    done
-    apt-get -y --no-install-recommends install "${packages[@]}"
+if command -v dpkg-deb >/dev/null; then
+    old=$(dpkg-deb -f ./arca-router_0.20.0-*.deb Version)
+    new=$(dpkg-deb -f ./arca-router_1.*.deb Version)
+    dpkg --compare-versions "$new" gt "$old"
+    export VPP_INSTALL_SKIP_SYSCTL=1
+    installed() { dpkg-query -W -f='${Version}' arca-router; }
+    upgrade=(dpkg -i ./arca-router_1.*.deb)
+    rollback=(dpkg -i ./arca-router_0.20.0-*.deb)
+    count=1500
+    if [[ -e offline ]]; then
+        packages=()
+        for file in ./*.deb; do
+            [[ $file == ./arca-router_1.* ]] || packages+=("$file")
+        done
+        apt-get -y --no-install-recommends install "${packages[@]}"
+    else
+        apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
+        apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
+            ./arca-router_0.20.0-*.deb iputils-ping
+    fi
 else
-    apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
-    apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
-        ./arca-router_0.20.0-*.deb iputils-ping
+    [[ -e offline && $(getenforce) == Enforcing ]]
+    echo 'vm.nr_hugepages=0' >/etc/sysctl.d/99-lab.conf
+    old=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' ./arca-router-0.20.0-*.rpm)
+    new=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' ./arca-router-1.*.rpm)
+    installed() { rpm -q --qf '%{VERSION}-%{RELEASE}' arca-router; }
+    upgrade=(rpm -Uvh ./arca-router-1.*.rpm)
+    rollback=(rpm -Uvh --oldpackage ./arca-router-0.20.0-*.rpm)
+    count=4500
+    packages=()
+    for file in ./*.rpm; do
+        [[ $file == ./arca-router-1.* ]] || packages+=("$file")
+    done
+    dnf -y --disablerepo='*' install "${packages[@]}"
+    nmcli general reload
 fi
 cat >/etc/vpp/startup.conf <<'EOF'
 unix { nodaemon cli-listen /run/vpp/cli.sock gid vpp }
@@ -70,13 +91,25 @@ chgrp arca-router hardware.yaml arca-router.conf
 chmod 0640 hardware.yaml arca-router.conf
 sha256sum /etc/arca-router/{hardware.yaml,arca-router.conf} /etc/vpp/startup.conf >/root/config.sha256
 
+probe_ce() {
+    local output=$1
+    local unit="arca-ping-$BASHPID-$RANDOM"
+    shift
+    systemd-run --quiet --wait --collect --unit="$unit" \
+        -p NetworkNamespacePath=/run/netns/ce1 -p StandardOutput=journal \
+        /usr/bin/ping "$@" 10.42.2.2
+    journalctl --sync
+    journalctl -b --no-pager -o cat "_SYSTEMD_UNIT=$unit.service" >"$output"
+}
+
 verify() {
     for i in {1..50}; do
         if arca show configuration >/run/config.out; then break; fi
         sleep 0.2
     done
     grep -F "$1" /run/config.out
-    [[ $(dpkg-query -W -f='${Version}' arca-router) == "$2" ]]
+    [[ $(installed) == "$2" ]]
+    if [[ -e /etc/almalinux-release ]]; then getenforce | grep -x Enforcing; fi
     local pid
     pid=$(systemctl show --property MainPID --value arca-routerd)
     [[ /proc/$pid/exe -ef /usr/sbin/arca-routerd ]]
@@ -90,9 +123,10 @@ verify() {
     grep -E '^Pairs[[:space:]]+2$' /run/lcp.out
     if [[ $1 == package-lab ]]; then
         # Resolve both next hops before starting the measurement window.
-        ip netns exec ce1 ping -c 3 -W 1 -i 0.2 10.42.2.2 >/dev/null
+        probe_ce /run/warmup.log -c 3 -W 1 -i 0.2
     fi
-    ip netns exec ce1 ping -c 3 -W 1 -i 0.2 10.42.2.2 | tee /run/verify.log
+    probe_ce /run/verify.log -c 3 -W 1 -i 0.2
+    cat /run/verify.log
     grep -q '3 received, 0% packet loss' /run/verify.log
 }
 
@@ -106,32 +140,44 @@ systemctl enable --now arca-routerd
 verify package-lab "$old"
 change_hostname before-upgrade
 cd /mnt/packages
-ip netns exec ce1 ping -D -i 0.02 -c 1500 -W 1 10.42.2.2 >/run/traffic.log &
+probe_ce /run/traffic.log -D -i 0.02 -c "$count" -W 1 &
 probe=$!
 sleep 1
+start=$EPOCHREALTIME
 systemctl stop arca-routerd
 db=/var/lib/arca-router/config.db
 test ! -s "$db-wal"
 cp -p "$db" /root/backup.db
-dpkg -i ./arca-router_1.*.deb
+"${upgrade[@]}"
 systemctl start arca-routerd
 verify before-upgrade "$new"
 change_hostname after-upgrade
 systemctl stop arca-routerd
 test ! -s "$db-wal"
-dpkg -i ./arca-router_0.20.0-*.deb
+"${rollback[@]}"
 cp -p /root/backup.db "$db"
 systemctl start arca-routerd
 verify before-upgrade "$old"
 change_hostname restored
+end=$EPOCHREALTIME
 # Let the final in-flight request finish. SIGINT can count it as a loss.
 kill -0 "$probe"
 wait "$probe"
 tail -4 /run/traffic.log
-awk '/bytes from/ {
+awk -v start="$start" -v end="$end" -v count="$count" '/bytes from/ {
     split($6, seq, "=")
-    if (seq[2] != prev+1) print "sequence gap:", prev, seq[2], $1
+    time=substr($1, 2, length($1)-2)+0
+    if (!prev) first=time
+    else if (time-last > gap) gap=time-last
+    if (seq[2] != prev+1) {
+        print "sequence gap:", prev, seq[2], $1
+        bad=1
+    }
+    last=time
     prev=seq[2]
+} END {
+    printf "max_reply_gap_ms %.2f\n", gap*1000
+    if (bad || prev != count || first >= start || last <= end) exit 1
 }' /run/traffic.log
-grep -F '1500 packets transmitted, 1500 received, 0% packet loss' /run/traffic.log
+grep -F "$count packets transmitted, $count received, 0% packet loss" /run/traffic.log
 echo "PASS package upgrade and rollback"

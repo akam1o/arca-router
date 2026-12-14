@@ -8,6 +8,7 @@ import gzip
 import hashlib
 import ipaddress
 import json
+import math
 import os
 import platform
 import re
@@ -454,6 +455,25 @@ def traffic(node, seconds):
     assert ping.returncode == 0 and sent == received == seconds * 50
 
 
+def sqlite_size():
+    # The WAL and shared-memory file can disappear during a checkpoint.
+    total = Path("router.db").stat().st_size
+    for name in ("router.db-wal", "router.db-shm"):
+        try:
+            total += Path(name).stat().st_size
+        except FileNotFoundError:
+            pass
+    return total
+
+
+def latency_summary(values):
+    ordered = sorted(values)
+    return {
+        f"p{percentile}": ordered[math.ceil(len(ordered) * percentile / 100) - 1]
+        for percentile in (50, 95, 99, 100)
+    }
+
+
 def churn(root, token, daemon, node, seconds):
     cycles = 0
     version = 0
@@ -463,11 +483,16 @@ def churn(root, token, daemon, node, seconds):
         while time.monotonic() - start < seconds:
             before = time.monotonic()
             current = commit(token, f"cycle-{cycles}")
+            committed = time.monotonic()
             assert current > version
             version = current
             runtime = exercise(root, token)
+            checked = time.monotonic()
             cycles += 1
             sample = resources(daemon) | runtime
+            sample["sqlite_bytes"] = sqlite_size()
+            sample["commit_ms"] = round(1000 * (committed - before), 3)
+            sample["management_ms"] = round(1000 * (checked - committed), 3)
             samples.append(sample)
             print(
                 json.dumps(
@@ -492,6 +517,9 @@ def churn(root, token, daemon, node, seconds):
         }
         for key in samples[0]:
             values = [sample[key] for sample in samples]
+            if key in ("commit_ms", "management_ms"):
+                report[key] = latency_summary(values)
+                continue
             report[key] = {
                 "peak": max(values),
                 "second_quarter_median": statistics.median(values[window : 2 * window]),

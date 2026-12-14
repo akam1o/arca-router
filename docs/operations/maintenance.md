@@ -65,7 +65,7 @@ Use a Linux host with KVM access, `qemu-system-x86_64`, `qemu-img` and
 before running. Use a fresh directory with one DEB per glob:
 
 ```bash
-bash scripts/deb-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
+bash scripts/package-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
   "$lab"/arca-router_0.20.0-*.deb "$lab"/arca-router_1.*.deb \
   "$lab"/vpp_*.deb "$lab"/vpp-plugin-core_*.deb "$lab"/libvppinfra_*.deb
 ```
@@ -76,13 +76,16 @@ For direct kernel boot, set `LAB_KERNEL` and `LAB_INITRD` to absolute paths
 to the kernel and matching initramfs extracted from the same image.
 
 The wrapper boots a temporary overlay and streams the serial console.
-`scripts/deb-upgrade-lab.sh` is cloud-init user-data for this guest only.
+`scripts/package-upgrade-lab.sh` is cloud-init user-data for this guest only.
 It installs v0.20.0, starts the packaged unit, commits a hostname, stops the
 daemon and backs up SQLite. It installs the new DEB, checks the committed
 hostname, makes a second commit, and restores the old package and database.
 At each stage it checks the installed version, the service user's running
 binary against the installed inode, the boot configuration hashes and two
 LCP pairs. Two client namespaces exchange ICMP through VPP during both operations.
+The first reply must precede the initial service stop and the last must follow
+the final commit. The lab rejects missing or reordered sequence numbers and
+reports `max_reply_gap_ms` from the timestamps of consecutive replies.
 Save the console output; the wrapper deletes the overlay on exit.
 
 In the 2,304 MiB guest, the default VPP installer reserved 959 two-MiB
@@ -95,6 +98,37 @@ offline upgrade from v0.20.0 to `1.0.0~dev-1.debian13` (`d52c2bb`) and
 rollback. After neighbor warm-up all 1,500 ICMP requests at 20 ms intervals
 received replies across both changes. The three stage checks each received
 3/3 replies. A fixed count lets the final request complete before scoring.
+
+Debian 12 (kernel `6.1.0-58-amd64`, FRR 8.4.4, same VPP build) also
+received 1,500/1,500 replies with a maximum reply gap of 59.26 ms.
+Use `debian-12-generic-amd64.qcow2`, the `debian12` packages and matching
+Bookworm dependencies. Both runs verified new commits before upgrade,
+after upgrade and after restoring the previous database.
+
+## Test RPM upgrade and rollback on AlmaLinux 10
+
+Use the same wrapper with an AlmaLinux 10.3 **GenericCloud ext4** image
+(root partition 4). Put the four [VPP RPMs](../setup-rhel10.md) under
+`vpp/` and all additional dependency RPMs under `deps/`. Resolve them
+against the guest package database, including `frr` and `frr-selinux`.
+Verify distribution signatures and local build hashes before staging.
+
+```bash
+bash scripts/package-upgrade-guest.sh "$lab"/AlmaLinux-10-GenericCloud-ext4-*.qcow2 \
+  "$lab"/arca-router-0.20.0-*.rpm "$lab"/arca-router-1.*.rpm \
+  "$lab"/vpp/*.rpm "$lab"/deps/*.rpm
+```
+
+The guest has no network adapter and installs the initial packages with
+DNF repositories disabled. It checks SELinux enforcing mode, uses `rpm -U`
+for the upgrade and `--oldpackage` for rollback, and sends 4,500 ICMP
+requests to cover the longer policy installation time.
+
+AlmaLinux 10.3 (`6.12.0-264.24.1.el10_3.x86_64`, FRR 10.6.1, VPP
+`26.10.0-28~gfc97036`) received 4,500/4,500 replies across the v0.20.0
+to `1.0.0~dev-1.el10` (`d52c2bb`) upgrade and rollback. The maximum
+reply gap was 390.72 ms. At all three stages SELinux was enforcing, both
+LCP pairs were consistent, and the CLI committed a hostname change.
 
 ## Rehearse a binary upgrade under traffic
 
@@ -121,6 +155,14 @@ and last quarters for each counter. Compare those windows to distinguish a
 temporary connection from persistent growth. `churn_seconds` excludes the
 time spent waiting for the last ICMP probes. For the 24-hour check, use
 `--seconds 86400` and allow extra time for the probes to finish.
+
+`sqlite_bytes` sums the logical lengths of the configuration database,
+WAL and shared-memory file. Commit history occupies storage, and a
+checkpoint can change this total independently of daemon RSS. `commit_ms`
+measures a Web commit through the version reply; `management_ms` measures
+the subsequent CLI, telemetry, NETCONF, Web/NMS and Prometheus checks
+together. Both timings exclude the five-second pacing delay. The report
+uses nearest-rank p50, p95, p99 and p100 (maximum) over all cycles.
 
 For builds exposing Go metrics, compare RSS with `arca_routerd_go_heap_live_bytes`
 and `arca_routerd_go_goroutines`. Compare live heap samples only after
