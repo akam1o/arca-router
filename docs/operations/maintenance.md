@@ -530,6 +530,14 @@ via `10.42.2.2` on `ge0-0-1` until withdrawal. Older runs report
 `verified_kernel_routes: false` and omit this extra table read from their
 timings. The three tables are read in sequence, not atomically.
 
+FRR's static route protocol (`RTPROT_ZSTATIC`, 196) appeared as `static`
+on Debian 12 and `196` on AlmaLinux 10.3. Replay accepts both. In four
+Debian 12 runs with 10,000 routes, all three tables agreed after each
+change. With the default socket buffer, polling errors and socket
+replacement occurred during the dynamic ARP add and the pinned withdrawal.
+With an effective 8 MiB, both runs passed `--require-clean-netlink`.
+Matching final tables alone does not rule out a Netlink resync.
+
 The current check requires every `/32` to be selected and installed by
 zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must
 resolve through that address on `host-link2` with one load-balancing bucket.

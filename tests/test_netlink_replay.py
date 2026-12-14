@@ -32,6 +32,10 @@ class NetlinkReplay(unittest.TestCase):
         expected = {"198.18.0.1/32", "198.18.0.2/32"}
         second = route | {"dst": "198.18.0.2/32"}
         self.assertTrue(check(connected + [route, second], expected))
+        for protocol in ("196", 196, "zstatic"):
+            self.assertTrue(
+                check(connected + [route | {"protocol": protocol}, second], expected)
+            )
         self.assertTrue(check(connected, set()))
         self.assertFalse(check([], set()))
         self.assertFalse(check(connected + [route], set()))

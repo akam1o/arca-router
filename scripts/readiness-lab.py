@@ -924,7 +924,8 @@ def kernel_routes_match(routes, expected):
         if (
             prefix not in expected
             or prefix in seen
-            or route.get("protocol") != "static"
+            # FRR RTPROT_ZSTATIC is printed numerically without rt_protos aliases.
+            or route.get("protocol") not in ("static", "zstatic", "196", 196)
             or route.get("gateway") != "10.42.2.2"
             or route.get("dev") != "ge0-0-1"
             or "nexthops" in route
