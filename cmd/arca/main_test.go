@@ -1157,6 +1157,23 @@ func TestFormatClassOfServicePostCommitSummarizesStatus(t *testing.T) {
 	}
 }
 
+func TestUpgradePreflightVRRPHostRequirements(t *testing.T) {
+	client := &fakeInteractiveClient{runningText: `set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.2/24
+set protocols vrrp group 10 interface ge-0/0/0
+set protocols vrrp group 10 virtual-address 192.0.2.1
+set protocols vrrp group 11 interface ge-0/0/0
+set protocols vrrp group 11 virtual-address 192.0.2.3
+`}
+	lines, err := upgradePreflightLines(context.Background(), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(lines, "\n")
+	if !strings.Contains(text, "IPv4 VRRP on ge-0/0/0: if using AF_PACKET") || strings.Count(text, "arp_ignore=1") != 1 || !strings.Contains(text, "rp_filter") {
+		t.Fatal(text)
+	}
+}
+
 func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 	client := &fakeInteractiveClient{
 		runningText:    "set system host-name router\n",

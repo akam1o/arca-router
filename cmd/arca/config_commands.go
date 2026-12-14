@@ -114,17 +114,23 @@ func archivedConfigurationBackupText(ctx context.Context, client showClient, rol
 }
 
 func validateConfigurationText(text string) error {
+	_, err := parseValidatedConfiguration(text)
+	return err
+}
+
+func parseValidatedConfiguration(text string) (*model.RouterConfig, error) {
 	cfg, err := pkgconfig.NewParser(strings.NewReader(text)).Parse()
 	if err != nil {
-		return fmt.Errorf("parse config: %w", err)
+		return nil, fmt.Errorf("parse config: %w", err)
 	}
 	if err := cfg.Validate(); err != nil {
-		return fmt.Errorf("validate config: %w", err)
+		return nil, fmt.Errorf("validate config: %w", err)
 	}
-	if err := model.FromLegacyConfig(cfg).Validate(); err != nil {
-		return fmt.Errorf("validate model: %w", err)
+	router := model.FromLegacyConfig(cfg)
+	if err := router.Validate(); err != nil {
+		return nil, fmt.Errorf("validate model: %w", err)
 	}
-	return nil
+	return router, nil
 }
 
 func validateRestorableConfigurationText(text string) error {

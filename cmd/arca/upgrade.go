@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -42,10 +45,24 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 		lines, warnings = appendUpgradePreflightWarning(lines, warnings, "running configuration is empty")
 	} else {
 		lines = append(lines, fmt.Sprintf("  running config: version %d, %d bytes", runningVersion, len(runningText)))
-		if err := validateConfigurationText(runningText); err != nil {
+		if cfg, err := parseValidatedConfiguration(runningText); err != nil {
 			lines, warnings = appendUpgradePreflightWarning(lines, warnings, "running configuration validation failed: "+err.Error())
 		} else {
 			lines = append(lines, "  running validation: ok")
+			// The CLI can run remotely. Never infer the router's sysctls
+			// from the client host or assume which driver backs the port.
+			if cfg.Protocols != nil && cfg.Protocols.VRRP != nil {
+				ports := map[string]bool{}
+				for _, group := range cfg.Protocols.VRRP.Groups {
+					if ip, err := netip.ParseAddr(group.VirtualAddress); err == nil && ip.Is4() {
+						ports[group.Interface] = true
+					}
+				}
+				if len(ports) > 0 {
+					lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+						"IPv4 VRRP on "+strings.Join(slices.Sorted(maps.Keys(ports)), ", ")+": if using AF_PACKET, verify tc flower/mirred, effective LCP parent arp_ignore=1 and non-strict macvlan rp_filter on both routers before upgrade")
+				}
+			}
 		}
 	}
 	lines = append(lines, upgradeCompatibilityPreflightLines()...)

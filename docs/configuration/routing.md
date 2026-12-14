@@ -42,6 +42,10 @@ Reverse the addresses on the peer. Check `arca show bfd status` and `arca show b
 
 ## VRRP
 
+Run `arca check upgrade` with the target CLI against the running router.
+It lists IPv4 VRRP ports for review. Check the driver and kernel settings
+on each router; the CLI cannot verify them from a remote host.
+
 For IPv4 VRRP on a dedicated AF_PACKET port, install `tc` (iproute2 on Debian,
 iproute-tc on EL) with the `flower` classifier and `mirred` action. Set
 `net.ipv4.conf.ge0-0-0.arp_ignore=1` on the LCP parent on **both** routers
