@@ -21,6 +21,7 @@ import subprocess as sp
 import sys
 import time
 import urllib.request
+import xml.etree.ElementTree as ET
 from collections import deque
 from contextlib import closing, contextmanager
 from itertools import pairwise
@@ -277,7 +278,43 @@ def netconf_request(*operations):
     ], data
 
 
-def netconf():
+def check_netconf(response, marker):
+    base = "{urn:ietf:params:xml:ns:netconf:base:1.0}"
+    config = "{urn:arca:router:config:1.0}"
+    interfaces = "{urn:ietf:params:xml:ns:yang:ietf-interfaces}"
+    frames = response.split("]]>]]>")
+    if len(frames) != 4 or frames[-1].strip():
+        raise ValueError("expected exactly three NETCONF frames")
+    hello, running, close = (ET.fromstring(frame) for frame in frames[:3])
+    if (
+        hello.tag != base + "hello"
+        or running.tag != base + "rpc-reply"
+        or running.get("message-id") != "1"
+        or [child.tag for child in running] != [base + "data"]
+        or close.tag != base + "rpc-reply"
+        or close.get("message-id") != "2"
+        or [child.tag for child in close] != [base + "ok"]
+    ):
+        raise ValueError("unexpected NETCONF hello, get-config or close-session reply")
+    data = running[0]
+    if data.findtext(f"{config}system/{config}host-name") != "readiness":
+        raise ValueError("unexpected NETCONF running hostname")
+    if marker is None:
+        return None
+    ports = [
+        port
+        for port in data.findall(f"{interfaces}interfaces/{interfaces}interface")
+        if port.findtext(interfaces + "name") == "ge-0/0/0"
+    ]
+    if len(ports) != 1 or len(ports[0].findall(interfaces + "description")) != 1:
+        raise ValueError("expected one NETCONF description on ge-0/0/0")
+    observed = ports[0].findtext(interfaces + "description")
+    if observed != marker:
+        raise ValueError(f"NETCONF running description does not match {marker}")
+    return observed
+
+
+def netconf(marker):
     command, data = netconf_request(
         "<get-config><source><running/></source></get-config>", "<close-session/>"
     )
@@ -300,11 +337,7 @@ def netconf():
             len(response),
             result.stderr[:180],
         )
-    assert response.count("]]>]]>") == 3 and "<ok" in response
-    assert (
-        "<host-name>readiness</host-name>" in response and "rpc-error" not in response
-    )
-    return result.returncode
+    return result.returncode, check_netconf(response, marker)
 
 
 def record_metrics(root, payload, **extra):
@@ -333,7 +366,7 @@ def snapshot(arca, path):
     return event["payload"]
 
 
-def exercise(root, token, expected_version=None):
+def exercise(root, token, expected_version=None, marker=None):
     arca = root / "usr/bin/arca"
     runtime = {}
     assert "ge-0/0/1" in run(arca, "show", "interfaces")
@@ -345,7 +378,7 @@ def exercise(root, token, expected_version=None):
     assert running["version"] > 0 and "readiness" in running["config_text"]
     if expected_version is not None:
         versions["commit"] = expected_version
-    status = netconf()
+    status, observed = netconf(marker)
     if status:
         assert status == 255 and re.match(r"arca 0\.(19|20)\.", run(arca, "version"))
     for port, path in (
@@ -375,7 +408,9 @@ def exercise(root, token, expected_version=None):
                     if line.startswith("arca_routerd_go_"):
                         name, value = line.split()
                         runtime[name.removeprefix("arca_routerd_go_")] = int(value)
-                record_metrics(root, payload, versions=versions)
+                record_metrics(
+                    root, payload, versions=versions, netconf_marker=observed
+                )
                 assert "prometheus" in versions and len(set(versions.values())) == 1, (
                     f"inconsistent configuration versions: {versions}"
                 )
@@ -516,11 +551,12 @@ def churn(root, token, daemon, node, seconds):
         start = time.monotonic()
         while time.monotonic() - start < seconds:
             before = time.monotonic()
-            current = commit(token, f"cycle-{cycles}")
+            marker = f"cycle-{cycles}"
+            current = commit(token, marker)
             committed = time.monotonic()
             assert current > version
             version = current
-            runtime = exercise(root, token, current)
+            runtime = exercise(root, token, current, marker)
             checked = time.monotonic()
             cycles += 1
             sample = resources(daemon) | runtime

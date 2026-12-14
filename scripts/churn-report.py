@@ -42,6 +42,7 @@ def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=No
         package = initial["package"]
         # Earlier labs recorded Prometheus alone. Never mix formats in one run.
         paired = "versions" in initial
+        markers = "netconf_marker" in initial
         if package_dir:
             if not paired:
                 raise ValueError(
@@ -59,6 +60,10 @@ def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=No
             record = read_scrape()
             if record["package"] != package:
                 raise ValueError(f"unexpected package at cycle {row['cycle']}")
+            if ("netconf_marker" in record) != markers or (
+                markers and record["netconf_marker"] != f"cycle-{row['cycle'] - 1}"
+            ):
+                raise ValueError(f"NETCONF marker mismatch at cycle {row['cycle']}")
             if paired or "versions" in record:
                 expected = dict.fromkeys(
                     (
@@ -90,6 +95,7 @@ def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=No
     return {
         "verified_scrapes": len(samples),
         "verified_management_cycles": len(samples) if paired else 0,
+        "verified_netconf_cycles": len(samples) if markers else 0,
         "daemon_sha256": daemon["sha256"],
         "verified_package_binaries": bool(package_dir),
     }
@@ -249,6 +255,11 @@ if __name__ == "__main__":
         "--evidence-dir", type=Path, help="check archived Prometheus samples"
     )
     parser.add_argument(
+        "--require-netconf",
+        action="store_true",
+        help="require the NETCONF running description for every churn commit",
+    )
+    parser.add_argument(
         "--package-dir",
         type=Path,
         help="require per-API versions and compare CLI and daemon hashes with an extracted package",
@@ -266,19 +277,22 @@ if __name__ == "__main__":
         parser.error("--min-seconds cannot be negative")
     if args.package_dir and not args.evidence_dir:
         parser.error("--package-dir requires --evidence-dir")
+    if args.require_netconf and not args.evidence_dir:
+        parser.error("--require-netconf requires --evidence-dir")
     try:
         with args.log.open() as stream:
-            print(
-                json.dumps(
-                    summarize(
-                        stream,
-                        args.partial,
-                        args.evidence_dir,
-                        args.min_seconds,
-                        args.package_dir,
-                    ),
-                    indent=2,
-                )
+            report = summarize(
+                stream,
+                args.partial,
+                args.evidence_dir,
+                args.min_seconds,
+                args.package_dir,
             )
+        if (
+            args.require_netconf
+            and report["verified_netconf_cycles"] != report["cycles"]
+        ):
+            parser.error("missing per-cycle NETCONF running descriptions")
+        print(json.dumps(report, indent=2))
     except (OSError, EOFError, ValueError, KeyError) as exc:
         parser.error(str(exc))

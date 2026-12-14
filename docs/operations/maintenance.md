@@ -259,6 +259,13 @@ scrape record. With `--evidence-dir`, `churn-report.py` reports how many
 cycles it cross-checked as `verified_management_cycles`. Older archives
 without paired versions report zero.
 
+The NETCONF check parses the server hello and the replies to `get-config`
+and `close-session` in order, including their message IDs. A constant
+hostname alone cannot detect stale data, so the description on `ge-0/0/0`
+must match the current commit (`cycle-0` for the first commit). The
+scrape records only this marker from the XML. `--require-netconf` rejects
+older archives, which otherwise report `verified_netconf_cycles: 0`.
+
 After at least 12 cycles,
 the final `resources` record reports the peak and the medians of the second
 and last quarters for each counter. Compare those windows to distinguish a
@@ -427,7 +434,7 @@ Prometheus-only archives. Check for `verified_package_binaries: true`
 and review the resource trends before signing off.
 
 ```bash
-python3 scripts/churn-report.py churn.log --min-seconds 86400 \
+python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf \
   --evidence-dir "$lab/run-01" --package-dir "$lab/dev"
 ```
 

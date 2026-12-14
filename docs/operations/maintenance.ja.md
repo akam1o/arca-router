@@ -160,6 +160,8 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 
 テレメトリーは `/system`、`/interfaces`、`/config/running` のパスとスキーマが一致する JSON の `snapshot` を必須とします。CLI が正常終了しても `error` イベントなら失敗です。ホスト名と管理対象の両ポートを確認し、負荷試験の各コミットで返された設定バージョンを、稼働設定のテレメトリー、Web・NMS の状態、Prometheus と照合します。取得記録にはこの照合に使ったバージョン番号だけを追加します。`churn-report.py` に `--evidence-dir` を指定すると、再照合したサイクル数を `verified_management_cycles` に表示します。各応答のバージョンを保存していない旧形式では 0 です。
 
+NETCONF ではサーバーの hello、`get-config` と `close-session` の応答を順に解析し、メッセージ ID も照合します。固定のホスト名だけでは古い設定を検出できないため、`ge-0/0/0` の説明が今回のコミット（初回は `cycle-0`）と一致することを確認します。XML からはこの識別子だけを記録します。旧形式では `verified_netconf_cycles: 0` と表示し、`--require-netconf` 指定時は拒否します。
+
 12 サイクル以上実行すると、最後の `resources` に各指標の最大値と、全サンプルを 4 分割した第 2 区間・最終区間の中央値を出力します。一時的な接続と継続的な増加を区別するため両区間を比較してください。`churn_seconds` は最後の ICMP 送受信の完了待ちを含みません。24 時間試験では `--seconds 86400` を指定し、送受信の完了待ちを考慮して実行時間に余裕を持たせます。
 
 `sqlite_bytes` は設定データベース・WAL・共有メモリファイルの論理サイズの合計です。コミット履歴の保存やチェックポイントによる変化を、デーモンの RSS と区別します。`commit_ms` は Web コミットでバージョンの応答を受け取るまで、`management_ms` はその後の CLI・テレメトリー・NETCONF・Web/NMS・Prometheus の確認全体にかかった時間です。どちらも実行間隔を調整する待ち時間を除き、全サイクルを昇順に並べた順位を切り上げて p50・p95・p99・p100（最大値）を求めます。
@@ -240,7 +242,7 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 24 時間試験の集計には Python 3.11 以降を使い、別途検証したパッケージを集計用ホストに展開します。`--package-dir` は `usr/bin/arca` と `usr/sbin/arca-routerd` の SHA256 を記録と照合し、各サイクルの管理 API 別バージョン記録を必須とします。Prometheus だけを保存した旧形式は拒否します。承認前に `verified_package_binaries: true` とリソースの推移を確認します。
 
 ```bash
-python3 scripts/churn-report.py churn.log --min-seconds 86400 \
+python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf \
   --evidence-dir "$lab/run-01" --package-dir "$lab/dev"
 ```
 
