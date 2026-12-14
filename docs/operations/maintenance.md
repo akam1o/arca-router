@@ -60,7 +60,7 @@ commit comment "Restore known good configuration" and-quit
 
 ## Rehearse a binary upgrade under traffic
 
-Use a disposable Debian 13 VM with VPP 26.10 (AF_PACKET and Linux CP), FRR 10.3, Python 3.13, OpenSSH, iproute2, iputils-ping, ethtool and util-linux. From the source tree, extract both verified DEBs outside `/tmp` and `/run`. Run one lab at a time.
+Use a disposable Debian 13 VM with VPP 26.10 (AF_PACKET, Linux CP and Linux Netlink), FRR 10.3, Python 3.13, OpenSSH, iproute2, iputils-ping, ethtool and util-linux. Debian 12 uses Python 3.11, FRR 8.4.4 and `debian12` DEBs. From the source tree, extract both verified DEBs outside `/tmp` and `/run`. Run one lab at a time.
 
 ```bash
 lab=$(mktemp -d /var/tmp/arca-test.XXXXXXXX)
@@ -86,7 +86,7 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/readiness-lab.py "$lab/new" --throughput --restarts
 ```
 
-The readiness checks differ: after `SIGKILL` of arca-routerd, read the previously committed setting; after restarting the four FRR processes, find the connected prefix in zebra; after restarting VPP, find the replayed egress address. The lab recreates the two tagged AF_PACKET ports for VPP, while the daemon restores the IP configuration. The test uses directly connected networks. The maximum reply gap includes probe spacing and scheduling delay; it is not a routing-protocol convergence guarantee.
+The readiness checks differ: after `SIGKILL` of arca-routerd, read the previously committed setting; after restarting FRR, find the connected prefix in zebra; after restarting VPP, find the replayed egress address. The lab recreates the two tagged AF_PACKET ports for VPP, while the daemon restores the IP configuration. The test uses directly connected networks. The maximum reply gap includes probe spacing and scheduling delay; it is not a routing-protocol convergence guarantee.
 
 ### Test static route scale
 
@@ -101,3 +101,5 @@ On a four-vCPU Debian 13 VM (FRR 10.3, VPP 26.10, development build `97cc416`), 
 | 10,000 | 12,319 ms | 4,219 ms |
 
 10,000 is the largest batch tested. In a separate run, iperf3 measured 2,950.05 and 2,547.36 Mbit/s across virtual links. The largest reply gaps during daemon, FRR and VPP restarts were 32.02, 35.93 and 1,420.03 ms respectively. Only the VPP restart lost probes (58). After recovery, 12 configuration changes completed with 3,100/3,100 replies, 20 descriptors and five sockets at each sample. These figures describe the VM, not physical port capacity.
+
+On Debian 12 with FRR 8.4.4, the same development build added and withdrew 1,000 routes in 1,049 and 566 ms. TCP measured 3,352.74 and 2,779.57 Mbit/s. The maximum reply gaps were 35.96, 35.95 and 1,316.09 ms respectively, with 54 probes lost during VPP restart. After recovery all 3,100 probes succeeded across 12 configuration changes.

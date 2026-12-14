@@ -60,7 +60,7 @@ commit comment "Restore known good configuration" and-quit
 
 ## 通信中のバイナリ更新を予行する
 
-専用の Debian 13 VM に VPP 26.10（AF_PACKET、Linux CP）、FRR 10.3、Python 3.13、OpenSSH、iproute2、iputils-ping、ethtool、util-linux を用意します。ソースツリーから、検証済みの DEB を `/tmp` と `/run` の外に展開します。試験は直列で実行してください。
+専用の Debian 13 VM に VPP 26.10（AF_PACKET、Linux CP、Linux Netlink）、FRR 10.3、Python 3.13、OpenSSH、iproute2、iputils-ping、ethtool、util-linux を用意します。Debian 12 では Python 3.11、FRR 8.4.4、`debian12` 用 DEB を使います。ソースツリーから、検証済みの DEB を `/tmp` と `/run` の外に展開します。試験は直列で実行してください。
 
 ```bash
 lab=$(mktemp -d /var/tmp/arca-test.XXXXXXXX)
@@ -86,7 +86,7 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/readiness-lab.py "$lab/new" --throughput --restarts
 ```
 
-復旧判定は、arca-routerd の `SIGKILL` 後は直前にコミットした設定の読み出し、FRR の 4 プロセス再起動後は zebra の直結経路、VPP 再起動後は送出アドレスの復元です。VPP のタグ付き AF_PACKET ポート 2 本は試験スクリプトが再作成し、IP 設定はデーモンが復元します。直結ネットワークでの最大応答間隔にはプローブ間隔やスケジューリング遅延が含まれ、経路制御プロトコルの収束時間を保証する値ではありません。
+復旧判定は、arca-routerd の `SIGKILL` 後は直前にコミットした設定の読み出し、FRR 再起動後は zebra の直結経路、VPP 再起動後は送出アドレスの復元です。VPP のタグ付き AF_PACKET ポート 2 本は試験スクリプトが再作成し、IP 設定はデーモンが復元します。直結ネットワークでの最大応答間隔にはプローブ間隔やスケジューリング遅延が含まれ、経路制御プロトコルの収束時間を保証する値ではありません。
 
 ### 静的経路数を増やして測る
 
@@ -101,3 +101,5 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 | 10,000 | 12,319 ms | 4,219 ms |
 
 試験した最大件数は 10,000 件です。別の試験では仮想リンク間の iperf3 で往路 2,950.05、復路 2,547.36 Mbit/s を記録しました。デーモン・FRR・VPP 再起動時の最大応答間隔は順に 32.02、35.93、1,420.03 ms で、欠損は VPP 再起動時の 58 件のみでした。復旧後に設定を 12 回変更し、3,100/3,100 応答、各測定時のファイル記述子は 20、ソケットは 5 でした。これらは仮想環境での値で、物理ポートの性能値ではありません。
+
+Debian 12・FRR 8.4.4 では同じ開発版で 1,000 件の追加が 1,049 ms、撤回が 566 ms、TCP は往路 3,352.74、復路 2,779.57 Mbit/s でした。最大応答間隔は同じ順に 35.96、35.95、1,316.09 ms で、VPP 再起動時に 54 件欠損しました。復旧後は 12 回の設定変更中に 3,100 件すべてが応答しました。

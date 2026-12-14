@@ -1,6 +1,7 @@
 """Run extracted packages against a disposable VPP, FRR and SQLite datastore."""
 
 import argparse
+import ctypes
 import fcntl
 import grp
 import ipaddress
@@ -33,7 +34,7 @@ def wait(check, what, proc=None):
         time.sleep(0.1)
 
 
-def isolate():
+def isolate(lock_name="arca-core-lab.lock"):
     if not __debug__ or os.getpid() != 1 or os.geteuid() != 0:
         sys.exit("requires root in private PID, mount and network namespaces")
     if (
@@ -41,9 +42,14 @@ def isolate():
         or not Path("/proc/1/ns/net").exists()
     ):
         sys.exit("expected empty network namespace")
-    os.unshare(os.CLONE_NEWNS)
+    if hasattr(os, "unshare"):
+        os.unshare(os.CLONE_NEWNS)
+    else:
+        # Debian 12 ships Python 3.11, before os.unshare.
+        if ctypes.CDLL(None, use_errno=True).unshare(0x00020000):
+            raise OSError(ctypes.get_errno(), "unshare(CLONE_NEWNS)")
     run("mount", "--make-rprivate", "/")
-    lock = os.open("/run/arca-core-lab.lock", os.O_CREAT | os.O_WRONLY, 0o600)
+    lock = os.open(Path("/run", lock_name), os.O_CREAT | os.O_WRONLY, 0o600)
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     for path in (
         "/run",
@@ -118,7 +124,7 @@ def fabric():
     return nodes
 
 
-def start_vpp():
+def start_vpp(node_id=1):
     Path(
         "vpp.conf"
     ).write_text("""unix { nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }
@@ -126,26 +132,31 @@ api-segment { prefix readiness }
 socksvr { socket-name /run/vpp/api.sock }
 statseg { socket-name /run/vpp/stats.sock }
 buffers { buffers-per-numa 4096 page-size 4K }
-plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } }
+plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } plugin vrrp_plugin.so { disable } }
 linux-cp { lcp-sync }
 """)
     proc = sp.Popen(["vpp", "-c", "/run/lab/vpp.conf"], stdout=sys.stderr)
     wait(Path("/run/vpp/cli").exists, "VPP", proc)
     for i in (1, 2):
-        cli(f"create host-interface name link{i} hw-addr 02:00:00:00:01:0{i}")
+        cli(
+            f"create host-interface name link{i} hw-addr 02:00:00:00:{node_id:02x}:0{i}"
+        )
         cli(f"set interface tag host-link{i} pci=0000:0{i}:00.0")
         cli(f"set interface mtu packet 1500 host-link{i}")
     return proc
 
 
-def start_frr():
+def start_frr(*extra):
     procs = []
-    for daemon in ("mgmtd", "zebra", "staticd", "bgpd"):
-        executable = next(
-            p
-            for p in (Path("/usr/lib/frr", daemon), Path("/usr/libexec/frr", daemon))
-            if p.exists()
-        )
+    directory = next(
+        path
+        for path in (Path("/usr/lib/frr"), Path("/usr/libexec/frr"))
+        if (path / "zebra").exists()
+    )
+    for daemon in ("mgmtd", "zebra", "staticd", "bgpd", *extra):
+        executable = directory / daemon
+        if daemon == "mgmtd" and not executable.exists():
+            continue
         args = [executable, "-P", "0"]
         if daemon in ("zebra", "bgpd"):
             args += ["-f", "/dev/null"]
@@ -177,7 +188,7 @@ set interfaces ge-0/0/1 unit 0 family inet address 10.42.2.1/24
     return token
 
 
-def start_router(root):
+def start_router(root, *extra):
     Path("/run/arca-router/routerd.sock").unlink(missing_ok=True)
     args = [
         root / "usr/sbin/arca-routerd",
@@ -199,6 +210,7 @@ def start_router(root):
         "127.0.0.1:8080",
         "--web-api-token-file",
         "/run/lab/tokens",
+        *extra,
     ]
     with open("router.log", "a") as log:
         proc = sp.Popen(args, stdout=log, stderr=sp.STDOUT)
