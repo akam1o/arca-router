@@ -606,6 +606,8 @@ loss between reads. Check `max_sample_gap_ms` and `unsampled_tail_ms`
 (last sample to commit return). These kernel counts are separate from
 lost ICMP probes during ARP recovery.
 
+#### Debian 12 buffer comparison
+
 On Debian 12 (`73daaf8`, FRR 8.4.4, VPP 26.10), 12 runs alternated
 between the two modes, starting with the default. Each added and withdrew
 10,000 routes with dynamic ARP. All 12 passed the post-convergence probes.
@@ -625,6 +627,28 @@ On AlmaLinux 10.3 (`73daaf8`, 10,000 routes, dynamic ARP), one run
 per mode converged in 14,736 / 5,458 ms (add / withdraw) at 425,984 bytes
 and 14,502 / 5,297 ms at 16 MiB. Neither run showed a socket replacement,
 an increase in reported drops or a lost post-commit warm-up probe.
+
+#### Sampling during commits
+
+A separate series repeated the 12 alternating Debian 12 runs with
+`--sample-netlink`. Each run included addition and withdrawal. All
+post-convergence forwarding and withdrawal checks passed.
+
+| Effective buffer | Runs with errors | Socket replacements | Peak sampled allocation (bytes) | Observed Netlink drops | ICMP warm-up losses |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 425,984 bytes | 3/6 | 4 | 424,960 | ≥243 | 8 |
+| 16 MiB | 0/6 | 0 | 2,209,280 | 0 | 0 |
+
+Three original sockets reached 424,960 bytes and recorded 2, 192 and
+49 drops before replacement. The fourth replacement had no observed
+drops; the last sample preceded the commit response by 187.813 ms.
+The larger buffer accommodated a burst exceeding the default capacity.
+This supports receive-buffer pressure as a cause of resynchronization,
+but does not establish a minimum buffer size for production.
+
+The two sampled AlmaLinux runs (one per mode) showed no replacement,
+observed drop or warm-up loss. Peak allocations were 297,600 and
+316,800 bytes respectively.
 
 #### Earlier scale and throughput results
 
