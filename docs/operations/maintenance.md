@@ -566,6 +566,16 @@ in this series but took longer in both directions. The pauses for
 verification between commits are part of this workload. Three clean
 runs do not establish a safe production batch size.
 
+With dynamic ARP and the same default buffer, six alternating pairs
+passed the table and forwarding checks at all 72 stages. The clean
+Netlink gate passed 1/6 single bursts and 5/6 five-step runs. The five
+single-burst failures had at least 542 Netlink drops in total and lost
+10 ICMP warm-up probes. In the failed five-step run, the last addition
+(8,000 → 10,000 routes) replaced the socket, with 56 observed Netlink
+drops and two lost warm-up probes. Median summed add / withdrawal times
+were 9,926 / 3,609 ms for one step and 16,650 / 10,608 ms for five.
+Splitting updates did not eliminate the failure.
+
 The current check requires every `/32` to be selected and installed by
 zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must
 resolve through that address on `host-link2` with one load-balancing bucket.
