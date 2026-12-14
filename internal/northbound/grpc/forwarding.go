@@ -211,9 +211,15 @@ func (q forwardingQuery) egress(out *strings.Builder, cfg *model.RouterConfig, p
 		fmt.Fprintf(out, " via %s", path.NextHop)
 	}
 	if len(path.Labels) != 0 {
-		fmt.Fprintf(out, " MPLS %v", path.Labels)
-		if overhead == 0 {
+		if overhead > 0 {
+			fmt.Fprintf(out, " first-label action %v", path.Labels)
+		} else {
+			fmt.Fprintf(out, " MPLS %v", path.Labels)
 			overhead = 4 * len(path.Labels)
+		}
+		// Label 3 denotes implicit null (pop), never a wire label.
+		if path.Labels[0] == 3 {
+			overhead -= 4
 		}
 	}
 	if path.Action != "normal" {
@@ -328,7 +334,7 @@ func segmentEgress(ctx context.Context, reader vpp.ForwardingReader, out *string
 		return nil, 0, err
 	}
 	overhead := 4 * len(policy.Segments)
-	fmt.Fprintf(out, "Configured encapsulation: SR-MPLS policy %s segments %v overhead %d\n", policy.Name, policy.Segments, overhead)
+	fmt.Fprintf(out, "Configured encapsulation: SR-MPLS policy %s segments %v\n", policy.Name, policy.Segments)
 	paths, err := reader.LookupSegmentLabel(ctx, uint32(label))
 	return paths, overhead, err
 }

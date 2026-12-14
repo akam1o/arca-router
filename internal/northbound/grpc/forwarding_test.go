@@ -64,4 +64,9 @@ func TestForwardingEffectiveMTU(t *testing.T) {
 			t.Fatal(out.String())
 		}
 	}
+	out.Reset()
+	q.egress(&out, cfg, vpp.ForwardingPath{Interface: "ae1", Action: "normal", MTU: 1500, Labels: []uint32{3}}, 8)
+	if !strings.Contains(out.String(), "Effective MTU: 1496") {
+		t.Fatal(out.String())
+	}
 }
