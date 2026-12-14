@@ -26,6 +26,25 @@ Times are in milliseconds. Each column describes one lab platform.
 - [Independent restarts](maintenance.md#measure-recovery): each component must be ready in five seconds. Routerd and FRR lost no probes as required. The maximum VPP reply gap must stay within five seconds. These tests use connected networks; routing protocol convergence is separate.
 - [IPv4 VRRP](maintenance.md#test-ipv4-gateway-failover): allow five seconds for forwarding and fifteen for healthy master status. No further sequence gaps, reversals or duplicates occurred during ten minutes of outage and ten minutes after rejoin. Tests use one etcd member and one-way UDP; quorum loss, partitions and the return path are outside scope.
 
+## Management under load
+
+Each 90-minute run used the extracted `7696e49` package with `--seconds 5400`.
+Replay with `--min-seconds 5400`, `--evidence-dir` and `--package-dir`
+verified the CLI and daemon SHA256, 1,080 commits, 1,080 matching sets of
+configuration versions and 270,100/270,100 ICMP replies per OS. The versions
+come from the commit response, telemetry, Web, NMS and Prometheus. These
+runs checked NETCONF replies before per-commit descriptions were recorded
+(`verified_netconf_cycles: 0`).
+
+| Platform | RTT avg / max (ms) | Commit / management p99 (ms) | Longest sample gap (s) | RSS (KiB) | Live heap (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Debian 12 | 17.237 / 24.864 | 7.838 / 161.512 | 5.061 | 68,300 → 68,544 | 2,978,288 → 2,993,520 |
+| AlmaLinux 10.3 | 4.121 / 6.411 | 5.485 / 153.522 | 5.057 | 63,364 → 64,064 | 3,039,872 → 3,039,424 |
+
+Arrows compare medians in the second and final 22.5-minute windows.
+Only samples following a new GC contribute to live heap. Median descriptor,
+socket and goroutine counts stayed at 20, 5 and 46 respectively.
+
 ## Upgrade decision
 
 The [compatibility policy](../compatibility.md#compatibility-guarantees)
