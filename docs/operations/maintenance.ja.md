@@ -117,6 +117,8 @@ EL10 と同じ systemd journal 経由の記録方式で再試験した結果、�
 python3 scripts/package-upgrade-report.py guest.log --target debian13
 ```
 
+Debian のローカルビルド名（`-1~debian13`）と公開ファイル名（`-1.debian13`）の両方に対応します。パッケージのバージョンとアーキテクチャは変更しないでください。
+
 パッケージ名、CLI ビルド、サービスと LCP の状態、バックアップ・復元の順序、各段階の疎通と最終送受信件数を照合します。異なる 5 件のコミットのバージョンは順に 2、3、4、5、3 である必要があります。最後のコミットはバージョン 2 のデータベースを復元した後に実行します。最大応答間隔はゲスト側で計算し、個々の応答時刻はコンソールに含みません。
 
 ## AlmaLinux 10 で RPM の更新と復元を検証する
@@ -234,6 +236,13 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 ```
 
 復旧判定は、arca-routerd の `SIGKILL` 後は直前にコミットした設定の読み出し、FRR 再起動後は zebra の直結経路、VPP 再起動後は送出アドレスの復元です。VPP のタグ付き AF_PACKET ポート 2 本は試験スクリプトが再作成し、IP 設定はデーモンが復元します。直結ネットワークでの最大応答間隔にはプローブ間隔やスケジューリング遅延が含まれ、経路制御プロトコルの収束時間を保証する値ではありません。
+
+24 時間試験の集計には Python 3.11 以降を使い、別途検証したパッケージを集計用ホストに展開します。`--package-dir` は `usr/bin/arca` と `usr/sbin/arca-routerd` の SHA256 を記録と照合し、各サイクルの管理 API 別バージョン記録を必須とします。Prometheus だけを保存した旧形式は拒否します。承認前に `verified_package_binaries: true` とリソースの推移を確認します。
+
+```bash
+python3 scripts/churn-report.py churn.log --min-seconds 86400 \
+  --evidence-dir "$lab/run-01" --package-dir "$lab/dev"
+```
 
 ### 静的経路数を増やして測る
 

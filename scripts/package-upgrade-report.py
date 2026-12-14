@@ -23,8 +23,14 @@ def report(text, target):
         if line.startswith(("arca-router_", "arca-router-")) and line.endswith(": OK")
     ]
     rpm = target == "el10"
-    suffix = ".el10.x86_64.rpm" if rpm else f".{target}_amd64.deb"
-    if len(packages) != 2 or not all(name.endswith(suffix) for name in packages):
+    # GitHub release publishing replaces the local Debian release separator
+    # "~" with "."; the guest can receive a mix of both filenames.
+    suffixes = (
+        (".el10.x86_64.rpm",)
+        if rpm
+        else (f".{target}_amd64.deb", f"~{target}_amd64.deb")
+    )
+    if len(packages) != 2 or not all(name.endswith(suffixes) for name in packages):
         raise ValueError(f"expected two checked packages for {target}")
     versions = re.findall(
         r"^arca (\S+) \(commit ([0-9a-f]{7,40}), built .+\)$", normalized, re.MULTILINE
@@ -39,8 +45,8 @@ def report(text, target):
             "expected v0.20.0, development or release build, then original build"
         )
     for version, _ in versions[:2]:
-        prefix = ("arca-router-" if rpm else "arca-router_") + version + "-"
-        if not any(name.startswith(prefix) for name in packages):
+        prefix = ("arca-router-" if rpm else "arca-router_") + version + "-1"
+        if not any(prefix + suffix in packages for suffix in suffixes):
             raise ValueError(f"missing package for CLI {version}")
 
     # A fresh database starts at version 1. Returning to version 3 after

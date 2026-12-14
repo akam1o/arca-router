@@ -164,6 +164,9 @@ Check one saved console log per run. Choose `debian12`, `debian13` or
 python3 scripts/package-upgrade-report.py guest.log --target debian13
 ```
 
+The report accepts both local Debian names (`-1~debian13`) and published
+asset names (`-1.debian13`). Keep the package version and architecture intact.
+
 The report checks the package names, CLI builds, service and LCP checks,
 backup and restore order, stage probes and final packet summaries. It
 requires five distinct commits with versions 2, 3, 4, 5 and 3: the last
@@ -415,6 +418,18 @@ It also checks the requested duration and packet count for completed runs.
 `daemon_sha256` comes from `environment.json`; compare it with the binary
 extracted from the verified package. For `--partial`, use a snapshot ending
 at the same cycle in both files.
+
+For a full-day run, use Python 3.11+ and the independently verified
+package extracted on the analysis host. `--package-dir` checks both
+`usr/bin/arca` and `usr/sbin/arca-routerd` against the recorded SHA256
+values and requires the per-cycle management versions. It rejects older
+Prometheus-only archives. Check for `verified_package_binaries: true`
+and review the resource trends before signing off.
+
+```bash
+python3 scripts/churn-report.py churn.log --min-seconds 86400 \
+  --evidence-dir "$lab/run-01" --package-dir "$lab/dev"
+```
 
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \

@@ -3,6 +3,7 @@
 
 import argparse
 import gzip
+import hashlib
 import itertools
 import json
 import math
@@ -11,7 +12,7 @@ import statistics
 from pathlib import Path
 
 
-def verify_scrapes(directory, samples, passed, duration, traffic):
+def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=None):
     env = json.loads((directory / "environment.json").read_text())
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--seconds", type=int, required=True)
@@ -41,6 +42,16 @@ def verify_scrapes(directory, samples, passed, duration, traffic):
         package = initial["package"]
         # Earlier labs recorded Prometheus alone. Never mix formats in one run.
         paired = "versions" in initial
+        if package_dir:
+            if not paired:
+                raise ValueError(
+                    "package verification requires per-API version records"
+                )
+            for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+                with (package_dir / relative).open("rb") as binary:
+                    digest = hashlib.file_digest(binary, "sha256").hexdigest()
+                if env["binaries"][f"{package}/{relative}"]["sha256"] != digest:
+                    raise ValueError(f"{relative} does not match the supplied package")
         for _ in range(setup - 1):
             read_scrape()
         daemon = env["binaries"][package + "/usr/sbin/arca-routerd"]
@@ -80,6 +91,7 @@ def verify_scrapes(directory, samples, passed, duration, traffic):
         "verified_scrapes": len(samples),
         "verified_management_cycles": len(samples) if paired else 0,
         "daemon_sha256": daemon["sha256"],
+        "verified_package_binaries": bool(package_dir),
     }
 
 
@@ -118,7 +130,7 @@ def verify_resources(samples, result):
     return peaks
 
 
-def summarize(lines, partial, evidence=None, min_seconds=0):
+def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
     samples = []
     collections = []
     result = None
@@ -224,7 +236,9 @@ def summarize(lines, partial, evidence=None, min_seconds=0):
             if result and report[key] != result[key]:
                 raise ValueError(f"{key} differs from final report")
     if evidence:
-        report.update(verify_scrapes(evidence, samples, passed, duration, traffic))
+        report.update(
+            verify_scrapes(evidence, samples, passed, duration, traffic, package_dir)
+        )
     return report
 
 
@@ -233,6 +247,11 @@ if __name__ == "__main__":
     parser.add_argument("log", type=Path)
     parser.add_argument(
         "--evidence-dir", type=Path, help="check archived Prometheus samples"
+    )
+    parser.add_argument(
+        "--package-dir",
+        type=Path,
+        help="require per-API versions and compare CLI and daemon hashes with an extracted package",
     )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--partial", action="store_true", help="allow unfinished logs")
@@ -245,12 +264,18 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.min_seconds < 0:
         parser.error("--min-seconds cannot be negative")
+    if args.package_dir and not args.evidence_dir:
+        parser.error("--package-dir requires --evidence-dir")
     try:
         with args.log.open() as stream:
             print(
                 json.dumps(
                     summarize(
-                        stream, args.partial, args.evidence_dir, args.min_seconds
+                        stream,
+                        args.partial,
+                        args.evidence_dir,
+                        args.min_seconds,
+                        args.package_dir,
                     ),
                     indent=2,
                 )
