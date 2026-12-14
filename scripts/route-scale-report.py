@@ -57,8 +57,13 @@ def verify_build(directory, env, package_dir, versions):
 def replay(directory, lines, require_pinned_baseline=False, package_dir=None):
     records = []
     versions = []
+    netlink_warning = False
     complete = False
     for line in lines:
+        # VPP can emit both the original error and a callback message.
+        # Console order alone cannot attribute the event to a specific commit.
+        if "Error polling netlink socket" in line:
+            netlink_warning = True
         if not records and line.startswith("arca "):
             versions.append(line.strip())
         elif line.startswith('{"routes":'):
@@ -84,6 +89,7 @@ def replay(directory, lines, require_pinned_baseline=False, package_dir=None):
         if record["action"] != action or record["routes"] != count:
             raise ValueError("unexpected route count or action")
         record["verified_package_binaries"] = bool(package_dir)
+        record["netlink_error_in_run"] = netlink_warning
         with gzip.open(directory / f"routes-{action}.json.gz", "rt") as stream:
             data = json.load(stream)
         start, committed, finished = data["start"], data["committed"], data["finished"]

@@ -49,6 +49,22 @@ Debian 13 had the largest increase in median RSS (2,304 KiB) while
 median live heap fell by 5,472 bytes. Track these separately in the
 full-day test.
 
+## Restart and route replay on `7696e49`
+
+After three independent restarts, the ten-minute test matched all 120
+NETCONF descriptions to their commits and received 30,100/30,100 ICMP
+replies. A separate 10,000-route test checked both Linux and VPP static
+neighbors before and after each change. Both tests verified the CLI and
+daemon hashes against the extracted package.
+
+| Platform | Routerd / FRR / VPP ready (ms) | VPP gap (ms) / lost | Management p99 (ms) | Add / withdraw (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Debian 12 | 503 / 90 / 1,445 | 1,416.05 / 58 | 178.814 | 9,544 / 5,469 |
+
+On Debian 12, VPP logged a Netlink socket error between the add and
+withdrawal summaries. The withdrawal commit took 3,686 ms. Both tables
+passed verification at 5,469 ms, with both CE neighbors still pinned.
+
 ## Upgrade decision
 
 The [compatibility policy](../compatibility.md#compatibility-guarantees)

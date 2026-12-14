@@ -545,8 +545,11 @@ lab probes `10.42.2.2` until it receives a reply and checks both dynamic
 VPP neighbors before accepting the tables. `converged_ms` includes this
 warm-up. Replay checks the before/commit/final neighbor snapshots and
 reports `warmup_sent` and `warmup_lost` separately from the route probes.
-Check the console for `Error polling netlink socket`; the burst does not
-always trigger it.
+Capture stderr with stdout. A successful replay can still report
+`netlink_error_in_run: true` when VPP logged `Error polling netlink socket`.
+This flag applies to the entire run, not to each action independently:
+the callback can log the same error again. Inspect the saved neighbor
+tables and warm-up losses before interpreting convergence times.
 
 On Debian 12 (`5bdc578`), a Netlink error during the 10,000-route
 addition coincided with both dynamic entries disappearing at commit.
