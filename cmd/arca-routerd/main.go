@@ -478,6 +478,9 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 	vppPlugin.SetEVPNStartupRecovery(false)
 	if datastoreConfig.Backend == datastore.BackendSQLite && datastoreConfig.SQLitePath != ":memory:" {
 		vppPlugin.EnableCounterCheckpoints(datastoreConfig.SQLitePath + ".acl-counters.json")
+		if err := vppPlugin.EnableVPNCheckpoints(datastoreConfig.SQLitePath + ".vpn.json"); err != nil {
+			return nil, fmt.Errorf("load VPN forwarding checkpoint: %w", err)
+		}
 	}
 	log.Info("Initial configuration applied", slog.String("source", initialSource))
 	vppPlugin.StartReconciliation(ctx, eng)

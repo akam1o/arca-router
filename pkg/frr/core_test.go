@@ -12,6 +12,7 @@ import (
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
+	south "github.com/akam1o/arca-router/internal/southbound/vpp"
 	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/frr"
 	"github.com/akam1o/arca-router/pkg/vpp"
@@ -74,7 +75,7 @@ func TestCoreLab(t *testing.T) {
 	if path == "" {
 		t.Skip("set ARCA_CORE_LAB to scripts/core-lab.py on a disposable Linux host")
 	}
-	if os.Getenv("ARCA_CORE_SETUP") == "1" {
+	if os.Getenv("ARCA_CORE_SETUP") == "1" || os.Getenv("ARCA_CORE_SYNC") == "1" {
 		setupCoreVPP(t)
 		return
 	}
@@ -158,12 +159,28 @@ func setupCoreVPP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	id, err := strconv.Atoi(os.Getenv("ARCA_CORE_ID"))
+	must(err)
+	if os.Getenv("ARCA_CORE_SYNC") == "1" {
+		var b strings.Builder
+		b.WriteString("set protocols mpls interface ge-0/0/0\n")
+		writeLabPE(&b, id)
+		cfg, err := config.NewParser(strings.NewReader(b.String())).Parse()
+		must(err)
+		eng := engine.NewEngine(nil, nil)
+		eng.InitializeRunning(model.FromLegacyConfig(cfg), 1)
+		plugin := south.NewVPPPlugin(c, nil, nil)
+		must(plugin.Init(ctx))
+		defer func() { must(plugin.Close()) }()
+		must(plugin.EnableVPNCheckpoints("/run/vpp/vpn.json"))
+		plugin.StartReconciliation(ctx, eng)
+		<-ctx.Done()
+		return
+	}
 	must(c.Connect(ctx))
 	defer func() { must(c.Close()) }()
 	must(c.EnsureISISPunt(ctx))
 	must(c.EnsureISISPunt(ctx))
-	id, err := strconv.Atoi(os.Getenv("ARCA_CORE_ID"))
-	must(err)
 	ports := [][]string{{"10.0.12.2/30"}, {"10.0.23.1/30"}, {"192.0.2.2/32"}}
 	if id != 2 {
 		uplink := map[int]string{1: "10.0.12.1/30", 3: "10.0.23.2/30"}[id]
