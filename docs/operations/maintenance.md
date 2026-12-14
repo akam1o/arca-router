@@ -105,6 +105,10 @@ Use `debian-12-generic-amd64.qcow2`, the `debian12` packages and matching
 Bookworm dependencies. Both runs verified new commits before upgrade,
 after upgrade and after restoring the previous database.
 
+Repeating the tests with the same systemd journal capture used on EL10
+gave 1,500/1,500 replies on each Debian guest. Maximum gaps were 40.11 ms
+on Debian 12 and 34.41 ms on Debian 13.
+
 ## Test RPM upgrade and rollback on AlmaLinux 10
 
 Use the same wrapper with an AlmaLinux 10.3 **GenericCloud ext4** image
@@ -167,6 +171,15 @@ uses nearest-rank p50, p95, p99 and p100 (maximum) over all cycles.
 For builds exposing Go metrics, compare RSS with `arca_routerd_go_heap_live_bytes`
 and `arca_routerd_go_goroutines`. Compare live heap samples only after
 `arca_routerd_go_gc_cycles_total` advances: scraping does not force a collection.
+
+Save the unfiltered output of one run using `--seconds` (at least 12 cycles)
+and a build with Go metrics. Run `python3 scripts/churn-report.py churn.log`
+to compare four equal time intervals. Each heap median includes only samples
+where the GC counter advanced since the previous poll. `null` means no fresh
+sample. The report requires consecutive cycles, a lossless traffic summary
+and the final PASS. For an ongoing run add `--partial`; `complete: false`
+means the result is provisional. Check the duration and trends separately:
+completion alone does not establish 24-hour stability.
 
 On Debian 13, a 30-minute run of `97cc416` completed 360 commits with
 `/interfaces` telemetry and 90,100/90,100 ICMP replies (mean RTT 17.799 ms,

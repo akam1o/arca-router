@@ -80,6 +80,8 @@ Debian 13・FRR 10.3・VPP `26.10.0-27~g69027bb09` で v0.20.0 から `1.0.0~dev
 
 Debian 12（カーネル `6.1.0-58-amd64`、FRR 8.4.4、同じ VPP ビルド）でも 1,500/1,500 応答で、最大応答間隔は 59.26 ms でした。`debian-12-generic-amd64.qcow2` と `debian12` 向けパッケージ、Bookworm の依存 DEB を指定します。両試験とも更新前・更新後・旧データベース復元後に新規コミットを確認しました。
 
+EL10 と同じ systemd journal 経由の記録方式で再試験した結果、両ゲストとも 1,500/1,500 応答、最大応答間隔は Debian 12 で 40.11 ms、Debian 13 で 34.41 ms でした。
+
 ## AlmaLinux 10 で RPM の更新と復元を検証する
 
 同じスクリプトに AlmaLinux 10.3 の **GenericCloud ext4** イメージ（ルートは第 4 パーティション）を指定します。[VPP の RPM](../setup-rhel10.md) 4 個を `vpp/` に、追加の依存 RPM を `deps/` に配置します。`frr` と `frr-selinux` を含め、ゲストのパッケージデータベースを基準に依存関係を解決します。配布元の署名とローカルビルドのハッシュを事前に検証してください。
@@ -120,6 +122,8 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 Debian 13 で `97cc416` を 30 分間動かし、`/interfaces` のテレメトリーを取得しながら 360 回コミットしました。ICMP は 90,100/90,100 応答（平均 RTT 17.799 ms、最大 24.354 ms）でした。全 4 区間でファイル記述子の中央値は 20、ソケットは 5 でした。RSS の中央値は第 2 区間の 43,496 KiB から最終区間の 59,192 KiB に増加し、最大 119,416 KiB でした。長期的にメモリ使用量が安定するかは引き続き検証が必要です。
 
 Go の指標を公開するビルドでは、RSS と `arca_routerd_go_heap_live_bytes`、`arca_routerd_go_goroutines` の推移を比較します。メトリクス取得時には GC を強制しないため、ヒープの生存量は `arca_routerd_go_gc_cycles_total` が増えた後の測定値を比較します。
+
+Go 指標のあるビルドで `--seconds` を指定し、12 サイクル以上の試験 1 回分の出力を省略せず保存します。`python3 scripts/churn-report.py churn.log` で経過時間を 4 等分し、前回の取得時から GC 回数が増えたサンプルだけを使って生存ヒープの中央値を求めます。`null` は新しい測定値がない区間です。サイクルの連続性、通信の欠損ゼロ、最後の PASS を確認します。実行中のログには `--partial` を付けます。`complete: false` は暫定値です。24 時間の安定性は実行時間と推移から別途判断してください。
 
 ### 復旧時間を測る
 
