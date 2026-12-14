@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 import urllib.request
+from itertools import pairwise
 from pathlib import Path
 
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
@@ -238,7 +239,7 @@ def client():
     return proc, ns
 
 
-def converge(nodes, version=1):
+def converge(nodes, version=1, *, stable=False):
     end = time.monotonic() + 20
     while True:
         states = [json.loads(exchange(p, "status")) for p in nodes.values()]
@@ -256,7 +257,7 @@ def converge(nodes, version=1):
         ):
             print("converged", states)
             return next(s["id"] for s in states if s["role"] == "master")
-        if time.monotonic() > end:
+        if stable or time.monotonic() > end:
             print(
                 "etcd", Path("etcd.log").read_text().splitlines()[-5:], file=sys.stderr
             )
@@ -320,10 +321,14 @@ for i in itertools.count():
             failed.kill()
             failed.wait(timeout=3)
             backup = converge(nodes, version)
+            status_delay = time.monotonic() - start
             print("failover", backup, packets[-1], run(*ns, "ip", "neigh"))
             wait(lambda: packets[-1][2] == backup, "UDP failover", proc)
             first = next(p for p in packets if p[0] > start and p[2] == backup)
             print("failover_ms", round((first[0] - start) * 1000))
+            print("status_ms", round(status_delay * 1000))
+            assert first[0] - start <= 5, "gateway failover exceeded five seconds"
+            assert status_delay <= 15, "HA status recovery exceeded fifteen seconds"
             updated = int(exchange(nodes[backup], "takeover"))
             assert updated > version
             for phase in ("outage", "rejoin"):
@@ -342,7 +347,7 @@ for i in itertools.count():
                 )
                 end = time.monotonic() + hold
                 while True:
-                    assert converge(nodes, updated) == backup
+                    assert converge(nodes, updated, stable=True) == backup
                     assert time.monotonic() - packets[-1][0] < 1
                     if time.monotonic() >= end:
                         break
@@ -354,6 +359,12 @@ for i in itertools.count():
             seq = {p[1] for p in packets}
             assert len(seq) == len(packets)
             assert all(p[2] == backup for p in packets if p[0] >= first[0])
+            assert all(p[2] == master for p in packets if p[0] < first[0])
+            # Exclude only the transition itself. A later outage shorter than
+            # the status sampling interval must not pass unnoticed.
+            for left, right in pairwise(packets):
+                if right != first:
+                    assert right[1] == left[1] + 1, (left, right)
             assert int(exchange(nodes[backup], "withdraw")) > updated
             for node in nodes.values():
                 assert exchange(node, "removed") == "removed"

@@ -504,6 +504,10 @@ def interruption(node, name):
         )
     )
     assert len(seq) == len(replies) and (name == "vpp" or loss == 0)
+    # Lab objectives include the three-second VPP reconciliation interval.
+    assert ready <= 5, f"{name} readiness exceeded five seconds"
+    if name == "vpp":
+        assert gap <= 5, "VPP reply gap exceeded five seconds"
 
 
 def restarts(root, token, node, daemon, frr, vpp):

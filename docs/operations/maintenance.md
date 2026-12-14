@@ -97,6 +97,12 @@ long-term memory plateau.
 
 ### Measure recovery
 
+Recovery objectives for these isolated virtual links are checked on each
+run. For all three restarts the readiness check must pass within five
+seconds. Routerd and FRR restarts must lose no probes. For VPP the maximum
+reply gap is five seconds, allowing for the three-second reconciliation
+interval. These are lab acceptance limits, not service-level guarantees.
+
 Enable the VPP Linux Netlink plugin and install iperf3 for the TCP test. Use `--throughput` for two sequential ten-second single-stream tests, one per direction. `--restarts` measures the longest gap between consecutive ICMP replies during each independent restart.
 
 ```bash
@@ -156,6 +162,10 @@ fresh ARP resolution and removal of the virtual MAC and ARP filters.
 
 `failover_ms` measures the time until the first numbered UDP packet from
 the surviving router reaches the external LAN. Probes are sent every 50 ms.
+The targets are five seconds for forwarding and fifteen seconds for
+`status_ms` (observed master and healthy synchronization). During both
+observation windows, each status sample must pass and every probe after the
+first recovered packet must arrive in order without gaps or duplicates.
 The bridge suppresses unknown unicast flooding towards the routers so the
 standby cannot receive flooded frames before it advertises the virtual MAC.
 Both ports accept that MAC in VPP; the test relies on switch MAC learning.
