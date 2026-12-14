@@ -267,6 +267,8 @@ AlmaLinux 10.3 で policer を有効にして 3 回実行し、punt の登録順
 
 EL10 標準構成は 3 リーフで計 6 件の punt 処理順検査に合格しました。IPv4・IPv6 とも STN、ACL、policer、Linux CP、redirect、`error-punt` の順で、両系統の合計応答数は 18 → 0 → 18 件でした。起動時には `ioam_plugin.so` が `vxlan6_gpe_rewrite` を解決できないエラーも記録されており、この ACL 試験では IOAM の動作は確認できません。
 
+限定構成 2 種類も各 6 件の punt 処理順検査に合格しました。IPv6 では policer ありの場合は標準構成から STN を除いた順で、policer なしの隔離ビルドでは Linux CP、ACL、redirect、`error-punt` の順でした。各構成で応答数は 18 → 0 → 18 件、破棄数は IPv4・IPv6 各 9 件でした。再検証では標準構成と policer ありの限定構成のように同じライブラリを使う場合も含め、誤った構成指定 6 通りをすべて拒否しました。
+
 VPP の `vnet_config_init` は並べ替えた処理列の末尾を既定の終端にします。修正候補では IPv4・IPv6 の各 punt ACL が対応する redirect より前に来るよう直接指定し、policer への依存をなくします。変更対象は `libvnet` で、出力 ACL プラグインとは異なります。検証時は同じ版の VPP ソースのコピーからビルドし、専用のマウント名前空間だけでライブラリを差し替えます。
 
 修正候補の `libvnet` では、policer なしの限定構成で 3 リーフを 3 回検証し、punt の登録順 18 件と出力 ACL の状態 54 件がすべて合格しました。遮断と復元、既存 ACL の保持も確認しました。arca-router の配布パッケージにはこの修正を含みません。

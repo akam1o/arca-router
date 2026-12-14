@@ -411,6 +411,13 @@ redirect and `error-punt`. Dual-stack replies were 18 → 0 → 18.
 Startup also reported that `ioam_plugin.so` could not resolve
 `vxlan6_gpe_rewrite`. The ACL result does not verify IOAM support.
 
+The two reduced profiles also passed all six punt checks each. With
+policer, the IPv6 order matched the standard profile except for STN.
+Without policer, the private build registered Linux CP, ACL, redirect,
+then `error-punt`. Each profile returned 18 → 0 → 18 replies and counted
+nine discards per family. Replay rejected all six wrong profile selections,
+including the two that used the correct library but the wrong plugin set.
+
 With the [private EL10 `libvnet` build](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate),
 the same profile without policer passed three runs across three leaves
 (18 punt order and 54 egress state checks). This patch is not part of
