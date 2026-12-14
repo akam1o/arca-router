@@ -346,6 +346,17 @@ If any probe summary is present, replay checks all phases on all three
 leaves even without the flag. Older logs without summaries cannot pass
 `--require-probes`.
 
+To distinguish installed and private libraries, add
+`--libvnet /usr/lib64/libvnet.so.26.10.0` to `irb-lab.py --ethernet`
+on EL10 (Python 3.11 or later). Before traffic, each leaf compares the
+open file's device and inode with the executable `libvnet` mapping in
+its VPP process's `/proc/PID/maps`, then hashes that file. The option
+does not load or replace a library. Pass `--expect-libvnet-sha256 "$digest"`
+to `ethernet-report.py` with the expected lowercase SHA256 from the
+build being tested. Replay requires one matching digest per leaf.
+A checksum printed by the launcher alone is insufficient. This
+identifies the mapped file, not the entire RPM or plugin set.
+
 On AlmaLinux 10.3, `--require-probes` passed on all nine leaves across
 three runs: standard TAP and reduced with policer using the installed
 library, then reduced without policer using the private patched library.

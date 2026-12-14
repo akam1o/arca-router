@@ -1,6 +1,9 @@
 """Exercise the output ACL replay gate without VPP or root access."""
 
+import hashlib
+import os
 import runpy
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -33,6 +36,48 @@ def log():
 
 
 class EthernetReplay(unittest.TestCase):
+    def test_library_identity_matches_executable_mapping_not_just_path(self):
+        check = runpy.run_path(
+            str(Path(__file__).resolve().parents[1] / "scripts/irb-lab.py")
+        )["mapped_libvnet_digest"]
+        with tempfile.TemporaryDirectory() as tmp:
+            library = Path(tmp) / "libvnet.so.26"
+            library.write_bytes(b"candidate")
+            st = library.stat()
+            dev = f"{os.major(st.st_dev):x}:{os.minor(st.st_dev):x}"
+            mapping = f"1000-2000 r-xp 0000 {dev} {st.st_ino} /usr/lib64/libvnet.so.26"
+            self.assertEqual(
+                check(library, mapping), hashlib.sha256(b"candidate").hexdigest()
+            )
+            other = mapping.replace(f" {st.st_ino} ", f" {st.st_ino + 1} ")
+            for invalid in (
+                other,
+                mapping.replace("r-xp", "r--p"),
+                mapping + "\n" + other,
+            ):
+                with self.assertRaises(RuntimeError):
+                    check(library, invalid)
+
+    def test_mapped_digest_must_agree_on_all_leaves(self):
+        digest = "a" * 64
+        lines = [f"leaf{i} mapped libvnet sha256: {digest}" for i in (1, 2, 3)] + list(
+            log()
+        )
+        self.assertEqual(
+            replay(lines, expected_digest=digest)["leaf1"]["libvnet_sha256"], digest
+        )
+        for bad in (
+            lines[1:],
+            lines[:1] + lines,
+            lines[1:] + lines[:1],
+            [lines[0].replace(digest, "b" * 64)] + lines[1:],
+        ):
+            with self.assertRaises(ValueError):
+                replay(bad)
+        for bad in (lines, log()):
+            with self.assertRaises(ValueError):
+                replay(bad, expected_digest="c" * 64)
+
     def test_dual_stack_probes_follow_feature_state_on_every_leaf(self):
         with self.assertRaises(ValueError):
             replay(log(), require_probes=True)

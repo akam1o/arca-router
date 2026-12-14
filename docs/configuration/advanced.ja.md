@@ -246,6 +246,8 @@ sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet >ethernet.log 2>&1
 
 `--require-probes` を追加すると、同じ出力 TAP で出力 ACL の適用前・適用中・ロールバック後の転送を再検証します。各リーフから各段階で `198.51.100.2` と `2001:db8:2::2` にそれぞれ 3 回 ping を送り、宛先ごとに 3 → 0 → 3 件の応答を要求します。`probe_replies` はリーフごとの両アドレスファミリーの合計（6 → 0 → 6 件）です。応答記録が 1 件でもあれば、指定を省略しても全 3 リーフの全段階を検査します。応答記録のない旧ログは `--require-probes` では不合格です。
 
+EL10 で既存ライブラリと隔離した修正候補を区別するには、`irb-lab.py --ethernet` に `--libvnet /usr/lib64/libvnet.so.26.10.0` を追加します（Python 3.11 以降）。通信前に各リーフで、開いたファイルのデバイス番号と inode を VPP の `/proc/PID/maps` にある `libvnet` の実行可能なマッピングと照合し、そのファイルのハッシュを記録します。この指定でライブラリを読み込んだり置換したりはしません。再検証では対象ビルドの SHA256 を小文字で `ethernet-report.py` に `--expect-libvnet-sha256 "$digest"` として渡します。各リーフで一致する記録を 1 件ずつ要求し、起動元が出力したハッシュだけでは合格しません。識別対象はマッピングされたファイルであり、RPM 全体やプラグイン構成は含みません。
+
 AlmaLinux 10.3 では、既存ライブラリの標準 TAP 構成と policer ありの限定構成、隔離した修正候補ライブラリの policer なしの限定構成で、計 9 リーフすべてが `--require-probes` に合格しました。各構成の応答は出力 ACL 適用前が 18/18 件、遮断中が 0/18 件、復元後が 18/18 件でした。破棄カウンターは各構成で IPv4・IPv6 各 9 件増加し、復元後に消去されました。修正候補ライブラリの結果は配布 RPM の検証には含めません。
 
 比較試験では 2 行目に `--reduced-ethernet` を追加します。この構成はプラグインを既定で無効にし、ping、AF_PACKET、VXLAN、TAP、Linux CP、ACL、LACP、policer を有効にします。送信前に `vppctl show features` の `ip4-punt` と `ip6-punt` で、ACL、policer、redirect の順に並び、末尾が `error-punt` であることを検査します。登録順の確認であり、帯域制限は設定しません。運用環境では標準構成を使ってください。

@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import fcntl
+import hashlib
 import os
 import runpy
 import subprocess as sp
@@ -45,6 +46,24 @@ def check_punt_order(features, *, policer=True):
         print(f"{arc}: {' '.join(nodes)}", flush=True)
 
 
+def mapped_libvnet_digest(library, maps):
+    """Match the open library to VPP's executable file mapping before hashing."""
+    with library.open("rb") as stream:
+        stat = os.fstat(stream.fileno())
+        identity = (os.major(stat.st_dev), os.minor(stat.st_dev), stat.st_ino)
+        mapped = set()
+        for line in maps.splitlines():
+            fields = line.split(maxsplit=5)
+            if len(fields) != 6 or "x" not in fields[1]:
+                continue
+            if Path(fields[5]).name.startswith("libvnet.so"):
+                major, minor = fields[3].split(":")
+                mapped.add((int(major, 16), int(minor, 16), int(fields[4])))
+        if mapped != {identity}:
+            raise RuntimeError("expected one matching executable libvnet mapping")
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
 def leaf(binary, index):
     for path in ("/run/vpp", "/run/frr", "/run/netns"):
         run("mount", "-t", "tmpfs", "tmpfs", path)
@@ -78,6 +97,9 @@ plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so
             if vpp.poll() is not None or time.monotonic() > limit:
                 raise RuntimeError("private VPP did not start")
             time.sleep(0.1)
+        if library := os.environ.get("ARCA_LAB_LIBVNET"):
+            digest = mapped_libvnet_digest(Path(library), Path(f"/proc/{vpp.pid}/maps").read_text())
+            print(f"mapped libvnet sha256: {digest}", flush=True)
         if reduced:
             check_punt_order(sp.check_output(["vppctl", "show", "features"], text=True),
                              policer=policer)
@@ -148,6 +170,7 @@ if __name__ == "__main__":
     parser.add_argument("--cycles", type=int, default=1, help="dual-stack Type 5 withdrawal/restore cycles")
     parser.add_argument("--mobility", action="store_true")
     parser.add_argument("--ethernet", action="store_true", help="run routed VLAN, LACP and filter tests instead of EVPN")
+    parser.add_argument("--libvnet", type=Path, help="verify and hash the libvnet mapped by each Ethernet leaf")
     parser.add_argument("--reduced-ethernet", action="store_true",
                         help="with --ethernet, test the reduced plugin set plus policer")
     parser.add_argument("--without-policer", action="store_true",
@@ -156,6 +179,9 @@ if __name__ == "__main__":
     parser.add_argument("--htb", action="store_true", help="measure competing AF_PACKET flows")
     parser.add_argument("--trunk", action="store_true", help="share a TAP between 802.1Q and QinQ access circuits")
     args = parser.parse_args()
+    if args.libvnet and not args.ethernet:
+        parser.error("--libvnet requires --ethernet")
+    os.environ["ARCA_LAB_LIBVNET"] = str(args.libvnet.absolute()) if args.libvnet else ""
     if args.without_policer and not args.reduced_ethernet:
         parser.error("--without-policer requires --reduced-ethernet")
     os.environ["ARCA_WITHOUT_POLICER"] = str(int(args.without_policer))

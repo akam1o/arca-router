@@ -16,13 +16,19 @@ FEATURE = re.compile(
 COUNTER = re.compile(r"(\S+) output/(inet6?)/OUT/probe discard hits: (\d+) -> (\d+)")
 
 
-def check_leaf(lines, punt, probes):
+def check_leaf(lines, punt, probes, expected_digest):
     events = []
     taps = set()
     hits = {}
     arcs = []
+    digest = None
     for line in lines:
-        if punt and line.startswith(("ip4-punt:", "ip6-punt:")):
+        if line.startswith("mapped libvnet"):
+            match = re.fullmatch(r"mapped libvnet sha256: ([0-9a-f]{64})", line)
+            if not match or digest or events or arcs:
+                raise ValueError("invalid, repeated or late libvnet digest")
+            digest = match[1]
+        elif punt and line.startswith(("ip4-punt:", "ip6-punt:")):
             if events:
                 raise ValueError("punt order recorded after test start")
             arc, _, nodes = line.partition(":")
@@ -88,6 +94,10 @@ def check_leaf(lines, punt, probes):
     ]:
         raise ValueError(f"incomplete or inconsistent output ACL evidence: {events}")
     result = {"tap": taps.pop(), "feature_checks": 6, "discard_hits": hits}
+    if expected_digest is not None and digest != expected_digest:
+        raise ValueError("missing or unexpected mapped libvnet digest")
+    if digest:
+        result["libvnet_sha256"] = digest
     if probes:
         result["probe_replies"] = {"baseline": 6, "blocked": 0, "restored": 6}
     if punt:
@@ -97,7 +107,7 @@ def check_leaf(lines, punt, probes):
     return result
 
 
-def replay(lines, *, punt=None, require_probes=False):
+def replay(lines, *, punt=None, require_probes=False, expected_digest=None):
     leaves = {f"leaf{i}": [] for i in range(1, 4)}
     for line in lines:
         name, _, text = line.partition(" ")
@@ -108,15 +118,21 @@ def replay(lines, *, punt=None, require_probes=False):
     results = {}
     for name, output in leaves.items():
         try:
-            results[name] = check_leaf(output, punt, require_probes)
+            results[name] = check_leaf(output, punt, require_probes, expected_digest)
         except (ValueError, RuntimeError) as exc:
             raise ValueError(f"{name}: {exc}") from exc
+    if len({result.get("libvnet_sha256") for result in results.values()}) != 1:
+        raise ValueError("inconsistent libvnet digests across leaves")
     return results
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument(
+        "--expect-libvnet-sha256",
+        help="require the same expected mapped library SHA256 on all leaves",
+    )
     parser.add_argument(
         "--require-probes",
         action="store_true",
@@ -131,7 +147,10 @@ if __name__ == "__main__":
     try:
         with args.log.open() as stream:
             results = replay(
-                stream, punt=args.require_punt_order, require_probes=args.require_probes
+                stream,
+                punt=args.require_punt_order,
+                require_probes=args.require_probes,
+                expected_digest=args.expect_libvnet_sha256,
             )
             print(json.dumps(results, indent=2))
     except (OSError, ValueError) as exc:
