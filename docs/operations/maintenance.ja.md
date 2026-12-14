@@ -83,6 +83,8 @@ python3 scripts/verify-release.py v0.20.0 --pr 28
 
 対象の正式版タグとマージ済み PR 番号を指定します。注釈付きタグ、マージコミット、正式公開状態を確認し、5 パッケージと `SHA256SUMS` を一時ディレクトリにダウンロードします。GitHub が記録したサイズ・ダイジェストと照合し、さらに全 5 件の SHA256 が一覧と一致することを確認します。出力を作業記録に保存し、実際に導入するファイルも同じハッシュと照合してください。
 
+<a id="test-debian-package-scripts-and-systemd"></a>
+
 ## Debian のパッケージスクリプトと systemd を検証する
 
 KVM を利用できる Linux ホストに `qemu-system-x86_64`、`qemu-img`、`genisoimage` を用意します。Debian 13 の **generic** クラウドイメージとパッケージを検証し、各パターンが 1 ファイルだけに一致するディレクトリを指定します。
@@ -136,6 +138,8 @@ bash scripts/package-upgrade-guest.sh "$lab"/AlmaLinux-10-GenericCloud-ext4-*.qc
 AlmaLinux 10.3（`6.12.0-264.24.1.el10_3.x86_64`、FRR 10.6.1、VPP `26.10.0-28~gfc97036`）で v0.20.0 から `1.0.0~dev-1.el10`（`d52c2bb`）への更新と復元を通して 4,500/4,500 応答、最大応答間隔は 390.72 ms でした。全 3 段階で SELinux は enforcing、LCP 2 ペアは整合し、CLI からホスト名の変更をコミットできました。
 
 `d38d4c0` では Debian と同じ設定復元・上書き拒否の試験にも合格し、4,500/4,500 応答、最大応答間隔は 129.97 ms でした。
+
+<a id="rehearse-a-binary-upgrade-under-traffic"></a>
 
 ## 通信中のバイナリ更新を予行する
 
@@ -198,6 +202,8 @@ Debian 13 では Prometheus の 2,880 件がログと一致しました。管理
 
 AlmaLinux の設定変更試験の前に routerd、FRR、VPP を個別に再起動し、準備完了までそれぞれ 288、177、1,312 ms でした。routerd と FRR は欠損ゼロ、VPP は連続する応答の間に 60 件欠損し、最大応答間隔は 1,279.92 ms でした。これらは再起動時の応答原本と管理 API 別のバージョン記録を追加する前のコンソール集計です。24 時間のリーク検証は未完了です。
 
+<a id="measure-recovery"></a>
+
 ### 復旧時間を測る
 
 隔離した仮想リンクでの復旧目標を実行ごとに判定します。3 種類の再起動とも 5 秒以内に準備完了を確認し、arca-routerd と FRR の再起動では欠損ゼロを求めます。VPP は 3 秒間隔の再照合を考慮し、最大応答間隔を 5 秒以内とします。これはラボの合格条件であり、サービス水準の保証値ではありません。
@@ -246,6 +252,8 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
   --evidence-dir "$lab/run-01" --package-dir "$lab/dev"
 ```
 
+<a id="test-static-route-scale"></a>
+
 ### 静的経路数を増やして測る
 
 `--throughput --restarts` を `--routes 1000` に置き換えると、同じネクストホップを使う IPv4 ホスト経路を一括追加・撤回します。zebra と VPP の全対象プレフィックスを照合し、先頭・中間・末尾の宛先について撤回前後の疎通を確認します。`converged_ms` にはコミットとテーブル読み出しの時間を含みます。
@@ -254,7 +262,9 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 
 再検証するには `--evidence-dir "$lab/scale-01"` を追加し、コンソール出力を `scale.log` に保存します。指定先には両テーブルの圧縮記録、単調時計の時刻、6 件の ping ログが残ります。記録の圧縮時間と疎通確認の時間は収束時間に含めません。
 
-既定では両 CE の隣接情報を VPP と Linux の LCP インターフェースに固定します。両方の隣接表は `routes-{add,withdraw}-neighbors.txt` に保存します。Debian 12 で VPP 側だけに固定した試験では Netlink ソケットエラーが発生し、zebra には全件導入されていても VPP の 10,000 経路すべてが ARP 未解決で不合格となりました。Linux 側にも同じ隣接情報を設定した `5bdc578` の試験では追加 9,969 ms、撤回 3,946 ms で収束しました。
+既定では両 CE の隣接情報を VPP と Linux の LCP インターフェースに固定します。`routes-{add,withdraw}-neighbors.txt` から両 CE の IP、MAC、ポートと固定フラグを照合します。`--require-pinned-baseline` を付けると `routes-{add,withdraw}-before.txt` でも同じ対応を必須とします。旧形式は変更後の隣接表のみ保存しており、`verified_pinned_baseline: false` と表示します。
+
+Debian 12 で VPP 側だけに固定した試験では Netlink ソケットエラーが発生し、zebra には全件導入されていても VPP の 10,000 経路すべてが ARP 未解決で不合格となりました。Linux 側にも同じ隣接情報を設定した `5bdc578` の試験では追加 9,969 ms、撤回 3,946 ms で収束しました。
 
 再試験では Netlink エラーが再発しましたが、固定した隣接情報で追加 9,964 ms、撤回 4,004 ms と両方の検証に合格しました。
 

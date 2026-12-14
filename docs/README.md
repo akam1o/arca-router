@@ -27,6 +27,7 @@ Choose a task below. Start with a dedicated management interface and keep it sep
 
 ## Operations
 
+- [v1.0 validation results](operations/readiness.md)
 - [CLI, backup, restore and upgrade](operations/maintenance.md)
 - [Compatibility and upgrade requirements](compatibility.md)
 - [Troubleshoot by symptom](operations/troubleshooting.md)

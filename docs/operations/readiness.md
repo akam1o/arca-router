@@ -1,0 +1,57 @@
+# v1.0 validation results
+
+English | [日本語](readiness.ja.md)
+
+**Open: 24-hour resource check.** The development builds completed
+[four hours of configuration changes](maintenance.md#four-hour-configuration-churn)
+on each OS: 2,880 commits and 720,100/720,100 ICMP replies per run.
+Separate runs cannot establish continuous 24-hour stability.
+
+## Scale and recovery
+
+These measurements use `5bdc578`, VPP 26.10 and virtual AF_PACKET links.
+Times are in milliseconds. Each column describes one lab platform.
+
+| Measurement | Debian 12 | Debian 13 | AlmaLinux 10.3 |
+| --- | ---: | ---: | ---: |
+| FRR | 8.4.4 | 10.3 | 10.6.1 |
+| 10,000 routes, pinned ARP: add / withdraw | 9,969 / 3,946 | 14,228 / 4,666 | 13,115 / 4,782 |
+| 10,000 routes, dynamic ARP: add / withdraw | 9,655 / 3,456 | 13,479 / 4,604 | 14,713 / 4,801 |
+| Restart readiness: routerd / FRR / VPP | 523 / 79 / 1,281 | 339 / 178 / 1,181 | 232 / 176 / 1,307 |
+| VPP restart: maximum ICMP gap / missing probes | 1,263.96 / 52 | 1,220.00 / 50 | 1,277.94 / 60 |
+| HA: forwarding / healthy master | 2,805 / 3,013 | 3,120 / 3,519 | 2,999 / 3,523 |
+| HA: UDP received / missing at takeover | 24,041 / 55 | 24,055 / 62 | 24,076 / 59 |
+
+- [Static routes](maintenance.md#test-static-route-scale): 10,000 IPv4 `/32`s via one next hop was the largest batch tested. Every zebra and VPP entry was checked. Nine probes across three destinations succeeded after convergence and none after withdrawal. Dynamic ARP cost two initial probes on every OS and two more during relearning on Debian 12. The pinned runs retained final neighbor tables only.
+- [Independent restarts](maintenance.md#measure-recovery): each component must be ready in five seconds. Routerd and FRR lost no probes as required. The maximum VPP reply gap must stay within five seconds. These tests use connected networks; routing protocol convergence is separate.
+- [IPv4 VRRP](maintenance.md#test-ipv4-gateway-failover): allow five seconds for forwarding and fifteen for healthy master status. No further sequence gaps, reversals or duplicates occurred during ten minutes of outage and ten minutes after rejoin. Tests use one etcd member and one-way UDP; quorum loss, partitions and the return path are outside scope.
+
+## Upgrade decision
+
+The [compatibility policy](../compatibility.md#compatibility-guarantees)
+covers documented `set` syntax and NETCONF configuration XML within v1.x.
+Run `arca check upgrade` with the target CLI. Keep a matching package and
+database backup. The [package rollback tests](maintenance.md#test-debian-package-scripts-and-systemd)
+started from v0.20.0 on the three platforms above. Ubuntu 24.04 and EL9
+also receive packages but are outside this validation matrix.
+
+For EL10 IPv6 output ACLs, use the [tested plugin configuration](../compatibility.md#ethernet-lab-v0140-candidate).
+Use the [physical NIC checklist](../physical-nic-lab.md) for IPFIX congestion and native traffic management.
+
+For the remaining full-day test, use one candidate build and one
+[isolated lab](maintenance.md#rehearse-a-binary-upgrade-under-traffic).
+Save the console and evidence directory from `--seconds 86400`. Verify the
+package independently, then replay with Python 3.11+:
+
+```bash
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/readiness-lab.py "$lab/dev" --seconds 86400 \
+  --evidence-dir "$lab/run-01" >"$lab/churn.log" 2>&1
+sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
+  --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf
+```
+
+Review the post-warm-up medians for RSS, live heap after GC, descriptors,
+sockets and goroutines. Investigate persistent growth and missing GC samples
+before sign-off. A successful replay verifies coverage and consistency;
+it does not decide whether a leak exists.

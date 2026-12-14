@@ -950,6 +950,21 @@ def dynamic_neighbors(text):
     )
 
 
+def pinned_neighbors(text):
+    # Each CE must have the same permanent mapping in Linux and VPP.
+    rows = [line.split() for line in text.splitlines()]
+    for i in (1, 2):
+        ip = f"10.42.{i}.2"
+        mac = f"02:00:00:00:00:0{i}"
+        linux = [row for row in rows if row and row[0] == ip]
+        vpp = [row[1:] for row in rows if len(row) > 1 and row[1] == ip]
+        if linux != [[ip, "dev", f"ge0-0-{i - 1}", "lladdr", mac, "PERMANENT"]]:
+            return False
+        if vpp != [[ip, "S", mac, f"host-link{i}"]]:
+            return False
+    return True
+
+
 def pin_lcp_neighbors():
     # Linux Netlink can rebuild VPP state from the kernel during a burst.
     # Mirror the lab's static CE neighbors on the LCP interfaces as well.
@@ -1029,12 +1044,12 @@ def route_scale(nodes, token, daemon, count, evidence, dynamic=False):
         for prefix in sorted(prefixes)
     )
     for action, extra in (("add", config), ("withdraw", "")):
-        if dynamic:
-            baseline = neighbor_tables()
-            if evidence:
-                (evidence / f"routes-{action}-before.txt").write_text(baseline)
-            if not dynamic_neighbors(baseline):
-                raise ValueError(f"{action}: missing baseline dynamic neighbors")
+        baseline = neighbor_tables()
+        if evidence:
+            (evidence / f"routes-{action}-before.txt").write_text(baseline)
+        check_neighbors = dynamic_neighbors if dynamic else pinned_neighbors
+        if not check_neighbors(baseline):
+            raise ValueError(f"{action}: invalid baseline CE neighbors")
         start = time.monotonic()
         commit(token, "routes-" + action, extra)
         committed = time.monotonic()
@@ -1050,13 +1065,14 @@ def route_scale(nodes, token, daemon, count, evidence, dynamic=False):
             )
         finally:
             finished = time.monotonic()
+            final = neighbor_tables()
             if evidence:
                 snapshot.update(start=start, committed=committed, finished=finished)
                 with gzip.open(evidence / f"routes-{action}.json.gz", "wt") as stream:
                     json.dump(snapshot, stream)
-                (evidence / f"routes-{action}-neighbors.txt").write_text(
-                    neighbor_tables()
-                )
+                (evidence / f"routes-{action}-neighbors.txt").write_text(final)
+        if not check_neighbors(final):
+            raise ValueError(f"{action}: invalid final CE neighbors")
         print(
             json.dumps(
                 {

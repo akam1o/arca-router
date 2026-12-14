@@ -462,7 +462,10 @@ snapshots, monotonic times and the six ping logs. Snapshot compression
 and traffic probes are outside the reported convergence interval.
 
 By default the scale lab pins both CE neighbors in VPP and on the Linux LCP
-interfaces. Inspect `routes-{add,withdraw}-neighbors.txt` for both tables.
+interfaces. Replay checks both CE addresses, MACs, ports and static flags in
+`routes-{add,withdraw}-neighbors.txt`. Add `--require-pinned-baseline` to
+require the same mappings in `routes-{add,withdraw}-before.txt`. Older
+pinned runs only saved final tables (`verified_pinned_baseline: false`).
 On Debian 12 with VPP-only static neighbors, a Netlink socket error
 coincided with all 10,000 VPP routes pointing to unresolved ARP despite
 complete zebra installation. The lab rejected that run. With matching

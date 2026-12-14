@@ -38,7 +38,7 @@ def arp_replay(directory, action):
     }
 
 
-def replay(directory, lines):
+def replay(directory, lines, require_pinned_baseline=False):
     records = []
     complete = False
     for line in lines:
@@ -53,6 +53,8 @@ def replay(directory, lines):
     options.add_argument("--routes", required=True, type=int)
     options.add_argument("--dynamic-arp", action="store_true")
     settings = options.parse_known_args(args)[0]
+    if require_pinned_baseline and settings.dynamic_arp:
+        raise ValueError("expected a pinned run, got dynamic ARP")
     count = settings.routes
     prefixes, probes = lab["route_batch"](count)
     previous = 0
@@ -72,6 +74,17 @@ def replay(directory, lines):
         added = action == "add"
         if settings.dynamic_arp:
             record["arp"] = arp_replay(directory, action)
+        else:
+            before = directory / f"routes-{action}-before.txt"
+            final = directory / f"routes-{action}-neighbors.txt"
+            if not lab["pinned_neighbors"](final.read_text()):
+                raise ValueError(f"{action}: invalid pinned CE neighbors")
+            # Older pinned runs only captured the final tables.
+            record["verified_pinned_baseline"] = before.exists()
+            if (
+                require_pinned_baseline or record["verified_pinned_baseline"]
+            ) and not lab["pinned_neighbors"](before.read_text()):
+                raise ValueError(f"{action}: invalid baseline pinned CE neighbors")
         if not lab["routes_match"](
             data["rib"], data["fib"], prefixes if added else set()
         ):
@@ -86,9 +99,19 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
+    parser.add_argument(
+        "--require-pinned-baseline",
+        action="store_true",
+        help="require pinned Linux and VPP neighbors before and after both changes",
+    )
     args = parser.parse_args()
     try:
         with args.log.open() as stream:
-            print(json.dumps(replay(args.evidence_dir, stream), indent=2))
+            print(
+                json.dumps(
+                    replay(args.evidence_dir, stream, args.require_pinned_baseline),
+                    indent=2,
+                )
+            )
     except (OSError, EOFError, ValueError, KeyError, TypeError, OverflowError) as exc:
         parser.error(str(exc))

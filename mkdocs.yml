@@ -52,6 +52,7 @@ nav:
       - policy-options-guide.md
       - config-precedence.md
   - Operations:
+      - operations/readiness.md
       - operations/maintenance.md
       - operations/troubleshooting.md
       - compatibility.md

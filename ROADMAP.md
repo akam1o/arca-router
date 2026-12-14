@@ -14,12 +14,13 @@ released features and fixes.
 
 ### v1.0.0 - Production Readiness
 
-- **Release criteria:** Document tested scale limits, recovery objectives,
-  compatibility guarantees and known limitations with reproducible results.
+- **Release criteria:** Review the [validation results](docs/operations/readiness.md)
+  against the final candidate and record any remaining limitations.
 
 ## Outstanding validation
 
-- Run 24-hour resource leak checks with
-  CLI, NETCONF, Web/NMS and telemetry traffic.
+- Complete a continuous 24-hour resource leak check
+  with CLI, NETCONF, Web/NMS and telemetry traffic on a candidate build.
+  Review post-warm-up growth and attach the evidence.
 - Recheck NETCONF XPath interoperability when client libraries or query
   safety limits change.
