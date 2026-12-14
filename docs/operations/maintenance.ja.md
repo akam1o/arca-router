@@ -288,6 +288,19 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 
 別の試行で `--check-netlink-loss --evidence-dir "$lab/loss-01"` を指定すると、使い捨ての VPP だけを一時停止し、テーブル 4242 の更新で小さな受信キューをあふれさせます。ソケット交換後にカーネルの欠損数と CLI・Prometheus を照合し、転送復旧を確認します。デーモンは VPP に現在のソケットを問い合わせる前に、前回の inode のカウンターを読み取ります。1 秒の観測間隔内で欠損と交換が続くと見逃す場合があるため、独立した交換回数も確認します。
 
+### IPv4・IPv6 BGP の経路数試験
+
+静的経路試験と同じ Debian 検証環境、展開済みパッケージ、依存ツールを使用します。隔離した FRR・VPP・arca-routerd と疑似 CE の eBGP 2 セッションを起動します。各アドレスファミリーで同じ CE の 2 個のネクストホップアドレスに交互にホスト経路を割り当てます（同一 MAC、ECMP なし）。
+
+```bash
+sudo timeout 300 unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100 1000 10000 \
+  --evidence-dir "$lab/bgp-01" >"$lab/bgp-01.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --evidence-dir "$lab/bgp-01"
+```
+
+指定値は **IPv4・IPv6 それぞれの累計経路数** です。最後に全経路を撤回します。再検証では両バイナリのハッシュ、全試験経路の zebra 選択状態・Linux BGP 経路・VPP の転送先 MAC、代表宛先への疎通、Netlink 欠損とソケット交換を確認します。既存の CE アドレスへの連続 ping は全変更をまたぎ、応答間の連番欠損がなく、終了時の未応答は各系統 1 件までとします。`verified_ms` は UPDATE 送信、ポーリング、3 表の取得・照合を含む収束時間の上限です。RSS は各段階の値（KiB）で、最大値ではありません。標準では起動時の実効バッファを観測します。`--netlink-buffer 4m` または `8m` は隔離ソケットへの強制要求です。毎回新しいディレクトリを使い、標準設定と分けて記録します。
+
 <a id="test-static-route-scale"></a>
 
 ### 静的経路数を増やして測る

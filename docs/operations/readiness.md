@@ -54,6 +54,25 @@ Times are in milliseconds. Each column describes one lab platform.
 - [Independent restarts](maintenance.md#measure-recovery): each component must be ready in five seconds. Routerd and FRR lost no probes as required. The maximum VPP reply gap must stay within five seconds. These tests use connected networks; routing protocol convergence is separate.
 - [IPv4 VRRP](maintenance.md#test-ipv4-gateway-failover): allow five seconds for forwarding and fifteen for healthy master status. No further sequence gaps, reversals or duplicates occurred during ten minutes of outage and ten minutes after rejoin. Tests use one etcd member and one-way UDP; quorum loss, partitions and the return path are outside scope.
 
+## Dual-stack BGP scale on Debian 12
+
+The [isolated eBGP test](maintenance.md#test-dual-stack-bgp-route-scale)
+on `f0926cc` used two next-hop addresses per family on one CE. Counts
+are per family. Times include table verification. RSS is shown at the
+largest verified stage, in KiB (VPP / routerd / zebra / bgpd).
+
+| Effective receive buffer | Stages | Final add / full withdrawal (ms) | RSS (KiB) | IPv4 / IPv6 replies |
+| --- | --- | ---: | --- | --- |
+| 8 MiB at startup | 100 → 1k → 10k | 2,375 / 956 | 475576 / 101600 / 28364 / 32788 | 174/174 · 174/174 |
+| 8 MiB forced on socket | 100 → 1k → 10k → 15k → 20k | 4,676 / 1,708 | 484340 / 99572 / 38776 / 44808 | 401/402 · 402/403 |
+
+Both runs passed replay with no sequence gaps; the forced run had one
+unanswered final request per family. The startup run included snapshot
+compression in its timing. A separate jump from 10k to 25k per family
+with the startup buffer triggered a Netlink polling error and left an
+unresolved adjacency. That run failed. Neither the 20k comparison nor
+the failed 25k run establishes a deployment limit.
+
 ## Route diagnostics on Debian 12
 
 With `f0926cc`, adding `10.42.2.99/32` only in VPP left zebra and Linux

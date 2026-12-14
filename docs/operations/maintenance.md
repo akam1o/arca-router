@@ -529,6 +529,32 @@ after recovery. The daemon reads the previous inode before asking VPP for
 the current one. A drop followed by replacement between one-second samples
 can still be missed; inspect the independent replacement count too.
 
+### Test dual-stack BGP route scale
+
+Use the same isolated Debian host, extracted package and prerequisites
+as the static route lab. The test starts private FRR, VPP and arca-routerd
+processes and two eBGP sessions on a synthetic CE. Each family alternates
+host routes between two next-hop addresses on that CE (one MAC, no ECMP).
+
+```bash
+sudo timeout 300 unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100 1000 10000 \
+  --evidence-dir "$lab/bgp-01" >"$lab/bgp-01.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --evidence-dir "$lab/bgp-01"
+```
+
+Levels are cumulative **per family**. Both sessions withdraw everything at
+the end. Replay checks the two binary hashes, selected zebra routes, Linux
+BGP routes and VPP rewrites for every test prefix, representative forwarded
+pings, Netlink drops and socket identity. Continuous pings to the existing
+CE addresses must span all changes with no missing sequence numbers between
+replies. One unanswered final request per family is allowed at shutdown.
+`verified_ms` includes UPDATE transmission, polling and reading and checking
+all three tables; it bounds convergence from above. RSS is a snapshot in
+KiB, not peak memory. The default observes the actual startup buffer.
+`--netlink-buffer 4m` or `8m` forces a request on the private socket only;
+record these comparisons separately and use a fresh directory each time.
+
 ### Test static route scale
 
 Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a batch of IPv4 host routes through a single next hop. The lab compares all prefixes in zebra, Linux and VPP, then probes the first, middle and last addresses before and after withdrawal. `converged_ms` includes the commit and table reads.

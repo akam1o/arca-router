@@ -1,0 +1,91 @@
+"""Check that dual-stack replay rejects wrong hops and incomplete withdrawals."""
+
+import json
+import runpy
+import unittest
+from pathlib import Path
+
+lab = runpy.run_path(
+    str(Path(__file__).resolve().parents[1] / "scripts/bgp-scale-lab.py")
+)
+
+
+def snapshot(family):
+    rib, kernel = {}, []
+    bits = 32 if family == 4 else 128
+    rewrite = "020000000002020000000102" + ("0800" if family == 4 else "86dd")
+    fib = "10.42.2.0/24\n" if family == 4 else "2001:db8:2::/64\n"
+    for i in range(2):
+        dst = str(lab["destination"](family, i))
+        hop = lab["edge"](family, 2 + i)
+        key = f"{dst}/{bits}"
+        rib[key] = [
+            {
+                "selected": True,
+                "installed": True,
+                "protocol": "bgp",
+                "nexthops": [
+                    {"ip": hop, "interfaceName": "ge0-0-1", "active": True, "fib": True}
+                ],
+            }
+        ]
+        kernel.append({"dst": dst, "gateway": hop, "dev": "ge0-0-1"})
+        fib += f"{key}\n  buckets:1 uRPF:1\n  ipv{family} via {hop} host-link2: mtu:1500 {rewrite}\n"
+    return {"zebra": json.dumps(rib), "linux": json.dumps(kernel), "vpp": fib}
+
+
+class BGPScale(unittest.TestCase):
+    def test_each_next_hop_must_match_in_all_three_tables(self):
+        for family in (4, 6):
+            data = snapshot(family)
+            lab["verify"](data, family, 2)
+            for table in data:
+                with self.subTest(family=family, table=table):
+                    wrong = data[table].replace(
+                        lab["edge"](family, 3), lab["edge"](family, 2)
+                    )
+                    with self.assertRaises(ValueError):
+                        lab["verify"]({**data, table: wrong}, family, 2)
+            with self.assertRaises(ValueError):
+                lab["verify"]({**data, "linux": "[]", "zebra": "{}"}, family, 0)
+
+    def test_partial_update_then_full_withdrawal(self):
+        for family in (4, 6):
+            added = list(lab["updates"](family, 101, 1000))
+            removed = list(lab["updates"](family, 1000, 0))
+            self.assertTrue(all(len(msg) + 19 <= 4096 for msg in added + removed))
+            for messages, count in ((added, 899), (removed, 1000)):
+                # All routes are host routes. Decode the NLRI independently
+                # of the sender's batching and parity choice.
+                addresses = []
+                for msg in messages:
+                    withdrawn = int.from_bytes(msg[:2], "big")
+                    pos = 2 + withdrawn
+                    size = int.from_bytes(msg[pos : pos + 2], "big")
+                    attrs = msg[pos + 2 : pos + 2 + size]
+                    if family == 4:
+                        nlri = msg[2:pos] if withdrawn else msg[pos + 2 + size :]
+                    else:
+                        while not attrs[0] & 0x10:
+                            attrs = attrs[3 + attrs[2] :]
+                        self.assertEqual(attrs[1], 15 if messages is removed else 14)
+                        self.assertEqual(
+                            int.from_bytes(attrs[2:4], "big"), len(attrs) - 4
+                        )
+                        self.assertEqual(attrs[4:7], b"\x00\x02\x01")
+                        nlri = (
+                            attrs[7:] if messages is removed else attrs[9 + attrs[7] :]
+                        )
+                    width = 5 if family == 4 else 17
+                    self.assertEqual(len(nlri) % width, 0)
+                    addresses.extend(
+                        nlri[i + 1 : i + width] for i in range(0, len(nlri), width)
+                    )
+                self.assertEqual(len(addresses), count)
+                self.assertEqual(
+                    set(addresses),
+                    {
+                        lab["destination"](family, i).packed
+                        for i in range(1000 - count, 1000)
+                    },
+                )
