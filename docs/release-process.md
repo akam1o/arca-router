@@ -93,7 +93,8 @@ arca-router follows a phase-based development model:
 | Phase 13 | v0.13.x | Dynamic EVPN/VXLAN and VPP recovery | ✅ Complete |
 | Phase 14 | v0.14.x | Ethernet, LACP and firewall filters | ✅ Complete |
 | Phase 15 | v0.15.x | Traffic management and visibility | ✅ Complete |
-| Phase 16 | v0.16.x | Internet Edge | 🚧 Current |
+| Phase 16 | v0.16.x | Internet Edge | ✅ Complete |
+| Phase 17 | v0.17.x | Service Provider Routing | 🚧 Current |
 
 Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
 

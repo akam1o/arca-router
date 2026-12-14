@@ -2,7 +2,7 @@
 
 English | [日本語](feature-matrix.ja.md)
 
-v0.16.x requires VPP **26.10** and FRR **8.4+**. The runtime column describes implementation scope. The last column is from the [v0.11 Debian lab](../compatibility.md#verified-lab-v011) with VPP **24.10** and FRR 8.4.4 / 10.3. A dash means no evidence in that report.
+v0.17.x requires VPP **26.10** and FRR **8.4+**. The runtime column describes implementation scope. The last column is from the [v0.11 Debian lab](../compatibility.md#verified-lab-v011) with VPP **24.10** and FRR 8.4.4 / 10.3. A dash means no evidence in that report.
 
 | Feature | Configuration | Runtime path | v0.11 lab |
 | --- | --- | --- | --- |
