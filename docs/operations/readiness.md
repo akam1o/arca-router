@@ -75,6 +75,18 @@ passed verification at 5,469 ms, with both CE neighbors still pinned.
 Debian 13 and AlmaLinux logged no Netlink socket error. All three platforms retained
 the two history entries and cleared one lock and one candidate at startup.
 
+## Debian 12 restart regression on `73daaf8`
+
+In a separate isolated run, routerd, FRR and VPP became ready in 390,
+85 and 1,358 ms respectively. Only the VPP restart lost probes (55;
+maximum reply gap 1,359.83 ms). SQLite cleanup passed replay.
+
+After recovery, the 600-second test verified all 120 consecutive
+versions (4–123), NETCONF markers, management responses and Prometheus
+samples. Management p99 was 154.401 ms. The daemon uptime offset range
+was 1.823 ms. The separate traffic measurement received 30,100/30,100
+replies in 623.980 seconds, excluding the restart probes.
+
 ## Package rollback with an online SQLite backup
 
 Each KVM guest upgraded from v0.20.0 to `73daaf8` (`1.0.0~dev`), then
