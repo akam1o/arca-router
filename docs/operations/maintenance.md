@@ -327,6 +327,22 @@ The readiness checks differ: after `SIGKILL` of arca-routerd, read the previousl
 
 Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a batch of IPv4 host routes through a single next hop. The lab compares all prefixes in zebra and VPP, then probes the first, middle and last addresses before and after withdrawal. `converged_ms` includes the commit and table reads.
 
+The current check requires every `/32` to be selected and installed by
+zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must
+resolve through that address on `host-link2` with one load-balancing bucket.
+After withdrawal the connected `10.42.2.0/24` must still be present, with
+no remaining test prefixes. The three probes per destination must all
+succeed after installation and receive no replies after withdrawal.
+
+To replay the checks, add `--evidence-dir "$lab/scale-01"` and save the
+console output in `scale.log`. The directory retains compressed table
+snapshots, monotonic times and the six ping logs. Snapshot compression
+and traffic probes are outside the reported convergence interval.
+
+```bash
+python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01"
+```
+
 On a four-vCPU Debian 13 VM (FRR 10.3, VPP 26.10, development build `97cc416`), the following single runs passed:
 
 | Routes | Add to both tables | Withdraw from both tables |

@@ -791,10 +791,66 @@ def throughput(nodes, prefix):
         )
 
 
-def route_scale(nodes, token, daemon, count):
+def route_batch(count):
+    if not 3 <= count <= 10000:
+        raise ValueError("route count must be 3..10000")
     first = ipaddress.IPv4Address("198.18.0.1")
-    destinations = {str(first + i) for i in range(count)}
-    probes = (str(first), str(first + count // 2), str(first + count - 1))
+    prefixes = {f"{first + i}/32" for i in range(count)}
+    probes = [str(first + i) for i in (0, count // 2, count - 1)]
+    return prefixes, probes
+
+
+def routes_match(rib, fib, expected):
+    # This isolated zebra instance has no other static routes. A prefix key
+    # alone does not mean the route won selection or reached the kernel.
+    if rib.keys() != expected or not re.search(
+        r"^10\.42\.2\.0/24\b", fib, re.MULTILINE
+    ):
+        return False
+    for entries in rib.values():
+        if len(entries) != 1:
+            return False
+        route = entries[0]
+        hops = route.get("nexthops", [])
+        if not (
+            route.get("protocol") == "static"
+            and route.get("selected")
+            and route.get("installed")
+            and len(hops) == 1
+            and hops[0].get("ip") == "10.42.2.2"
+            and hops[0].get("active")
+            and hops[0].get("fib")
+        ):
+            return False
+
+    # Read each VPP entry separately: a drop or unresolved adjacency must
+    # not borrow a matching next hop from the following prefix.
+    seen = set()
+    for match in re.finditer(
+        r"^(198\.1[89]\.\d+\.\d+/\d+)[^\n]*((?:\n[ \t]+[^\n]*)*)", fib, re.MULTILINE
+    ):
+        prefix, body = match.groups()
+        if prefix not in expected or prefix in seen:
+            return False
+        if "buckets:1 " not in body or "ipv4 via 10.42.2.2 host-link2:" not in body:
+            return False
+        seen.add(prefix)
+    return seen == expected
+
+
+def check_route_probe(output, addr, added):
+    expected = "3 received, 0% packet loss" if added else "0 received,"
+    summaries = [line for line in output.splitlines() if "packets transmitted" in line]
+    if (
+        not output.startswith(f"PING {addr} ")
+        or len(summaries) != 1
+        or not summaries[0].startswith(f"3 packets transmitted, {expected}")
+    ):
+        raise ValueError(f"unexpected route probe result: {output}")
+
+
+def route_scale(nodes, token, daemon, count, evidence):
+    prefixes, probes = route_batch(count)
     for addr in probes:
         run(
             "nsenter",
@@ -809,33 +865,43 @@ def route_scale(nodes, token, daemon, count):
             "edge",
         )
 
+    snapshot = {}
+
     def converged(expected):
         rib = json.loads(run("vtysh", "-d", "zebra", "-c", "show ip route static json"))
-        present = {prefix.split("/")[0] for prefix in rib}
-        fib = set(re.findall(r"(?m)^(198\.1[89]\.\d+\.\d+)/32\b", cli("show ip fib")))
-        return present & destinations == expected and fib & destinations == expected
+        fib = cli("show ip fib")
+        snapshot.update(rib=rib, fib=fib)
+        return routes_match(rib, fib, expected)
 
     config = "".join(
-        f"set routing-options static route {addr}/32 next-hop 10.42.2.2\n"
-        for addr in sorted(destinations)
+        f"set routing-options static route {prefix} next-hop 10.42.2.2\n"
+        for prefix in sorted(prefixes)
     )
     for action, extra in (("add", config), ("withdraw", "")):
         start = time.monotonic()
         commit(token, "routes-" + action, extra)
         committed = time.monotonic()
-        expected = destinations if extra else set()
-        wait(
-            lambda expected=expected: converged(expected),
-            action + " FRR/VPP routes",
-            daemon,
-        )
+        expected = prefixes if extra else set()
+        snapshot.clear()
+        try:
+            wait(
+                lambda expected=expected: converged(expected),
+                action + " FRR/VPP routes",
+                daemon,
+            )
+        finally:
+            finished = time.monotonic()
+            if evidence:
+                snapshot.update(start=start, committed=committed, finished=finished)
+                with gzip.open(evidence / f"routes-{action}.json.gz", "wt") as stream:
+                    json.dump(snapshot, stream)
         print(
             json.dumps(
                 {
                     "routes": count,
                     "action": action,
                     "commit_ms": round(1000 * (committed - start)),
-                    "converged_ms": round(1000 * (time.monotonic() - start)),
+                    "converged_ms": round(1000 * (finished - start)),
                     **resources(daemon),
                 }
             )
@@ -857,14 +923,15 @@ def route_scale(nodes, token, daemon, count):
                     addr,
                 ],
                 capture_output=True,
+                env={**os.environ, "LC_ALL": "C"},
                 text=True,
                 timeout=5,
                 check=False,
             )
+            if evidence:
+                (evidence / f"routes-{action}-{addr}.ping").write_text(result.stdout)
             assert result.returncode == (0 if extra else 1), result.stdout
-            assert ("3 received" if extra else "0 received") in result.stdout, (
-                result.stdout
-            )
+            check_route_probe(result.stdout, addr, bool(extra))
 
 
 def main():
@@ -919,7 +986,7 @@ def main():
         if args.throughput:
             throughput(nodes, prefix)
         if args.routes:
-            route_scale(nodes, token, daemon, args.routes)
+            route_scale(nodes, token, daemon, args.routes, evidence)
         if other:
             with traffic(nodes[0], 8):
                 daemon = upgrade(root, other, daemon, token)

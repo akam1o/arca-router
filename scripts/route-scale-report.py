@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Check static route installation and withdrawal against saved lab tables."""
+
+import argparse
+import gzip
+import json
+import runpy
+from pathlib import Path
+
+lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
+
+
+def replay(directory, lines):
+    records = []
+    complete = False
+    for line in lines:
+        if line.startswith('{"routes":'):
+            records.append(json.loads(line))
+        elif line.startswith("PASS management and forwarding "):
+            complete = len(records) == 2
+    if not complete or len(records) != 2:
+        raise ValueError("expected add, withdrawal and final PASS")
+    args = json.loads((directory / "environment.json").read_text())["arguments"]
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument("--routes", required=True, type=int)
+    count = options.parse_known_args(args)[0].routes
+    prefixes, probes = lab["route_batch"](count)
+    previous = 0
+    for action, record in zip(("add", "withdraw"), records):
+        if record["action"] != action or record["routes"] != count:
+            raise ValueError("unexpected route count or action")
+        with gzip.open(directory / f"routes-{action}.json.gz", "rt") as stream:
+            data = json.load(stream)
+        start, committed, finished = data["start"], data["committed"], data["finished"]
+        if not (
+            previous < start <= committed <= finished
+            and round(1000 * (committed - start)) == record["commit_ms"]
+            and round(1000 * (finished - start)) == record["converged_ms"]
+        ):
+            raise ValueError(f"{action}: inconsistent timing")
+        previous = finished
+        added = action == "add"
+        if not lab["routes_match"](
+            data["rib"], data["fib"], prefixes if added else set()
+        ):
+            raise ValueError(f"{action}: unexpected zebra or VPP routes")
+        for addr in probes:
+            output = (directory / f"routes-{action}-{addr}.ping").read_text()
+            lab["check_route_probe"](output, addr, added)
+    return records
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("log", type=Path)
+    parser.add_argument("--evidence-dir", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        with args.log.open() as stream:
+            print(json.dumps(replay(args.evidence_dir, stream), indent=2))
+    except (OSError, EOFError, ValueError, KeyError, TypeError, OverflowError) as exc:
+        parser.error(str(exc))
