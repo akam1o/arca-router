@@ -1,4 +1,4 @@
-# arca-router Configuration Specification (v0.19.x)
+# arca-router Configuration Specification (v0.20.x)
 
 This document specifies the configuration syntax and semantics for arca-router.
 
@@ -34,7 +34,7 @@ arca-router uses Junos-like configuration syntax via `set` commands. Configurati
 
 Only the current command names are part of this specification: `arca-routerd` and `arca`. Obsolete command entrypoints are not maintained.
 
-> v0.19.x requires VPP 26.10. Before upgrading:
+> v0.20.x requires VPP 26.10. Before upgrading:
 >
 > 1. [Check compatibility](docs/compatibility.md)
 > 2. [Back up the configuration](docs/operations/maintenance.md)
@@ -1392,6 +1392,7 @@ sudo vppctl show interface addr
 
 ## Version History
 
+- **v0.20.x**: TWAMP Light and forwarding-path diagnostics; no new configuration required
 - **v0.19.x**: EVPN multihoming with type 3 ESI, LACP, DF preference and mass withdrawal
 - **v0.18.x**: SR-MPLS and SRv6 explicit paths and prefix steering
 - **v0.17.x**: IS-IS, LDP and dual-stack MPLS L3VPN

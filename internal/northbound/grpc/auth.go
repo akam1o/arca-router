@@ -56,6 +56,7 @@ var grpcMethodOperations = map[string]string{
 	"/arca.router.v1.StateService/GetClassOfService":         "get",
 	"/arca.router.v1.StateService/GetSystemInfo":             "get",
 	"/arca.router.v1.DiagnosticService/GetRouteText":         "get",
+	"/arca.router.v1.DiagnosticService/GetForwardingPath":    "get",
 	"/arca.router.v1.DiagnosticService/GetBGPSummaryText":    "get",
 	"/arca.router.v1.DiagnosticService/GetBGPNeighborText":   "get",
 	"/arca.router.v1.DiagnosticService/GetOriginValidation":  "get",

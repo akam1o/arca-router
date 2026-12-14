@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	apiv1 "github.com/akam1o/arca-router/api/v1"
 	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 	configcli "github.com/akam1o/arca-router/pkg/cli"
 	"github.com/chzyer/readline"
@@ -75,6 +76,7 @@ type showClient interface {
 	GetRouteText(context.Context, string, string) (string, error)
 	GetBGPSummaryText(context.Context) (string, error)
 	GetOriginValidation(context.Context, string, uint32) (string, error)
+	GetForwardingPath(context.Context, *apiv1.GetForwardingPathRequest) (string, error)
 	GetBGPRoutesText(context.Context, string, string) (string, error)
 	GetOSPFNeighborsText(context.Context, string) (string, error)
 	GetVRRPText(context.Context) (string, error)
@@ -252,6 +254,15 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 		return fmt.Errorf("exit")
 	case "configure":
 		return sh.cmdConfigure(ctx)
+	case "monitor":
+		if sh.mode != modeOperational || len(args) == 0 || args[0] != "twamp" {
+			return fmt.Errorf("use 'monitor twamp <ip:port>' in operational mode")
+		}
+		opts, err := parseTWAMP(args[1:])
+		if err != nil {
+			return err
+		}
+		return opts.run(ctx)
 	case "show":
 		return sh.cmdShow(ctx, args)
 	case "check":
@@ -609,6 +620,15 @@ func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
 		printClassOfService(info)
 		return nil
 
+	case "forwarding-path":
+		if sh.mode != modeOperational {
+			return fmt.Errorf("'show forwarding-path' requires operational mode")
+		}
+		req, err := parseForwardingPath(args[1:])
+		if err != nil {
+			return err
+		}
+		return showForwardingPath(ctx, sh.client, req)
 	case "evpn":
 		if sh.mode == modeConfiguration {
 			return fmt.Errorf("'show evpn' not available in configuration mode")

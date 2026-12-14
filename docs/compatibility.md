@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.19.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.20.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.19 supports direct, preflighted upgrades from:
+v0.20 supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
@@ -15,8 +15,9 @@ v0.19 supports direct, preflighted upgrades from:
 - v0.16.x
 - v0.17.x
 - v0.18.x
+- v0.19.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.19.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.20.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -25,7 +26,9 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.19 retains SQLite schema 2 and VPP 26.10. For EVPN multihoming use
+v0.20 retains SQLite schema 2 and VPP 26.10. Install matching CLI and
+daemon versions for `DiagnosticService.GetForwardingPath`. TWAMP Light
+runs on the CLI host. For EVPN multihoming use
 FRR 10.3 with `mgmtd`, `zebra` and `bgpd`, Linux bonding and the VPP
 LACP and VXLAN plugins. Enable `srmpls_plugin.so`
 for SR-MPLS. Enable `isisd` and `ldpd`
@@ -49,7 +52,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.19.0-*.deb
+  ./arca-router_0.20.0-*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -103,6 +106,40 @@ make pkg-deb
 
 Install the matching VPP and core plugin packages together and restart
 VPP. The arca-router package does not replace system VPP plugins.
+
+## Path diagnostics lab
+
+Run on a disposable Debian 13 host with Python 3.13, util-linux, iproute2,
+ethtool, iputils, FRR 10.3 and VPP 26.10 with AF_PACKET, LCP, ACL, MPLS,
+SRv6 and `srmpls_plugin.so`. Use absolute paths outside `/tmp` and `/run`.
+
+```bash
+CGO_ENABLED=0 go build -o scripts/arca ./cmd/arca
+CGO_ENABLED=0 go test -c -o scripts/path.test ./internal/northbound/grpc
+sudo unshare -npf --kill-child --mount-proc python3 "$PWD/scripts/twamp-lab.py" "$PWD/scripts/arca"
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc python3 "$PWD/scripts/forwarding-lab.py"
+```
+
+Two isolated veth paths had 20 and 3 ms netem delay with 1 ms variation.
+The primary reflector suppressed every fifth reply. Over three 20-probe
+rounds, delivery was 48/60 and 60/60. Mean RTT ranged from 20.15 to
+21.50 ms and 2.85 to 3.32 ms respectively. The recommendation changed
+only on round three. These are individual runs, not latency guarantees.
+
+The second lab used separate Linux and VPP interfaces for the FRR RIB
+and the forwarding plane. CE capture and VPP counters agreed:
+
+| Destination | Prediction | In / out packets | CE capture |
+| --- | --- | --- | --- |
+| `198.51.100.2` | EDGE pass, resolved | 3 / 3 | 3 echo requests, all answered |
+| `198.51.100.3` | EDGE block | 3 / 0 | None |
+| `198.51.100.99` | EDGE pass, unresolved | 3 / 3 | 3 ARP requests only |
+
+Each matching ACL counter increased by three. The SR-MPLS and SRv6
+diagnostics predicted 1492 and 1420 bytes on a 1500-byte egress.
+The CE captured labels 16003/16004 and an SRH with first destination
+`2001:db8:1::2`. The [diamond lab](#segment-routing-diamond) separately
+measured payload limits through the full paths.
 
 ## EVPN multihoming lab
 

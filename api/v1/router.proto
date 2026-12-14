@@ -135,6 +135,9 @@ service StateService {
 // troubleshooting and CLI display. Normal automation clients should prefer
 // typed StateService RPCs where available.
 service DiagnosticService {
+  // GetForwardingPath explains a flow against the running configuration and live RIB/FIB.
+  rpc GetForwardingPath(GetForwardingPathRequest) returns (GetForwardingPathResponse);
+
   // GetRouteText returns FRR route output for diagnostic display.
   rpc GetRouteText(GetRouteTextRequest) returns (GetRouteTextResponse);
 
@@ -701,4 +704,18 @@ message NAT64Session {
   string inside = 2;
   string translated = 3;
   string remote_address = 4;
+}
+
+message GetForwardingPathRequest {
+  string source = 1;
+  string destination = 2;
+  string vrf = 3;
+  string ingress = 4;
+  string protocol = 5;
+  optional uint32 source_port = 6;
+  optional uint32 destination_port = 7;
+}
+
+message GetForwardingPathResponse {
+  string output = 1;
 }

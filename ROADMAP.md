@@ -12,20 +12,6 @@ released features and fixes.
 
 ## Planned releases
 
-These versions describe the proposed sequence. Each milestone includes a
-forwarding test so that configuration support can be distinguished from
-working dataplane behavior.
-
-### v0.20.0 - Path Diagnostics and Optimization
-
-- Measure delay, jitter and loss with TWAMP. Use the measurements to
-  evaluate alternate paths and prevent repeated path changes.
-- Add `show forwarding-path source <ip> destination <ip>` with VRF and
-  ingress context. Explain the FRR route, VPP next hop, encapsulation,
-  effective MTU and applicable filter or QoS decisions.
-- **Verify:** Compare the predicted path with packet traces and interface
-  counters, including a filtered flow and a missing next hop.
-
 ### v1.0.0 - Production Readiness
 
 - Run sustained traffic and configuration churn across supported platforms.

@@ -515,6 +515,14 @@ func (a *stateServiceAdapter) GetBGPSummaryText(ctx context.Context, _ *apiv1.Ge
 	return &apiv1.GetBGPSummaryTextResponse{Output: output}, nil
 }
 
+func (a *stateServiceAdapter) GetForwardingPath(ctx context.Context, req *apiv1.GetForwardingPathRequest) (*apiv1.GetForwardingPathResponse, error) {
+	output, err := a.server.GetForwardingPath(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	return &apiv1.GetForwardingPathResponse{Output: output}, nil
+}
+
 func (a *stateServiceAdapter) GetOriginValidation(ctx context.Context, req *apiv1.GetOriginValidationRequest) (*apiv1.GetOriginValidationResponse, error) {
 	state, err := a.server.GetOriginValidation(ctx, req.GetPrefix(), req.GetOriginAs())
 	if err != nil {
