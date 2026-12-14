@@ -58,6 +58,26 @@ commit comment "Restore known good configuration" and-quit
 3. VPP と arca-routerd を再起動し、`arca show lcp`、`arca show routes`、隣接状態、端点間の疎通を更新前と比較します。
 4. 互換性の問題で起動できない場合は、旧パッケージ一式と対応する設定に戻します。旧デーモン起動前に保存データのスキーマ互換性を確認します。設定の復元だけでは VPP API のバージョンは戻りません。
 
+## Debian のパッケージスクリプトと systemd を検証する
+
+KVM を利用できる Linux ホストに `qemu-system-x86_64`、`qemu-img`、`genisoimage` を用意します。Debian 13 の **generic** クラウドイメージとパッケージを検証し、各パターンが 1 ファイルだけに一致するディレクトリを指定します。
+
+```bash
+bash scripts/deb-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
+  "$lab"/arca-router_0.20.0-*.deb "$lab"/arca-router_1.*.deb \
+  "$lab"/vpp_*.deb "$lab"/vpp-plugin-core_*.deb "$lab"/libvppinfra_*.deb
+```
+
+ゲストは APT 用にユーザーモードネットワークを使います。FRR、`frr-pythontools` など追加の依存 DEB をすべて引数の末尾に指定すると NIC なしで実行します。カーネルを直接起動する場合は、同じイメージから取り出したカーネルと対応する initramfs の絶対パスを `LAB_KERNEL` と `LAB_INITRD` に設定します。
+
+一時的な差分ディスクから起動し、シリアルコンソールを出力します。`scripts/deb-upgrade-lab.sh` はこのゲスト専用の cloud-init ユーザーデータです。v0.20.0 をインストールして配布ユニットを起動し、ホスト名をコミットしてからデーモンを停止し、SQLite をバックアップします。新しい DEB の導入後にホスト名を確認し、再度コミットしてから旧パッケージとデータベースを復元します。更新・復元中は 2 つの端末用名前空間の間で VPP 経由の ICMP を流します。終了時に差分ディスクを削除するため、コンソール出力を保存してください。
+
+各段階でインストール済みバージョン、サービス実行ユーザー、稼働プロセスと配布バイナリの inode の一致、起動設定のハッシュと LCP 2 ペアを確認します。
+
+メモリ 2,304 MiB のゲストで VPP の既定インストーラーが 2 MiB の HugePages を 959 ページ予約し、カーネルが APT を強制終了しました。ラボでは導入時に `VPP_INSTALL_SKIP_SYSCTL=1` を指定し、4 KiB バッファで VPP を起動します。導入直後の sysctl 再読み込みだけを省略し、次回起動時の設定は変更しません。
+
+Debian 13・FRR 10.3・VPP `26.10.0-27~g69027bb09` で v0.20.0 から `1.0.0~dev-1.debian13`（`d52c2bb`）へのオフライン更新と復元に成功しました。隣接解決後、更新・復元を通して 20 ms 間隔で 1,500/1,500 応答、各段階の確認もそれぞれ 3/3 応答でした。最後の要求の応答を待って判定するため、送信件数を固定しています。
+
 ## 通信中のバイナリ更新を予行する
 
 専用の Debian 13 VM に VPP 26.10（AF_PACKET、Linux CP、Linux Netlink）、FRR 10.3、Python 3.13、OpenSSH、iproute2、iputils-ping、ethtool、util-linux を用意します。Debian 12 では Python 3.11、FRR 8.4.4、`debian12` 用 DEB を使います。ソースツリーから、検証済みの DEB を `/tmp` と `/run` の外に展開します。試験は直列で実行してください。

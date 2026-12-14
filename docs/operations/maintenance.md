@@ -58,6 +58,44 @@ commit comment "Restore known good configuration" and-quit
 3. Restart VPP and arca-routerd. Compare `arca show lcp`, `arca show routes`, neighbor state and end-to-end connectivity with the baseline.
 4. If package compatibility blocks startup, restore the previous matched package set and settings. Check datastore schema compatibility before starting an older daemon. A configuration rollback alone cannot change the VPP API version.
 
+## Test Debian package scripts and systemd
+
+Use a Linux host with KVM access, `qemu-system-x86_64`, `qemu-img` and
+`genisoimage`. Verify the Debian 13 **generic** cloud image and packages
+before running. Use a fresh directory with one DEB per glob:
+
+```bash
+bash scripts/deb-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
+  "$lab"/arca-router_0.20.0-*.deb "$lab"/arca-router_1.*.deb \
+  "$lab"/vpp_*.deb "$lab"/vpp-plugin-core_*.deb "$lab"/libvppinfra_*.deb
+```
+
+The guest uses user-mode networking for APT. Append all additional
+dependency DEBs, including FRR and `frr-pythontools`, to run without a NIC.
+For direct kernel boot, set `LAB_KERNEL` and `LAB_INITRD` to absolute paths
+to the kernel and matching initramfs extracted from the same image.
+
+The wrapper boots a temporary overlay and streams the serial console.
+`scripts/deb-upgrade-lab.sh` is cloud-init user-data for this guest only.
+It installs v0.20.0, starts the packaged unit, commits a hostname, stops the
+daemon and backs up SQLite. It installs the new DEB, checks the committed
+hostname, makes a second commit, and restores the old package and database.
+At each stage it checks the installed version, the service user's running
+binary against the installed inode, the boot configuration hashes and two
+LCP pairs. Two client namespaces exchange ICMP through VPP during both operations.
+Save the console output; the wrapper deletes the overlay on exit.
+
+In the 2,304 MiB guest, the default VPP installer reserved 959 two-MiB
+hugepages, and the kernel killed APT. The lab sets `VPP_INSTALL_SKIP_SYSCTL=1`
+for installation and starts VPP with 4 KiB buffers. This skips the package's
+immediate sysctl reload only; it does not change its settings for future boots.
+
+Debian 13 with FRR 10.3 and VPP `26.10.0-27~g69027bb09` passed the
+offline upgrade from v0.20.0 to `1.0.0~dev-1.debian13` (`d52c2bb`) and
+rollback. After neighbor warm-up all 1,500 ICMP requests at 20 ms intervals
+received replies across both changes. The three stage checks each received
+3/3 replies. A fixed count lets the final request complete before scoring.
+
 ## Rehearse a binary upgrade under traffic
 
 Use a disposable Debian 13 VM with VPP 26.10 (AF_PACKET, Linux CP and Linux Netlink), FRR 10.3, Python 3.13, OpenSSH, iproute2, iputils-ping, ethtool and util-linux. Debian 12 uses Python 3.11, FRR 8.4.4 and `debian12` DEBs. From the source tree, extract both verified DEBs outside `/tmp` and `/run`. Run one lab at a time.
