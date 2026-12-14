@@ -4,9 +4,12 @@ import argparse
 import ctypes
 import fcntl
 import grp
+import gzip
+import hashlib
 import ipaddress
 import json
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -17,6 +20,7 @@ import subprocess as sp
 import sys
 import time
 import urllib.request
+from collections import deque
 from contextlib import closing, contextmanager
 from itertools import pairwise
 from pathlib import Path
@@ -168,6 +172,31 @@ def start_frr(*extra):
     return procs
 
 
+def record_environment(directory, packages):
+    directory.mkdir(mode=0o700)
+    print("evidence", directory)
+    metadata = {
+        "started_unix": time.time(),
+        "os": platform.freedesktop_os_release()["PRETTY_NAME"],
+        "kernel": platform.release(),
+        "vpp": cli("show version"),
+        "frr": run("vtysh", "-c", "show version").splitlines()[0],
+        "arguments": sys.argv[1:],
+        "binaries": {},
+    }
+    for root in packages:
+        for path in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+            binary = root / path
+            with binary.open("rb") as stream:
+                metadata["binaries"][str(binary)] = {
+                    "version": run(binary, "--version"),
+                    "sha256": hashlib.file_digest(stream, "sha256").hexdigest(),
+                }
+    (directory / "environment.json").write_text(json.dumps(metadata, indent=2) + "\n")
+    Path("router.log").symlink_to(directory / "router.log")
+    Path("metrics.jsonl.gz").symlink_to(directory / "metrics.jsonl.gz")
+
+
 def prepare():
     run("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", "client")
     key = Path("client.pub").read_text().strip()
@@ -300,6 +329,19 @@ def exercise(root, token):
             if port == 8080:
                 assert json.loads(payload)
             else:
+                if Path("metrics.jsonl.gz").is_symlink():
+                    # Finish each gzip member before the next disruption.
+                    with gzip.open("metrics.jsonl.gz", "at", encoding="utf-8") as log:
+                        log.write(
+                            json.dumps(
+                                {
+                                    "unix": time.time(),
+                                    "package": str(root),
+                                    "metrics": payload.decode(),
+                                }
+                            )
+                            + "\n"
+                        )
                 for line in payload.decode().splitlines():
                     if line.startswith("arca_routerd_go_"):
                         name, value = line.split()
@@ -735,16 +777,22 @@ def main():
     parser.add_argument("--throughput", action="store_true")
     parser.add_argument("--routes", type=int, default=0)
     parser.add_argument("--iperf-root", type=Path)
+    parser.add_argument(
+        "--evidence-dir", type=Path, help="new private directory outside lab mounts"
+    )
     args = parser.parse_args()
     if args.routes and not 3 <= args.routes <= 10000:
         parser.error("--routes must be 3..10000")
     root = args.package.resolve()
     prefix = args.iperf_root.resolve() if args.iperf_root else None
     other = args.upgrade.resolve() if args.upgrade else None
+    evidence = args.evidence_dir.absolute() if args.evidence_dir else None
     lock = isolate()
     nodes = fabric()
     vpp = start_vpp()
     frr = start_frr()
+    if evidence:
+        record_environment(evidence, [root, other] if other else [root])
     token = prepare()
     try:
         daemon = start_router(root)
@@ -787,12 +835,14 @@ def main():
         )
     except Exception:
         if Path("router.log").exists():
-            for line in Path("router.log").read_text().splitlines()[-15:]:
+            with Path("router.log").open(errors="replace") as stream:
+                tail = deque(stream, maxlen=15)
+            for line in tail:
                 if not any(
                     word in line.lower()
                     for word in ("token", "ssh-key", "password", "secret")
                 ):
-                    print(line)
+                    print(line.rstrip())
         raise
     finally:
         os.close(lock)

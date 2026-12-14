@@ -16,14 +16,13 @@ released features and fixes.
 
 - Run sustained traffic and configuration churn across supported platforms.
   Publish throughput, latency, convergence and resource-use measurements.
-- Exercise upgrades, rollback, HA failover and independent restarts of
-  FRR, VPP and `arca-routerd` under load.
+- Verify packaged upgrades and rollback with service management enabled.
 - **Release criteria:** Document tested scale limits, recovery objectives,
   compatibility guarantees and known limitations with reproducible results.
 
 ## Outstanding validation
 
-- Run clustered HA failover tests and 24-hour resource leak checks with
+- Run 24-hour resource leak checks with
   CLI, NETCONF, Web/NMS and telemetry traffic.
 - Recheck NETCONF XPath interoperability when client libraries or query
   safety limits change.

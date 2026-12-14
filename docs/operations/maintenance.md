@@ -112,6 +112,15 @@ requires an empty lock and candidate store, a successful `startup_cleanup`
 audit record, unchanged running configuration and commit history, and a
 valid rollback archive. It also commits a fresh change after all restarts.
 
+To retain evidence after namespace teardown, add `--evidence-dir "$lab/run-01"`
+and redirect stdout and stderr to a separate file. Choose a new directory
+under a persistent parent outside the isolated mount points. The lab creates
+it with mode `0700`. `environment.json` records OS, kernel, FRR, VPP,
+arguments and the version and SHA256 of each CLI and daemon. `router.log`
+spans restarts. `metrics.jsonl.gz` contains one JSON record per successful
+Prometheus scrape, with Unix time, package path and full metrics text.
+Review the files for sensitive data before sharing them.
+
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/readiness-lab.py "$lab/new" --throughput --restarts
@@ -184,3 +193,9 @@ for the outage and rejoin, 24,067 probes arrived and 55 were missing.
 Both nodes reported revision 14, configuration version 3, healthy sync and
 two consistent LCP pairs after rejoin. Both removed the virtual MAC and
 ARP filters. This run predates the separate `status_ms` measurement.
+
+On Debian 13 with FRR 10.3, VPP 26.10 and etcd 3.5.16, the same daemon
+restored forwarding in 3,664 ms and reported a healthy master in 8,021 ms.
+Over both ten-minute windows, 24,143 probes arrived. The only sequence
+gap was at takeover (73 missing). Both nodes finished on revision 14,
+configuration version 3, with healthy sync. Filter and MAC removal passed.
