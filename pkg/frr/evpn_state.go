@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/netip"
 	"os/exec"
+	"strings"
 )
 
 // EVPNState is one L2 VNI's imported head-end replication and remote MAC state.
@@ -18,7 +19,11 @@ type EVPNState struct {
 
 func ReadEVPNState(ctx context.Context, vni int, local netip.Addr) (EVPNState, error) {
 	return QueryEVPNState(vni, local, func(command string) ([]byte, error) {
-		return exec.CommandContext(ctx, "vtysh", "-d", "zebra", "-c", command).Output()
+		daemon := "zebra"
+		if strings.HasPrefix(command, "show bgp ") {
+			daemon = "bgpd"
+		}
+		return exec.CommandContext(ctx, "vtysh", "-d", daemon, "-c", command).Output()
 	})
 }
 
@@ -89,6 +94,7 @@ func QueryEVPNState(vni int, local netip.Addr, show func(string) ([]byte, error)
 		Macs    map[string]struct {
 			Type        string
 			RemoteVtep  netip.Addr
+			RemoteES    string
 			IsDuplicate bool
 		}
 	}
@@ -98,6 +104,7 @@ func QueryEVPNState(vni int, local netip.Addr, show func(string) ([]byte, error)
 	if table.NumMacs != *info.NumMacs || len(table.Macs) != table.NumMacs {
 		return empty, fmt.Errorf("incomplete or changing MAC table for VNI %d", vni)
 	}
+	var segments map[string][]netip.Addr
 	for key, entry := range table.Macs {
 		if entry.Type == "local" && !entry.IsDuplicate {
 			continue
@@ -111,6 +118,21 @@ func QueryEVPNState(vni int, local netip.Addr, show func(string) ([]byte, error)
 				state.Duplicates = make(map[[6]byte]bool)
 			}
 			state.Duplicates[[6]byte(mac)] = true
+			continue
+		}
+		if entry.Type == "remote" && entry.RemoteES != "" {
+			if entry.RemoteVtep.IsValid() {
+				return empty, fmt.Errorf("ambiguous EVPN next hop for %s", key)
+			}
+			if segments == nil {
+				segments, err = remoteSegments(vni, state.Peers, show)
+				if err != nil {
+					return empty, err
+				}
+			}
+			if peer := segmentPeer([6]byte(mac), segments[entry.RemoteES]); peer.IsValid() {
+				state.MACs[[6]byte(mac)] = peer
+			}
 			continue
 		}
 		if entry.Type != "remote" || !entry.RemoteVtep.Is4() {
