@@ -54,7 +54,48 @@ def verify_build(directory, env, package_dir, versions):
             raise ValueError(f"{relative} does not match the supplied package")
 
 
-def replay(directory, lines, require_pinned_baseline=False, package_dir=None):
+def netlink_replay(samples, mode):
+    if not isinstance(samples, dict) or set(samples) != {"before", "after"}:
+        raise ValueError("expected Netlink socket measurements before and after")
+    for sample in samples.values():
+        if not isinstance(sample, dict) or set(sample) != {
+            "inode",
+            "initial_bytes",
+            "effective_bytes",
+            "drops",
+        }:
+            raise ValueError("invalid Netlink sample fields")
+        for key, value in sample.items():
+            if type(value) is not int or value < (0 if key == "drops" else 1):
+                raise ValueError(f"invalid Netlink {key}")
+    before, after = samples["before"], samples["after"]
+    expected = 16 << 20 if mode == "8m" else before["initial_bytes"]
+    if (
+        before["effective_bytes"] != expected
+        or after["initial_bytes"] != after["effective_bytes"]
+    ):
+        raise ValueError("Netlink buffer differs from requested mode")
+    replaced = before["inode"] != after["inode"]
+    if not replaced and (
+        after["effective_bytes"] != expected or after["drops"] < before["drops"]
+    ):
+        raise ValueError("inconsistent Netlink measurements on the same socket")
+    return {
+        "mode": mode,
+        "before_bytes": expected,
+        "after_bytes": after["effective_bytes"],
+        "socket_replaced": replaced,
+        "drop_delta": None if replaced else after["drops"] - before["drops"],
+    }
+
+
+def replay(
+    directory,
+    lines,
+    require_pinned_baseline=False,
+    package_dir=None,
+    expect_netlink_buffer=None,
+):
     records = []
     versions = []
     netlink_warning = False
@@ -79,7 +120,10 @@ def replay(directory, lines, require_pinned_baseline=False, package_dir=None):
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--routes", required=True, type=int)
     options.add_argument("--dynamic-arp", action="store_true")
+    options.add_argument("--netlink-buffer", choices=("default", "8m"))
     settings = options.parse_known_args(args)[0]
+    if expect_netlink_buffer and settings.netlink_buffer != expect_netlink_buffer:
+        raise ValueError("missing or unexpected Netlink buffer mode")
     if require_pinned_baseline and settings.dynamic_arp:
         raise ValueError("expected a pinned run, got dynamic ARP")
     count = settings.routes
@@ -92,6 +136,12 @@ def replay(directory, lines, require_pinned_baseline=False, package_dir=None):
         record["netlink_error_in_run"] = netlink_warning
         with gzip.open(directory / f"routes-{action}.json.gz", "rt") as stream:
             data = json.load(stream)
+        if settings.netlink_buffer:
+            record["netlink"] = netlink_replay(
+                data.get("netlink"), settings.netlink_buffer
+            )
+        elif "netlink" in data or "netlink" in record:
+            raise ValueError("unexpected Netlink measurements without --netlink-buffer")
         start, committed, finished = data["start"], data["committed"], data["finished"]
         if not (
             previous < start <= committed <= finished
@@ -129,6 +179,11 @@ if __name__ == "__main__":
     parser.add_argument("log", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument(
+        "--expect-netlink-buffer",
+        choices=("default", "8m"),
+        help="require socket evidence from the specified lab mode",
+    )
+    parser.add_argument(
         "--package-dir",
         type=Path,
         help="compare CLI and daemon SHA256 against an extracted package",
@@ -148,6 +203,7 @@ if __name__ == "__main__":
                         stream,
                         args.require_pinned_baseline,
                         args.package_dir,
+                        args.expect_netlink_buffer,
                     ),
                     indent=2,
                 )

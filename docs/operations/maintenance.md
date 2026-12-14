@@ -576,6 +576,45 @@ identify the build used for the route changes. It checks the CLI version
 in the console and both binary hashes against the extracted package.
 Both actions must report `verified_package_binaries: true`.
 
+#### Compare Netlink receive buffers
+
+Run the isolated scale lab twice with `--routes 10000 --dynamic-arp`
+and separate evidence directories. Add `--netlink-buffer default` for
+the control and `--netlink-buffer 8m` for the comparison. Replay each
+with `--expect-netlink-buffer` and the same mode. Both modes require
+Linux `pidfd_getfd` (glibc 2.36+) and permission to inspect the lab child.
+The second mode also requires `CAP_NET_ADMIN`. Before each commit it
+requests 8 MiB on the disposable VPP route socket only. Linux reports
+16 MiB including bookkeeping. No host sysctl is changed.
+
+Compare `netlink.before_bytes` and `after_bytes` with the ARP warm-up
+losses. If VPP reopens its socket, `socket_replaced` is true and
+`drop_delta` is null: the new counter cannot measure the old socket's
+losses. A replacement can also discard the temporary buffer setting.
+Older runs lack the `netlink` object; omit `--expect-netlink-buffer` for them.
+
+On Debian 12 (`73daaf8`, FRR 8.4.4, VPP 26.10), 12 runs alternated
+between the two modes, starting with the default. Each added and withdrew
+10,000 routes with dynamic ARP. All 12 passed the post-convergence probes.
+
+| Effective receive buffer | Runs with Netlink errors | Socket replacements | Warm-up probes lost | Median add / withdraw (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 425,984 bytes | 2/6 | 2 | 4 | 9,389.5 / 3,559.5 |
+| 16 MiB | 0/6 | 0 | 0 | 9,069.5 / 3,651 |
+
+Both replacements occurred during addition. In each case the two dynamic
+neighbors were not both present at commit and the third warm-up probe
+succeeded. This suggests receive-buffer pressure, but the old sockets'
+drop counts were unavailable. The larger buffer is a lab comparison,
+not a persistent fix.
+
+On AlmaLinux 10.3 (`73daaf8`, 10,000 routes, dynamic ARP), one run
+per mode converged in 14,736 / 5,458 ms (add / withdraw) at 425,984 bytes
+and 14,502 / 5,297 ms at 16 MiB. Neither run showed a socket replacement,
+an increase in reported drops or a lost post-commit warm-up probe.
+
+#### Earlier scale and throughput results
+
 On a four-vCPU Debian 13 VM (FRR 10.3, VPP 26.10, development build `97cc416`), the following single runs passed:
 
 | Routes | Add to both tables | Withdraw from both tables |

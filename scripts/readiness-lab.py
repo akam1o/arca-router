@@ -15,6 +15,7 @@ import re
 import secrets
 import shutil
 import signal
+import socket
 import sqlite3
 import statistics
 import subprocess as sp
@@ -983,7 +984,65 @@ def pin_lcp_neighbors():
         )
 
 
-def route_scale(nodes, token, daemon, count, evidence, dynamic=False):
+def netlink_sample(vpp, enlarge=False):
+    """Inspect only the disposable VPP child's multicast route socket."""
+    if vpp.poll() is not None:
+        raise RuntimeError("lab VPP exited")
+    sockets = {}
+    for fd in Path(f"/proc/{vpp.pid}/fd").iterdir():
+        try:
+            sockets[os.readlink(fd)] = int(fd.name)
+        except FileNotFoundError:
+            continue
+    rows = [
+        line.split() for line in Path("/proc/net/netlink").read_text().splitlines()[1:]
+    ]
+    matches = [
+        row
+        for row in rows
+        if row[1] == "0" and int(row[3], 16) and f"socket:[{row[-1]}]" in sockets
+    ]
+    if len(matches) != 1:
+        raise RuntimeError("expected one subscribed VPP NETLINK_ROUTE socket")
+    row = matches[0]
+    inode = int(row[-1])
+    libc = ctypes.CDLL(None, use_errno=True)
+    if not hasattr(libc, "pidfd_getfd"):
+        raise RuntimeError("Netlink measurement requires libc pidfd_getfd")
+    pidfd = os.pidfd_open(vpp.pid)
+    try:
+        duplicate = libc.pidfd_getfd(pidfd, sockets[f"socket:[{inode}]"], 0)
+        if duplicate < 0:
+            raise OSError(ctypes.get_errno(), "pidfd_getfd on lab VPP")
+    finally:
+        os.close(pidfd)
+    with socket.socket(fileno=duplicate) as sock:
+        if (sock.family, sock.proto, os.fstat(duplicate).st_ino) != (
+            socket.AF_NETLINK,
+            socket.NETLINK_ROUTE,
+            inode,
+        ):
+            raise RuntimeError("VPP Netlink socket changed during measurement")
+        before = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+        if enlarge:
+            # Linux doubles the requested bytes. No global sysctl changes.
+            sock.setsockopt(
+                socket.SOL_SOCKET, getattr(socket, "SO_RCVBUFFORCE", 33), 8 << 20
+            )
+        actual = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+        if enlarge and actual != 16 << 20:
+            raise RuntimeError("unexpected effective Netlink buffer size")
+    return {
+        "inode": inode,
+        "initial_bytes": before,
+        "effective_bytes": actual,
+        "drops": int(row[8]),
+    }
+
+
+def route_scale(
+    nodes, token, daemon, count, evidence, dynamic=False, *, vpp=None, buffer=None
+):
     prefixes, probes = route_batch(count)
     if not dynamic:
         pin_lcp_neighbors()
@@ -1050,6 +1109,8 @@ def route_scale(nodes, token, daemon, count, evidence, dynamic=False):
         check_neighbors = dynamic_neighbors if dynamic else pinned_neighbors
         if not check_neighbors(baseline):
             raise ValueError(f"{action}: invalid baseline CE neighbors")
+        if buffer:
+            netlink_before = netlink_sample(vpp, buffer == "8m")
         start = time.monotonic()
         commit(token, "routes-" + action, extra)
         committed = time.monotonic()
@@ -1067,6 +1128,11 @@ def route_scale(nodes, token, daemon, count, evidence, dynamic=False):
             finished = time.monotonic()
             final = neighbor_tables()
             if evidence:
+                if buffer:
+                    snapshot["netlink"] = {
+                        "before": netlink_before,
+                        "after": netlink_sample(vpp),
+                    }
                 snapshot.update(start=start, committed=committed, finished=finished)
                 with gzip.open(evidence / f"routes-{action}.json.gz", "wt") as stream:
                     json.dump(snapshot, stream)
@@ -1121,6 +1187,11 @@ def main():
     parser.add_argument("--throughput", action="store_true")
     parser.add_argument("--routes", type=int, default=0)
     parser.add_argument("--dynamic-arp", action="store_true")
+    parser.add_argument(
+        "--netlink-buffer",
+        choices=("default", "8m"),
+        help="measure the lab VPP route socket, optionally requesting 8 MiB before each change",
+    )
     parser.add_argument("--iperf-root", type=Path)
     parser.add_argument(
         "--evidence-dir", type=Path, help="new private directory outside lab mounts"
@@ -1130,6 +1201,8 @@ def main():
         parser.error("--routes must be 3..10000")
     if args.dynamic_arp and not args.routes:
         parser.error("--dynamic-arp requires --routes")
+    if args.netlink_buffer and not (args.routes and args.evidence_dir):
+        parser.error("--netlink-buffer requires --routes and --evidence-dir")
     root = args.package.resolve()
     prefix = args.iperf_root.resolve() if args.iperf_root else None
     other = args.upgrade.resolve() if args.upgrade else None
@@ -1170,7 +1243,16 @@ def main():
         if args.throughput:
             throughput(nodes, prefix)
         if args.routes:
-            route_scale(nodes, token, daemon, args.routes, evidence, args.dynamic_arp)
+            route_scale(
+                nodes,
+                token,
+                daemon,
+                args.routes,
+                evidence,
+                args.dynamic_arp,
+                vpp=vpp,
+                buffer=args.netlink_buffer,
+            )
         if other:
             with traffic(nodes[0], 8):
                 daemon = upgrade(root, other, daemon, token)
