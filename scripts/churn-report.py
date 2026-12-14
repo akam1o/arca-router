@@ -36,7 +36,10 @@ def verify_scrapes(directory, samples, passed, duration, traffic):
                 raise ValueError("fewer scrapes than expected for this log")
             return json.loads(line)
 
-        package = read_scrape()["package"]
+        initial = read_scrape()
+        package = initial["package"]
+        # Earlier labs recorded Prometheus alone. Never mix formats in one run.
+        paired = "versions" in initial
         for _ in range(setup - 1):
             read_scrape()
         daemon = env["binaries"][package + "/usr/sbin/arca-routerd"]
@@ -44,6 +47,21 @@ def verify_scrapes(directory, samples, passed, duration, traffic):
             record = read_scrape()
             if record["package"] != package:
                 raise ValueError(f"unexpected package at cycle {row['cycle']}")
+            if paired or "versions" in record:
+                expected = dict.fromkeys(
+                    (
+                        "commit",
+                        "telemetry",
+                        "/api/status",
+                        "/api/nms/v1/status",
+                        "prometheus",
+                    ),
+                    row["version"],
+                )
+                if not paired or record.get("versions") != expected:
+                    raise ValueError(
+                        f"management version mismatch at cycle {row['cycle']}"
+                    )
             pending = names.copy()
             for line in record["metrics"].splitlines():
                 name, _, value = line.partition(" ")
@@ -57,7 +75,11 @@ def verify_scrapes(directory, samples, passed, duration, traffic):
                 )
         if next(stream, None) is not None:
             raise ValueError("extra scrapes after last cycle")
-    return {"verified_scrapes": len(samples), "daemon_sha256": daemon["sha256"]}
+    return {
+        "verified_scrapes": len(samples),
+        "verified_management_cycles": len(samples) if paired else 0,
+        "daemon_sha256": daemon["sha256"],
+    }
 
 
 def summarize(lines, partial, evidence=None, min_seconds=0):

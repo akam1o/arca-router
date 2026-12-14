@@ -321,12 +321,30 @@ def record_metrics(root, payload, **extra):
         log.write(json.dumps(record) + "\n")
 
 
-def exercise(root, token):
+def snapshot(arca, path):
+    event = json.loads(run(arca, "show", "telemetry", "path", path, "count", "1"))
+    assert (
+        event["path"] == path
+        and event["event_type"] == "snapshot"
+        and event["encoding"] == "json"
+        and event["schema_version"] == "arca.telemetry.v1"
+        and event["payload_schema"] == f"arca.telemetry.{path[1:].replace('/', '.')}.v1"
+    ), f"invalid telemetry snapshot for {path}"
+    return event["payload"]
+
+
+def exercise(root, token, expected_version=None):
     arca = root / "usr/bin/arca"
     runtime = {}
     assert "ge-0/0/1" in run(arca, "show", "interfaces")
-    for path in ("/system", "/interfaces"):
-        assert run(arca, "show", "telemetry", "path", path, "count", "1")
+    assert snapshot(arca, "/system")["hostname"] == "readiness"
+    interfaces = snapshot(arca, "/interfaces")["interfaces"]
+    assert {"ge-0/0/0", "ge-0/0/1"} <= {item["Name"] for item in interfaces}
+    running = snapshot(arca, "/config/running")
+    versions = {"telemetry": running["version"]}
+    assert running["version"] > 0 and "readiness" in running["config_text"]
+    if expected_version is not None:
+        versions["commit"] = expected_version
     status = netconf()
     if status:
         assert status == 255 and re.match(r"arca 0\.(19|20)\.", run(arca, "version"))
@@ -342,13 +360,25 @@ def exercise(root, token):
             payload = reply.read()
             assert payload
             if port == 8080:
-                assert json.loads(payload)
+                data = json.loads(payload)
+                if path == "/api/nms/v1/status":
+                    assert data["schema_version"] == "arca.nms.operational.v1"
+                    assert data["resource"] == path
+                    data = data["data"]
+                assert data["running_hostname"] == "readiness"
+                versions[path] = data["config_version"]
             else:
-                record_metrics(root, payload)
                 for line in payload.decode().splitlines():
+                    if line.startswith("arca_router_config_version "):
+                        assert "prometheus" not in versions
+                        versions["prometheus"] = int(line.split()[1])
                     if line.startswith("arca_routerd_go_"):
                         name, value = line.split()
                         runtime[name.removeprefix("arca_routerd_go_")] = int(value)
+                record_metrics(root, payload, versions=versions)
+                assert "prometheus" in versions and len(set(versions.values())) == 1, (
+                    f"inconsistent configuration versions: {versions}"
+                )
     return runtime
 
 
@@ -490,7 +520,7 @@ def churn(root, token, daemon, node, seconds):
             committed = time.monotonic()
             assert current > version
             version = current
-            runtime = exercise(root, token)
+            runtime = exercise(root, token, current)
             checked = time.monotonic()
             cycles += 1
             sample = resources(daemon) | runtime

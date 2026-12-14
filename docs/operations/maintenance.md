@@ -192,7 +192,17 @@ The first run keeps VPP and FRR running, checks the rollback archive, stops the 
 
 The second run sends 1,200-byte ICMP payloads every 20 ms between two namespaces and changes an interface description every five seconds. Each cycle checks CLI, telemetry, NETCONF, Web/NMS and metrics, then reports daemon RSS, descriptors and sockets. Compare samples after warm-up. A short run cannot establish 24-hour stability. With v0.19 and v0.20, OpenSSH can exit 255 after `close-session`; the lab reports this separately and still requires all three NETCONF messages including the final OK.
 
-Telemetry probes cover `/system` and `/interfaces`. After at least 12 cycles,
+Telemetry probes require JSON `snapshot` events for `/system`, `/interfaces`
+and `/config/running`, with the expected path and schema. An `error` event
+fails the check even if the CLI exits successfully. The lab checks the
+hostname and both managed ports. Each churn commit must return the same
+configuration version as running telemetry, Web status, NMS status and
+Prometheus. Only the version numbers from these checks are added to the
+scrape record. With `--evidence-dir`, `churn-report.py` reports how many
+cycles it cross-checked as `verified_management_cycles`. Older archives
+without paired versions report zero.
+
+After at least 12 cycles,
 the final `resources` record reports the peak and the medians of the second
 and last quarters for each counter. Compare those windows to distinguish a
 temporary connection from persistent growth. `churn_seconds` excludes the
