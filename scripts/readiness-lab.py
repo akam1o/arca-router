@@ -1013,8 +1013,8 @@ def netlink_config(rx_bytes, batch_size):
     return "linux-nl { " + " ".join(settings) + " }"
 
 
-def netlink_sample(vpp, mode="default"):
-    """Inspect only the disposable VPP child's multicast route socket."""
+def netlink_routes(vpp, rows):
+    """Return subscribed route sockets owned by the disposable VPP child."""
     if vpp.poll() is not None:
         raise RuntimeError("lab VPP exited")
     sockets = {}
@@ -1023,24 +1023,28 @@ def netlink_sample(vpp, mode="default"):
             sockets[os.readlink(fd)] = int(fd.name)
         except FileNotFoundError:
             continue
-    rows = [
-        line.split() for line in Path("/proc/net/netlink").read_text().splitlines()[1:]
-    ]
-    matches = [
-        row
+    return [
+        (row, sockets[f"socket:[{row[-1]}]"])
         for row in rows
         if row[1] == "0" and int(row[3], 16) and f"socket:[{row[-1]}]" in sockets
     ]
+
+
+def netlink_sample(vpp, mode="default"):
+    rows = [
+        line.split() for line in Path("/proc/net/netlink").read_text().splitlines()[1:]
+    ]
+    matches = netlink_routes(vpp, rows)
     if len(matches) != 1:
         raise RuntimeError("expected one subscribed VPP NETLINK_ROUTE socket")
-    row = matches[0]
+    row, fd = matches[0]
     inode = int(row[-1])
     libc = ctypes.CDLL(None, use_errno=True)
     if not hasattr(libc, "pidfd_getfd"):
         raise RuntimeError("Netlink measurement requires libc pidfd_getfd")
     pidfd = os.pidfd_open(vpp.pid)
     try:
-        duplicate = libc.pidfd_getfd(pidfd, sockets[f"socket:[{inode}]"], 0)
+        duplicate = libc.pidfd_getfd(pidfd, fd, 0)
         if duplicate < 0:
             raise OSError(ctypes.get_errno(), "pidfd_getfd on lab VPP")
     finally:
@@ -1073,26 +1077,32 @@ def netlink_sample(vpp, mode="default"):
 
 
 @contextmanager
-def watch_netlink(before, enabled):
+def watch_netlink(vpp, before, enabled):
     # Do not hold a duplicate descriptor: that would keep a replaced socket
     # subscribed and count notifications after VPP had stopped reading it.
     if not enabled:
         yield None
         return
-    inode = str(before["inode"])
     stop = threading.Event()
     samples = []
 
     def observe():
+        inode = str(before["inode"])
         while not stop.is_set():
             rows = Path("/proc/net/netlink").read_text().splitlines()[1:]
             for line in rows:
                 row = line.split()
                 if row[-1] == inode:
-                    samples.append((time.monotonic(), int(row[4]), int(row[8])))
                     break
             else:
-                break
+                # During resync the new socket may not yet be subscribed.
+                matches = netlink_routes(vpp, [line.split() for line in rows])
+                if len(matches) != 1:
+                    stop.wait(0.001)
+                    continue
+                row, _ = matches[0]
+                inode = row[-1]
+            samples.append((time.monotonic(), int(row[4]), int(row[8]), int(inode)))
             stop.wait(0.001)
 
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -1184,7 +1194,7 @@ def route_scale(
             raise ValueError(f"{action}: invalid baseline CE neighbors")
         netlink_before = netlink_sample(vpp, buffer) if buffer else None
         start = time.monotonic()
-        with watch_netlink(netlink_before, sample) as observations:
+        with watch_netlink(vpp, netlink_before, sample) as observations:
             commit(token, "routes-" + action, extra)
             committed = time.monotonic()
         expected = prefixes if extra else set()

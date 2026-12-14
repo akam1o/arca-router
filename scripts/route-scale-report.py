@@ -103,8 +103,23 @@ def netlink_trace(data, replaced):
     before = data["netlink"]["before"]
     previous = data["start"]
     drops = before["drops"]
-    peak = gap = 0
-    for stamp, queued, count in rows:
+    inode = before["inode"]
+    seen = {inode}
+    width = len(rows[0])
+    peak = gap = total = 0
+    for row in rows:
+        if width not in (3, 4) or len(row) != width:
+            raise ValueError("inconsistent Netlink observation format")
+        stamp, queued, count = row[:3]
+        if width == 4:
+            current = row[3]
+            if type(current) is not int or current <= 0:
+                raise ValueError("invalid Netlink socket inode")
+            if current != inode:
+                if not replaced or current in seen:
+                    raise ValueError("inconsistent Netlink socket sequence")
+                seen.add(current)
+                inode, drops = current, 0
         if not (
             type(stamp) in (int, float)
             and previous < stamp <= data["committed"]
@@ -115,14 +130,19 @@ def netlink_trace(data, replaced):
         ):
             raise ValueError("invalid Netlink observation")
         peak = max(peak, queued)
+        total += count - drops
         gap = max(gap, stamp - previous)
         previous, drops = stamp, count
-    if not replaced and drops > data["netlink"]["after"]["drops"]:
+    after = data["netlink"]["after"]
+    if after["inode"] in seen and after["inode"] != inode:
+        raise ValueError("inconsistent final Netlink socket")
+    if inode == after["inode"] and drops > after["drops"]:
         raise ValueError("observed drops exceed the same socket's final counter")
     return {
         "samples": len(rows),
         "peak_rmem_bytes": peak,
-        "observed_drops": drops - before["drops"],
+        "observed_drops": total,
+        "sampled_replacements": len(seen) - 1 if width == 4 else None,
         "max_sample_gap_ms": round(1000 * gap, 3),
         "unsampled_tail_ms": round(1000 * (data["committed"] - previous), 3),
     }
@@ -288,7 +308,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--require-netlink-samples",
         action="store_true",
-        help="require observations of the original socket during each commit",
+        help="require Netlink socket observations during each commit",
     )
     parser.add_argument(
         "--expect-netlink-batch-size",

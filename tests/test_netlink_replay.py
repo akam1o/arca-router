@@ -135,6 +135,29 @@ class NetlinkReplay(unittest.TestCase):
                 self.data["netlink_samples"] = rows
                 self.replay()
 
+    def test_follow_replacements_with_independent_counters(self):
+        self.data["netlink"]["after"].update(inode=789, drops=2)
+        self.data["netlink_samples"] = [
+            [1.01, 100, 8, 123],
+            [1.1, 200, 4, 456],
+            [1.2, 100, 6, 456],
+            [1.3, 100, 1, 789],
+        ]
+        delta, trace = self.replay()
+        self.assertIsNone(delta)
+        self.assertEqual(trace["observed_drops"], 10)
+        self.assertEqual(trace["sampled_replacements"], 2)
+        for last in (
+            [1.3, 100, 1],
+            [1.3, 100, 3, 789],
+            [1.3, 100, 9, 123],
+            [1.3, 100, 5, 456],
+            [1.3, 100, 0, 0],
+        ):
+            self.data["netlink_samples"][-1] = last
+            with self.subTest(last=last), self.assertRaises(ValueError):
+                self.replay()
+
 
 if __name__ == "__main__":
     unittest.main()
