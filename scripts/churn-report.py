@@ -136,6 +136,28 @@ def verify_resources(samples, result):
     return peaks
 
 
+def resource_trends(quarters):
+    """Compare time-based windows after warm-up, never carrying GC values forward."""
+    trends = {}
+    for key in (
+        "rss_kib",
+        "heap_live_bytes",
+        "fds",
+        "sockets",
+        "goroutines",
+        "sqlite_bytes",
+    ):
+        values = [q.get(key + "_median") for q in quarters[1:]]
+        if None in values:
+            trends[key] = None
+            continue
+        trends[key] = {
+            "delta": values[-1] - values[0],
+            "increased_each_quarter": values[0] < values[1] < values[2],
+        }
+    return trends
+
+
 def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
     samples = []
     collections = []
@@ -227,6 +249,7 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
         "received": traffic[1] if traffic else None,
         "rtt_ms": rtt,
         "quarters": quarters,
+        "post_warmup": resource_trends(quarters),
     }
     if result:
         report["peaks"] = verify_resources(samples, result)
@@ -255,6 +278,11 @@ if __name__ == "__main__":
         "--evidence-dir", type=Path, help="check archived Prometheus samples"
     )
     parser.add_argument(
+        "--require-resource-windows",
+        action="store_true",
+        help="require all resource medians including fresh GC data in quarters 2–4",
+    )
+    parser.add_argument(
         "--require-netconf",
         action="store_true",
         help="require the NETCONF running description for every churn commit",
@@ -275,6 +303,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.min_seconds < 0:
         parser.error("--min-seconds cannot be negative")
+    if args.require_resource_windows and args.partial:
+        parser.error("--require-resource-windows requires a completed run")
     if args.package_dir and not args.evidence_dir:
         parser.error("--package-dir requires --evidence-dir")
     if args.require_netconf and not args.evidence_dir:
@@ -293,6 +323,12 @@ if __name__ == "__main__":
             and report["verified_netconf_cycles"] != report["cycles"]
         ):
             parser.error("missing per-cycle NETCONF running descriptions")
+        if args.require_resource_windows:
+            missing = [
+                key for key, value in report["post_warmup"].items() if value is None
+            ]
+            if missing:
+                parser.error("missing post-warm-up medians: " + ", ".join(missing))
         print(json.dumps(report, indent=2))
     except (OSError, EOFError, ValueError, KeyError) as exc:
         parser.error(str(exc))

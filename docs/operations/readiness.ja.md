@@ -40,6 +40,8 @@
 矢印は 22.5 分ずつに分けた第 2 区間と最終区間の中央値を示します。生存ヒープには GC 回数が増えた測定値だけを使いました。ファイル記述子数、ソケット数、goroutine 数の中央値は両区間とも順に 20、5、46 でした。
 RSS 中央値の増加が最大だった Debian 13（2,304 KiB 増）では、生存ヒープの中央値は 5,472 バイト減少しました。24 時間試験でも両者を分けて追跡します。
 
+90 分試験では全 3 OS で第 2〜第 4 区間の RSS と SQLite サイズの中央値が毎回増加しました。生存ヒープの中央値も毎回増加したのは Debian 12 だけでした（15,232 バイト増）。Debian 12 と AlmaLinux の旧 4 時間記録には SQLite サイズがなく、`post_warmup` 内の `sqlite_bytes` は `null` となり、`--require-resource-windows` を指定すると検査に失敗します。
+
 ## `7696e49` の再起動と経路試験
 
 3 プロセスの個別再起動後、10 分間の試験で NETCONF の説明が全 120 回のコミット内容と一致し、ICMP は 30,100/30,100 応答でした。別の 10,000 経路試験では各変更の前後で Linux と VPP の固定隣接情報を確認しました。両試験とも CLI とデーモンのハッシュを展開済みパッケージと照合しました。
@@ -84,8 +86,11 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/readiness-lab.py "$lab/dev" --seconds 86400 \
   --evidence-dir "$lab/run-01" >"$lab/churn.log" 2>&1
 sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
-  --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf
+  --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf \
+  --require-resource-windows
 ```
+
+`post_warmup` の `delta` は第 4 区間の中央値から第 2 区間の中央値を引いた値で、単位は各指標と同じです。第 2 → 第 3 → 第 4 区間で中央値が毎回増加すると `increased_each_quarter` が `true` になります。`--require-resource-windows` はこの 3 区間のどこかで中央値が欠けた場合に失敗します。新たな GC がない区間も対象です。SQLite にはコミット履歴の蓄積も含まれるため、プロセスのメモリーとは分けて評価します。
 
 起動直後を除き、RSS、GC 後の生存ヒープ、ファイル記述子数、ソケット数、goroutine 数の中央値を比較します。
 増加が続く場合や GC の測定値がない場合は承認前に原因を調べます。照合成功は測定範囲と記録の整合性を示し、リークの有無は別途判断します。

@@ -49,6 +49,12 @@ Debian 13 had the largest increase in median RSS (2,304 KiB) while
 median live heap fell by 5,472 bytes. Track these separately in the
 full-day test.
 
+All three 90-minute runs showed successive increases in median RSS
+and SQLite size across quarters 2–4. Only Debian 12 also showed successive
+increases in median live heap (+15,232 bytes). The older four-hour Debian 12
+and AlmaLinux logs lack SQLite sizes: replay reports `sqlite_bytes: null`
+under `post_warmup` and rejects those logs with `--require-resource-windows`.
+
 ## Restart and route replay on `7696e49`
 
 After three independent restarts, the ten-minute test matched all 120
@@ -106,8 +112,16 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/readiness-lab.py "$lab/dev" --seconds 86400 \
   --evidence-dir "$lab/run-01" >"$lab/churn.log" 2>&1
 sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
-  --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf
+  --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf \
+  --require-resource-windows
 ```
+
+`post_warmup` reports the fourth-quarter median minus the second-quarter
+median in each metric's original units. `increased_each_quarter` means
+the median rose from Q2 to Q3 and again from Q3 to Q4. The flag above
+rejects missing medians in any of those quarters, including a quarter
+without a fresh GC sample. SQLite growth includes retained commit history;
+compare it separately from process memory.
 
 Review the post-warm-up medians for RSS, live heap after GC, descriptors,
 sockets and goroutines. Investigate persistent growth and missing GC samples
