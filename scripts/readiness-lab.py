@@ -135,7 +135,7 @@ def fabric(count=2):
     return nodes
 
 
-def start_vpp(node_id=1, *, nl_rx_bytes=None, nl_batch_size=None):
+def start_vpp(node_id=1, *, nl_rx_bytes=None, nl_batch_size=None, nl_delay_ms=None):
     Path(
         "vpp.conf"
     ).write_text("""unix { nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }
@@ -146,9 +146,9 @@ buffers { buffers-per-numa 4096 page-size 4K }
 plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } plugin vrrp_plugin.so { disable } }
 linux-cp { lcp-sync }
 """)
-    if nl_rx_bytes is not None or nl_batch_size is not None:
+    if any(v is not None for v in (nl_rx_bytes, nl_batch_size, nl_delay_ms)):
         with Path("vpp.conf").open("a") as conf:
-            conf.write(netlink_config(nl_rx_bytes, nl_batch_size) + "\n")
+            conf.write(netlink_config(nl_rx_bytes, nl_batch_size, nl_delay_ms) + "\n")
     proc = sp.Popen(["vpp", "-c", "/run/lab/vpp.conf"], stdout=sys.stderr)
     wait(Path("/run/vpp/cli").exists, "VPP", proc)
     for i in (1, 2):
@@ -1088,14 +1088,17 @@ NETLINK_BUFFER_BYTES = {
 NETLINK_STARTUP_BYTES = {"vpp-64k": 65536, "vpp-2m": 2 << 20, "vpp-8m": 8 << 20}
 NETLINK_MODES = (*NETLINK_BUFFER_BYTES, *NETLINK_STARTUP_BYTES)
 NETLINK_BATCH_SIZES = (256, 2048)
+NETLINK_BATCH_DELAYS_MS = (1, 50)
 
 
-def netlink_config(rx_bytes, batch_size):
+def netlink_config(rx_bytes, batch_size, delay_ms=None):
     settings = []
     if rx_bytes is not None:
         settings.append(f"nl-rx-buffer-size {rx_bytes}")
     if batch_size is not None:
         settings.append(f"nl-batch-size {batch_size}")
+    if delay_ms is not None:
+        settings.append(f"nl-batch-delay-ms {delay_ms}")
     return "linux-nl { " + " ".join(settings) + " }"
 
 
@@ -1405,6 +1408,12 @@ def main():
     )
     parser.add_argument("--iperf-root", type=Path)
     parser.add_argument(
+        "--netlink-batch-delay-ms",
+        type=int,
+        choices=NETLINK_BATCH_DELAYS_MS,
+        help="set linux-nl notification batch delay in the disposable VPP",
+    )
+    parser.add_argument(
         "--evidence-dir", type=Path, help="new private directory outside lab mounts"
     )
     args = parser.parse_args()
@@ -1424,6 +1433,8 @@ def main():
         parser.error("--sample-netlink requires --netlink-buffer")
     if args.netlink_batch_size and not args.netlink_buffer:
         parser.error("--netlink-batch-size requires --netlink-buffer")
+    if args.netlink_batch_delay_ms and not args.netlink_buffer:
+        parser.error("--netlink-batch-delay-ms requires --netlink-buffer")
     root = args.package.resolve()
     prefix = args.iperf_root.resolve() if args.iperf_root else None
     other = args.upgrade.resolve() if args.upgrade else None
@@ -1431,11 +1442,19 @@ def main():
     lock = isolate()
     nodes = fabric()
     nl_rx_bytes = NETLINK_STARTUP_BYTES.get(args.netlink_buffer)
-    vpp = start_vpp(nl_rx_bytes=nl_rx_bytes, nl_batch_size=args.netlink_batch_size)
+    vpp = start_vpp(
+        nl_rx_bytes=nl_rx_bytes,
+        nl_batch_size=args.netlink_batch_size,
+        nl_delay_ms=args.netlink_batch_delay_ms,
+    )
     frr = start_frr()
     if evidence:
         record_environment(evidence, [root, other] if other else [root])
-        if nl_rx_bytes is not None or args.netlink_batch_size:
+        if (
+            nl_rx_bytes is not None
+            or args.netlink_batch_size
+            or args.netlink_batch_delay_ms
+        ):
             shutil.copyfile("vpp.conf", evidence / "route-startup.conf")
     token = prepare()
     try:

@@ -203,6 +203,8 @@ class NetlinkReplay(unittest.TestCase):
             conf.write_text("linux-nl { nl-batch-size 256 }\n")
             with self.assertRaisesRegex(ValueError, "unexpected Netlink batch size"):
                 report["replay"](directory, lines, expect_netlink_batch_size=2048)
+            with self.assertRaisesRegex(ValueError, "unexpected Netlink batch delay"):
+                report["replay"](directory, lines, expect_netlink_batch_delay_ms=50)
             for setting in (
                 "nl-batch-size 2048",
                 "nl-rx-buffer-size 65536 nl-batch-size 256",
@@ -212,6 +214,20 @@ class NetlinkReplay(unittest.TestCase):
                     ValueError, "startup configuration differs"
                 ):
                     report["replay"](directory, lines, expect_netlink_batch_size=256)
+            args.extend(["--netlink-batch-delay-ms", "1"])
+            (directory / "environment.json").write_text(json.dumps({"arguments": args}))
+            with self.assertRaisesRegex(ValueError, "unexpected Netlink batch delay"):
+                report["replay"](directory, lines, expect_netlink_batch_delay_ms=50)
+            for delay in (
+                "",
+                " nl-batch-delay-ms 50",
+                " nl-batch-delay-ms 1 nl-batch-delay-ms 1",
+            ):
+                conf.write_text("linux-nl { nl-batch-size 256" + delay + " }\n")
+                with self.assertRaisesRegex(
+                    ValueError, "startup configuration differs"
+                ):
+                    report["replay"](directory, lines, expect_netlink_batch_delay_ms=1)
 
     def test_startup_request_is_not_a_forced_socket_size(self):
         samples = self.data["netlink"]

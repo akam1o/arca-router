@@ -713,6 +713,15 @@ messages processed per batch, not socket capacity. Replay with
 the recorded arguments and `route-startup.conf`. Evaluate socket drops
 and route convergence separately.
 
+To vary only the notification delay, keep the batch size at 2,048 and
+add `--netlink-batch-delay-ms 50` or `--netlink-batch-delay-ms 1`.
+VPP uses `nl-batch-delay-ms` as a wake-up timeout when notifications
+remain queued after a batch. A read event can wake the process sooner.
+This is not the resynchronization delay or a pause between commits.
+Replay with `--expect-netlink-batch-delay-ms 50` or `1` to require an
+explicit match in both the arguments and the saved startup file. An
+omitted delay does not count as an explicitly tested 50 ms setting.
+
 On Debian 12, six pairs of 10,000-route runs with pinned neighbors
 alternated which batch size ran first. The effective receive buffer was
 425,984 bytes throughout the comparison. All 12 runs forwarded after
