@@ -103,3 +103,27 @@ On a four-vCPU Debian 13 VM (FRR 10.3, VPP 26.10, development build `97cc416`), 
 10,000 is the largest batch tested. In a separate run, iperf3 measured 2,950.05 and 2,547.36 Mbit/s across virtual links. The largest reply gaps during daemon, FRR and VPP restarts were 32.02, 35.93 and 1,420.03 ms respectively. Only the VPP restart lost probes (58). After recovery, 12 configuration changes completed with 3,100/3,100 replies, 20 descriptors and five sockets at each sample. These figures describe the VM, not physical port capacity.
 
 On Debian 12 with FRR 8.4.4, the same development build added and withdrew 1,000 routes in 1,049 and 566 ms. TCP measured 3,352.74 and 2,779.57 Mbit/s. The maximum reply gaps were 35.96, 35.95 and 1,316.09 ms respectively, with 54 probes lost during VPP restart. After recovery all 3,100 probes succeeded across 12 configuration changes.
+
+### Test IPv4 gateway failover
+
+Use the development build, `vrrpd`, `tc`, `bridge` and an etcd executable
+outside the isolated mount points. The example observes **each** phase for
+ten minutes. The default of five seconds is a smoke test.
+
+```bash
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/ha-lab.py "$lab/dev" --etcd /usr/bin/etcd --hold 600
+```
+
+The lab creates two isolated FRR/VPP routers with separate real addresses
+and a single disposable etcd member. It verifies a replicated commit, kills
+the master namespace, commits on the surviving router, then rejoins the
+failed node with empty local state. It checks roles, shared revisions, LCP,
+fresh ARP resolution and removal of the virtual MAC and ARP filters.
+
+`failover_ms` measures the time until the first numbered UDP packet from
+the surviving router reaches the external LAN. Probes are sent every 50 ms.
+The bridge suppresses unknown unicast flooding towards the routers so the
+standby cannot receive flooded frames before it advertises the virtual MAC.
+Both ports accept that MAC in VPP; the test relies on switch MAC learning.
+It does not cover an etcd quorum failure, network partition or return traffic.

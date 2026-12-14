@@ -42,6 +42,26 @@ Reverse the addresses on the peer. Check `arca show bfd status` and `arca show b
 
 ## VRRP
 
+For IPv4 VRRP on a dedicated AF_PACKET port, install `tc` (iproute2 on Debian,
+iproute-tc on EL) with the `flower` classifier and `mirred` action. Set
+`net.ipv4.conf.ge0-0-0.arp_ignore=1` on the LCP parent on **both** routers
+before applying the group. Persist the setting for recreated taps, for example
+via `/etc/sysctl.d/90-arca-vrrp.conf`, and check it after the tap appears.
+The effective maximum of the parent and `all` must be 1. This prevents the
+backup's parent from answering for the virtual IP with its own MAC.
+
+On systems with strict reverse-path filtering, use loose mode on the VRRP
+macvlan (`net.ipv4.conf.arv4-*.rp_filter = 2` in `sysctl.d`). The route back
+to the client uses the parent. On AlmaLinux 10, strict mode prevented ARP
+resolution even when the election succeeded.
+
+VPP Linux CP does not copy ordinary ARP requests to the tap. The daemon
+mirrors requests for the virtual IP to the LCP parent and registers the
+virtual MAC in VPP. Reserve ingress preference `42000 + VRID` on the backing
+netdev. Removing the group leaves the shared `clsact` qdisc in place.
+Verify that a client learns `00:00:5e:00:01:0a` for group 10 and can forward
+through the gateway after failover.
+
 Use a separate shared LAN: R1 `192.0.2.2/24`, R2 `192.0.2.3/24`, virtual gateway `192.0.2.1`. Do not reuse the /30 lab addresses.
 
 ```text

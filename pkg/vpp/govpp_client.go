@@ -2087,6 +2087,20 @@ func receiveLCPPairPage(ctx context.Context, stream lcp.RPCService_LcpItfPairGet
 	}
 }
 
+// SetSecondaryMAC admits frames for a virtual router without changing
+// the physical MAC used by the LCP pair.
+func (c *govppClient) SetSecondaryMAC(ctx context.Context, index uint32, mac [6]byte, add bool) error {
+	if c.conn == nil {
+		return fmt.Errorf("not connected to VPP")
+	}
+	req := &vppif.SwInterfaceAddDelMacAddress{SwIfIndex: index, Addr: mac}
+	if add {
+		req.IsAdd = 1
+	}
+	_, err := vppif.NewServiceClient(c.conn).SwInterfaceAddDelMacAddress(ctx, req)
+	return err
+}
+
 // VRRPPluginLoaded reports whether VPP's own VRRP plugin is loaded. It
 // consumes IP protocol 112 and drops adverts for VRs it does not know, so FRR
 // vrrpd on the LCP taps never sees its peers while the plugin is loaded.
