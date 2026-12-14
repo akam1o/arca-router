@@ -306,8 +306,11 @@ Debian 12（`5bdc578`）で 10,000 経路追加中に Netlink エラーが発生
 Debian 13（`5bdc578`）の 10,000 経路試験では、隣接固定時の追加・撤回が 14,228 / 4,666 ms、動的 ARP では 13,479 / 4,604 ms でした。動的学習開始時の応答は 3 件中 1 件でした。各コミット直後も両隣接が残り、準備用の最初の 1 件で応答しました。
 
 ```bash
-python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01"
+python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01" \
+  --package-dir "$lab/dev"
 ```
+
+Python 3.11 以降で `--package-dir` を指定すると、最初の管理操作の記録から経路変更時のビルドを特定します。コンソールの CLI バージョンを照合し、両バイナリの SHA256 を展開済みパッケージと比較します。追加・撤回とも `verified_package_binaries: true` を確認してください。
 
 4 vCPU の Debian 13 VM（FRR 10.3、VPP 26.10、開発版 `97cc416`）で各条件を 1 回ずつ測定しました。
 

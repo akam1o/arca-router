@@ -3,6 +3,7 @@
 
 import argparse
 import gzip
+import hashlib
 import json
 import re
 import runpy
@@ -38,17 +39,38 @@ def arp_replay(directory, action):
     }
 
 
-def replay(directory, lines, require_pinned_baseline=False):
+def verify_build(directory, env, package_dir, versions):
+    # Route changes precede any optional upgrade. The first management
+    # scrape identifies the resolved package path even for relative argv.
+    with gzip.open(directory / "metrics.jsonl.gz", "rt") as stream:
+        root = json.loads(stream.readline())["package"]
+    binaries = env["binaries"]
+    if not root or versions != [binaries[f"{root}/usr/bin/arca"]["version"]]:
+        raise ValueError("route lab CLI version differs from console")
+    for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+        with (package_dir / relative).open("rb") as binary:
+            digest = hashlib.file_digest(binary, "sha256").hexdigest()
+        if binaries[f"{root}/{relative}"]["sha256"] != digest:
+            raise ValueError(f"{relative} does not match the supplied package")
+
+
+def replay(directory, lines, require_pinned_baseline=False, package_dir=None):
     records = []
+    versions = []
     complete = False
     for line in lines:
-        if line.startswith('{"routes":'):
+        if not records and line.startswith("arca "):
+            versions.append(line.strip())
+        elif line.startswith('{"routes":'):
             records.append(json.loads(line))
         elif line.startswith("PASS management and forwarding "):
             complete = len(records) == 2
     if not complete or len(records) != 2:
         raise ValueError("expected add, withdrawal and final PASS")
-    args = json.loads((directory / "environment.json").read_text())["arguments"]
+    env = json.loads((directory / "environment.json").read_text())
+    if package_dir:
+        verify_build(directory, env, package_dir, versions)
+    args = env["arguments"]
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--routes", required=True, type=int)
     options.add_argument("--dynamic-arp", action="store_true")
@@ -61,6 +83,7 @@ def replay(directory, lines, require_pinned_baseline=False):
     for action, record in zip(("add", "withdraw"), records):
         if record["action"] != action or record["routes"] != count:
             raise ValueError("unexpected route count or action")
+        record["verified_package_binaries"] = bool(package_dir)
         with gzip.open(directory / f"routes-{action}.json.gz", "rt") as stream:
             data = json.load(stream)
         start, committed, finished = data["start"], data["committed"], data["finished"]
@@ -100,6 +123,11 @@ if __name__ == "__main__":
     parser.add_argument("log", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument(
+        "--package-dir",
+        type=Path,
+        help="compare CLI and daemon SHA256 against an extracted package",
+    )
+    parser.add_argument(
         "--require-pinned-baseline",
         action="store_true",
         help="require pinned Linux and VPP neighbors before and after both changes",
@@ -109,7 +137,12 @@ if __name__ == "__main__":
         with args.log.open() as stream:
             print(
                 json.dumps(
-                    replay(args.evidence_dir, stream, args.require_pinned_baseline),
+                    replay(
+                        args.evidence_dir,
+                        stream,
+                        args.require_pinned_baseline,
+                        args.package_dir,
+                    ),
                     indent=2,
                 )
             )

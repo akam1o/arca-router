@@ -564,8 +564,14 @@ Both dynamic entries remained present at each commit; the first
 post-commit warm-up probe succeeded each time.
 
 ```bash
-python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01"
+python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01" \
+  --package-dir "$lab/dev"
 ```
+
+With Python 3.11+, `--package-dir` uses the first management sample to
+identify the build used for the route changes. It checks the CLI version
+in the console and both binary hashes against the extracted package.
+Both actions must report `verified_package_binaries: true`.
 
 On a four-vCPU Debian 13 VM (FRR 10.3, VPP 26.10, development build `97cc416`), the following single runs passed:
 
