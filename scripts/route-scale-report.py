@@ -69,7 +69,8 @@ def netlink_replay(samples, mode):
             if type(value) is not int or value < (0 if key == "drops" else 1):
                 raise ValueError(f"invalid Netlink {key}")
     before, after = samples["before"], samples["after"]
-    expected = 16 << 20 if mode == "8m" else before["initial_bytes"]
+    requested = lab["NETLINK_BUFFER_BYTES"][mode]
+    expected = 2 * requested if requested is not None else before["initial_bytes"]
     if (
         before["effective_bytes"] != expected
         or after["initial_bytes"] != after["effective_bytes"]
@@ -154,7 +155,7 @@ def replay(
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--routes", required=True, type=int)
     options.add_argument("--dynamic-arp", action="store_true")
-    options.add_argument("--netlink-buffer", choices=("default", "8m"))
+    options.add_argument("--netlink-buffer", choices=lab["NETLINK_BUFFER_BYTES"])
     options.add_argument("--sample-netlink", action="store_true")
     settings = options.parse_known_args(args)[0]
     if settings.sample_netlink and not settings.netlink_buffer:
@@ -230,7 +231,7 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--expect-netlink-buffer",
-        choices=("default", "8m"),
+        choices=lab["NETLINK_BUFFER_BYTES"],
         help="require socket evidence from the specified lab mode",
     )
     parser.add_argument(

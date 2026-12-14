@@ -29,6 +29,15 @@ class NetlinkReplay(unittest.TestCase):
         trace = report["netlink_trace"](self.data, summary["socket_replaced"])
         return summary["drop_delta"], trace
 
+    def test_replay_checks_effective_size_even_after_replacement(self):
+        samples = self.data["netlink"]
+        samples["before"]["effective_bytes"] = 1048576
+        samples["after"].update(inode=456, drops=0)
+        result = report["netlink_replay"](samples, "512k")
+        self.assertEqual(result["after_bytes"], 425984)
+        with self.assertRaises(ValueError):
+            report["netlink_replay"](samples, "1m")
+
     def test_observations_are_a_lower_bound(self):
         delta, trace = self.replay()
         self.assertEqual(delta, 4)

@@ -986,7 +986,17 @@ def pin_lcp_neighbors():
         )
 
 
-def netlink_sample(vpp, enlarge=False):
+NETLINK_BUFFER_BYTES = {
+    "default": None,
+    "512k": 512 << 10,
+    "1m": 1 << 20,
+    "2m": 2 << 20,
+    "4m": 4 << 20,
+    "8m": 8 << 20,
+}
+
+
+def netlink_sample(vpp, mode="default"):
     """Inspect only the disposable VPP child's multicast route socket."""
     if vpp.poll() is not None:
         raise RuntimeError("lab VPP exited")
@@ -1026,13 +1036,14 @@ def netlink_sample(vpp, enlarge=False):
         ):
             raise RuntimeError("VPP Netlink socket changed during measurement")
         before = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
-        if enlarge:
+        requested = NETLINK_BUFFER_BYTES[mode]
+        if requested is not None:
             # Linux doubles the requested bytes. No global sysctl changes.
             sock.setsockopt(
-                socket.SOL_SOCKET, getattr(socket, "SO_RCVBUFFORCE", 33), 8 << 20
+                socket.SOL_SOCKET, getattr(socket, "SO_RCVBUFFORCE", 33), requested
             )
         actual = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
-        if enlarge and actual != 16 << 20:
+        if requested is not None and actual != 2 * requested:
             raise RuntimeError("unexpected effective Netlink buffer size")
     return {
         "inode": inode,
@@ -1152,7 +1163,7 @@ def route_scale(
         check_neighbors = dynamic_neighbors if dynamic else pinned_neighbors
         if not check_neighbors(baseline):
             raise ValueError(f"{action}: invalid baseline CE neighbors")
-        netlink_before = netlink_sample(vpp, buffer == "8m") if buffer else None
+        netlink_before = netlink_sample(vpp, buffer) if buffer else None
         start = time.monotonic()
         with watch_netlink(netlink_before, sample) as observations:
             commit(token, "routes-" + action, extra)
@@ -1241,8 +1252,8 @@ def main():
     )
     parser.add_argument(
         "--netlink-buffer",
-        choices=("default", "8m"),
-        help="measure the lab VPP route socket, optionally requesting 8 MiB before each change",
+        choices=NETLINK_BUFFER_BYTES,
+        help="measure the VPP route socket; sizes are requests, Linux reports twice the bytes",
     )
     parser.add_argument("--iperf-root", type=Path)
     parser.add_argument(

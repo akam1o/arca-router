@@ -316,11 +316,13 @@ Python 3.11 以降で `--package-dir` を指定すると、最初の管理操作
 
 #### Netlink 受信バッファの比較
 
-隔離ラボで `--routes 10000 --dynamic-arp` を指定し、証跡ディレクトリを分けて 2 回実行します。標準設定では `--netlink-buffer default`、比較用には `--netlink-buffer 8m` を追加します。再検証時は `--expect-netlink-buffer` に同じモードを指定します。両モードとも Linux の `pidfd_getfd`（glibc 2.36 以降）と子プロセスを調べる権限が必要です。比較用には `CAP_NET_ADMIN` も必要です。各コミット前に使い捨て VPP の経路ソケットだけに 8 MiB を要求します。Linux が返す実効値は管理領域込みで 16 MiB です。ホストの sysctl は変更しません。
+隔離ラボで `--routes 10000 --dynamic-arp` を指定し、試験ごとに新しい証跡ディレクトリを使います。まず `--netlink-buffer default` で変更前の設定を測定します。比較用には `default` の代わりに `512k`、`1m`、`2m`、`4m`、`8m` を指定できます。これらは KiB または MiB 単位の要求値です。Linux が返す実効値は管理領域込みで要求値の 2 倍、順に 1、2、4、8、16 MiB です。再検証時は `--expect-netlink-buffer` に同じモードを指定します。
+
+全モードで Linux の `pidfd_getfd`（glibc 2.36 以降）と子プロセスを調べる権限が必要です。サイズを指定する場合は `CAP_NET_ADMIN` も必要です。各コミット前に使い捨て VPP の経路ソケットだけに設定し、ホストの sysctl は変更しません。
 
 `netlink.before_bytes` と `after_bytes` を ARP 準備中の欠損数と照合します。VPP がソケットを開き直すと `socket_replaced` は `true` になります。新しいカウンターでは旧ソケットの欠損を測れないため `drop_delta` は `null` です。一時的なバッファ設定も失われる場合があります。旧記録には `netlink` がないため `--expect-netlink-buffer` を省略します。
 
-コミット中の元のソケットを調べるには、どちらかのバッファモードに `--sample-netlink` を追加し、再検証時に `--require-netlink-samples` を指定します。`/proc/net/netlink` で対象 inode の行を読み、次の読み取りまで 1 ms 待ちます。inode が消えるかコミットが戻ると測定を終えます。測定自体に負荷がかかるため、同じ測定条件で比較してください。
+コミット中の元のソケットを調べるには、選択したバッファモードに `--sample-netlink` を追加し、再検証時に `--require-netlink-samples` を指定します。`/proc/net/netlink` で対象 inode の行を読み、次の読み取りまで 1 ms 待ちます。inode が消えるかコミットが戻ると測定を終えます。測定自体に負荷がかかるため、同じ測定条件で比較してください。
 
 `netlink.trace.peak_rmem_bytes` は観測した受信メモリー割当量の最大値です。`observed_drops` は元のソケットで観測した欠損数の増分で、`drop_delta` が `null` でも下限値として使えます。観測値がゼロでも測定間の欠損は否定できません。`max_sample_gap_ms` と `unsampled_tail_ms`（最終測定からコミット応答まで）を確認してください。カーネルの欠損数は ARP 再学習中の ICMP 欠損数とは別の指標です。
 

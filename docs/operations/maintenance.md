@@ -578,14 +578,17 @@ Both actions must report `verified_package_binaries: true`.
 
 #### Compare Netlink receive buffers
 
-Run the isolated scale lab twice with `--routes 10000 --dynamic-arp`
-and separate evidence directories. Add `--netlink-buffer default` for
-the control and `--netlink-buffer 8m` for the comparison. Replay each
-with `--expect-netlink-buffer` and the same mode. Both modes require
-Linux `pidfd_getfd` (glibc 2.36+) and permission to inspect the lab child.
-The second mode also requires `CAP_NET_ADMIN`. Before each commit it
-requests 8 MiB on the disposable VPP route socket only. Linux reports
-16 MiB including bookkeeping. No host sysctl is changed.
+Use `--routes 10000 --dynamic-arp` and a new evidence directory for each
+run. Start with `--netlink-buffer default` to measure the unmodified
+socket. For comparison, pass `512k`, `1m`, `2m`, `4m` or `8m` instead
+of `default`. These are requests in KiB or MiB. Linux reports twice
+the requested size including bookkeeping: 1, 2, 4, 8 or 16 MiB respectively.
+Replay each run with `--expect-netlink-buffer` and the same mode.
+
+All modes require Linux `pidfd_getfd` (glibc 2.36+) and permission to
+inspect the lab child. Explicit sizes additionally require `CAP_NET_ADMIN`.
+The lab sets the size only on the disposable VPP route socket before
+each commit. No host sysctl is changed.
 
 Compare `netlink.before_bytes` and `after_bytes` with the ARP warm-up
 losses. If VPP reopens its socket, `socket_replaced` is true and
@@ -594,7 +597,7 @@ losses. A replacement can also discard the temporary buffer setting.
 Older runs lack the `netlink` object; omit `--expect-netlink-buffer` for them.
 
 To observe the original socket during a commit, add `--sample-netlink`
-to either buffer mode and `--require-netlink-samples` to replay. The lab
+to the selected buffer mode and `--require-netlink-samples` to replay. The lab
 reads `/proc/net/netlink` by inode, waiting 1 ms between reads. It stops
 when the inode disappears or the commit returns. Sampling adds overhead;
 compare runs with the same sampling options.
