@@ -23,8 +23,6 @@ released features and fixes.
 
 ## Outstanding validation
 
-- Test managed IRB with dual-stack tenants, overlapping prefixes across VRFs,
-  daemon SIGKILL, sustained route churn and FRR/VPP upgrades.
 - Run clustered HA failover tests and 24-hour resource leak checks with
   CLI, NETCONF, Web/NMS and telemetry traffic.
 - Recheck NETCONF XPath interoperability when client libraries or query
