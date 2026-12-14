@@ -95,7 +95,8 @@ arca-router follows a phase-based development model:
 | Phase 15 | v0.15.x | Traffic management and visibility | ✅ Complete |
 | Phase 16 | v0.16.x | Internet Edge | ✅ Complete |
 | Phase 17 | v0.17.x | Service Provider Routing | ✅ Complete |
-| Phase 18 | v0.18.x | Segment Routing | 🚧 Current |
+| Phase 18 | v0.18.x | Segment Routing | ✅ Complete |
+| Phase 19 | v0.19.x | EVPN Multihoming | 🚧 Current |
 
 Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
 

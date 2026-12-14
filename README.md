@@ -17,7 +17,7 @@ With the `arca` CLI, you can configure VPP and FRR using the same Junos-like `se
 - [Upgrade an existing router](docs/operations/maintenance.md)
 - [Browse the manuals](docs/README.md)
 
-> **v0.18.x** — Requires VPP **26.10**. `arca-routerd` rejects other release series at connection time. See the [Segment Routing configuration](docs/configuration/advanced.md#segment-routing).
+> **v0.19.x** — Requires VPP **26.10**. `arca-routerd` rejects other release series at connection time. See the [EVPN multihoming configuration](docs/configuration/advanced.md#evpn-multihoming).
 
 Use [RPKI and IPv4 FlowSpec](docs/configuration/bgp.md) to validate route origins and control inbound traffic.
 For address translation, see [NAT44 and NAT64](docs/configuration/advanced.md).
