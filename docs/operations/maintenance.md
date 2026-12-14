@@ -342,6 +342,13 @@ exporting the configuration text. Replay checks the file digest against the
 console, then verifies the counts, fingerprints and audit ID. Add
 `--require-cleanup` to reject older runs that only logged cleanup success.
 
+On Debian 12 (`5bdc578`), strict replay confirmed removal of one lock and
+one candidate, with unchanged running configuration and two history rows.
+Routerd, FRR and VPP became ready in 523, 79 and 1,281 ms, with maximum
+reply gaps of 31.92, 35.97 and 1,263.96 ms. Only VPP lost probes (52).
+After recovery all 12 management cycles matched and all 3,100 probes
+received replies.
+
 To retain evidence after namespace teardown, add `--evidence-dir "$lab/run-01"`
 and redirect stdout and stderr to a separate file. Choose a new directory
 under a persistent parent outside the isolated mount points. The lab creates
@@ -469,6 +476,14 @@ The bridge suppresses unknown unicast flooding towards the routers so the
 standby cannot receive flooded frames before it advertises the virtual MAC.
 Both ports accept that MAC in VPP; the test relies on switch MAC learning.
 It does not cover an etcd quorum failure, network partition or return traffic.
+
+On Debian 12 with FRR 8.4.4, VPP 26.10 and etcd 3.4.23, `5bdc578`
+restored forwarding in 2,805 ms and reported a healthy master in 3,013 ms.
+The replay counted 24,041 received probes and 55 missing only at takeover.
+It verified 121 samples on the survivor during the outage and 121 per
+node after rejoin, each phase lasting ten minutes. Both routers finished
+at revision 14 and configuration version 3. The daemon installed and
+removed the virtual MAC and ARP filters automatically.
 
 On AlmaLinux 10.3 with FRR 10.6.1, VPP 26.10 and etcd 3.4.23, the
 `0b65851` daemon restored forwarding in 2,812 ms. With ten minutes each
