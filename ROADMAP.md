@@ -5,6 +5,9 @@ released features and fixes.
 
 ## Pending validation
 
+- Verify dynamic ARP recovery after a Linux Netlink socket error during a
+  10,000-route burst. The [scale lab](docs/operations/maintenance.md#test-static-route-scale)
+  currently pins neighbors in both Linux and VPP.
 - [Physical NIC backlog](docs/physical-nic-lab.md): batch the IPFIX congestion
   test and native VPP traffic management evaluation when hardware is available.
 - Recheck IPv6 output ACLs on EL10 with a reduced VPP plugin set after

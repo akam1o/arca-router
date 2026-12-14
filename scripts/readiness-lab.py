@@ -901,6 +901,21 @@ def check_route_probe(output, addr, added):
 
 def route_scale(nodes, token, daemon, count, evidence):
     prefixes, probes = route_batch(count)
+    # Linux Netlink can rebuild VPP state from the kernel during a burst.
+    # Mirror the lab's static CE neighbors on the LCP interfaces as well.
+    for i in (1, 2):
+        run(
+            "ip",
+            "neigh",
+            "replace",
+            f"10.42.{i}.2",
+            "lladdr",
+            f"02:00:00:00:00:0{i}",
+            "nud",
+            "permanent",
+            "dev",
+            f"ge0-0-{i - 1}",
+        )
     for addr in probes:
         run(
             "nsenter",
@@ -945,6 +960,9 @@ def route_scale(nodes, token, daemon, count, evidence):
                 snapshot.update(start=start, committed=committed, finished=finished)
                 with gzip.open(evidence / f"routes-{action}.json.gz", "wt") as stream:
                     json.dump(snapshot, stream)
+                (evidence / f"routes-{action}-neighbors.txt").write_text(
+                    run("ip", "neigh", "show") + "\n" + cli("show ip neighbors") + "\n"
+                )
         print(
             json.dumps(
                 {

@@ -396,6 +396,16 @@ console output in `scale.log`. The directory retains compressed table
 snapshots, monotonic times and the six ping logs. Snapshot compression
 and traffic probes are outside the reported convergence interval.
 
+The scale lab pins both CE neighbors in VPP and on the Linux LCP
+interfaces. Inspect `routes-{add,withdraw}-neighbors.txt` for both tables.
+On Debian 12 with VPP-only static neighbors, a Netlink socket error
+coincided with all 10,000 VPP routes pointing to unresolved ARP despite
+complete zebra installation. The lab rejected that run. With matching
+Linux neighbors, `5bdc578` converged in 9,969 ms on addition and 3,946 ms
+on withdrawal. A repeat with another Netlink error also passed
+(9,964 / 4,004 ms). This measures route installation with known neighbors;
+it does not establish dynamic ARP recovery after Netlink errors.
+
 ```bash
 python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01"
 ```

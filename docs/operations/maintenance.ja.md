@@ -222,6 +222,10 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 
 再検証するには `--evidence-dir "$lab/scale-01"` を追加し、コンソール出力を `scale.log` に保存します。指定先には両テーブルの圧縮記録、単調時計の時刻、6 件の ping ログが残ります。記録の圧縮時間と疎通確認の時間は収束時間に含めません。
 
+経路数試験では両 CE の隣接情報を VPP と Linux の LCP インターフェースに固定します。両方の隣接表は `routes-{add,withdraw}-neighbors.txt` に保存します。Debian 12 で VPP 側だけに固定した試験では Netlink ソケットエラーが発生し、zebra には全件導入されていても VPP の 10,000 経路すべてが ARP 未解決で不合格となりました。Linux 側にも同じ隣接情報を設定した `5bdc578` の試験では追加 9,969 ms、撤回 3,946 ms で収束しました。これは隣接情報が既知の場合の計測で、Netlink エラー後の動的 ARP 復旧は未確認です。
+
+再試験では Netlink エラーが再発しましたが、固定した隣接情報で追加 9,964 ms、撤回 4,004 ms と両方の検証に合格しました。
+
 ```bash
 python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01"
 ```
