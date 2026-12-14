@@ -244,6 +244,8 @@ sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet >ethernet.log 2>&1
 
 正常終了後に `python3 scripts/ethernet-report.py ethernet.log` を実行します。試験ごとに別のログを使います。全 3 リーフで処理ノードの状態遷移、破棄カウンターの増分、復元の記録、試験の完了を再検証します。破棄件数を出力する試験バイナリが必要です。VPP のビルド識別や LACP 切替中の欠損判定はこの集計には含みません。
 
+`--require-probes` を追加すると、同じ出力 TAP で出力 ACL の適用前・適用中・ロールバック後の転送を再検証します。各リーフから各段階で `198.51.100.2` と `2001:db8:2::2` にそれぞれ 3 回 ping を送り、宛先ごとに 3 → 0 → 3 件の応答を要求します。`probe_replies` はリーフごとの両アドレスファミリーの合計（6 → 0 → 6 件）です。応答記録が 1 件でもあれば、指定を省略しても全 3 リーフの全段階を検査します。応答記録のない旧ログは `--require-probes` では不合格です。
+
 EL10 では、既存ライブラリの標準 TAP 構成と、修正候補のライブラリを使った policer なしの限定構成で、各 18 件の破棄を記録しました（3 リーフ × 2 アドレスファミリー × 3 件）。両試験で復元後の転送再開と送信側カウンターの消去を確認しました。
 
 比較試験では 2 行目に `--reduced-ethernet` を追加します。この構成はプラグインを既定で無効にし、ping、AF_PACKET、VXLAN、TAP、Linux CP、ACL、LACP、policer を有効にします。送信前に `vppctl show features` の `ip4-punt` と `ip6-punt` で、ACL、policer、redirect の順に並び、末尾が `error-punt` であることを検査します。登録順の確認であり、帯域制限は設定しません。運用環境では標準構成を使ってください。

@@ -33,6 +33,38 @@ def log():
 
 
 class EthernetReplay(unittest.TestCase):
+    def test_dual_stack_probes_follow_feature_state_on_every_leaf(self):
+        with self.assertRaises(ValueError):
+            replay(log(), require_probes=True)
+        lines = []
+        phases = iter(["baseline", "blocked", "restored"] * 3)
+        for line in log():
+            lines.append(line)
+            if "ip6-output:" in line:
+                phase = next(phases)
+                prefix = line.split(" ip6-output:")[0]
+                counts = "0 received, 100%" if phase == "blocked" else "3 received, 0%"
+                for dst in ("198.51.100.2", "2001:db8:2::2"):
+                    lines.append(
+                        f"{prefix} output probe {phase} {dst}: 3 packets transmitted, {counts} packet loss"
+                    )
+        self.assertEqual(
+            replay(lines, require_probes=True)["leaf2"]["probe_replies"],
+            {"baseline": 6, "blocked": 0, "restored": 6},
+        )
+        for bad in (
+            [s for s in lines if not (s.startswith("leaf3 ") and "output probe" in s)],
+            [
+                s.replace("restored 2001:db8:2::2", "restored 198.51.100.2")
+                for s in lines
+            ],
+            [s.replace("0 received, 100%", "1 received, 66%") for s in lines],
+            [s.replace("tap2 output probe", "tap3 output probe") for s in lines],
+            [s.replace("probe restored", "probe baseline") for s in lines],
+        ):
+            with self.assertRaises(ValueError):
+                replay(bad)
+
     def test_reduced_profile_requires_both_arcs_before_each_leaf(self):
         lines = []
         for line in log():

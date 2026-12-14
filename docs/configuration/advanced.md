@@ -337,6 +337,15 @@ counter deltas, rollback marker and test completion on all three leaves.
 It requires a test binary that logs the discard hits. It does not identify
 the VPP build or grade losses during LACP failover.
 
+Add `--require-probes` to verify forwarding on the same egress TAP
+before applying the output ACL, while it is active and after rollback.
+Each leaf sends three pings each to `198.51.100.2` and `2001:db8:2::2`
+in each phase. Each destination must return 3, 0 and 3 replies respectively.
+`probe_replies` combines the two families per leaf (6 → 0 → 6).
+If any probe summary is present, replay checks all phases on all three
+leaves even without the flag. Older logs without summaries cannot pass
+`--require-probes`.
+
 On EL10, the standard TAP profile with the installed library and the
 reduced profile without policer with the patched library each recorded
 18 discard hits: three probes per family on each of three leaves.

@@ -145,15 +145,24 @@ set firewall family inet6 filter EDGE term rest then accept
 		}
 	}
 	resolve()
-	probe := func(permit bool) {
+	checkProbes := func(permit bool, phase string) {
 		t.Helper()
+		want, status := "3 packets transmitted, 3 received, 0% packet loss,", 0
+		if !permit {
+			want, status = "3 packets transmitted, 0 received, 100% packet loss,", 1
+		}
 		for _, dst := range []string{"198.51.100.2", "2001:db8:2::2"} {
-			out, err := exec.CommandContext(ctx, "ping", "-c", "3", "-i", "0.2", "-W", "1", dst).CombinedOutput()
-			if (err == nil) != permit || (permit && !strings.Contains(string(out), "3 received")) || (!permit && !strings.Contains(string(out), "0 received")) {
-				t.Fatalf("permit=%v: %s %s %s", permit, out, run("vppctl show interface addr"), run("vppctl show errors"))
+			cmd := exec.CommandContext(ctx, "ping", "-c", "3", "-i", "0.2", "-W", "1", dst)
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != status || !bytes.Contains(out, []byte("\n"+want)) {
+				t.Fatalf("permit=%v: %v %s %s %s", permit, err, out, run("vppctl show interface addr"), run("vppctl show errors"))
+			}
+			if phase != "" {
+				t.Logf("%s output probe %s %s: %s", egressTap, phase, dst, strings.TrimSuffix(want, ","))
 			}
 		}
 	}
+	probe := func(permit bool) { t.Helper(); checkProbes(permit, "") }
 	probe(true)
 	// Start both streams before taking down the Linux member. Count losses
 	// through the transition separately from steady-state forwarding.
@@ -286,6 +295,7 @@ set firewall family inet6 filter EDGE term rest then accept
 		}
 	}
 	checkOutput(false)
+	checkProbes(true, "baseline")
 	must(p.ApplyChanges(ctx, outDiff))
 	checkOutput(true)
 	outputCounts := func() map[string]uint64 {
@@ -299,7 +309,7 @@ set firewall family inet6 filter EDGE term rest then accept
 		return port.FilterPackets
 	}
 	beforeDrop := outputCounts()
-	probe(false)
+	checkProbes(false, "blocked")
 	afterDrop := outputCounts()
 	for _, family := range []string{"inet", "inet6"} {
 		key := "output/" + family + "/OUT/probe"
@@ -312,7 +322,7 @@ set firewall family inet6 filter EDGE term rest then accept
 	}
 	must(p.RollbackChanges(ctx, outDiff))
 	checkOutput(false)
-	probe(true)
+	checkProbes(true, "restored")
 	if counts := outputCounts(); len(counts) != 0 {
 		t.Fatalf("unexpected egress counters after rollback: %v", counts)
 	}

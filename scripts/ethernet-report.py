@@ -16,7 +16,7 @@ FEATURE = re.compile(
 COUNTER = re.compile(r"(\S+) output/(inet6?)/OUT/probe discard hits: (\d+) -> (\d+)")
 
 
-def check_leaf(lines, punt):
+def check_leaf(lines, punt, probes):
     events = []
     taps = set()
     hits = {}
@@ -41,6 +41,10 @@ def check_leaf(lines, punt):
             if feature := FEATURE.fullmatch(message):
                 taps.add(feature[1])
                 events.append(f"{feature[2]} {feature[3]}")
+            elif " output probe " in message:
+                tap, _, probe = message.partition(" output probe ")
+                taps.add(tap)
+                events.append(probe)
             elif counter := COUNTER.fullmatch(message):
                 taps.add(counter[1])
                 delta = int(counter[4]) - int(counter[3])
@@ -55,22 +59,37 @@ def check_leaf(lines, punt):
                 events.append("rollback")
             elif "discard hits:" in message or "acl-plugin-out-" in message:
                 raise ValueError(f"malformed output evidence: {message}")
+
+    def expected_probes(phase):
+        if not probes:
+            return []
+        counts = "0 received, 100%" if phase == "blocked" else "3 received, 0%"
+        return [
+            f"{phase} {dst}: 3 packets transmitted, {counts} packet loss"
+            for dst in ("198.51.100.2", "2001:db8:2::2")
+        ]
+
     if len(taps) != 1 or events != [
         "start",
         "ip4 false",
         "ip6 false",
+        *expected_probes("baseline"),
         "ip4 true",
         "ip6 true",
+        *expected_probes("blocked"),
         "inet",
         "inet6",
         "ip4 false",
         "ip6 false",
+        *expected_probes("restored"),
         "rollback",
         "test passed",
         "passed",
     ]:
         raise ValueError(f"incomplete or inconsistent output ACL evidence: {events}")
     result = {"tap": taps.pop(), "feature_checks": 6, "discard_hits": hits}
+    if probes:
+        result["probe_replies"] = {"baseline": 6, "blocked": 0, "restored": 6}
     if punt:
         if arcs != ["ip4-punt", "ip6-punt"]:
             raise ValueError(f"incomplete or repeated punt order: {arcs}")
@@ -78,16 +97,18 @@ def check_leaf(lines, punt):
     return result
 
 
-def replay(lines, *, punt=None):
+def replay(lines, *, punt=None, require_probes=False):
     leaves = {f"leaf{i}": [] for i in range(1, 4)}
     for line in lines:
         name, _, text = line.partition(" ")
         if name in leaves:
             leaves[name].append(text.strip())
+            if "output probe " in text:
+                require_probes = True
     results = {}
     for name, output in leaves.items():
         try:
-            results[name] = check_leaf(output, punt)
+            results[name] = check_leaf(output, punt, require_probes)
         except (ValueError, RuntimeError) as exc:
             raise ValueError(f"{name}: {exc}") from exc
     return results
@@ -97,6 +118,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument(
+        "--require-probes",
+        action="store_true",
+        help="require dual-stack ping summaries before, during and after output ACLs",
+    )
+    parser.add_argument(
         "--require-punt-order",
         choices=("policer", "without-policer"),
         help="verify both reduced-profile punt arcs before each leaf test",
@@ -104,6 +130,9 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         with args.log.open() as stream:
-            print(json.dumps(replay(stream, punt=args.require_punt_order), indent=2))
+            results = replay(
+                stream, punt=args.require_punt_order, require_probes=args.require_probes
+            )
+            print(json.dumps(results, indent=2))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
