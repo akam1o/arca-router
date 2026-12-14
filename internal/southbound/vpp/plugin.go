@@ -214,6 +214,16 @@ func (p *VPPPlugin) ValidateChanges(ctx context.Context, diff *engine.ConfigDiff
 	if err := p.validateEVPNChanges(diff); err != nil {
 		return err
 	}
+	if diff.SegmentRoutingChanged {
+		if _, ok := p.client.(pkgvpp.SegmentClient); !ok {
+			return errors.New("VPP segment routing unavailable")
+		}
+		if diff.NewConfig != nil {
+			if err := diff.NewConfig.ToLegacyConfig().ValidateSegmentRouting(); err != nil {
+				return err
+			}
+		}
+	}
 	if diff.NAT64Changed {
 		if err := diff.NewConfig.ToLegacyConfig().ValidateNAT64(); err != nil {
 			return err
@@ -309,6 +319,12 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		diff = engine.ComputeDiff(expandUnits(diff.OldConfig), expandUnits(diff.NewConfig))
 	}
 
+	// Remove dependent steering and labels before changing any ports.
+	if diff.SegmentRoutingChanged {
+		if err := p.changeSegments(ctx, diff.OldConfig, diff.NewConfig, false, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+	}
 	// Service labels must not outlive their VRF or be redirected to a
 	// different tenant when a table ID is reused by this commit.
 	drainVPN := len(p.vpn.labels)+len(p.vpn.paths) != 0 &&
@@ -423,6 +439,11 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
+	if diff.SegmentRoutingChanged {
+		if err := p.changeSegments(ctx, diff.NewConfig, diff.OldConfig, true, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+	}
 	if diff.NAT64Changed {
 		if err := p.applyNAT64(ctx, diff, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("update NAT64: %w", err), rollbackOps)
@@ -480,7 +501,7 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		p.flow = flowState{binding: binding, recoverRates: p.resumeEVPN && binding.peer != ""}
 		rollbackOps = append(rollbackOps, func(context.Context) error { p.flow = old; return nil })
 	}
-	if drainVPN || ether || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
+	if drainVPN || ether || diff.SegmentRoutingChanged || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps
 		p.checkpointCounters(ctx)
 	}
