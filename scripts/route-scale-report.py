@@ -200,6 +200,19 @@ def route_traffic(directory, logged, start, end, require_lossless):
     return result
 
 
+def check_default_10k(settings):
+    if settings.routes != 10000 or settings.route_steps != 1:
+        raise ValueError("expected 10000 routes in one commit per direction")
+    if not settings.dynamic_arp:
+        raise ValueError("expected dynamic ARP, got pinned neighbors")
+    if (
+        settings.netlink_buffer != "default"
+        or settings.netlink_batch_size is not None
+        or settings.netlink_batch_delay_ms is not None
+    ):
+        raise ValueError("expected default Netlink settings without lab overrides")
+
+
 def replay(
     directory,
     lines,
@@ -214,7 +227,16 @@ def replay(
     expect_route_steps=1,
     require_lossless_traffic=False,
     expect_netlink_batch_delay_ms=None,
+    *,
+    require_default_10k=False,
 ):
+    if require_default_10k:
+        if not package_dir:
+            raise ValueError("--require-default-10k requires --package-dir")
+        require_kernel_routes = True
+        require_netlink_followup = True
+        require_clean_netlink = True
+        require_lossless_traffic = True
     records = []
     traffic = []
     snapshots = []
@@ -258,6 +280,8 @@ def replay(
     )
     options.add_argument("--sample-netlink", action="store_true")
     settings = options.parse_known_args(args)[0]
+    if require_default_10k:
+        check_default_10k(settings)
     if require_lossless_traffic and not settings.route_traffic:
         raise ValueError("missing --route-traffic evidence")
     if not settings.route_traffic and (
@@ -392,12 +416,19 @@ def replay(
         )
     if require_clean_netlink:
         check_clean_netlink(snapshots, netlink_errors, settings.route_steps)
+    if require_default_10k:
+        records[-1]["verified_default_10k"] = True
     return records
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument(
+        "--require-default-10k",
+        action="store_true",
+        help="require single-burst 10k dynamic ARP, default Netlink settings, package, kernel routes, clean socket and lossless CE traffic",
+    )
     parser.add_argument(
         "--require-lossless-traffic",
         action="store_true",
@@ -477,6 +508,7 @@ if __name__ == "__main__":
                         args.expect_route_steps,
                         args.require_lossless_traffic,
                         args.expect_netlink_batch_delay_ms,
+                        require_default_10k=args.require_default_10k,
                     ),
                     indent=2,
                 )

@@ -118,8 +118,21 @@ runs. This lab override is lost on socket replacement. Neither staged
 commits nor a shorter notification delay reliably prevented loss.
 Before sign-off, repeat the [route-scale tests](maintenance.md#test-static-route-scale)
 with the packaged configuration, dynamic ARP and continuous traffic.
-Require `--require-kernel-routes`, `--require-netlink-followup`,
+Run the isolated lab with `--routes 10000 --dynamic-arp --route-traffic
+--sample-netlink --netlink-buffer default` and a fresh evidence directory.
+Save both output streams to the same log. Replay with:
+
+```bash
+python3 scripts/route-scale-report.py "$lab/scale.log" \
+  --evidence-dir "$lab/scale-01" --package-dir "$lab/dev" --require-default-10k
+```
+
+This requires matching package binaries, one commit per direction,
+dynamic ARP, and no lab override of the receive buffer, batch size or
+delay. It enables `--require-kernel-routes`, `--require-netlink-followup`,
 `--require-clean-netlink` and `--require-lossless-traffic` together.
+Check `verified_default_10k` in the final record. The gate checks the
+workload; confirm the OS and VPP build separately in `environment.json`.
 
 ## Debian 12 restart regression on `73daaf8`
 

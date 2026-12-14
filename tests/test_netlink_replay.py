@@ -1,5 +1,6 @@
 """Verify how route replay accounts for counters across VPP socket changes."""
 
+import argparse
 import json
 import runpy
 import tempfile
@@ -12,6 +13,32 @@ report = runpy.run_path(
 
 
 class NetlinkReplay(unittest.TestCase):
+    def test_default_10k_rejects_comparison_workloads(self):
+        check = report["check_default_10k"]
+        options = {
+            "routes": 10000,
+            "route_steps": 1,
+            "dynamic_arp": True,
+            "netlink_buffer": "default",
+            "netlink_batch_size": None,
+            "netlink_batch_delay_ms": None,
+        }
+        check(argparse.Namespace(**options))
+        for change in (
+            {"routes": 1000},
+            {"route_steps": 5},
+            {"dynamic_arp": False},
+            {"netlink_buffer": None},
+            {"netlink_buffer": "4m"},
+            {"netlink_buffer": "vpp-8m"},
+            {"netlink_batch_size": 2048},
+            {"netlink_batch_delay_ms": 50},
+        ):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                check(argparse.Namespace(**(options | change)))
+        with self.assertRaisesRegex(ValueError, "requires --package-dir"):
+            report["replay"](None, [], require_default_10k=True)
+
     def test_continuous_traffic_covers_changes_and_counts_only_internal_loss(self):
         check = report["route_traffic"]
         with tempfile.TemporaryDirectory() as tmp:

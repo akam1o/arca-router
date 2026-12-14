@@ -73,7 +73,16 @@ Debian 13 と AlmaLinux では Netlink ソケットエラーの記録はあり�
 
 **未解決：1 万経路の変更中に欠損が発生します。** `73daaf8` と標準の受信バッファ（425,984 バイト）で連続通信を測定した全 12 回で、zebra・Linux・VPP の 3 表は収束しましたが、Netlink エラーが発生しました。動的 ARP の 6 回では既存の CE 間経路で ICMP 応答の連番が計 22 件欠損しました。固定隣接の 6 回ではソケット交換が計 9 回あっても連番欠損はありませんでした。収束後の疎通確認だけでは変更中の障害を検出できません。
 
-ソケット単位で実効 8 MiB に強制設定した追加 12 回は両判定に合格しましたが、ソケットを再作成するとこの設定は失われます。コミットの分割や通知処理の待ち時間短縮だけでは欠損を解消できませんでした。公開判断の前に、配布構成で動的 ARP と連続通信を使った[経路数試験](maintenance.ja.md#test-static-route-scale)を再実施し、`--require-kernel-routes`、`--require-netlink-followup`、`--require-clean-netlink`、`--require-lossless-traffic` のすべてに合格することを確認してください。
+ソケット単位で実効 8 MiB に強制設定した追加 12 回は両判定に合格しましたが、ソケットを再作成するとこの設定は失われます。コミットの分割や通知処理の待ち時間短縮だけでは欠損を解消できませんでした。公開判断の前に、配布構成で[経路数試験](maintenance.ja.md#test-static-route-scale)を再実施してください。
+
+隔離ラボで `--routes 10000 --dynamic-arp --route-traffic --sample-netlink --netlink-buffer default` と新しい証跡ディレクトリを指定します。標準出力と標準エラー出力を同じログに保存し、次のコマンドで再検証します。
+
+```bash
+python3 scripts/route-scale-report.py "$lab/scale.log" \
+  --evidence-dir "$lab/scale-01" --package-dir "$lab/dev" --require-default-10k
+```
+
+パッケージ内の両バイナリの一致、追加・撤回各 1 コミット、動的 ARP、受信バッファ・処理件数・待ち時間をラボで上書きしていないことを要求します。`--require-kernel-routes`、`--require-netlink-followup`、`--require-clean-netlink`、`--require-lossless-traffic` も同時に有効になります。最後の記録で `verified_default_10k` を確認してください。試験条件の検査とは別に、対象 OS と VPP ビルドを `environment.json` で確認してください。
 
 ## `73daaf8` の Debian 12 再起動回帰試験
 
