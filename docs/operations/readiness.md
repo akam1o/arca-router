@@ -60,10 +60,13 @@ daemon hashes against the extracted package.
 | Platform | Routerd / FRR / VPP ready (ms) | VPP gap (ms) / lost | Management p99 (ms) | Add / withdraw (ms) |
 | --- | ---: | ---: | ---: | ---: |
 | Debian 12 | 503 / 90 / 1,445 | 1,416.05 / 58 | 178.814 | 9,544 / 5,469 |
+| AlmaLinux 10.3 | 297 / 173 / 1,101 | 1,135.03 / 53 | 146.881 | 13,173 / 4,805 |
 
 On Debian 12, VPP logged a Netlink socket error between the add and
 withdrawal summaries. The withdrawal commit took 3,686 ms. Both tables
 passed verification at 5,469 ms, with both CE neighbors still pinned.
+The AlmaLinux run logged no Netlink socket error. Both platforms retained
+the two history entries and cleared one lock and one candidate at startup.
 
 ## Upgrade decision
 
