@@ -392,6 +392,23 @@ class NetlinkReplay(unittest.TestCase):
         self.assertIsNone(delta)
         self.assertEqual(trace["observed_drops"], 10)
         self.assertEqual(trace["sampled_replacements"], 2)
+        self.assertEqual(
+            trace["replacement_windows"],
+            [
+                {
+                    "old_inode": 123,
+                    "new_inode": 456,
+                    "last_old_ms": -490,
+                    "first_new_ms": -400,
+                },
+                {
+                    "old_inode": 456,
+                    "new_inode": 789,
+                    "last_old_ms": -300,
+                    "first_new_ms": -200,
+                },
+            ],
+        )
         for last in (
             [1.3, 100, 1],
             [1.3, 100, 3, 789],
@@ -402,6 +419,29 @@ class NetlinkReplay(unittest.TestCase):
             self.data["netlink_samples"][-1] = last
             with self.subTest(last=last), self.assertRaises(ValueError):
                 self.replay()
+
+    def test_replacement_window_can_straddle_commit_or_lack_an_old_sample(self):
+        data = self.data
+        data["finished"] = 2.0
+        data["netlink"]["after"].update(inode=456, drops=0)
+        data["netlink_samples"] = [[1.25, 100, 5, 123]]
+        data["netlink_followup"] = [[1.75, 0, 0, 456]]
+        trace = report["netlink_trace"]
+        self.assertNotIn("replacement_windows", trace(data, True))
+        full = trace(data, True, through_convergence=True)
+        self.assertEqual(
+            full["replacement_windows"],
+            [
+                {
+                    "old_inode": 123,
+                    "new_inode": 456,
+                    "last_old_ms": -250,
+                    "first_new_ms": 250,
+                }
+            ],
+        )
+        data["netlink_samples"] = [[1.25, 0, 0, 456]]
+        self.assertIsNone(trace(data, True)["replacement_windows"][0]["last_old_ms"])
 
     def test_followup_continues_counters_and_excludes_late_samples(self):
         data = self.data
@@ -414,6 +454,7 @@ class NetlinkReplay(unittest.TestCase):
         full = trace(data, True, through_convergence=True)
         self.assertEqual(full["observed_drops"], 8)
         self.assertEqual(full["sampled_replacements"], 1)
+        self.assertEqual(full["replacement_windows"][0]["last_old_ms"], 100)
         self.assertEqual(full["unsampled_tail_ms"], 100)
         for row in ([1.5, 0, 10, 123], [2.01, 0, 3, 456], [1.6, 0, 7, 123]):
             data["netlink_followup"] = [row]

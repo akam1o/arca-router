@@ -115,11 +115,14 @@ def netlink_trace(data, replaced, *, through_convergence=False):
     inode = before["inode"]
     seen = {inode}
     width = len(rows[0])
+    windows = []
     peak = gap = total = 0
     for row in rows:
         if width not in (3, 4) or len(row) != width:
             raise ValueError("inconsistent Netlink observation format")
         stamp, queued, count = row[:3]
+        if type(stamp) not in (int, float) or not previous < stamp <= end:
+            raise ValueError("invalid Netlink observation time")
         if width == 4:
             current = row[3]
             if type(current) is not int or current <= 0:
@@ -127,12 +130,21 @@ def netlink_trace(data, replaced, *, through_convergence=False):
             if current != inode:
                 if not replaced or current in seen:
                     raise ValueError("inconsistent Netlink socket sequence")
+                # The pre-commit snapshot has no sample timestamp.
+                windows.append(
+                    {
+                        "old_inode": inode,
+                        "new_inode": current,
+                        "last_old_ms": round(1000 * (previous - data["committed"]), 3)
+                        if previous != data["start"]
+                        else None,
+                        "first_new_ms": round(1000 * (stamp - data["committed"]), 3),
+                    }
+                )
                 seen.add(current)
                 inode, drops = current, 0
         if not (
-            type(stamp) in (int, float)
-            and previous < stamp <= end
-            and type(queued) is int
+            type(queued) is int
             and queued >= 0
             and type(count) is int
             and count >= drops
@@ -152,6 +164,7 @@ def netlink_trace(data, replaced, *, through_convergence=False):
         "peak_rmem_bytes": peak,
         "observed_drops": total,
         "sampled_replacements": len(seen) - 1 if width == 4 else None,
+        **({"replacement_windows": windows} if windows else {}),
         "max_sample_gap_ms": round(1000 * gap, 3),
         "unsampled_tail_ms": round(1000 * (end - previous), 3),
     }

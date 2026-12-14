@@ -823,6 +823,22 @@ Use `--require-netlink-followup` to require at least one sample after
 each commit as well as samples during the commit. A replacement first
 observed after the response may have started before it.
 
+For each sampled inode change, `replacement_windows` records the last
+observation of `old_inode` and the first of `new_inode`. `last_old_ms` and
+`first_new_ms` are relative to the commit response (negative before,
+positive after). If the first sample already sees a new socket, the old
+timestamp is `null`. No window is emitted for a change seen only in the
+final snapshot. These intervals do not measure forwarding downtime.
+
+Replay of 45 continuous-traffic runs (42 Debian 12, three Debian 13)
+found 51 sampled replacements, all on Debian 12. In all 29 additions,
+the new socket was visible before the commit response. In all 22
+withdrawals, the last old sample preceded the response and the first
+new sample followed it. Stopping at the response would miss those 22
+transitions. In the six checkpoint runs, the three affected withdrawals
+last saw the old socket 237–255 ms before the response and first saw
+the new one 1,747–1,773 ms after it (rounded to milliseconds).
+
 Six further pairs of pinned Debian 12 runs collected 3,000 post-commit
 samples across 24 changes (24–250 per change). All 12 runs forwarded
 after convergence. The clean gate passed 2/6 with the default buffer and
