@@ -131,14 +131,45 @@ verify() {
 }
 
 change_hostname() {
-    printf 'configure\nset system host-name %s\ncommit\nexit\nexit\n' "$1" | arca
+    printf 'configure\nset system host-name %s\ncommit and-quit\nexit\n' "$1" | arca
     arca show configuration | grep -F "$1"
     arca check upgrade | grep -F 'rollback archive validation: ok'
+}
+
+export_config() {
+    local path=$1
+    arca check upgrade backup "$path" | grep -F "backup path: writable $path"
+    arca backup configuration "$path"
+    [[ -s $path && $(stat -c %a "$path") == 600 ]]
+    grep -Fx "set system host-name $2" "$path"
+}
+
+verify_backup_restore() {
+    local before=/root/before.conf after=/root/after.conf
+    export_config "$after" after-upgrade
+    sha256sum "$after" >/root/after.sha256
+    # Restore an export produced by the old CLI on the upgraded daemon.
+    printf 'configure\nrestore configuration %s\ncommit check\ncommit and-quit\nexit\n' "$before" |
+        arca | tee /run/restore.out
+    grep -Fq 'configuration check succeeds' /run/restore.out
+    grep -Fq 'commit complete' /run/restore.out
+    export_config /root/roundtrip.conf before-upgrade
+    [[ $(sha256sum "$before" | cut -d' ' -f1) == "$(sha256sum /root/roundtrip.conf | cut -d' ' -f1)" ]]
+    # The running text now differs from the file we must not overwrite.
+    if arca backup configuration "$after" >/run/overwrite.out 2>&1; then
+        echo "FAIL backup replaced an existing file"
+        exit 1
+    fi
+    grep -Fq 'create backup file' /run/overwrite.out
+    sha256sum -c /root/after.sha256
+    [[ -z $(find /root -maxdepth 1 -name '.arca-backup-*.tmp' -print -quit) ]]
+    echo "PASS configuration backup round trip and overwrite protection"
 }
 
 systemctl enable --now arca-routerd
 verify package-lab "$old"
 change_hostname before-upgrade
+export_config /root/before.conf before-upgrade
 cd /mnt/packages
 probe_ce /run/traffic.log -D -i 0.02 -c "$count" -W 1 &
 probe=$!
@@ -152,6 +183,9 @@ cp -p "$db" /root/backup.db
 systemctl start arca-routerd
 verify before-upgrade "$new"
 change_hostname after-upgrade
+verify_backup_restore
+# Make the new database distinguishable from the saved one on rollback.
+change_hostname before-rollback
 systemctl stop arca-routerd
 test ! -s "$db-wal"
 "${rollback[@]}"

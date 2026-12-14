@@ -133,9 +133,17 @@ to the kernel and matching initramfs extracted from the same image.
 
 The wrapper boots a temporary overlay and streams the serial console.
 `scripts/package-upgrade-lab.sh` is cloud-init user-data for this guest only.
-It installs v0.20.0, starts the packaged unit, commits a hostname, stops the
-daemon and backs up SQLite. It installs the new DEB, checks the committed
-hostname, makes a second commit, and restores the old package and database.
+It installs v0.20.0, starts the packaged unit, commits a hostname, exports
+the configuration, stops the daemon and backs up SQLite. After upgrading,
+the guest changes the hostname and exports the new configuration. The
+upgraded CLI restores the old export with `commit check` and `commit and-quit`.
+The resulting export must match the original SHA256. All three exports
+must have mode `0600`. An attempted overwrite must fail and leave the
+second export intact. Look for `PASS configuration backup round trip and overwrite protection`
+on the console. The guest commits a different hostname before restoring
+the old package and database, so a skipped database restore cannot pass
+by matching the hostname from the CLI restore.
+
 At each stage it checks the installed version, the service user's running
 binary against the installed inode, the boot configuration hashes and two
 LCP pairs. Two client namespaces exchange ICMP through VPP during both operations.
