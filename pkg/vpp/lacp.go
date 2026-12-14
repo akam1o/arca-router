@@ -98,15 +98,40 @@ func (c *govppClient) DetachLACP(ctx context.Context, member uint32) error {
 }
 
 func (c *govppClient) EnsureLACP(ctx context.Context, id uint32, members []uint32, passive bool) (uint32, bool, error) {
+	return c.ensureLACP(ctx, id, members, passive, [6]byte{})
+}
+
+// EnsureSegmentLACP gives both PEs the same actor system ID. Check it on
+// adoption as changing it on a live bond would renegotiate all members.
+func (c *govppClient) EnsureSegmentLACP(ctx context.Context, id uint32, members []uint32, passive bool, system [6]byte) (uint32, bool, error) {
+	if system == [6]byte{} || system[0]&1 != 0 {
+		return 0, false, fmt.Errorf("invalid Ethernet segment system MAC")
+	}
+	return c.ensureLACP(ctx, id, members, passive, system)
+}
+
+func (c *govppClient) ensureLACP(ctx context.Context, id uint32, members []uint32, passive bool, system [6]byte) (uint32, bool, error) {
 	idx, err := c.CheckLACP(ctx, id, members, passive)
 	if err != nil {
 		return 0, false, err
 	}
 	if idx != 0 {
+		if system != [6]byte{} {
+			iface, err := c.GetInterface(ctx, idx)
+			if err != nil {
+				return 0, false, err
+			}
+			if !slices.Equal([]byte(iface.MAC), system[:]) {
+				return 0, false, fmt.Errorf("bond %d has a different actor system MAC", id)
+			}
+		}
 		return idx, false, c.SetInterfaceUp(ctx, idx)
 	}
 	svc := bond.NewServiceClient(c.conn)
-	reply, err := svc.BondCreate2(ctx, &bond.BondCreate2{ID: id, Mode: bond.BOND_API_MODE_LACP, Lb: bond.BOND_API_LB_ALGO_L34})
+	reply, err := svc.BondCreate2(ctx, &bond.BondCreate2{
+		ID: id, Mode: bond.BOND_API_MODE_LACP, Lb: bond.BOND_API_LB_ALGO_L34,
+		UseCustomMac: system != [6]byte{}, MacAddress: system,
+	})
 	if err != nil {
 		return 0, false, err
 	}
