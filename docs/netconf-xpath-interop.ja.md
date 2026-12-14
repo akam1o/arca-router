@@ -165,7 +165,7 @@ make netconf-standard-xpath-evidence
 make netconf-standard-xpath-evidence-verify
 ```
 
-default target は ncclient と libnetconf2 の evidence を `artifacts/netconf-clients/` に出力し、standard `:xpath` advertisement を必須にする。dedicated standard XPath target は同じ required capability evidence を `artifacts/netconf-clients/standard-xpath/` に出力する。Supplementary PyEZ evidence が必要な場合のみ `make netconf-pyez-evidence` を実行する。
+通常の試験では ncclient と libnetconf2 の記録を `artifacts/netconf-clients/` に出力し、標準 `:xpath` の広告を必須とします。標準 XPath の専用試験は `standard-xpath/` に記録し、互換モード用に別のサーバーを起動して各クライアントの `suppressed/` に結果を保存します。互換モードでは両クライアントの記録が `standard_xpath=0` で、標準の広告だけが抑止され、Arca 独自のサブセットが利用できることを確認します。インターフェースの絞り込み結果には `ge-0/0/0` が含まれ、`xe-0/0/0` が含まれないことも確認します。補足の PyEZ 試験が必要な場合は `make netconf-pyez-evidence` を実行します。
 
 `netconf-console` は、導入されている tool が ncclient-backed ではないことを確認できる場合のみ acceptable とする。ncclient がすでに pass している場合、PyEZ は同じ client family を確認しているため、この必須 check には使えない。
 

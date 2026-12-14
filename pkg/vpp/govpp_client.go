@@ -1415,6 +1415,9 @@ func (c *govppClient) collectTxQueuePlacements(ctx context.Context, svc vppif.RP
 			// VPP returns the vector length on success. Only EAGAIN
 			// indicates that the cursor points to another page.
 			if err == io.EOF {
+				if reply == nil {
+					return fmt.Errorf("receive TX queue placement reply: %w", io.ErrUnexpectedEOF)
+				}
 				return nil
 			}
 			if errors.Is(err, api.EAGAIN) && reply != nil {
@@ -2085,6 +2088,20 @@ func receiveLCPPairPage(ctx context.Context, stream lcp.RPCService_LcpItfPairGet
 			// JunosName is populated by state manager, not VPP
 		})
 	}
+}
+
+// SetSecondaryMAC admits frames for a virtual router without changing
+// the physical MAC used by the LCP pair.
+func (c *govppClient) SetSecondaryMAC(ctx context.Context, index uint32, mac [6]byte, add bool) error {
+	if c.conn == nil {
+		return fmt.Errorf("not connected to VPP")
+	}
+	req := &vppif.SwInterfaceAddDelMacAddress{SwIfIndex: index, Addr: mac}
+	if add {
+		req.IsAdd = 1
+	}
+	_, err := vppif.NewServiceClient(c.conn).SwInterfaceAddDelMacAddress(ctx, req)
+	return err
 }
 
 // VRRPPluginLoaded reports whether VPP's own VRRP plugin is loaded. It

@@ -1,0 +1,466 @@
+"""Two isolated FRR/VPP routers sharing one disposable etcd datastore."""
+
+import argparse
+import gzip
+import json
+import os
+import runpy
+import socket
+import struct
+import subprocess as sp
+import sys
+import threading
+import time
+import urllib.request
+from itertools import pairwise
+from pathlib import Path
+
+lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
+run, wait, cli = (lab[name] for name in ("run", "wait", "cli"))
+endpoint = "http://10.99.0.1:2379"
+config = f"""set system host-name readiness
+set chassis cluster enabled true
+set chassis cluster node node0 address 10.99.0.2
+set chassis cluster node node1 address 10.99.0.3
+set chassis cluster sync etcd endpoint {endpoint}
+set interfaces ge-0/0/0 description shared-lan
+set interfaces ge-0/0/1 description external
+set protocols vrrp group 10 interface ge-0/0/0
+set protocols vrrp group 10 virtual-address 10.42.1.1
+set protocols vrrp group 10 priority 110
+"""
+
+
+def router(root, number, evidence):
+    if os.getpid() != 1 or not __debug__:
+        sys.exit("router must be PID 1")
+    # Outer namespace already holds the host lock. Each node gets its own /run.
+    lock = lab["isolate"](f"node{number}.lock")
+    print("links", flush=True)
+    assert input() == "start"
+    for link in ("mgmt", "link1", "link2"):
+        run("ip", "link", "set", link, "up")
+    # Mirror the host-netdev preparation done by the AF_PACKET driver.
+    for link in ("link1", "link2"):
+        run("ip", "link", "set", "dev", link, "arp", "off")
+    run("ip", "addr", "add", f"10.99.0.{number}/24", "dev", "mgmt")
+    vpp = lab["start_vpp"](number)
+    for i in (1, 2):
+        cli(f"set interface state host-link{i} up")
+        cli(f"lcp create host-link{i} host-if ge0-0-{i - 1}")
+        cli(f"set interface ip address host-link{i} 10.42.{i}.{number}/24")
+    frr = lab["start_frr"]("vrrpd")
+    if evidence:
+        lab["record_environment"](evidence, [root])
+    run("sysctl", "-qw", "net.ipv4.conf.ge0-0-0.arp_ignore=1")
+    # The VIP macvlan receives ARP from peers routed via its LCP parent.
+    # New macvlans on EL inherit strict reverse-path checks by default.
+    run("sysctl", "-qw", "net.ipv4.conf.default.rp_filter=2")
+    token = lab["prepare"]()
+    Path("router.conf").write_text(config)
+    try:
+        daemon = lab["start_router"](
+            root, "--datastore-backend=etcd", "--etcd-endpoints=" + endpoint
+        )
+        assert "10.42.1.1" in run(
+            "tc", "-j", "filter", "show", "dev", "link1", "ingress"
+        )
+        macs = "show interface secondary-mac-address host-link1"
+        assert "00:00:5e:00:01:0a" in cli(macs)
+        print("ready", flush=True)
+        for command in sys.stdin:
+            assert all(p.poll() is None for p in [vpp, daemon, *frr])
+            if command.strip() == "withdraw":
+                Path("router.conf").write_text(config.split("set protocols vrrp")[0])
+                print(lab["commit"](token, "withdraw"), flush=True)
+                continue
+            if command.strip() == "removed":
+                wait(
+                    lambda: (
+                        "10.42.1.1"
+                        not in run(
+                            "tc", "-j", "filter", "show", "dev", "link1", "ingress"
+                        )
+                        and "00:00:5e:00:01:0a" not in cli(macs)
+                    ),
+                    "withdraw VRRP access",
+                    daemon,
+                )
+                print("removed", flush=True)
+                continue
+            if command.strip() == "inspect":
+                for sub in ("ha", "vrrp", "lcp"):
+                    text = run(root / "usr/bin/arca", "show", sub)
+                    print(number, sub, text, file=sys.stderr)
+                    fields = " ".join(text.split())
+                    if sub == "ha":
+                        assert "Converged yes" in fields
+                    elif sub == "lcp":
+                        assert "State consistent" in fields and "Pairs 2" in fields
+                print("inspected", flush=True)
+                continue
+            if command.strip() == "diagnose":
+                for value in (
+                    run("ip", "-br", "addr"),
+                    run("tc", "-s", "filter", "show", "dev", "link1", "ingress"),
+                    cli("show hardware-interfaces host-link1"),
+                    cli("show errors"),
+                    cli("show ip neighbors"),
+                ):
+                    print(value, file=sys.stderr)
+                print("done", flush=True)
+                continue
+            if command.strip() in ("replicated", "takeover"):
+                print(lab["commit"](token, command.strip()), flush=True)
+                continue
+            request = urllib.request.Request(
+                "http://127.0.0.1:8080/api/status",
+                headers={"Authorization": "Bearer " + token},
+            )
+            with urllib.request.urlopen(request, timeout=5) as response:
+                state = json.load(response)
+            groups = state["frr"]["vrrp"].get("groups", [])
+            if not state["config_sync"]["healthy"]:
+                print(
+                    "unhealthy",
+                    state["config_sync"],
+                    run("ip", "neigh"),
+                    file=sys.stderr,
+                )
+                for line in Path("router.log").read_text().splitlines()[-4:]:
+                    if "etcd" in line:
+                        print(line[:350], file=sys.stderr)
+            status = {
+                "id": number,
+                "role": groups[0]["state"].lower() if groups else "unknown",
+                "ha": state["ha"],
+                "sync": state["config_sync"]["healthy"],
+                "revision": state["config_sync"].get("running_revision", 0),
+                "version": state["config_version"],
+            }
+            if evidence:
+                with urllib.request.urlopen(
+                    "http://127.0.0.1:9090/metrics", timeout=5
+                ) as response:
+                    lab["record_metrics"](
+                        root, response.read(), status=status, monotonic=time.monotonic()
+                    )
+            print(json.dumps(status), flush=True)
+    except Exception:
+        if Path("router.log").exists():
+            for line in Path("router.log").read_text().splitlines()[-8:]:
+                if not any(
+                    word in line.lower()
+                    for word in ("token", "ssh-key", "password", "secret")
+                ):
+                    print(line[:500], file=sys.stderr)
+        raise
+    finally:
+        os.close(lock)
+
+
+def exchange(proc, cmd):
+    print(cmd, file=proc.stdin, flush=True)
+    line = proc.stdout.readline()
+    if not line:
+        raise RuntimeError(f"router {proc.pid} stopped")
+    return line.strip()
+
+
+def launch(root, number, evidence=None):
+    proc = sp.Popen(
+        [
+            "unshare",
+            "-nm",
+            "--propagation",
+            "private",
+            "-pf",
+            "--kill-child",
+            "--mount-proc",
+            sys.executable,
+            "-u",
+            Path(__file__).resolve(),
+            root,
+            "--node",
+            str(number),
+            *(["--evidence-dir", evidence] if evidence else []),
+        ],
+        stdin=sp.PIPE,
+        stdout=sp.PIPE,
+        text=True,
+    )
+    assert proc.stdout.readline().strip() == "links"
+    for bridge, link in enumerate(("mgmt", "link1", "link2")):
+        port = f"r{number}p{bridge}"
+        run(
+            "ip",
+            "link",
+            "add",
+            port,
+            "type",
+            "veth",
+            "peer",
+            "name",
+            link,
+            "netns",
+            str(proc.pid),
+        )
+        run("ip", "link", "set", port, "master", f"br{bridge}", "up")
+        if bridge == 1:
+            # Do not deliver unknown unicast to the standby when the
+            # failed port disappears and its learned entries are flushed.
+            run("bridge", "link", "set", "dev", port, "flood", "off")
+    assert exchange(proc, "start") == "ready"
+    return proc
+
+
+def client():
+    proc = sp.Popen(["unshare", "-n", "cat"], stdin=sp.PIPE)
+    wait(
+        lambda: (
+            os.readlink(f"/proc/{proc.pid}/ns/net") != os.readlink("/proc/self/ns/net")
+        ),
+        "client",
+        proc,
+    )
+    run(
+        "ip",
+        "link",
+        "add",
+        "ce",
+        "type",
+        "veth",
+        "peer",
+        "name",
+        "eth0",
+        "netns",
+        str(proc.pid),
+    )
+    run("ip", "link", "set", "ce", "master", "br1", "up")
+    ns = ["nsenter", "-t", str(proc.pid), "-n"]
+    run(*ns, "ip", "link", "set", "eth0", "up")
+    run(*ns, "ethtool", "-K", "eth0", "tx", "off")
+    run(*ns, "ip", "addr", "add", "10.42.1.10/24", "dev", "eth0")
+    run(*ns, "ip", "route", "add", "default", "via", "10.42.1.1")
+    run("ip", "addr", "add", "10.42.2.10/24", "dev", "br2")
+    return proc, ns
+
+
+def converge(nodes, version=1, *, stable=False):
+    end = time.monotonic() + 20
+    while True:
+        states = [json.loads(exchange(p, "status")) for p in nodes.values()]
+        roles = ["master"] if len(nodes) == 1 else ["backup", "master"]
+        if (
+            sorted(s["role"] for s in states) == roles
+            and all(
+                s["ha"]["converged"]
+                and s["sync"]
+                and s["version"] >= version
+                and s["revision"]
+                for s in states
+            )
+            and len({s["revision"] for s in states}) == 1
+        ):
+            print("converged", states)
+            return next(s["id"] for s in states if s["role"] == "master")
+        if stable or time.monotonic() > end:
+            print(
+                "etcd", Path("etcd.log").read_text().splitlines()[-5:], file=sys.stderr
+            )
+            raise RuntimeError(f"election or config sync failed: {states}")
+        time.sleep(0.5)
+
+
+def receive(sock, stop, packets):
+    while not stop.is_set():
+        try:
+            data = sock.recv(1500)
+        except TimeoutError:
+            continue
+        if len(data) >= 50 and data[42:46] == b"ARCA" and data[22] == 63:
+            packets.append(
+                (time.monotonic(), struct.unpack("!I", data[46:50])[0], data[10])
+            )
+
+
+def verify(ns, root, nodes, hold, evidence=None):
+    sender = """import socket,struct,time,itertools
+s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+for i in itertools.count():
+    s.sendto(b'ARCA'+struct.pack('!I',i),('10.42.2.10',49001))
+    time.sleep(0.05)
+"""
+    packets = []
+    events = {"hold_seconds": hold}
+    stop = threading.Event()
+    with (
+        socket.socket(
+            socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x0800)
+        ) as capture,
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sink,
+    ):
+        capture.bind(("br2", 0))
+        capture.settimeout(0.2)
+        sink.bind(("10.42.2.10", 49001))
+        thread = threading.Thread(
+            target=receive, args=(capture, stop, packets), daemon=True
+        )
+        thread.start()
+        master = converge(nodes)
+        proc = sp.Popen([*ns, sys.executable, "-c", sender])
+        try:
+            try:
+                wait(lambda: len(packets) >= 25, "initial UDP", proc)
+            except TimeoutError:
+                print(
+                    run(*ns, "ip", "neigh"), run("bridge", "fdb", "show", "br", "br1")
+                )
+                for node in nodes.values():
+                    exchange(node, "diagnose")
+                raise
+            assert converge(nodes) == master
+            assert all(p[2] == master for p in packets)
+            assert "00:00:5e:00:01:0a" in run(*ns, "ip", "neigh", "show", "10.42.1.1")
+            version = int(exchange(nodes[master], "replicated"))
+            assert converge(nodes, version) == master
+            failed = nodes.pop(master)
+            start = time.monotonic()
+            failed.kill()
+            events.update(failed_node=master, failure=start)
+            failed.wait(timeout=3)
+            backup = converge(nodes, version)
+            status_delay = time.monotonic() - start
+            events.update(survivor=backup, healthy=start + status_delay)
+            print("failover", backup, packets[-1], run(*ns, "ip", "neigh"))
+            wait(lambda: packets[-1][2] == backup, "UDP failover", proc)
+            first = next(p for p in packets if p[0] > start and p[2] == backup)
+            print("failover_ms", round((first[0] - start) * 1000))
+            print("status_ms", round(status_delay * 1000))
+            assert first[0] - start <= 5, "gateway failover exceeded five seconds"
+            assert status_delay <= 15, "HA status recovery exceeded fifteen seconds"
+            updated = int(exchange(nodes[backup], "takeover"))
+            assert updated > version
+            for phase in ("outage", "rejoin"):
+                if phase == "rejoin":
+                    nodes[master] = launch(
+                        root,
+                        master,
+                        evidence / f"node{master}-rejoin" if evidence else None,
+                    )
+                assert converge(nodes, updated) == backup
+                for node in nodes.values():
+                    assert exchange(node, "inspect") == "inspected"
+                run(*ns, "ip", "neigh", "flush", "to", "10.42.1.1")
+                before = len(packets)
+                wait(
+                    lambda before=before: len(packets) > before + 10, "fresh ARP", proc
+                )
+                assert "00:00:5e:00:01:0a" in run(
+                    *ns, "ip", "neigh", "show", "10.42.1.1"
+                )
+                events[phase] = time.monotonic()
+                end = events[phase] + hold
+                while True:
+                    assert converge(nodes, updated, stable=True) == backup
+                    assert time.monotonic() - packets[-1][0] < 1
+                    if time.monotonic() >= end:
+                        break
+                    time.sleep(max(0, min(5, end - time.monotonic())))
+                events[phase + "_end"] = time.monotonic()
+            proc.kill()
+            proc.wait()
+            stop.set()
+            thread.join(timeout=1)
+            seq = {p[1] for p in packets}
+            assert len(seq) == len(packets)
+            assert all(p[2] == backup for p in packets if p[0] >= first[0])
+            assert all(p[2] == master for p in packets if p[0] < first[0])
+            # Exclude only the transition itself. A later outage shorter than
+            # the status sampling interval must not pass unnoticed.
+            for left, right in pairwise(packets):
+                if right == first:
+                    assert right[1] > left[1], (left, right)
+                else:
+                    assert right[1] == left[1] + 1, (left, right)
+            assert int(exchange(nodes[backup], "withdraw")) > updated
+            for node in nodes.values():
+                assert exchange(node, "removed") == "removed"
+            events["withdrawn"] = time.monotonic()
+            print(
+                "PASS HA",
+                len(seq),
+                "received",
+                max(seq) - min(seq) + 1 - len(seq),
+                "missing",
+            )
+        finally:
+            proc.kill()
+            proc.wait()
+            stop.set()
+            thread.join(timeout=1)
+            if evidence:
+                (evidence / "events.json").write_text(
+                    json.dumps(events, indent=2) + "\n"
+                )
+                with gzip.open(evidence / "udp.csv.gz", "wt", encoding="ascii") as log:
+                    log.write("monotonic,sequence,node\n")
+                    for timestamp, sequence, number in packets:
+                        log.write(f"{timestamp},{sequence},{number}\n")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--node", type=int, choices=(2, 3))
+    parser.add_argument("--hold", type=int, default=5)
+    parser.add_argument("--etcd", type=Path, default=Path("/usr/bin/etcd"))
+    parser.add_argument(
+        "--evidence-dir", type=Path, help="new private directory outside lab mounts"
+    )
+    args = parser.parse_args()
+    if args.hold < 1:
+        parser.error("--hold must be positive")
+    root = args.package.resolve()
+    evidence = args.evidence_dir.absolute() if args.evidence_dir else None
+    if args.node:
+        router(root, args.node, evidence)
+        return
+    etcd = args.etcd.resolve()
+    lock = lab["isolate"]()
+    if evidence:
+        evidence.mkdir(mode=0o700)
+        (evidence / "etcd-version.txt").write_text(run(etcd, "--version") + "\n")
+        Path("etcd.log").symlink_to(evidence / "etcd.log")
+    for i in range(3):
+        run("ip", "link", "add", f"br{i}", "type", "bridge", "mcast_snooping", "0")
+        # Do not inherit the lowest port MAC: removing a router would
+        # otherwise change the etcd endpoint's MAC mid-session.
+        run("ip", "link", "set", f"br{i}", "address", f"02:00:00:ff:00:0{i}", "up")
+    run("ip", "addr", "add", "10.99.0.1/24", "dev", "br0")
+    with open("etcd.log", "w") as log:
+        store = sp.Popen(
+            [
+                etcd,
+                "--listen-client-urls",
+                endpoint,
+                "--advertise-client-urls",
+                endpoint,
+                "--data-dir",
+                "/run/lab/db",
+            ],
+            stdout=log,
+            stderr=sp.STDOUT,
+        )
+    wait(lambda: "2379" in run("ss", "-ltn"), "etcd", store)
+    nodes = {
+        i: launch(root, i, evidence / f"node{i}" if evidence else None) for i in (2, 3)
+    }
+    ce, ns = client()
+    verify(ns, root, nodes, args.hold, evidence)
+    assert ce.poll() is None
+    os.close(lock)
+
+
+if __name__ == "__main__":
+    main()

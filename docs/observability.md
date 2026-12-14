@@ -27,6 +27,9 @@ Exported metrics:
 
 - `arca_routerd_up`
 - `arca_routerd_uptime_seconds`
+- `arca_routerd_go_heap_live_bytes` (live heap at the last completed garbage collection)
+- `arca_routerd_go_gc_cycles_total` (completed collections since startup)
+- `arca_routerd_go_goroutines` (current goroutine count)
 - `arca_router_config_version`
 - `arca_router_config_sync_etcd_enabled`
 - `arca_router_config_sync_etcd_healthy`

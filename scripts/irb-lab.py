@@ -2,16 +2,66 @@
 
 import argparse
 import contextlib
+import fcntl
+import hashlib
 import os
-from pathlib import Path
 import runpy
 import subprocess as sp
 import sys
 import time
+from pathlib import Path
 
 
 def run(*args):
     sp.run(args, check=True)
+
+
+def check_punt_nodes(arc, nodes, *, policer):
+    expected = [arc + "-acl", arc + "-redirect", "error-punt"]
+    if policer:
+        expected.insert(1, arc + "-policer")
+    if (
+        not nodes or nodes[-1] != "error-punt"
+        or [n for n in nodes if n in expected] != expected
+        or (not policer and arc + "-policer" in nodes)
+    ):
+        raise RuntimeError(f"unexpected {arc} feature order: {nodes}")
+
+
+def check_punt_order(features, *, policer=True):
+    # Without the policer dependency, VPP 26.10 can place the ACL after
+    # the terminal error-punt node. Check registration before sending probes.
+    for family in ("ip4", "ip6"):
+        arc = family + "-punt"
+        nodes = []
+        active = False
+        for line in features.splitlines():
+            if not line.strip():
+                continue
+            if not line[0].isspace():
+                active = line.strip() == arc + ":"
+            elif active:
+                nodes.append(line.strip())
+        check_punt_nodes(arc, nodes, policer=policer)
+        print(f"{arc}: {' '.join(nodes)}", flush=True)
+
+
+def mapped_libvnet_digest(library, maps):
+    """Match the open library to VPP's executable file mapping before hashing."""
+    with library.open("rb") as stream:
+        stat = os.fstat(stream.fileno())
+        identity = (os.major(stat.st_dev), os.minor(stat.st_dev), stat.st_ino)
+        mapped = set()
+        for line in maps.splitlines():
+            fields = line.split(maxsplit=5)
+            if len(fields) != 6 or "x" not in fields[1]:
+                continue
+            if Path(fields[5]).name.startswith("libvnet.so"):
+                major, minor = fields[3].split(":")
+                mapped.add((int(major, 16), int(minor, 16), int(fields[4])))
+        if mapped != {identity}:
+            raise RuntimeError("expected one matching executable libvnet mapping")
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def leaf(binary, index):
@@ -24,11 +74,15 @@ def leaf(binary, index):
     # Exercise the packaged feature graph for routed filters. The EL10
     # 26.10 build faults in ip6-punt-acl with the reduced EVPN plugin set.
     ethernet = os.environ.get("ARCA_ETHERNET_LAB") == "1"
+    reduced = os.environ.get("ARCA_REDUCED_ETHERNET") == "1"
     plugins = ("plugin dpdk_plugin.so { disable } plugin vrrp_plugin.so { disable } "
-               "plugin linux_nl_plugin.so { enable }" if ethernet else
+               "plugin linux_nl_plugin.so { enable }" if ethernet and not reduced else
                "plugin default { disable } plugin ping_plugin.so { enable } "
                "plugin af_packet_plugin.so { enable } plugin vxlan_plugin.so { enable } "
                "plugin tap_plugin.so { enable }")
+    policer = os.environ.get("ARCA_WITHOUT_POLICER") != "1"
+    if reduced and policer:
+        plugins += " plugin policer_plugin.so { enable }"
     conf.write_text(f"""unix {{ nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli.sock pidfile /run/vpp/lab.pid }}
 api-segment {{ prefix irb{index} }}
 socksvr {{ socket-name /run/vpp/api.sock }}
@@ -43,6 +97,14 @@ plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so
             if vpp.poll() is not None or time.monotonic() > limit:
                 raise RuntimeError("private VPP did not start")
             time.sleep(0.1)
+        if library := os.environ.get("ARCA_LAB_LIBVNET"):
+            digest = mapped_libvnet_digest(Path(library), Path(f"/proc/{vpp.pid}/maps").read_text())
+            print(f"mapped libvnet sha256: {digest}", flush=True)
+        if ethernet and os.environ.get("ARCA_IPFIX_LAB") != "1" and os.environ.get("ARCA_HTB_LAB") != "1":
+            profile = "standard" if not reduced else ("policer" if policer else "without-policer")
+            print(f"ethernet profile: {profile}", flush=True)
+            check_punt_order(sp.check_output(["vppctl", "show", "features"], text=True),
+                             policer=policer)
         run("vppctl", "create", "host-interface", "name", "uplink")
         run("vppctl", "set", "interface", "state", "host-uplink", "up")
         run("vppctl", "set", "interface", "ip", "address", "host-uplink", f"10.97.0.{index}/24")
@@ -54,13 +116,19 @@ plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so
             test = "TestIPFIXLab"
         if os.environ.get("ARCA_HTB_LAB") == "1":
             test = "TestHTBLab"
-        run(binary, "-test.v", "-test.run", f"^{test}$", "-test.timeout", "5m")
+        cycles = int(os.environ["ARCA_IRB_CYCLES"])
+        run(binary, "-test.v", "-test.run", f"^{test}$", "-test.timeout", f"{300+cycles*50}s")
     finally:
         vpp.terminate()
         vpp.wait(timeout=5)
 
 
 def fabric(binary, stability, mobility):
+    lock = os.open("/run/arca-core-lab.lock", os.O_CREAT | os.O_WRONLY, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    for path in ("/tmp", "/var/lib/arca-router", "/var/lib/frr", "/var/log/frr"):
+        if Path(path).is_dir():
+            run("mount", "-t", "tmpfs", "tmpfs", path)
     run("mount", "-t", "tmpfs", "tmpfs", "/run")
     run("mount", "-t", "tmpfs", "tmpfs", "/var/tmp")
     run("mount", "-t", "tmpfs", "tmpfs", "/etc/frr")
@@ -82,7 +150,8 @@ def fabric(binary, stability, mobility):
                  sys.executable, "-c", "import runpy,sys; runpy.run_path(sys.argv[1])['leaf'](sys.argv[2],int(sys.argv[3]))",
                  __file__, binary, str(i)], stdin=sp.PIPE, stdout=sp.PIPE))
             peers[ns] = proc
-        opts = argparse.Namespace(evpn=True, irb=True, third=True, mobility=mobility, stability=stability)
+        opts = argparse.Namespace(evpn=True, irb=True, third=True, mobility=mobility, stability=stability,
+                                  cycles=int(os.environ["ARCA_IRB_CYCLES"]))
         try:
             if os.environ.get("ARCA_ETHERNET_LAB") != "1":
                 runpy.run_path(str(Path(__file__).with_name("vxlan-lab.py")))["synchronize"](opts, peers)
@@ -100,12 +169,33 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--stability", action="store_true")
+    parser.add_argument("--cycles", type=int, default=1, help="dual-stack Type 5 withdrawal/restore cycles")
     parser.add_argument("--mobility", action="store_true")
     parser.add_argument("--ethernet", action="store_true", help="run routed VLAN, LACP and filter tests instead of EVPN")
+    parser.add_argument("--libvnet", type=Path, help="verify and hash the libvnet mapped by each Ethernet leaf")
+    parser.add_argument("--reduced-ethernet", action="store_true",
+                        help="with --ethernet, test the reduced plugin set plus policer")
+    parser.add_argument("--without-policer", action="store_true",
+                        help="with --reduced-ethernet, require correct punt ordering without policer")
     parser.add_argument("--ipfix", action="store_true", help="compare VPP flowprobe records with traffic")
     parser.add_argument("--htb", action="store_true", help="measure competing AF_PACKET flows")
     parser.add_argument("--trunk", action="store_true", help="share a TAP between 802.1Q and QinQ access circuits")
     args = parser.parse_args()
+    if args.libvnet and not args.ethernet:
+        parser.error("--libvnet requires --ethernet")
+    os.environ["ARCA_LAB_LIBVNET"] = str(args.libvnet.absolute()) if args.libvnet else ""
+    if args.without_policer and not args.reduced_ethernet:
+        parser.error("--without-policer requires --reduced-ethernet")
+    os.environ["ARCA_WITHOUT_POLICER"] = str(int(args.without_policer))
+    if args.reduced_ethernet and (
+        not args.ethernet or args.ipfix or args.htb or args.trunk
+        or args.mobility or args.stability
+    ):
+        parser.error("--reduced-ethernet requires --ethernet alone")
+    os.environ["ARCA_REDUCED_ETHERNET"] = str(int(args.reduced_ethernet))
+    if not 1 <= args.cycles <= 1000:
+        parser.error("--cycles must be 1..1000")
+    os.environ["ARCA_IRB_CYCLES"] = str(args.cycles)
     os.environ["ARCA_ETHERNET_LAB"] = str(int(args.ethernet or args.ipfix or args.htb))
     os.environ["ARCA_HTB_LAB"] = str(int(args.htb))
     os.environ["ARCA_IPFIX_LAB"] = str(int(args.ipfix))

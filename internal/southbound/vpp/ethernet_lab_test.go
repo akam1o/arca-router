@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,10 +42,14 @@ func TestEthernetLab(t *testing.T) {
 	}
 	run("ip link add bond0 type bond mode 802.3ad lacp_rate fast miimon 100")
 	taps := map[string]string{}
+	var egressTap string
 	for i := 0; i < 3; i++ {
 		host := fmt.Sprintf("ethlab%d", i)
 		tap := run("vppctl create tap host-if-name " + host)
 		taps[tap] = fmt.Sprintf("ge-0/0/%d", i)
+		if i == 2 {
+			egressTap = tap
+		}
 		run("vppctl set interface state " + tap + " up")
 		if i < 2 {
 			run("ip link set " + host + " down")
@@ -140,15 +145,24 @@ set firewall family inet6 filter EDGE term rest then accept
 		}
 	}
 	resolve()
-	probe := func(permit bool) {
+	checkProbes := func(permit bool, phase string) {
 		t.Helper()
+		want, status := "3 packets transmitted, 3 received, 0% packet loss,", 0
+		if !permit {
+			want, status = "3 packets transmitted, 0 received, 100% packet loss,", 1
+		}
 		for _, dst := range []string{"198.51.100.2", "2001:db8:2::2"} {
-			out, err := exec.CommandContext(ctx, "ping", "-c", "3", "-i", "0.2", "-W", "1", dst).CombinedOutput()
-			if (err == nil) != permit || (permit && !strings.Contains(string(out), "3 received")) || (!permit && !strings.Contains(string(out), "0 received")) {
-				t.Fatalf("permit=%v: %s %s %s", permit, out, run("vppctl show interface addr"), run("vppctl show errors"))
+			cmd := exec.CommandContext(ctx, "ping", "-c", "3", "-i", "0.2", "-W", "1", dst)
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != status || !bytes.Contains(out, []byte("\n"+want)) {
+				t.Fatalf("permit=%v: %v %s %s %s", permit, err, out, run("vppctl show interface addr"), run("vppctl show errors"))
+			}
+			if phase != "" {
+				t.Logf("%s output probe %s %s: %s", egressTap, phase, dst, strings.TrimSuffix(want, ","))
 			}
 		}
 	}
+	probe := func(permit bool) { t.Helper(); checkProbes(permit, "") }
 	probe(true)
 	// Start both streams before taking down the Linux member. Count losses
 	// through the transition separately from steady-state forwarding.
@@ -266,10 +280,52 @@ set firewall family inet6 filter EDGE term rest then accept
 		output.Interfaces["ge-0/0/2"].Units[0].Family[family].Output = "OUT"
 	}
 	outDiff := engine.ComputeDiff(active, output)
+	checkOutput := func(enabled bool) {
+		t.Helper()
+		features := strings.ReplaceAll(run("vppctl show interface features "+egressTap), "\r\n", "\n")
+		for _, family := range []string{"ip4", "ip6"} {
+			arc := family + "-output:"
+			node := "acl-plugin-out-" + family + "-fa"
+			_, path, found := strings.Cut(features, "\n"+arc+"\n")
+			path, _, _ = strings.Cut(path, "\n\n")
+			if !found || slices.Contains(strings.Fields(path), node) != enabled {
+				t.Fatalf("%s %s expected %s enabled=%v: %s", egressTap, arc, node, enabled, features)
+			}
+			t.Logf("%s %s %s enabled=%v", egressTap, arc, node, enabled)
+		}
+	}
+	checkOutput(false)
+	checkProbes(true, "baseline")
 	must(p.ApplyChanges(ctx, outDiff))
-	probe(false)
+	checkOutput(true)
+	outputCounts := func() map[string]uint64 {
+		t.Helper()
+		state, err := p.CollectState(ctx)
+		must(err)
+		port := state["ge-0/0/2"]
+		if port == nil {
+			t.Fatal("missing egress port state")
+		}
+		return port.FilterPackets
+	}
+	beforeDrop := outputCounts()
+	checkProbes(false, "blocked")
+	afterDrop := outputCounts()
+	for _, family := range []string{"inet", "inet6"} {
+		key := "output/" + family + "/OUT/probe"
+		before, found := beforeDrop[key]
+		after, present := afterDrop[key]
+		if !found || !present || after < before || after-before != 3 {
+			t.Fatalf("%s: expected three egress discard hits, before=%v after=%v", key, beforeDrop, afterDrop)
+		}
+		t.Logf("%s %s discard hits: %d -> %d", egressTap, key, before, after)
+	}
 	must(p.RollbackChanges(ctx, outDiff))
-	probe(true)
+	checkOutput(false)
+	checkProbes(true, "restored")
+	if counts := outputCounts(); len(counts) != 0 {
+		t.Fatalf("unexpected egress counters after rollback: %v", counts)
+	}
 	t.Log("foreign ACL preserved, partial apply reversed, output filters rolled back")
 	testTransportFilters(t, p, active, probe)
 	// A Linux active partner also negotiates with a passive VPP bond.

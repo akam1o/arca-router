@@ -137,8 +137,9 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
   ```bash
   make package-lint
   ```
-- [ ] **Local release readiness**: v0.10 local checks pass
+- [ ] **Local release readiness**: local checks pass
   ```bash
+  # Python 3.11+ with sqlite3 for the online datastore backup tests
   make release-check
   ```
 - [ ] **Local release evidence check**: local checks plus default and standard
@@ -165,6 +166,9 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
   `netconf-client-libnetconf2-standard-xpath-evidence`, or run
   `make netconf-standard-xpath-evidence` and
   `make netconf-standard-xpath-evidence-verify` locally.
+  Each dedicated XPath artifact must include the `suppressed/` records
+  from the second server session. Both CI and `make release-evidence-check`
+  verify that only the standard advertisement disappears.
 
 - [ ] **FRR apply on a live host**: commits apply through `frr.conf` and
   `frr-reload.py` on Debian 12 (FRR 8.4) and Debian 13 (FRR 10.3) with the
@@ -325,18 +329,22 @@ The `release.yml` GitHub Action will automatically:
 
 Once workflow completes:
 
-```bash
-# Check GitHub Release page
-# https://github.com/akam1o/arca-router/releases/tag/v0.10.0
+After the Release workflow succeeds, verify the public assets from the
+repository checkout with Python 3.11+, Git and an authenticated GitHub CLI
+that reports asset digests. Substitute the release tag and merged PR number:
 
-# Verify artifacts uploaded:
-# - arca-router_0.10.0-1~debian12_amd64.deb
-# - arca-router_0.10.0-1~debian13_amd64.deb
-# - arca-router_0.10.0-1~ubuntu24.04_amd64.deb
-# - arca-router-0.10.0-1.el9.x86_64.rpm
-# - arca-router-0.10.0-1.el10.x86_64.rpm
-# - SHA256SUMS
+```bash
+git fetch origin tag v0.20.0
+python3 scripts/verify-release.py v0.20.0 --pr 28
 ```
+
+The local annotated tag must match the GitHub tag object and point to the
+PR's merge commit on `main`. The verifier rejects drafts and prereleases.
+It downloads exactly three DEBs, two RPMs and `SHA256SUMS` to temporary
+storage. It checks each asset's size and SHA256 against GitHub, then checks
+all five packages against the manifest. Save all five `SHA256 OK` lines,
+the commit and release URL with the sign-off. The temporary files are
+removed after the check.
 
 **Verification checklist:**
 - [ ] Release notes are clear and complete
@@ -346,34 +354,18 @@ Once workflow completes:
 
 #### 5. Test Release Artifacts
 
-Download and test packages:
+For installation tests, retain a separate download in a new directory.
+The examples use the published DEB names, where GitHub replaces `~` with `.`.
 
-**Debian:**
 ```bash
-# Download DEB package
-wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router_0.10.0-1~debian12_amd64.deb
-
-# Verify checksum
-sha256sum arca-router_0.10.0-1~debian12_amd64.deb
-curl -sL https://github.com/akam1o/arca-router/releases/download/v0.10.0/SHA256SUMS | grep deb
-
-# Test installation (in Docker)
-docker run --rm -it debian:12 bash
-# ... install and verify
+lab=$(mktemp -d)
+gh release download v0.20.0 --dir "$lab"
+(cd "$lab" && sha256sum -c SHA256SUMS)
 ```
 
-**RHEL family:**
-```bash
-# Download RPM package (use the el10 RPM on EL10 hosts)
-wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router-0.10.0-1.el9.x86_64.rpm
-
-# Verify checksum
-sha256sum arca-router-0.10.0-1.el9.x86_64.rpm
-curl -sL https://github.com/akam1o/arca-router/releases/download/v0.10.0/SHA256SUMS | grep rpm
-
-# Test installation (VPP 26.10 must be built from source and installed first)
-sudo dnf install -y ./arca-router-0.10.0-1.el9.x86_64.rpm
-```
+Use the matching distribution package in a disposable guest. Follow the
+[DEB and RPM maintenance procedures](operations/maintenance.md)
+to exercise the packaged service and rollback under traffic.
 
 ---
 
@@ -524,9 +516,8 @@ Each release includes:
 ### Binary Artifacts
 
 **DEB Package** (Debian/Ubuntu):
-- **Filename**: `arca-router_<version>-<release>_amd64.deb`
+- **Published filename**: `arca-router_<version>-1.<target>_amd64.deb` (`debian12`, `debian13`, `ubuntu24.04`)
 - **Architecture**: amd64 (x86_64)
-- **Size**: ~15-20 MB
 - **Contents**:
   - `/usr/sbin/arca-routerd`
   - `/usr/bin/arca`
@@ -537,7 +528,6 @@ Each release includes:
 **RPM Package** (RHEL family):
 - **Filename**: `arca-router-<version>-1.el9.x86_64.rpm` and `arca-router-<version>-1.el10.x86_64.rpm`
 - **Architecture**: x86_64
-- **Size**: ~15-20 MB
 - **Contents**: Same as DEB
 
 **Checksums**:
@@ -566,21 +556,13 @@ Check logs:
 3. Review error logs
 
 Common causes:
-- Test failures → Fix tests and re-tag
+- Test failures → Fix the failing tests before publishing
 - Dependency issues → Update go.mod
 - NFPM errors → Check nfpm.yaml syntax
 
-**Solution:**
-```bash
-# Delete failed tag
-git tag -d v0.10.0
-git push origin :refs/tags/v0.10.0
-
-# Fix issue, commit, re-tag
-git commit -am "fix: resolve build issue"
-git tag -a v0.10.0 -m "..."
-git push origin main v0.10.0
-```
+Retry a transient workflow failure at the same commit. If a fix changes
+the source, merge it through a reviewed PR and publish a new version.
+Keep existing release tags immutable so recorded hashes remain verifiable.
 
 ### Package Verification Failed
 
@@ -610,16 +592,8 @@ Caused by incorrect tag format.
 - Tag must be annotated (`-a`)
 - Tag must match pattern `v*.*.*`
 
-**Solution:**
-```bash
-# Delete tag
-git tag -d v0.10.0
-git push origin :refs/tags/v0.10.0
-
-# Create proper tag
-git tag -a v0.10.0 -m "Release v0.10.0"
-git push origin v0.10.0
-```
+**Solution:** Compare the tag target with the merged PR. Correct the
+versioning in a new release and repeat the five-package verification.
 
 ---
 

@@ -873,9 +873,10 @@ func (s *SSHServer) HealthCheck() error {
 
 // handleNETCONF handles NETCONF protocol over SSH channel
 func (s *SSHServer) handleNETCONF(ctx context.Context, sess *Session, channel ssh.Channel) {
+	graceful := false
 	defer func() {
 		// Clean up session and release any locks held by this session
-		if err := s.sessionMgr.CloseSession(sess.ID); err != nil {
+		if err := s.sessionMgr.finishSession(sess.ID, graceful); err != nil {
 			s.log.Error("Failed to close session", "error", err)
 		}
 		s.log.Info("NETCONF session closed", "session", sess.ID, "user", sess.Username)
@@ -993,6 +994,13 @@ func (s *SSHServer) handleNETCONF(ctx context.Context, sess *Session, channel ss
 					s.log.Error("Failed to send reply", "error", err)
 					return
 				}
+				// RFC 4254 section 6.10: deliver exit-status before channel
+				// close, so OpenSSH can distinguish success from truncation.
+				if _, err := channel.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{0})); err != nil {
+					s.log.Warn("Failed to send NETCONF exit status", "error", err)
+					return
+				}
+				graceful = true
 			}
 			s.log.Info("Close-session requested, terminating", "session", sess.ID)
 			return

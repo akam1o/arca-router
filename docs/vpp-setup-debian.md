@@ -260,7 +260,12 @@ sudo tail -f /var/log/vpp/vpp.log
 
 **Common issues**:
 - **DPDK initialization failure**: Comment out `dpdk` section if no physical NICs
-- **Hugepages not configured**: VPP requires hugepages for memory allocation
+- **Hugepage allocation**: check `grep -E 'MemAvailable|HugePages|Hugepagesize' /proc/meminfo`
+  against the buffer configuration and driver requirements. The VPP
+  `26.10.0-27~g69027bb09` DEB requests 1,024 hugepages in
+  `/etc/sysctl.d/80-vpp.conf`. At 2 MiB per page this can leave too little
+  RAM for APT and other services on small VMs. The [disposable AF_PACKET
+  lab](operations/maintenance.md) uses 4 KiB buffers instead.
 
 ### API Socket Permission Denied
 

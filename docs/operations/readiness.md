@@ -1,0 +1,268 @@
+# v1.0 validation results
+
+English | [日本語](readiness.ja.md)
+
+**Open: 24-hour resource check.** The development builds completed
+[four hours of configuration changes](maintenance.md#four-hour-configuration-churn)
+on each OS: 2,880 commits and 720,100/720,100 ICMP replies per run.
+Separate runs cannot establish continuous 24-hour stability.
+
+## Debian 13: nine hours of continuous configuration changes
+
+The isolated `73daaf8` run completed on 2026-12-15 at 06:09 JST.
+Configuration churn lasted 32,400 seconds. The fixed-count ping ran
+for 33,720.079 seconds and received **1,620,100/1,620,100 replies**
+(average / maximum RTT 17.658 / 25.121 ms). The extra ping time does
+not extend the churn interval. One AF_PACKET `Network is down` message
+followed the final PASS during lab teardown.
+
+All 6,480 cycles matched consecutive versions 2–6,481 across management
+APIs, NETCONF descriptions and Prometheus. Replay checked both package
+binaries, 6,481 daemon commits including bootstrap, and seven overlapping
+snapshots. The longest sample gap was 5.086 s. Commit / management p99
+was 6.925 / 157.034 ms. The daemon uptime and scrape clock offset ranges
+were 14.836 and 6.249 ms respectively.
+
+| Median after warm-up | Quarter 2 | Quarter 3 | Quarter 4 | Q4 − Q2 |
+|---|---:|---:|---:|---:|
+| RSS (KiB) | 64,428 | 64,656 | 64,668 | +240 |
+| Live heap after fresh GC (bytes) | 3,031,972 | 3,034,096 | 3,035,440 | +3,468 |
+| SQLite including sidecars (bytes) | 10,543,328 | 14,733,584 | 18,968,848 | +8,425,520 |
+
+Each quarter contained 1,620 samples. Quarters 2–4 had 532, 527 and
+530 fresh heap readings. Median descriptors, sockets and goroutines
+stayed at 20, 5 and 46. RSS, live heap and SQLite medians increased in
+both intervals. This trend alone does not establish a leak or rule one
+out. Replay passed `--min-seconds 32400` and correctly rejected
+`--min-seconds 86400`. The 24-hour check remains open.
+
+## Scale and recovery
+
+These measurements use `5bdc578`, VPP 26.10 and virtual AF_PACKET links.
+Times are in milliseconds. Each column describes one lab platform.
+
+| Measurement | Debian 12 | Debian 13 | AlmaLinux 10.3 |
+| --- | ---: | ---: | ---: |
+| FRR | 8.4.4 | 10.3 | 10.6.1 |
+| 10,000 routes, pinned ARP: add / withdraw | 9,969 / 3,946 | 14,228 / 4,666 | 13,115 / 4,782 |
+| 10,000 routes, dynamic ARP: add / withdraw | 9,655 / 3,456 | 13,479 / 4,604 | 14,713 / 4,801 |
+| Restart readiness: routerd / FRR / VPP | 523 / 79 / 1,281 | 339 / 178 / 1,181 | 232 / 176 / 1,307 |
+| VPP restart: maximum ICMP gap / missing probes | 1,263.96 / 52 | 1,220.00 / 50 | 1,277.94 / 60 |
+| HA: forwarding / healthy master | 2,805 / 3,013 | 3,120 / 3,519 | 2,999 / 3,523 |
+| HA: UDP received / missing at takeover | 24,041 / 55 | 24,055 / 62 | 24,076 / 59 |
+
+- [Static routes](maintenance.md#test-static-route-scale): 10,000 IPv4 `/32`s via one next hop was the largest batch tested. Every zebra and VPP entry was checked. Nine probes across three destinations succeeded after convergence and none after withdrawal. Dynamic ARP cost two initial probes on every OS and two more during relearning on Debian 12. The pinned runs retained final neighbor tables only.
+- [Independent restarts](maintenance.md#measure-recovery): each component must be ready in five seconds. Routerd and FRR lost no probes as required. The maximum VPP reply gap must stay within five seconds. These tests use connected networks; routing protocol convergence is separate.
+- [IPv4 VRRP](maintenance.md#test-ipv4-gateway-failover): allow five seconds for forwarding and fifteen for healthy master status. No further sequence gaps, reversals or duplicates occurred during ten minutes of outage and ten minutes after rejoin. Tests use one etcd member and one-way UDP; quorum loss, partitions and the return path are outside scope.
+
+## Management under load
+
+Each 90-minute run used the extracted `7696e49` package with `--seconds 5400`.
+Replay with `--min-seconds 5400`, `--evidence-dir` and `--package-dir`
+verified the CLI and daemon SHA256, 1,080 commits, 1,080 matching sets of
+configuration versions and 270,100/270,100 ICMP replies per OS. The versions
+come from the commit response, telemetry, Web, NMS and Prometheus. These
+runs checked NETCONF replies before per-commit descriptions were recorded
+(`verified_netconf_cycles: 0`).
+
+| Platform | RTT avg / max (ms) | Commit / management p99 (ms) | Longest sample gap (s) | RSS (KiB) | Live heap (bytes) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Debian 12 | 17.237 / 24.864 | 7.838 / 161.512 | 5.061 | 68,300 → 68,544 | 2,978,288 → 2,993,520 |
+| Debian 13 | 17.883 / 24.527 | 6.956 / 165.363 | 5.073 | 61,992 → 64,296 | 3,022,184 → 3,016,712 |
+| AlmaLinux 10.3 | 4.121 / 6.411 | 5.485 / 153.522 | 5.057 | 63,364 → 64,064 | 3,039,872 → 3,039,424 |
+
+Arrows compare medians in the second and final 22.5-minute windows.
+Only samples following a new GC contribute to live heap. Median descriptor,
+socket and goroutine counts stayed at 20, 5 and 46 respectively.
+Debian 13 had the largest increase in median RSS (2,304 KiB) while
+median live heap fell by 5,472 bytes. Track these separately in the
+full-day test.
+
+All three 90-minute runs showed successive increases in median RSS
+and SQLite size across quarters 2–4. Only Debian 12 also showed successive
+increases in median live heap (+15,232 bytes). The older four-hour Debian 12
+and AlmaLinux logs lack SQLite sizes: replay reports `sqlite_bytes: null`
+under `post_warmup` and rejects those logs with `--require-resource-windows`.
+
+## Restart and route replay on `7696e49`
+
+After three independent restarts, the ten-minute test matched all 120
+NETCONF descriptions to their commits and received 30,100/30,100 ICMP
+replies. A separate 10,000-route test checked both Linux and VPP static
+neighbors before and after each change. Both tests verified the CLI and
+daemon hashes against the extracted package.
+
+| Platform | Routerd / FRR / VPP ready (ms) | VPP gap (ms) / lost | Management p99 (ms) | Add / withdraw (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Debian 12 | 503 / 90 / 1,445 | 1,416.05 / 58 | 178.814 | 9,544 / 5,469 |
+| Debian 13 | 352 / 185 / 1,024 | 1,072.12 / 44 | 150.177 | 13,587 / 4,639 |
+| AlmaLinux 10.3 | 297 / 173 / 1,101 | 1,135.03 / 53 | 146.881 | 13,173 / 4,805 |
+
+On Debian 12, VPP logged a Netlink socket error between the add and
+withdrawal summaries. The withdrawal commit took 3,686 ms. Both tables
+passed verification at 5,469 ms, with both CE neighbors still pinned.
+Debian 13 and AlmaLinux logged no Netlink socket error. All three platforms retained
+the two history entries and cleared one lock and one candidate at startup.
+
+## Debian 12 forwarding during route changes
+
+**Open: loss during a 10,000-route update.** With `73daaf8` and the
+default 425,984-byte receive buffer, all 12 continuous-traffic runs
+converged in zebra, Linux and VPP, yet all logged Netlink errors.
+Across six dynamic ARP runs, the existing CE path lost 22 ICMP replies
+between responses. Six pinned runs had no sequence gaps despite nine
+socket replacements. Post-convergence pings alone miss this failure.
+
+An effective 8 MiB per-socket override passed both checks in 12 further
+runs. This lab override is lost on socket replacement. Neither staged
+commits nor a shorter notification delay reliably prevented loss.
+Before sign-off, repeat the [route-scale tests](maintenance.md#test-static-route-scale)
+with the packaged configuration, dynamic ARP and continuous traffic.
+Run the isolated lab with `--routes 10000 --dynamic-arp --route-traffic
+--sample-netlink --netlink-buffer default` and a fresh evidence directory.
+Save both output streams to the same log. Replay with:
+
+```bash
+python3 scripts/route-scale-report.py "$lab/scale.log" \
+  --evidence-dir "$lab/scale-01" --package-dir "$lab/dev" --require-default-10k
+```
+
+This requires matching package binaries, one commit per direction,
+dynamic ARP, and no lab override of the receive buffer, batch size or
+delay. It enables `--require-kernel-routes`, `--require-netlink-followup`,
+`--require-clean-netlink` and `--require-lossless-traffic` together.
+Check `verified_default_10k` in the final record. The gate checks the
+workload; confirm the OS and VPP build separately in `environment.json`.
+
+With the same `73daaf8` binaries and 425,984-byte socket buffer, Debian 13
+passed 3/3 runs and Debian 12 passed 0/6. On Debian 13 the median add /
+withdraw times were 13,555 / 4,725 ms. No socket replacements, Netlink
+drops or ARP warm-up losses were observed. Continuous CE traffic received
+3,403/3,405 replies with two requests outstanding at shutdown and no
+internal sequence gaps. The longest reply interval was 80.08 ms.
+These results do not isolate the cause of the platform difference.
+
+## Debian 12 restart regression on `73daaf8`
+
+In a separate isolated run, routerd, FRR and VPP became ready in 390,
+85 and 1,358 ms respectively. Only the VPP restart lost probes (55;
+maximum reply gap 1,359.83 ms). SQLite cleanup passed replay.
+
+After recovery, the 600-second test verified all 120 consecutive
+versions (4–123), NETCONF markers, management responses and Prometheus
+samples. Management p99 was 154.401 ms. The daemon uptime offset range
+was 1.823 ms. The separate traffic measurement received 30,100/30,100
+replies in 623.980 seconds, excluding the restart probes.
+
+## Package rollback with an online SQLite backup
+
+Each KVM guest upgraded from v0.20.0 to `73daaf8` (`1.0.0~dev`), then
+returned to v0.20.0 and its database. Before restarting the old daemon,
+`backup-sqlite.py --verify` matched the restored database to the SHA256,
+schema 2 and commit ID recorded while the old daemon was running.
+The first commit after rollback returned version 3 after the upgraded
+database had reached version 5. SELinux stayed enforcing on AlmaLinux.
+
+| Guest | ICMP replies / sent | Maximum reply gap (ms) |
+| --- | ---: | ---: |
+| Debian 12 | 1,500 / 1,500 | 64.14 |
+| Debian 13 | 1,500 / 1,500 | 44.01 |
+| AlmaLinux 10.3 | 4,500 / 4,500 | 144.91 |
+
+## Upgrade decision
+
+The [compatibility policy](../compatibility.md#compatibility-guarantees)
+covers documented `set` syntax and NETCONF configuration XML within v1.x.
+Run `arca check upgrade` with the target CLI. Keep a matching package and
+database backup. The [package rollback tests](maintenance.md#test-debian-package-scripts-and-systemd)
+started from v0.20.0 on the three platforms above. Ubuntu 24.04 and EL9
+also receive packages but are outside this validation matrix.
+
+For EL10 IPv6 output ACLs, use the [tested plugin configuration](../compatibility.md#ethernet-lab-v0140-candidate).
+The standard profile, reduced profile with policer and private patch
+without policer each returned 18/18 dual-stack replies before filtering,
+0/18 during filtering and 18/18 after rollback. All nine leaves mapped
+the expected `libvnet`. The [reduced profile without policer](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate)
+still needs a packaged VPP build and remains unsupported.
+
+`arca check upgrade` lists logical interfaces with IPv6 output filters
+in the running configuration. The same warning labels additional units
+from the latest validated rollback entry as `latest rollback archive`.
+Check older entries separately if you plan to restore one. On the EL10
+router, inspect `vppctl show features` under `ip6-punt`: ACL must precede
+policer, then redirect, with `error-punt` last in the standard profile.
+The CLI does not inspect the live VPP graph.
+Use the [physical NIC checklist](../physical-nic-lab.md) for IPFIX congestion and native traffic management.
+
+For the remaining full-day test, use one candidate build and one
+[isolated lab](maintenance.md#rehearse-a-binary-upgrade-under-traffic).
+Save the console and evidence directory from `--seconds 86400`. Verify the
+package independently, then replay with Python 3.11+:
+
+```bash
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/readiness-lab.py "$lab/dev" --seconds 86400 \
+  --evidence-dir "$lab/run-01" >"$lab/churn.log" 2>&1
+sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
+  --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf \
+  --require-resource-windows --require-uptime --require-scrape-clock \
+  --require-commit-log
+```
+
+`--require-uptime` requires `arca_routerd_uptime_seconds` in every
+churn scrape. The daemon must stay up throughout the measured cycles.
+Planned restarts before churn are excluded. Check `daemon_uptime` for
+the number of verified cycles and the first and last readings.
+
+`--require-scrape-clock` checks the lab host's Unix timestamps in the
+archived Prometheus records. The first churn scrape must not predate lab
+startup. Timestamps must advance every cycle, and the difference between
+each timestamp and monotonic elapsed time must vary by at most one second
+over the run. `scrape_clock` reports the first and last Unix times and
+`offset_range_ms`. A wall-clock adjustment can fail this check even if
+daemon uptime is continuous. It does not verify absolute clock accuracy.
+
+The isolated churn test has one writer. From `first_churn_version` to
+`last_churn_version`, each commit must advance the configuration version
+by exactly one, even if all management APIs agree on a skipped version.
+The first commit establishes the baseline after setup. On all three
+systems, archived 90-minute runs covered versions 2–1,081 and separate
+10-minute runs after restart checks covered 4–123 without gaps.
+
+`--require-commit-log` independently checks the `Configuration committed`
+entries in `router.log`. `verified_daemon_commits` includes the initial
+`system` commit at version 1, any setup writes and every `lab` churn
+commit. With no setup writes, expect one more entry than `cycles`.
+The lab's planned database restore can reuse a version before churn;
+missing, duplicate or unexpected writes during churn fail replay.
+For an interim check, capture `router.log` at the same cycle boundary
+as the console and Prometheus records.
+
+For comparisons between snapshots of the same run, use `hourly`. Hour 1
+covers elapsed seconds `(0, 3600]`, hour 2 covers `(3600, 7200]`, and so
+on. Only elapsed hours with samples appear. Check the hour numbers and
+sample counts for gaps. A live heap median is `null` if no fresh GC
+reading was recorded in that hour. These fixed windows exclude the
+unfinished hour and any ping time after churn; they do not certify run
+duration. Quarter boundaries move as a partial run grows.
+
+To check that earlier snapshots are preserved in the current evidence,
+add `--prior-snapshot "$old/soak.log" "$old/evidence"` to the replay
+command with `--evidence-dir`. Repeat in increasing cycle order. Each
+snapshot must have an identical `environment.json`, complete console
+lines matching the start of the current log, and exactly the matching
+decompressed Prometheus records for setup and the recorded cycles.
+`verified_snapshot_cycles` lists the matched cycle counts. They overlap:
+do not sum their durations or use them as separate runs.
+
+`post_warmup` reports the fourth-quarter median minus the second-quarter
+median in each metric's original units. `increased_each_quarter` means
+the median rose from Q2 to Q3 and again from Q3 to Q4. The flag above
+rejects missing medians in any of those quarters, including a quarter
+without a fresh GC sample. SQLite growth includes retained commit history;
+compare it separately from process memory.
+
+Review the post-warm-up medians for RSS, live heap after GC, descriptors,
+sockets and goroutines. Investigate persistent growth and missing GC samples
+before sign-off. A successful replay verifies coverage and consistency;
+it does not decide whether a leak exists.

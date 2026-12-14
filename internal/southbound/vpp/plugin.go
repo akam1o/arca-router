@@ -471,6 +471,11 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	if diff.VRRPChanged && diff.NewVRRP != nil && len(diff.NewVRRP.Groups) > 0 {
 		p.warnIfVPPVRRPPluginLoaded(ctx)
 	}
+	if diff.VRRPChanged {
+		if err := p.applyVRRPAccess(ctx, diff.OldVRRP, diff.NewVRRP, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, fmt.Errorf("update VRRP access: %w", err), rollbackOps)
+		}
+	}
 
 	// 5. Apply EVPN/VXLAN overlay state before interfaces are removed.
 	if evpnPlansChanged(diff) {
@@ -509,7 +514,7 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 		rollbackOps = append(rollbackOps, func(context.Context) error { return p.saveSegments(diff.OldConfig) })
 	}
-	if drainVPN || ether || diff.SegmentRoutingChanged || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
+	if drainVPN || ether || diff.VRRPChanged || diff.SegmentRoutingChanged || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps
 		p.checkpointCounters(ctx)
 	}

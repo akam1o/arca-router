@@ -76,16 +76,21 @@ vet: ## Run go vet
 check: fmt vet test ## Run all checks (fmt, vet, test)
 	@echo "All checks passed"
 
-release-check: package-lint script-lint netconf-client-lint ## Run local v0.10 release readiness checks
-	@echo "Running v0.10 release readiness checks..."
+release-check: package-lint script-lint netconf-client-lint ## Run local release readiness checks
+	@echo "Running release readiness checks..."
+	$(PYTHON) tests/test_backup_sqlite.py
+	$(PYTHON) tests/test_churn_report.py
+	$(PYTHON) tests/test_ethernet_report.py
+	$(PYTHON) tests/test_netlink_replay.py
+	$(PYTHON) tests/test_punt_order.py
 	go test ./...
 	go vet ./...
 	git diff --check
-	@echo "v0.10 release readiness checks passed"
+	@echo "Release readiness checks passed"
 
-release-evidence-check: release-check netconf-evidence-verify netconf-standard-xpath-evidence-verify ## Verify local v0.10 release evidence before sign-off
-	@echo "Local v0.10 release evidence checks passed"
-	@echo "Attach artifacts from $(NETCONF_EVIDENCE_DIR) to sign-off; v0.10 PR release does not require RC packages, and host/lab-only evidence can be recorded as accepted warnings or deferred gates."
+release-evidence-check: release-check netconf-evidence-verify netconf-standard-xpath-evidence-verify ## Verify local release evidence before sign-off
+	@echo "Local release evidence checks passed"
+	@echo "Attach artifacts from $(NETCONF_EVIDENCE_DIR) to sign-off. After publication, run scripts/verify-release.py TAG --pr NUMBER."
 
 clean: ## Clean build artifacts
 	@echo "Cleaning..."
@@ -239,7 +244,7 @@ netconf-evidence-verify: ## Verify required NETCONF client evidence files for si
 	@echo "Verifying NETCONF client evidence..."
 	$(PYTHON) tests/netconf_clients/verify_evidence.py "$(NETCONF_EVIDENCE_DIR)"
 
-netconf-standard-xpath-evidence: ## Run dedicated standard :xpath interop checks and write evidence
+netconf-standard-xpath-evidence: ## Run both advertised and suppressed :xpath interop checks
 	@echo "Running standard NETCONF :xpath evidence..."
 	NETCONF_STANDARD_XPATH=1 NETCONF_INTEROP_EVIDENCE_DIR="$(NETCONF_EVIDENCE_DIR)/standard-xpath/ncclient" PYTHON="$(PYTHON)" bash tests/netconf_clients/run_interop.sh tests/netconf_clients/ncclient_interop.py
 	NETCONF_STANDARD_XPATH=1 NETCONF_INTEROP_EVIDENCE_DIR="$(NETCONF_EVIDENCE_DIR)/standard-xpath/libnetconf2" bash tests/netconf_clients/libnetconf2_interop.sh
@@ -247,7 +252,7 @@ netconf-standard-xpath-evidence: ## Run dedicated standard :xpath interop checks
 
 netconf-standard-xpath-evidence-verify: ## Verify dedicated standard :xpath evidence files
 	@echo "Verifying standard NETCONF :xpath evidence..."
-	$(PYTHON) tests/netconf_clients/verify_evidence.py "$(NETCONF_EVIDENCE_DIR)/standard-xpath" --expect-standard-xpath
+	$(PYTHON) tests/netconf_clients/verify_evidence.py "$(NETCONF_EVIDENCE_DIR)/standard-xpath" --expect-standard-xpath --check-suppressed
 
 netconf-pyez-evidence: ## Run supplementary PyEZ NETCONF smoke and write sign-off evidence
 	@echo "Running supplementary Junos PyEZ NETCONF evidence..."

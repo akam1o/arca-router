@@ -85,6 +85,11 @@ def parse_args():
         action="store_false",
         help="forbid standard NETCONF :xpath capability advertisement",
     )
+    parser.add_argument(
+        "--check-suppressed",
+        action="store_true",
+        help="also verify each client's suppressed/ compatibility evidence",
+    )
     return parser.parse_args()
 
 
@@ -134,14 +139,22 @@ def require_text(client_dir, relative_path, needles):
         fail(f"{client_dir.name} {relative_path} missing text: {missing}")
 
 
-def verify_client(root, client, expect_standard_xpath):
-    client_dir = root / client
+def verify_client(client_dir, client, expect_standard_xpath):
     if not client_dir.is_dir():
         fail(f"missing {client} evidence directory: {client_dir}")
 
     require_files(client_dir, COMMON_FILES | CLIENT_FILES[client])
+    modes = [
+        line for line in read_text(client_dir / "metadata.txt").splitlines()
+        if line.startswith("standard_xpath=")
+    ]
+    if modes != [f"standard_xpath={int(expect_standard_xpath)}"]:
+        fail(f"{client} missing or inconsistent XPath mode: {modes}")
     require_capabilities(client_dir, expect_standard_xpath)
     require_text(client_dir, "reply/xpath-node-set.xml", ["ge-0/0/0", "interop-uplink"])
+    reply = read_text(client_dir / "reply/xpath-node-set.xml")
+    if "xe-0/0/0" in reply or "interop-peer" in reply:
+        fail(f"{client} XPath reply included an interface excluded by the predicate")
 
     if client == "ncclient":
         require_text(client_dir, "reply/xpath-invalid-predicate.xml", ["invalid-value"])
@@ -157,7 +170,9 @@ def main():
     args = parse_args()
     root = Path(args.evidence_dir)
     for client in ("ncclient", "libnetconf2"):
-        verify_client(root, client, args.expect_standard_xpath)
+        verify_client(root / client, client, args.expect_standard_xpath)
+        if args.check_suppressed:
+            verify_client(root / client / "suppressed", client, False)
     print(f"NETCONF evidence OK: {root}")
 
 

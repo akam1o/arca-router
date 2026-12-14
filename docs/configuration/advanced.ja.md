@@ -231,12 +231,53 @@ Debian 12・13、AlmaLinux 10 の各 VM で 3 台ずつ、計 9 台が合格し�
 
 AlmaLinux 10 の VPP `26.10.0-28~gfc97036` では `plugin default { disable }` でプラグインを絞ると出力 ACL 試験中に `ip6-punt-acl` で異常終了しました。標準のプラグイン構成で Linux CP・Linux NL を有効、VRRP を無効にしてください。TAP 検証では DPDK も無効にしています。[OS 別の測定結果](../compatibility.md#ethernet-lab-v0140-candidate)
 
+Ethernet 試験では送信側 TAP に対して `vppctl show interface features` を実行します。各ルーターで `acl-plugin-out-ip4-fa` と `acl-plugin-out-ip6-fa` の両方が `enabled=false` → `true` → `false` と遷移することを確認します。疎通試験と併せて、対象インターフェースへの適用とロールバックを検証します。
+
+遮断中は同じ TAP の `output/inet/OUT/probe` と `output/inet6/OUT/probe` がそれぞれ正確に 3 件増えることを要求します。ロールバック後は送信側ポートのフィルターカウンターがなくなり、転送が再開することを確認します。
+
 VPP 26.10、Linux bonding、802.1Q が使える Linux 検証ホストで実行します。
 
 ```bash
 go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
-sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
+sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet >ethernet.log 2>&1
 ```
+
+正常終了後に `python3 scripts/ethernet-report.py ethernet.log` を実行します。試験ごとに別のログを使います。全 3 リーフで処理ノードの状態遷移、破棄カウンターの増分、復元の記録、試験の完了を再検証します。破棄件数を出力する試験バイナリが必要です。VPP のビルド識別や LACP 切替中の欠損判定はこの集計には含みません。
+
+`--require-probes` を追加すると、同じ出力 TAP で出力 ACL の適用前・適用中・ロールバック後の転送を再検証します。各リーフから各段階で `198.51.100.2` と `2001:db8:2::2` にそれぞれ 3 回 ping を送り、宛先ごとに 3 → 0 → 3 件の応答を要求します。`probe_replies` はリーフごとの両アドレスファミリーの合計（6 → 0 → 6 件）です。応答記録が 1 件でもあれば、指定を省略しても全 3 リーフの全段階を検査します。応答記録のない旧ログは `--require-probes` では不合格です。
+
+EL10 で既存ライブラリと隔離した修正候補を区別するには、`irb-lab.py --ethernet` に `--libvnet /usr/lib64/libvnet.so.26.10.0` を追加します（Python 3.11 以降）。通信前に各リーフで、開いたファイルのデバイス番号と inode を VPP の `/proc/PID/maps` にある `libvnet` の実行可能なマッピングと照合し、そのファイルのハッシュを記録します。この指定でライブラリを読み込んだり置換したりはしません。再検証では対象ビルドの SHA256 を小文字で `ethernet-report.py` に `--expect-libvnet-sha256 "$digest"` として渡します。各リーフで一致する記録を 1 件ずつ要求し、起動元が出力したハッシュだけでは合格しません。識別対象はマッピングされたファイルであり、RPM 全体やプラグイン構成は含みません。
+
+AlmaLinux 10.3 では、既存ライブラリの標準 TAP 構成と policer ありの限定構成、隔離した修正候補ライブラリの policer なしの限定構成で、計 9 リーフすべてが `--require-probes` に合格しました。各構成の応答は出力 ACL 適用前が 18/18 件、遮断中が 0/18 件、復元後が 18/18 件でした。破棄カウンターは各構成で IPv4・IPv6 各 9 件増加し、復元後に消去されました。修正候補ライブラリの結果は配布 RPM の検証には含めません。
+
+`--libvnet` を付けた再試験では全 9 リーフでマッピングされたファイルが一致し、各構成の応答数は再び 18 → 0 → 18 件でした。既存ライブラリと修正候補のハッシュを入れ替えて再検証すると、全構成で不合格になりました。以下の SHA256 は今回の EL10 ラボで使ったビルド固有の値です。
+
+| 構成 | マッピングされた `libvnet` の SHA256 |
+|---|---|
+| 標準 TAP、policer ありの限定構成 | `f17e42379a7358c2d45076249c02cb3e740fde61c6cf7fed8ac49f4bd9d8b27a` |
+| policer なしの限定構成、隔離した修正候補 | `91113f67d07a151fe3a4d41fc4c69b16a07dae2aadb4e2e5a4630140d7584091` |
+
+比較試験では 2 行目に `--reduced-ethernet` を追加します。この構成はプラグインを既定で無効にし、ping、AF_PACKET、VXLAN、TAP、Linux CP、ACL、LACP、policer を有効にします。送信前に `vppctl show features` の `ip4-punt` と `ip6-punt` で、ACL、policer、redirect の順に並び、末尾が `error-punt` であることを検査します。登録順の確認であり、帯域制限は設定しません。運用環境では標準構成を使ってください。
+
+AlmaLinux 10.3 で policer を有効にして 3 回実行し、punt の登録順 18 件（各リーフで IPv4・IPv6）と出力 ACL の状態 54 件（適用前・適用中・復元後）の検査にすべて合格しました。policer を含まない元の限定構成では `ip6-punt-acl` が `error-punt` より後に登録され、引き続きサポート対象外です。
+
+隔離ラボで VPP の修正候補を試すには `--ethernet --reduced-ethernet --without-policer` を指定します。policer ノードがなく、各 punt ACL が redirect より前、`error-punt` が末尾であることを要求します。未修正の EL10 ビルドでは、IPv4 の punt ACL が `error-punt` より後にあったため、全 3 リーフで最初の疎通試験前に停止しました。登録順で停止した場合は転送試験の結果には含めません。
+
+標準 TAP 構成の再検証では `scripts/ethernet-report.py` に `--require-punt-order standard` を追加します。policer ありの限定構成には `policer`、policer なしの修正候補には `without-policer` を指定します。各リーフは `TestEthernetLab` の開始前に選択した構成と IPv4・IPv6 の punt 処理順を記録します。構成名がある場合はオプションを省略しても処理順を検査します。出力破棄件数と併せて `ethernet_profile` と `verified_punt_order` を確認してください。構成名はラボの起動設定を表し、読み込まれた全プラグインの一覧ではありません。旧標準構成ログは処理順がないため `--require-punt-order standard` に合格できません。
+
+EL10 標準構成は 3 リーフで計 6 件の punt 処理順検査に合格しました。IPv4・IPv6 とも STN、ACL、policer、Linux CP、redirect、`error-punt` の順で、両系統の合計応答数は 18 → 0 → 18 件でした。起動時には `ioam_plugin.so` が `vxlan6_gpe_rewrite` を解決できないエラーも記録されており、この ACL 試験では IOAM の動作は確認できません。
+
+限定構成 2 種類も各 6 件の punt 処理順検査に合格しました。IPv6 では policer ありの場合は標準構成から STN を除いた順で、policer なしの隔離ビルドでは Linux CP、ACL、redirect、`error-punt` の順でした。各構成で応答数は 18 → 0 → 18 件、破棄数は IPv4・IPv6 各 9 件でした。再検証では標準構成と policer ありの限定構成のように同じライブラリを使う場合も含め、誤った構成指定 6 通りをすべて拒否しました。
+
+VPP の `vnet_config_init` は並べ替えた処理列の末尾を既定の終端にします。修正候補では IPv4・IPv6 の各 punt ACL が対応する redirect より前に来るよう直接指定し、policer への依存をなくします。変更対象は `libvnet` で、出力 ACL プラグインとは異なります。検証時は同じ版の VPP ソースのコピーからビルドし、専用のマウント名前空間だけでライブラリを差し替えます。
+
+修正候補の `libvnet` では、policer なしの限定構成で 3 リーフを 3 回検証し、punt の登録順 18 件と出力 ACL の状態 54 件がすべて合格しました。遮断と復元、既存 ACL の保持も確認しました。arca-router の配布パッケージにはこの修正を含みません。
+
+同じ修正候補で TAP ラボの標準構成と policer を含む限定構成を各 1 回追加検証しました。3 構成を通じて延べ 15 リーフの試験と出力 ACL の状態検査 90 件すべてに合格しました。
+
+ビルドにはルーティングサービスのない使い捨て VM を用意します。マウント名前空間ではメモリーを隔離できません。この版の RPM ビルドでは `ipsec-mb.mk` が並列数を指定せず `make -j` を呼び出し、8 GiB の VM でメモリー不足により VPP が強制終了しました。RPM ビルドは中止し、合格には含めていません。別のビルド VM で再試行する前に、依存ライブラリの並列数とビルドプロセス全体のメモリー使用量に上限を設定してください。
+
+[EL10 隔離ラボでのビルドと検証手順](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate)
 
 各 VPP は VLAN 20 を通す 2 本の Linux bond メンバーと、宛先用の名前空間の間をルーティングします。片系停止後の IPv4・IPv6 転送、入出力の破棄、カウンター、ロールバック、メンバー復帰、起動時の引き継ぎ、管理外 ACL との競合、撤去を検証します。切り替え中は各 family で 140 回の ping を約 50 ms 間隔で送信し、200 ms ごとにメンバー状態を確認します。停止側を使う通信では LACP 収束まで損失が発生することがあります。TCP と UDP の通信で term 順序、ポート条件、暗黙の破棄も検証します。
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1157,6 +1158,156 @@ func TestFormatClassOfServicePostCommitSummarizesStatus(t *testing.T) {
 	}
 }
 
+func TestUpgradePreflightCoreRequirements(t *testing.T) {
+	const ports = `set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/30
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/32
+`
+	const mpls = "set protocols mpls interface ge-0/0/0\n"
+	const isis = `set protocols isis net 49.0001.0000.0000.0001.00
+set protocols isis interface ge-0/0/0
+set protocols isis interface ge-0/0/1 passive
+`
+	const ldp = `set protocols ldp transport-address 198.51.100.1
+set protocols ldp interface ge-0/0/0
+`
+	for _, tc := range []struct {
+		name, config string
+		want         []string
+	}{
+		{"plain", "", nil},
+		{"isis", isis, []string{"IS-IS: verify isisd"}},
+		{"core", mpls + isis + ldp, []string{"IS-IS: verify isisd", "LDP: verify ldpd", "FD.io 02ee58d565"}},
+		{"sr-mpls", mpls + "set protocols segment-routing local-label 16004 lookup-inet\n", []string{"FD.io 02ee58d565", "SR-MPLS: verify srmpls_plugin.so"}},
+		{"srv6", "set protocols segment-routing locator 2001:db8:400::/48\nset protocols segment-routing local-sid 2001:db8:400::1 behavior end.dt6\n", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &fakeInteractiveClient{runningText: ports + tc.config}
+			lines, err := upgradePreflightLines(context.Background(), client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := strings.Join(lines, "\n")
+			if !strings.Contains(text, "running validation: ok") {
+				t.Fatal(text)
+			}
+			for _, key := range []string{"IS-IS: verify isisd", "LDP: verify ldpd", "FD.io 02ee58d565", "SR-MPLS: verify srmpls_plugin.so"} {
+				if strings.Contains(text, key) != slices.Contains(tc.want, key) {
+					t.Fatalf("unexpected result for %q: %s", key, text)
+				}
+			}
+		})
+	}
+}
+
+func TestUpgradePreflightTelemetryCompatibility(t *testing.T) {
+	catalog := grpcclient.NewTelemetryCatalog()
+	catalog.Paths = slices.DeleteFunc(catalog.Paths, func(p grpcclient.TelemetryPathInfo) bool {
+		return p.Path != "/system" && p.Path != "/config/running" && p.Path != "/interfaces"
+	})
+	catalog.Paths = append(catalog.Paths, grpcclient.TelemetryPathInfo{Path: "/vendor/extra"})
+	if issues := upgradeTelemetryIssues(catalog); len(issues) != 0 {
+		t.Fatalf("additive paths flagged: %v", issues)
+	}
+	catalog.EventSchemaVersion = "arca.telemetry.v2"
+	catalog.Paths = slices.DeleteFunc(catalog.Paths, func(p grpcclient.TelemetryPathInfo) bool {
+		return p.Path == "/interfaces"
+	})
+	for i, path := range catalog.Paths {
+		switch path.Path {
+		case "/system":
+			catalog.Paths[i].PayloadSchema = "unknown"
+		case "/config/running":
+			catalog.Paths[i].Cardinality = "per-interface"
+		}
+	}
+	catalog.Paths = append(catalog.Paths, grpcclient.TelemetryPathInfo{Path: "/vendor/extra"})
+	client := &fakeInteractiveClient{runningText: "set system host-name edge\n", telemetryCatalog: catalog}
+	lines, err := upgradePreflightLines(context.Background(), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(lines, "\n")
+	for _, want := range []string{"telemetry event format differs", "missing telemetry path /interfaces", "telemetry /system advertises", "telemetry /config/running advertises", "duplicate telemetry path"} {
+		if !strings.Contains(text, "warning: "+want) {
+			t.Fatalf("missing %q in %s", want, text)
+		}
+	}
+}
+
+func TestUpgradePreflightIPv6OutputFilter(t *testing.T) {
+	const base = `set firewall family inet6 filter EDGE term default then accept
+set firewall family inet filter V4 term default then accept
+set interfaces ge-0/0/2 unit 0 family inet address 192.0.2.1/24
+set interfaces ge-0/0/2 unit 0 family inet filter output V4
+set interfaces ge-0/0/2 unit 0 family inet6 address 2001:db8:2::1/64
+set interfaces ge-0/0/2 unit 0 family inet6 filter input EDGE
+set interfaces ge-0/0/1 unit 10 vlan-id 100
+set interfaces ge-0/0/1 unit 10 family inet6 address 2001:db8:1::1/64
+`
+	const outputs = `set interfaces ge-0/0/2 unit 0 family inet6 filter output EDGE
+set interfaces ge-0/0/1 unit 10 family inet6 filter output EDGE
+`
+	for _, extra := range []string{"", outputs} {
+		client := &fakeInteractiveClient{runningText: base + extra}
+		lines, err := upgradePreflightLinesWithOptions(context.Background(), client, upgradePreflightOptions{Remote: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(lines, "\n")
+		if !strings.Contains(text, "running validation: ok") {
+			t.Fatal(text)
+		}
+		if extra == "" {
+			if strings.Contains(text, "ip6-punt-acl") {
+				t.Fatal(text)
+			}
+		} else if strings.Count(text, "ip6-punt-acl") != 1 ||
+			!strings.Contains(text, "IPv6 output ACL on ge-0/0/1.10, ge-0/0/2.0: for EL10") ||
+			!strings.Contains(text, "vppctl show features") ||
+			!strings.Contains(text, "ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last") {
+			t.Fatal(text)
+		}
+	}
+	for _, tc := range []struct {
+		running, archive, want string
+	}{
+		{base, base + outputs, "latest rollback archive: ge-0/0/1.10, ge-0/0/2.0"},
+		{base + outputs, base + outputs, "ge-0/0/1.10, ge-0/0/2.0: for EL10"},
+		{base + "set interfaces ge-0/0/2 unit 0 family inet6 filter output EDGE\n", base + outputs, "ge-0/0/2.0; latest rollback archive: ge-0/0/1.10: for EL10"},
+	} {
+		client := &fakeInteractiveClient{
+			runningText:   tc.running,
+			history:       []grpcclient.CommitInfo{{CommitID: "latest"}},
+			commitDetails: map[string]grpcclient.CommitInfo{"latest": {ConfigText: tc.archive}},
+		}
+		lines, err := upgradePreflightLinesWithOptions(t.Context(), client, upgradePreflightOptions{Remote: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(lines, "\n")
+		if !strings.Contains(text, tc.want) || strings.Count(text, "ip6-punt-acl") != 1 {
+			t.Fatal(text)
+		}
+	}
+}
+
+func TestUpgradePreflightVRRPHostRequirements(t *testing.T) {
+	client := &fakeInteractiveClient{runningText: `set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.2/24
+set protocols vrrp group 10 interface ge-0/0/0
+set protocols vrrp group 10 virtual-address 192.0.2.1
+set protocols vrrp group 11 interface ge-0/0/0
+set protocols vrrp group 11 virtual-address 192.0.2.3
+`}
+	lines, err := upgradePreflightLines(context.Background(), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.Join(lines, "\n")
+	if !strings.Contains(text, "IPv4 VRRP on ge-0/0/0: if using AF_PACKET") || strings.Count(text, "arp_ignore=1") != 1 || !strings.Contains(text, "rp_filter") {
+		t.Fatal(text)
+	}
+}
+
 func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 	client := &fakeInteractiveClient{
 		runningText:    "set system host-name router\n",
@@ -1186,7 +1337,7 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 		"upgrade preflight:",
 		"running config: version 7",
 		"running validation: ok",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x, v0.20.x",
 		"datastore schema guard: SQLite schema 1-2 accepted",
 		"rollback archive: latest commit 12345678 available",
 		"rollback archive validation: ok",
@@ -1210,8 +1361,8 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	got := strings.Join(upgradeCompatibilityPreflightLines(), "\n")
 	for _, want := range []string{
-		"compatibility phase: v0.20.x VPP 26.10",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x",
+		"compatibility phase: v1.0.x VPP 26.10",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x, v0.20.x",
 		"unsupported direct upgrades: v0.9.x and older",
 		"API compatibility: arca.router.v1, arca.telemetry.v1",
 		"datastore schema guard: SQLite schema 1-2 accepted",
@@ -1219,6 +1370,82 @@ func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("upgradeCompatibilityPreflightLines() = %q, want substring %q", got, want)
 		}
+	}
+}
+
+func TestUpgradeBackupPreflightRejectsDanglingLink(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "before.conf")
+	target := filepath.Join(dir, "missing")
+	if err := os.Symlink(target, path); err != nil {
+		t.Fatal(err)
+	}
+	lines, warnings := appendUpgradeBackupPathCheck(nil, 0, path)
+	if warnings != 1 || !strings.Contains(lines[0], "backup path already exists") {
+		t.Fatal(lines)
+	}
+	if err := writeConfigBackupFile(path, "set system host-name edge"); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("expected existing link error, got %v", err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected link target: %v", err)
+	}
+}
+
+func TestUpgradePreflightDistinguishesRedactedDisplayFromArchive(t *testing.T) {
+	const redacted = "set system services snmp community \"<redacted>\"\n"
+	client := &fakeInteractiveClient{
+		runningText:   redacted,
+		history:       []grpcclient.CommitInfo{{CommitID: "current"}},
+		commitDetails: map[string]grpcclient.CommitInfo{"current": {ConfigText: redacted}},
+	}
+	lines, err := upgradePreflightLines(context.Background(), client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(lines, "\n")
+	if !strings.Contains(got, "running validation: ok") || !strings.Contains(got, "archive validation failed: redacted") {
+		t.Fatal(got)
+	}
+	if warnings := commitRollbackArchiveWarnings(context.Background(), client); len(warnings) != 1 || !strings.Contains(warnings[0], "redacted") {
+		t.Fatal(warnings)
+	}
+}
+
+func TestRemoteUpgradePreflightSkipsLocalPackagePaths(t *testing.T) {
+	backup := filepath.Join(t.TempDir(), "before.conf")
+	options, err := parseUpgradePreflightOptions(&cliFlags{grpcAddress: "router:443"}, []string{"upgrade", "backup", backup})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := upgradePreflightLinesWithOptions(context.Background(), &fakeInteractiveClient{runningText: "set system host-name remote\n"}, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(lines, "\n")
+	if !strings.Contains(got, "package preflight skipped over TCP") || strings.Contains(got, "package preflight:") ||
+		!strings.Contains(got, backup) || !strings.Contains(got, "running validation: ok") {
+		t.Fatal(got)
+	}
+}
+
+func TestUpgradePackagePreflightRejectsWrongPathTypes(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"usr/sbin", "usr/bin/arca", "usr/lib/systemd/system/arca-routerd.service", "etc", "var/lib/arca-router"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"usr/sbin/arca-routerd", "etc/arca-router"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("bad"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines, warnings := upgradePackagePreflightLinesWithRoot(root)
+	got := strings.Join(lines, "\n")
+	if warnings != 4 || !strings.Contains(got, "daemon binary has no execute bits") ||
+		strings.Count(got, "must be a file") != 2 || !strings.Contains(got, "must be a directory") {
+		t.Fatal(got)
 	}
 }
 
@@ -1265,6 +1492,9 @@ func TestUpgradeRollbackGuidanceLines(t *testing.T) {
 		"rollback guidance:",
 		"previous package",
 		"configuration backup",
+		"scripts/backup-sqlite.py",
+		"keep arca-routerd stopped",
+		"matching datastore",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("upgradeRollbackGuidanceLines() = %q, want substring %q", got, want)
@@ -1276,9 +1506,9 @@ func TestUpgradeReleaseReadinessLines(t *testing.T) {
 	got := strings.Join(upgradeReleaseReadinessLines(), "\n")
 	for _, want := range []string{
 		"release readiness:",
-		"docs/v0.10-operational-runbook",
-		"docs/v0.10-release-readiness.md",
-		"docs/v0.11-deferred-gates.md",
+		"docs/operations/readiness.md",
+		"docs/operations/readiness.ja.md",
+		"24-hour resource evidence",
 		"release sign-off must list owner",
 	} {
 		if !strings.Contains(got, want) {
@@ -1437,7 +1667,7 @@ func TestCmdCheckUpgradeRequiresOperationalMode(t *testing.T) {
 }
 
 func TestOneShotCheckUpgradeRejectsInvalidUsage(t *testing.T) {
-	code := oneShotCheck(context.Background(), &fakeInteractiveClient{}, []string{"configuration"})
+	code := oneShotCheck(context.Background(), &fakeInteractiveClient{}, nil, []string{"configuration"})
 	if code != ExitUsageError {
 		t.Fatalf("oneShotCheck(configuration) = %d, want %d", code, ExitUsageError)
 	}
@@ -2571,6 +2801,14 @@ func TestOneShotShowTelemetryPathsLiveUsesCatalogRPC(t *testing.T) {
 	}
 	if client.telemetryCalls != 0 {
 		t.Fatalf("telemetry calls = %d, want catalog lookup without subscription", client.telemetryCalls)
+	}
+}
+
+func TestVersionAndHelpWithoutDaemon(t *testing.T) {
+	for _, command := range []string{"version", "help"} {
+		if handled, code := runLocalOneShotCommand([]string{command}); !handled || code != ExitSuccess {
+			t.Errorf("%s: handled=%v code=%d, want local success", command, handled, code)
+		}
 	}
 }
 

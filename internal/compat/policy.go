@@ -3,7 +3,7 @@
 package compat
 
 const (
-	PolicyPhase               = "v0.20.x VPP 26.10"
+	PolicyPhase               = "v1.0.x VPP 26.10"
 	CurrentSQLiteSchema       = 2
 	TelemetryEventSchema      = "arca.telemetry.v1"
 	NMSOperationalSchema      = "arca.nms.operational.v1"
@@ -12,7 +12,7 @@ const (
 	NMSTelemetrySnapshot      = "arca.nms.telemetry-snapshot.v1"
 	AuditSchema               = "arca.audit.v1"
 	GRPCAPIPackage            = "arca.router.v1"
-	DeferredGateDocument      = "docs/v0.11-deferred-gates.md"
+	DeferredGateDocument      = "docs/operations/readiness.md"
 )
 
 // Policy describes the release compatibility guarantees for this build line.
@@ -38,9 +38,9 @@ type ComponentSupport struct {
 func CurrentPolicy() Policy {
 	return Policy{
 		Phase:                         PolicyPhase,
-		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x"},
-		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v0.20.x",
-		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v0.x unless a release note explicitly calls out a change",
+		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x", "v0.20.x"},
+		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v1.0.x",
+		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v1.x; check feature prerequisites before upgrading",
 		CLICompatibility:              "documented operational commands remain scriptable; automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available",
 		APIVersioning:                 "gRPC uses arca.router.v1; telemetry and NMS JSON schemas are additive within their v1 schema IDs",
 		DeprecationPolicy:             "removals require release-note documentation and at least one minor release with a deprecation warning or compatibility alias",
@@ -65,8 +65,8 @@ func ComponentMatrix() []ComponentSupport {
 		{
 			Component: "FRR",
 			Supported: "8.4+",
-			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-pythontools",
-			Notes:     "configuration is applied through frr.conf and frr-reload.py; verified with Debian 12 FRR 8.4 and Debian 13 FRR 10.3; use FRR 10.3 for MPLS L3VPN and enable isisd and ldpd for the core",
+			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-reload.py (frr-pythontools on Debian, frr on RHEL)",
+			Notes:     "verified with Debian 12 FRR 8.4.4, Debian 13 FRR 10.3 and AlmaLinux 10.3 FRR 10.6.1; use FRR 10.3 for MPLS L3VPN and enable isisd and ldpd for the core",
 		},
 		{
 			Component: "SQLite datastore",
@@ -83,10 +83,9 @@ func ComponentMatrix() []ComponentSupport {
 	}
 }
 
-// DeferredCompatibilityGates returns the release gates intentionally left out of
-// v0.10 compatibility guarantees.
+// DeferredCompatibilityGates lists checks not covered by the current lab evidence.
 func DeferredCompatibilityGates() []string {
 	return []string{
-		"HA failover soak, FRR/VPP restart recovery, and 24-hour churn lab evidence",
+		"24-hour resource leak and configuration churn check; four-hour runs do not establish 24-hour stability",
 	}
 }

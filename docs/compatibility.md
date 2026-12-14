@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.20.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v1.0.x development policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.20 supports direct, preflighted upgrades from:
+The v1.0 line supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
@@ -16,8 +16,9 @@ v0.20 supports direct, preflighted upgrades from:
 - v0.17.x
 - v0.18.x
 - v0.19.x
+- v0.20.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.20.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v1.0.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -26,7 +27,7 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.20 retains SQLite schema 2 and VPP 26.10. Install matching CLI and
+v1.0 retains SQLite schema 2 and VPP 26.10. Install matching CLI and
 daemon versions for `DiagnosticService.GetForwardingPath`. TWAMP Light
 runs on the CLI host. For EVPN multihoming use
 FRR 10.3 with `mgmtd`, `zebra` and `bgpd`, Linux bonding and the VPP
@@ -52,7 +53,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.20.0-*.deb
+  ./arca-router_1.0.*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -63,7 +64,7 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 
 ## Compatibility Guarantees
 
-- Documented `set` command syntax and NETCONF configuration XML remain backward-compatible within the v0.x line unless release notes explicitly document a change.
+- Documented `set` command syntax and NETCONF configuration XML remain backward-compatible within v1.x. Feature-specific host and plugin prerequisites still apply.
 - Documented CLI operational commands remain scriptable, but automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available.
 - gRPC remains under `arca.router.v1`; telemetry events use `arca.telemetry.v1`.
 - NMS JSON schemas remain additive within their v1 schema IDs.
@@ -82,7 +83,7 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | --- | --- | --- | --- |
 | Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL 10 family (AlmaLinux 10, Rocky Linux 10, RHEL 10), x86_64 | systemd, dpkg or rpm | Packages are also published for Ubuntu 24.04 and the RHEL 9 family (el9). |
 | VPP | 26.10 release series | `vpp`, `vpp-plugin-core` (DEB) or `vpp-plugins` (RPM), linux-cp plugin; `vpp-drivers` for `avf` | binapi is generated from VPP 26.10; other release series need regenerated binapi. arca-routerd refuses other release series at connect. On Debian, install from the FD.io `fdio/2610` repository (see `docs/vpp-setup-debian.md`); on the RHEL 10 family, the VPP 26.10 RPMs are built from source (see `docs/setup-rhel10.md`). The `avf` driver uses VPP's `iavf` driver, which ships in `vpp-drivers` (DEB) or `vpp-plugins` (RPM). |
-| FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. `mgmtd` is not used. `frr-pythontools` is required on Debian; on RHEL `frr-reload.py` ships with the `frr` package. |
+| FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py` (included in `frr` on RHEL). Check feature-specific daemon requirements above, including `mgmtd` for the tested EVPN multihoming setup. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
@@ -549,8 +550,92 @@ FRR commands were simulated in this test.
 **EL10 constraint:** the reduced VPP plugin set (`plugin default { disable }`
 with selected plugins enabled) crashed in `ip6-punt-acl` during the output
 ACL test. Use the default plugin set with Linux CP and Linux NL enabled and
-VRRP disabled. The lab also disables DPDK for TAP-based testing. The underlying
-VPP fault remains unresolved.
+VRRP disabled. The lab also disables DPDK for TAP-based testing. The
+unmodified EL10 build remains affected.
+
+With the default plugins and the lab overrides above, all three AlmaLinux
+10.3 routers on `26.10.0-28~gfc97036` passed 18 feature checks in total.
+On each egress TAP, `ip4-output` and `ip6-output` showed their respective
+ACL plugin nodes only while the filters were applied. Both address families
+blocked the test probes and resumed forwarding after rollback.
+
+On the same EL10 build, `vppctl show features` listed `ip6-punt-acl`
+**after** `error-punt` in the original reduced profile. Adding only
+`policer_plugin.so` to that profile placed `ip6-punt-acl` before
+`ip6-punt-policer`, followed by `linux-cp-punt-l3`, `ip6-punt-redirect`
+and finally `error-punt`. All three leaves passed in each of three runs:
+18 dual-stack punt arc checks and 54 egress ACL state checks in total.
+The policer plugin registers ordering constraints even
+without a configured rate limit. This is a lab workaround, not a fix for
+the original profile. Use `--ethernet --reduced-ethernet` to repeat it.
+
+#### EL10 punt ordering: isolated VPP candidate
+
+In `src/vnet/config.c`, `vnet_config_init` uses the last registered
+feature in the sorted arc as its default end node. Without the optional
+policer the ACL lost its ordering constraint relative to redirect.
+The [local VPP patch](../build/vpp/vpp-26.10-punt-acl.patch) orders
+each punt ACL directly before its family's redirect in the dependency
+graph. Other features may still appear between them. This changes
+`libvnet`, not the output ACL plugin or the arca-router packages.
+
+On AlmaLinux 10.3, the original reduced plugin list **without policer**
+passed three runs of three leaves with the patched library. All 18
+punt arcs showed Linux CP, ACL, redirect and `error-punt` in that order.
+All 54 egress state checks matched the expected off/on/off sequence.
+The probes confirmed blocking and recovery, and rollback preserved the
+foreign ACL. With the installed library, the guard rejected all three
+leaves before traffic. The private build has not been validated as a
+distribution package; keep the default plugin set in production.
+
+Two additional runs used the same patched library, once with the
+standard TAP lab plugins and once with the reduced list plus policer.
+Both passed on all three leaves, including foreign ACL preservation
+and partial-apply rollback. Across the three profiles, all 15 leaf tests
+and 90 egress ACL state checks passed.
+
+Two subsequent counter tests compared the installed library with the
+standard TAP profile against the private library without policer in the
+reduced profile. In each run, all three leaves recorded exactly three
+IPv4 and three IPv6 discard hits apiece (18 per run). After rollback
+the egress counters disappeared and both families forwarded again.
+`scripts/ethernet-report.py` confirmed the 36 feature states and 36
+discard hits across the two logs. The earlier runs did not record these
+counter deltas.
+
+Build on a disposable builder VM with no routing services. A private
+mount namespace does not isolate memory. In the full RPM build of this
+revision, `build/external/packages/ipsec-mb.mk` invokes `make -j` without
+a job count. On an 8 GiB VM this exhausted memory and the kernel killed
+VPP. The RPM build was stopped and is not a passing test. Before retrying
+on a separate builder, bound the nested make jobs and enforce a memory
+limit on the entire build process tree.
+
+For the library-only comparison, use a disposable copy of the matching VPP
+`26.10.0-28~gfc97036` source with its build dependencies. From the VPP
+source root, with `ARCA` pointing to the arca-router checkout:
+
+```bash
+git apply --check "$ARCA/build/vpp/vpp-26.10-punt-acl.patch"
+git apply "$ARCA/build/vpp/vpp-26.10-punt-acl.patch"
+CC=clang CXX=clang++ cmake -S src -B obj -G Ninja -DCMAKE_BUILD_TYPE=release
+ninja -C obj -j3 vnet
+```
+
+Transfer the library to a dedicated EL10 lab host with the matching VPP
+build and the Ethernet integration test binary. The example assumes the
+same relative `obj/lib64` path on the lab host.
+Keep the library, script and binary outside `/tmp`, `/var/tmp` and
+`/run`, which the lab masks. In the following example `TEST` is the
+absolute path to the test binary. The mount exists only in the private
+namespace; the command does not install the library.
+
+```bash
+sudo unshare --mount --propagation private bash -ec '
+  mount --bind "$1" /usr/lib64/libvnet.so.26.10.0
+  python3 "$2" "$3" --ethernet --reduced-ethernet --without-policer
+' lab "$PWD/obj/lib64/libvnet.so.26.10.0" "$ARCA/scripts/irb-lab.py" "$TEST"
+```
 
 ## Verified Lab (v0.11)
 
@@ -578,17 +663,58 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
   requires a driver implementation. The presence of `tm_sys` API messages
   alone does not establish device support.
 
+## Development upgrade evidence
+
+The development build retains SQLite schema 2 and the VPP 26.10 API.
+The [maintenance lab](operations/maintenance.md) switched from extracted
+v0.20.0 binaries on Debian 12, Debian 13 and AlmaLinux 10 and restored the
+original binaries and database under traffic. Use a matching database
+backup for rollback. These runs do not exercise package scripts, systemd
+or an in-place downgrade of the modified database.
+
+The separate KVM guest test installs the actual v0.20.0 package, upgrades
+to a development package, and restores the old package and database.
+It exercises maintainer scripts and the systemd service with the packaged
+user and permissions. Debian 12 and 13 each received 1,500/1,500 ICMP replies.
+AlmaLinux 10.3 received 4,500/4,500 with SELinux enforcing.
+On all three guests `d38d4c0` restored the v0.20.0 CLI export, reproduced
+its SHA256 and refused to overwrite another backup before package rollback.
+
+For IPv4 VRRP on AF_PACKET, review the [host prerequisites](configuration/routing.md#vrrp)
+before switching either peer. The daemon checks the effective LCP parent
+`arp_ignore` setting when applying the group. The operator remains
+responsible for persistent sysctls and reverse-path filtering on the macvlan.
+
+The [IPv4 failover lab](operations/maintenance.md#test-ipv4-gateway-failover)
+on `5bdc578` met the five-second forwarding and fifteen-second healthy
+master targets on Debian 12, Debian 13 and AlmaLinux 10.3. The slowest
+observations were 3,120 ms and 3,523 ms respectively. All three runs used
+one etcd member and checked ten minutes each before and after rejoin.
+
+The [managed IRB lab](vxlan-lab.md)
+tests a cold FRR and VPP upgrade with overlapping dual-stack tenants.
+The [four-hour churn tests](operations/maintenance.md#four-hour-configuration-churn)
+on Debian 12, Debian 13 and AlmaLinux 10.3 each completed 2,880 commits without
+ICMP loss during churn. The results cover the listed builds and topologies
+only. Separate [90-minute management tests](operations/readiness.md)
+verified both binaries from the extracted `7696e49` packages and matched
+3,240 commit versions across telemetry, Web, NMS and Prometheus with
+810,300/810,300 ICMP replies across the three platforms.
+KVM package tests upgraded v0.20.0 to `73daaf8` and restored v0.20.0
+with an online SQLite backup on all three platforms. The restored files
+matched their saved manifests before startup; all 7,500 ICMP probes received replies.
+The 24-hour resource check is still open.
+
 ## Deferred Gates
 
-The following gates are intentionally outside the v0.10 compatibility guarantee
-and are tracked in `docs/v0.11-deferred-gates.md`:
+The v1.0 development line still lacks a 24-hour resource and churn run.
+The HA and restart measurements in the maintenance guide cover only the
+documented virtual links, versions and failure modes. They are not service
+availability guarantees.
 
-- HA failover soak, FRR/VPP restart recovery, and 24-hour churn lab evidence.
-
-Do not advertise or document support for these gates in v0.10 release notes
-unless release-candidate lab evidence is attached. NETCONF startup datastore
-support is not a deferred v0.11 gate; it remains intentionally unsupported
-unless a future design explicitly reopens the capability.
+See the [original deferred gates](v0.11-deferred-gates.md) for the evidence
+requirements. NETCONF startup datastore support remains intentionally
+unsupported.
 
 ## Audit Export
 

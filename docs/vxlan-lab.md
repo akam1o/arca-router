@@ -161,6 +161,18 @@ CGO_ENABLED=0 go test -c -tags integration -o vxlan.test ./internal/southbound/v
 sudo python3 scripts/irb-lab.py ./vxlan.test --mobility --stability
 ```
 
+Keep the scripts and test binary outside `/tmp`, `/var/tmp` and `/run`,
+which are private to the lab. Use `--cycles 30` to repeat C's Type 5
+withdrawal and restoration 30 times. Each cycle checks both address families
+on A and B, the remaining ECMP path on A, then two replies per family from C
+with TTL or hop limit 62. Timings include polling and synchronization across
+all three leaves. The default is one cycle.
+
+On Debian 13 with FRR 10.3 and VPP 26.10, 30 cycles completed with 240/240
+post-restore replies. Taking the slowest leaf in each cycle, withdrawal took
+2,197–2,810 ms (median 2,496 ms) and restoration 2,790–3,144 ms
+(median 3,105.5 ms).
+
 Add `--trunk` to share one TAP between VLAN 20 (bridged) and QinQ 300/20
 (routed). The lab checks the two MAC tables with matching and mismatched frames.
 On three isolated leaves on Debian 13, each bridge learned only its matching
@@ -215,8 +227,8 @@ FRR 10.3 crashed in the lab when the underlying bridge disappeared with
 active routes. The plugin rejects a change to a managed L3 VNI with cached
 routes and preserves that tenant on shutdown. Persisted startup verifies
 bridge tags, Linux links, BVI addresses, tables and neighbors before adoption.
-The IRB test replaces the worker cache and checks withdrawal after adoption;
-the separate daemon SIGKILL test below covers L2 only.
+The three-leaf test replaces the worker cache and checks withdrawal after
+adoption. The following single-router test exercises a real daemon crash.
 
 With separate access bridges for `172.23.1.0/24` through `172.23.3.0/24`
 and `2001:db8:1::/64` through `2001:db8:3::/64`, all six directions passed
@@ -228,6 +240,44 @@ their mutual routes. Re-advertising restored connectivity. Inspect
 During development, a shared VPP 26.10 build crashed during IPv6 BVI
 deletion. The worker now releases the IPv6 link reference before deletion.
 Use the isolated runner above for IRB tests.
+
+### Overlapping VRFs during a daemon crash
+
+Use the [isolated maintenance lab prerequisites](operations/maintenance.md)
+and an extracted development package. This lab starts real FRR, VPP and
+arca-routerd with four isolated clients, a dummy underlay and no remote VTEP.
+
+```sh
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/managed-irb-lab.py "$lab/dev"
+```
+
+BLUE and RED share the same IPv4 and IPv6 access addresses and routed
+prefixes. Each has a distinct gateway MAC and a different routed destination
+inside the overlapping subnet. Before, during and after `SIGKILL` of the
+daemon, the lab flushes client neighbors, verifies ARP and ND, checks both
+FIBs and the default table, then probes local and foreign destinations.
+
+On Debian 13 with FRR 10.3 and VPP 26.10, all 36 measured routed probes
+returned with TTL or hop limit 63. All 12 cross-tenant probes failed as
+expected. The existing Linux bridge and VXLAN indices survived, the first
+configuration read succeeded 421 ms after starting the replacement daemon,
+and a new commit succeeded.
+
+For a cold upgrade, add `--upgrade-from /path/to/old-frr /path/to/old-vpp`.
+Use separate extracted amd64 Debian package trees outside `/run` and `/tmp`.
+Include `frr`, `frr-pythontools` and `libyang.so.2` in the first tree and
+`vpp`, `vpp-plugin-core` and `libvppinfra` in the second. The lab bind-mounts
+the old tools, daemons, models and plugins in its private mount namespace,
+commits a marker, stops the stack, then restarts with the host versions and
+the same SQLite database. It does not run package installation scripts.
+
+FRR 8.4.4 and VPP `26.10.0-26~g367623861` were replaced by FRR 10.3 and
+VPP `26.10.0-27~g69027bb09` in the lab. Across the original stack, upgraded
+stack, daemon outage and restart, 48/48 measured routed probes succeeded
+and 16/16 foreign probes were isolated. The post-upgrade daemon restart
+reached the configuration read in 416 ms. This does not measure downtime
+during the cold upgrade.
 
 ### Daemon crash recovery
 

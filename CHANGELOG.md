@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+- **Upgrade policy**: the v1.0 development line adds v0.20.x to the preflighted direct upgrade sources. SQLite remains at schema 2 and VPP at 26.10. Keep the previous packages and a matching datastore backup for rollback. The 24-hour resource check is still open.
+- **CLI**: `arca version` and `arca help` now work while the daemon is stopped.
+- **Interactive history**: command recall is session-only. The CLI no longer reads or writes `/tmp/.arca-history`. Review any existing file as sensitive data.
+- **Configuration backups**: publish a completed, synced file without overwriting an existing entry. The destination must support hard links. `arca check upgrade backup` checks this requirement. Exports with redacted secrets are rejected.
+- **SQLite rollback**: `scripts/backup-sqlite.py` saves a standalone snapshot including committed WAL changes and checks the running configuration against commit history before publication. Use `--verify` to check an offline copy against the saved JSON manifest. See the [backup procedure](docs/operations/maintenance.md#save-the-sqlite-database).
+- **Upgrade preflight**: `arca check upgrade` flags the FRR daemons, [VPP last-label fix](docs/compatibility.md#mpls-prerequisite) and SR-MPLS plugin needed by the running core configuration.
+  Local checks validate package file types and binary execute bits. TCP clients skip local package checks and direct operators to the router.
+  Preflight also compares live telemetry schemas with the target CLI and lists IPv6 output filter attachments for the [EL10 VPP plugin check](docs/compatibility.md#ethernet-lab-v0140-candidate).
+- **IPv4 VRRP on AF_PACKET**: register the virtual MAC in VPP and mirror ARP requests for the virtual IP to the LCP parent. Before upgrading, run the target CLI's `arca check upgrade` and review [the host settings](docs/configuration/routing.md#vrrp) on both routers. An incompatible `arp_ignore` setting prevents applying the group.
+- **NETCONF**: return a successful SSH exit status after `close-session` without disconnecting other channels. Avoid rehashing disabled passwords for unchanged key-only users on unrelated commits.
+- **Monitoring**: expose live Go heap bytes, completed collections and goroutine count in [Prometheus](docs/observability.md#prometheus).
+- **Validation**: added [upgrade, recovery, resource and HA tests](docs/operations/maintenance.md)
+  and [dual-stack IRB isolation and recovery checks](docs/vxlan-lab.md#overlapping-vrfs-during-a-daemon-crash).
+
 ## v0.20.0 - Path Diagnostics and Optimization (current)
 
 - **Path measurements**: `monitor twamp` measures RTT, jitter and loss from the CLI host to a provisioned TWAMP Light reflector. Compare two paths with three consecutive wins and a 30-second hold-down. Recommendations do not change forwarding.

@@ -42,6 +42,14 @@ set protocols bfd peer 192.0.2.2 profile fast
 
 ## VRRP
 
+更新先の CLI から稼働中のルーターに `arca check upgrade` を実行すると、確認対象の IPv4 VRRP ポートが表示されます。リモートの CLI からはドライバーとカーネル設定を検証できないため、各ルーター上で確認してください。
+
+専用の AF_PACKET ポートで IPv4 VRRP を使う場合、`tc`（Debian は iproute2、EL は iproute-tc）と `flower` 分類器・`mirred` アクションが必要です。グループを適用する前に、**両ルーター**の LCP 親インターフェースに `net.ipv4.conf.ge0-0-0.arp_ignore=1` を設定します。TAP 再作成時にも適用されるよう `/etc/sysctl.d/90-arca-vrrp.conf` などに保存し、TAP 出現後に確認してください。親と `all` の設定値の最大値が 1 であることが必要です。これにより待機系の親が自分の MAC で仮想 IP に応答するのを防ぎます。
+
+端末への戻り経路は親インターフェースを通ります。逆引き経路フィルターが strict の環境では、VRRP の macvlan に loose モードを設定します（`sysctl.d` で `net.ipv4.conf.arv4-*.rp_filter = 2`）。AlmaLinux 10 の strict モードでは、選出が成功しても ARP 解決ができませんでした。
+
+VPP Linux CP は通常の ARP 要求を TAP にコピーしません。デーモンは仮想 IP 宛ての ARP 要求を LCP 親に複製し、仮想 MAC を VPP に登録します。背後の Linux ポートでは ingress の優先度 `42000 + VRID` を予約してください。グループ削除後も共有の `clsact` qdisc は残ります。グループ 10 では、端末が `00:00:5e:00:01:0a` を学習し、切替後もゲートウェイ経由で通信できることを確認してください。
+
 別の共有 LAN に R1 `192.0.2.2/24`、R2 `192.0.2.3/24`、仮想ゲートウェイ `192.0.2.1` を用意します。先の /30 構成とは併用しません。
 
 ```text

@@ -205,7 +205,7 @@ func (sm *SessionManager) CloseAll() {
 	sm.mu.Unlock()
 
 	for _, session := range sessions {
-		sm.closeSession(session, "server shutdown")
+		sm.closeSession(session, "server shutdown", false)
 	}
 }
 
@@ -287,12 +287,12 @@ func (sm *SessionManager) cleanupExpiredSessions(ctx context.Context) {
 
 	// Close sessions outside lock
 	for _, session := range toClose {
-		sm.closeSession(session, "timeout")
+		sm.closeSession(session, "timeout", false)
 	}
 }
 
 // closeSession closes a session and releases resources
-func (sm *SessionManager) closeSession(session *NETCONFSession, reason string) {
+func (sm *SessionManager) closeSession(session *NETCONFSession, reason string, graceful bool) {
 	if sm == nil || session == nil {
 		return
 	}
@@ -328,9 +328,9 @@ func (sm *SessionManager) closeSession(session *NETCONFSession, reason string) {
 		}
 	}
 
-	// Close SSH connection to force chans/reqs to terminate
-	// This ensures handleConnection exits cleanly during shutdown
-	if session.conn != nil {
+	// A successful close-session ends this subsystem, not other channels
+	// sharing its transport. Forced shutdown still interrupts blocked I/O.
+	if !graceful && session.conn != nil {
 		_ = session.conn.Close()
 	}
 
@@ -362,6 +362,10 @@ func (sm *SessionManager) UpdateLastUsed(id string) {
 
 // CloseSession closes a specific session by UUID
 func (sm *SessionManager) CloseSession(id string) error {
+	return sm.finishSession(id, false)
+}
+
+func (sm *SessionManager) finishSession(id string, graceful bool) error {
 	if sm == nil {
 		return nil
 	}
@@ -376,7 +380,11 @@ func (sm *SessionManager) CloseSession(id string) error {
 	delete(sm.numericIDIndex, session.NumericID)
 	sm.mu.Unlock()
 
-	sm.closeSession(session, "kill-session RPC")
+	reason := "connection closed"
+	if graceful {
+		reason = "close-session RPC"
+	}
+	sm.closeSession(session, reason, graceful)
 	return nil
 }
 
@@ -397,7 +405,7 @@ func (sm *SessionManager) CloseSessionByNumericID(numericID uint32) error {
 	delete(sm.numericIDIndex, numericID)
 	sm.mu.Unlock()
 
-	sm.closeSession(session, "kill-session RPC")
+	sm.closeSession(session, "kill-session RPC", false)
 	return nil
 }
 

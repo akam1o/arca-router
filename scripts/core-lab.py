@@ -10,6 +10,9 @@ import subprocess as sp
 import sys
 import time
 
+if not __debug__:
+    sys.exit("TestCoreLab requires Python assertions; remove -O and unset PYTHONOPTIMIZE")
+
 vpp_transit = os.getenv("ARCA_CORE_VPP") == "1"
 vpn = os.getenv("ARCA_CORE_VPN") == "1"
 vpp_pe = os.getenv("ARCA_CORE_PE") == "1"

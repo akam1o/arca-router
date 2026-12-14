@@ -125,9 +125,10 @@ func runInteractive(ctx context.Context, f *cliFlags) int {
 	}
 
 	completer := createCompleter()
+	// Configuration commands can include secrets. Keep readline history
+	// in this session only, even when several users share the CLI host.
 	rl, err := readline.NewEx(&readline.Config{
 		Prompt:              sh.buildPrompt(),
-		HistoryFile:         "/tmp/.arca-history",
 		AutoComplete:        completer,
 		InterruptPrompt:     "^C",
 		EOFPrompt:           "exit",
@@ -340,7 +341,7 @@ func (sh *interactiveShell) releaseConfigurationLock(ctx context.Context) error 
 }
 
 func (sh *interactiveShell) cmdCheck(ctx context.Context, args []string) error {
-	options, err := parseUpgradePreflightOptions(args)
+	options, err := parseUpgradePreflightOptions(sh.flags, args)
 	if err != nil {
 		return err
 	}

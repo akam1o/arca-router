@@ -1,0 +1,232 @@
+#!/bin/bash
+# NoCloud user-data for disposable Debian and AlmaLinux guests only.
+set -euo pipefail
+[[ $(cat /sys/class/dmi/id/product_serial) == arca-disposable-upgrade ]]
+[[ ! -e /etc/arca-router && ! -e /var/lib/arca-router ]]
+systemctl mask --runtime --now serial-getty@ttyS0.service
+exec > /dev/console 2>&1
+trap 'systemctl poweroff' EXIT
+set -E
+trap 'echo "FAIL package lab line $LINENO"; journalctl --no-pager -n 30 -u arca-routerd -u vpp -u frr' ERR
+export DEBIAN_FRONTEND=noninteractive LC_ALL=C
+mkdir /mnt/packages
+mount -o ro /dev/disk/by-label/cidata /mnt/packages
+cd /mnt/packages
+sha256sum -c checksums
+# The package otherwise reserves up to 2 GiB in hugepages during install.
+# This small guest uses 4 KiB buffers and only starts VPP after configuration.
+systemctl mask --runtime vpp.service
+if command -v dpkg-deb >/dev/null; then
+    old=$(dpkg-deb -f ./arca-router_0.20.0-*.deb Version)
+    new=$(dpkg-deb -f ./arca-router_1.*.deb Version)
+    dpkg --compare-versions "$new" gt "$old"
+    export VPP_INSTALL_SKIP_SYSCTL=1
+    installed() { dpkg-query -W -f='${Version}' arca-router; }
+    upgrade=(dpkg -i ./arca-router_1.*.deb)
+    rollback=(dpkg -i ./arca-router_0.20.0-*.deb)
+    count=1500
+    if [[ -e offline ]]; then
+        packages=()
+        for file in ./*.deb; do
+            [[ $file == ./arca-router_1.* ]] || packages+=("$file")
+        done
+        apt-get -y --no-install-recommends install "${packages[@]}"
+    else
+        apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
+        apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
+            ./arca-router_0.20.0-*.deb iputils-ping
+    fi
+else
+    [[ -e offline && $(getenforce) == Enforcing ]]
+    echo 'vm.nr_hugepages=0' >/etc/sysctl.d/99-lab.conf
+    old=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' ./arca-router-0.20.0-*.rpm)
+    new=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' ./arca-router-1.*.rpm)
+    installed() { rpm -q --qf '%{VERSION}-%{RELEASE}' arca-router; }
+    upgrade=(rpm -Uvh ./arca-router-1.*.rpm)
+    rollback=(rpm -Uvh --oldpackage ./arca-router-0.20.0-*.rpm)
+    count=4500
+    packages=()
+    for file in ./*.rpm; do
+        [[ $file == ./arca-router-1.* ]] || packages+=("$file")
+    done
+    dnf -y --disablerepo='*' install "${packages[@]}"
+    nmcli general reload
+fi
+cat >/etc/vpp/startup.conf <<'EOF'
+unix { nodaemon cli-listen /run/vpp/cli.sock gid vpp }
+api-segment { gid vpp }
+socksvr { default }
+buffers { buffers-per-numa 4096 page-size 4K }
+plugins {
+  plugin linux_cp_plugin.so { enable }
+  plugin linux_nl_plugin.so { enable }
+  plugin vrrp_plugin.so { disable }
+}
+linux-cp { lcp-sync }
+EOF
+sed -i -E 's/^(bgpd|ospfd|ospf6d|vrrpd|bfdd)=no$/\1=yes/' /etc/frr/daemons
+systemctl unmask --runtime vpp.service
+systemctl restart vpp frr
+for i in {1..50}; do
+    if vppctl show version; then break; fi
+    sleep 0.2
+done
+vtysh -c 'show version' | sed -n '1p'
+cd /etc/arca-router
+echo 'interfaces:' >hardware.yaml
+echo 'set system host-name package-lab' >arca-router.conf
+for i in 1 2; do
+    ip netns add "ce$i"
+    ip link add "link$i" type veth peer name edge netns "ce$i"
+    ip link set "link$i" up
+    ip -n "ce$i" link set edge up
+    ip -n "ce$i" addr add "10.42.$i.2/24" dev edge
+    ip -n "ce$i" route add default via "10.42.$i.1"
+    vppctl create host-interface name "link$i"
+    vppctl set interface tag "host-link$i" "pci=0000:0$i:00.0"
+    printf "  - name: ge-0/0/%d\n    pci: '0000:0%d:00.0'\n    driver: af_packet\n" "$((i-1))" "$i" >>hardware.yaml
+    echo "set interfaces ge-0/0/$((i-1)) unit 0 family inet address 10.42.$i.1/24" >>arca-router.conf
+done
+chgrp arca-router hardware.yaml arca-router.conf
+chmod 0640 hardware.yaml arca-router.conf
+sha256sum /etc/arca-router/{hardware.yaml,arca-router.conf} /etc/vpp/startup.conf >/root/config.sha256
+
+probe_ce() {
+    local output=$1
+    local unit="arca-ping-$BASHPID-$RANDOM"
+    shift
+    systemd-run --quiet --wait --collect --unit="$unit" \
+        -p NetworkNamespacePath=/run/netns/ce1 -p StandardOutput=journal \
+        /usr/bin/ping "$@" 10.42.2.2
+    journalctl --sync
+    journalctl -b --no-pager -o cat "_SYSTEMD_UNIT=$unit.service" >"$output"
+}
+
+verify() {
+    for i in {1..50}; do
+        if arca show configuration >/run/config.out; then break; fi
+        sleep 0.2
+    done
+    grep -F "$1" /run/config.out
+    [[ $(installed) == "$2" ]]
+    if [[ -e /etc/almalinux-release ]]; then getenforce | grep -x Enforcing; fi
+    local pid
+    pid=$(systemctl show --property MainPID --value arca-routerd)
+    [[ /proc/$pid/exe -ef /usr/sbin/arca-routerd ]]
+    [[ $(stat -c %U "/proc/$pid") == arca-router ]]
+    arca version
+    systemctl is-active arca-routerd frr vpp
+    systemctl is-enabled arca-routerd
+    sha256sum -c /root/config.sha256
+    arca show lcp | tee /run/lcp.out
+    grep -w consistent /run/lcp.out
+    grep -E '^Pairs[[:space:]]+2$' /run/lcp.out
+    if [[ $1 == package-lab ]]; then
+        # Resolve both next hops before starting the measurement window.
+        probe_ce /run/warmup.log -c 3 -W 1 -i 0.2
+    fi
+    probe_ce /run/verify.log -c 3 -W 1 -i 0.2
+    cat /run/verify.log
+    grep -q '3 received, 0% packet loss' /run/verify.log
+}
+
+change_hostname() {
+    printf 'configure\nset system host-name %s\ncommit and-quit\nexit\n' "$1" | arca
+    arca show configuration | grep -F "$1"
+    arca check upgrade | grep -F 'rollback archive validation: ok'
+}
+
+export_config() {
+    local path=$1
+    arca check upgrade backup "$path" | grep -F "backup path: writable $path"
+    arca backup configuration "$path"
+    [[ -s $path && $(stat -c %a "$path") == 600 ]]
+    grep -Fx "set system host-name $2" "$path"
+}
+
+verify_backup_restore() {
+    local before=/root/before.conf after=/root/after.conf
+    export_config "$after" after-upgrade
+    sha256sum "$after" >/root/after.sha256
+    # Restore an export produced by the old CLI on the upgraded daemon.
+    printf 'configure\nrestore configuration %s\ncommit check\ncommit and-quit\nexit\n' "$before" |
+        arca | tee /run/restore.out
+    grep -Fq 'configuration check succeeds' /run/restore.out
+    grep -Fq 'commit complete' /run/restore.out
+    export_config /root/roundtrip.conf before-upgrade
+    [[ $(sha256sum "$before" | cut -d' ' -f1) == "$(sha256sum /root/roundtrip.conf | cut -d' ' -f1)" ]]
+    # The running text now differs from the file we must not overwrite.
+    if arca backup configuration "$after" >/run/overwrite.out 2>&1; then
+        echo "FAIL backup replaced an existing file"
+        exit 1
+    fi
+    grep -Fq 'create backup file' /run/overwrite.out
+    sha256sum -c /root/after.sha256
+    [[ -z $(find /root -maxdepth 1 -name '.arca-backup-*.tmp' -print -quit) ]]
+    echo "PASS configuration backup round trip and overwrite protection"
+}
+
+systemctl enable --now arca-routerd
+verify package-lab "$old"
+change_hostname before-upgrade
+export_config /root/before.conf before-upgrade
+cd /mnt/packages
+probe_ce /run/traffic.log -D -i 0.02 -c "$count" -W 1 &
+probe=$!
+sleep 1
+start=$EPOCHREALTIME
+db=/var/lib/arca-router/config.db
+pid=$(systemctl show --property MainPID --value arca-routerd)
+[[ $pid -gt 0 ]]
+python3 backup-sqlite.py "$db" /root/backup.db | tee /run/online.json
+[[ $(stat -c %a /root/backup.db) == 600 ]]
+[[ $(systemctl show --property MainPID --value arca-routerd) == "$pid" ]]
+digest=$(python3 -c 'import json; print(json.load(open("/run/online.json"))["sha256"])')
+[[ $digest == "$(sha256sum /root/backup.db | cut -d' ' -f1)" ]]
+echo "PASS online SQLite snapshot $digest"
+systemctl stop arca-routerd
+test ! -s "$db-wal"
+"${upgrade[@]}"
+systemctl start arca-routerd
+verify before-upgrade "$new"
+change_hostname after-upgrade
+verify_backup_restore
+# Make the new database distinguishable from the saved one on rollback.
+change_hostname before-rollback
+systemctl stop arca-routerd
+test ! -s "$db-wal"
+"${rollback[@]}"
+[[ $(systemctl show --property MainPID --value arca-routerd) == 0 ]]
+mkdir -m 700 /root/failed-state
+for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+    if [[ -e $file ]]; then mv "$file" /root/failed-state/; fi
+done
+install -o arca-router -g arca-router -m 0600 /root/backup.db "$db"
+if [[ -e /etc/almalinux-release ]]; then restorecon "$db"; fi
+python3 backup-sqlite.py --verify /run/online.json "$db" >/dev/null
+echo "PASS restored SQLite snapshot $digest"
+systemctl start arca-routerd
+verify before-upgrade "$old"
+change_hostname restored
+end=$EPOCHREALTIME
+# Let the final in-flight request finish. SIGINT can count it as a loss.
+kill -0 "$probe"
+wait "$probe"
+tail -4 /run/traffic.log
+awk -v start="$start" -v end="$end" -v count="$count" '/bytes from/ {
+    split($6, seq, "=")
+    time=substr($1, 2, length($1)-2)+0
+    if (!prev) first=time
+    else if (time-last > gap) gap=time-last
+    if (seq[2] != prev+1) {
+        print "sequence gap:", prev, seq[2], $1
+        bad=1
+    }
+    last=time
+    prev=seq[2]
+} END {
+    printf "max_reply_gap_ms %.2f\n", gap*1000
+    if (bad || prev != count || first >= start || last <= end) exit 1
+}' /run/traffic.log
+grep -F "$count packets transmitted, $count received, 0% packet loss" /run/traffic.log
+echo "PASS package upgrade and rollback"

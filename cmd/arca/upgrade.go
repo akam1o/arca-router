@@ -4,12 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/akam1o/arca-router/internal/compat"
+	"github.com/akam1o/arca-router/internal/model"
+	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 )
 
 func upgradePreflightLines(ctx context.Context, client showClient) ([]string, error) {
@@ -18,14 +22,17 @@ func upgradePreflightLines(ctx context.Context, client showClient) ([]string, er
 
 type upgradePreflightOptions struct {
 	BackupPath string
+	Remote     bool
 }
 
-func parseUpgradePreflightOptions(args []string) (upgradePreflightOptions, error) {
+func parseUpgradePreflightOptions(flags *cliFlags, args []string) (upgradePreflightOptions, error) {
+	options := upgradePreflightOptions{Remote: flags != nil && strings.TrimSpace(flags.grpcAddress) != ""}
 	if len(args) == 1 && args[0] == "upgrade" {
-		return upgradePreflightOptions{}, nil
+		return options, nil
 	}
 	if len(args) == 3 && args[0] == "upgrade" && args[1] == "backup" {
-		return upgradePreflightOptions{BackupPath: args[2]}, nil
+		options.BackupPath = args[2]
+		return options, nil
 	}
 	return upgradePreflightOptions{}, errors.New(checkUpgradeUsage)
 }
@@ -38,14 +45,33 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 
 	lines := []string{"upgrade preflight:"}
 	warnings := 0
+	var runningACLs, archiveACLs []string
 	if strings.TrimSpace(runningText) == "" {
 		lines, warnings = appendUpgradePreflightWarning(lines, warnings, "running configuration is empty")
 	} else {
 		lines = append(lines, fmt.Sprintf("  running config: version %d, %d bytes", runningVersion, len(runningText)))
-		if err := validateConfigurationText(runningText); err != nil {
+		if cfg, err := parseValidatedConfiguration(runningText); err != nil {
 			lines, warnings = appendUpgradePreflightWarning(lines, warnings, "running configuration validation failed: "+err.Error())
 		} else {
 			lines = append(lines, "  running validation: ok")
+			for _, requirement := range coreUpgradeRequirements(cfg) {
+				lines, warnings = appendUpgradePreflightWarning(lines, warnings, requirement)
+			}
+			runningACLs = ipv6OutputFilterUnits(cfg)
+			// The CLI can run remotely. Never infer the router's sysctls
+			// from the client host or assume which driver backs the port.
+			if cfg.Protocols != nil && cfg.Protocols.VRRP != nil {
+				ports := map[string]bool{}
+				for _, group := range cfg.Protocols.VRRP.Groups {
+					if ip, err := netip.ParseAddr(group.VirtualAddress); err == nil && ip.Is4() {
+						ports[group.Interface] = true
+					}
+				}
+				if len(ports) > 0 {
+					lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+						"IPv4 VRRP on "+strings.Join(slices.Sorted(maps.Keys(ports)), ", ")+": if using AF_PACKET, verify tc flower/mirred, effective LCP parent arp_ignore=1 and non-strict macvlan rp_filter on both routers before upgrade")
+				}
+			}
 		}
 	}
 	lines = append(lines, upgradeCompatibilityPreflightLines()...)
@@ -59,11 +85,28 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 		lines, warnings = appendUpgradePreflightWarning(lines, warnings, "latest rollback archive has no config text")
 	} else {
 		lines = append(lines, fmt.Sprintf("  rollback archive: latest commit %s available", shortCommitID(rollbackCommitID)))
-		if err := validateConfigurationText(rollbackConfigText); err != nil {
+		if cfg, err := parseRestorableConfiguration(rollbackConfigText); err != nil {
 			lines, warnings = appendUpgradePreflightWarning(lines, warnings, "latest rollback archive validation failed: "+err.Error())
 		} else {
 			lines = append(lines, "  rollback archive validation: ok")
+			archiveACLs = ipv6OutputFilterUnits(cfg)
 		}
+	}
+	if len(runningACLs) > 0 || len(archiveACLs) > 0 {
+		var targets []string
+		if len(runningACLs) > 0 {
+			targets = append(targets, strings.Join(runningACLs, ", "))
+		}
+		archiveACLs = slices.DeleteFunc(archiveACLs, func(unit string) bool {
+			_, found := slices.BinarySearch(runningACLs, unit)
+			return found
+		})
+		if len(archiveACLs) > 0 {
+			targets = append(targets, "latest rollback archive: "+strings.Join(archiveACLs, ", "))
+		}
+		lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+			"IPv6 output ACL on "+strings.Join(targets, "; ")+": for EL10 use the default VPP plugin set with Linux CP and Linux NL enabled and vrrp_plugin.so disabled; "+
+				"reduced plugins crashed on 26.10.0-28~gfc97036. On the router, check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last")
 	}
 
 	catalog, err := client.GetTelemetryCatalog(ctx)
@@ -74,6 +117,9 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 	} else {
 		lines = append(lines, fmt.Sprintf("  telemetry catalog: %d paths, schema %s, encoding %s",
 			len(catalog.Paths), catalog.EventSchemaVersion, catalog.Encoding))
+		for _, issue := range upgradeTelemetryIssues(catalog) {
+			lines, warnings = appendUpgradePreflightWarning(lines, warnings, issue)
+		}
 	}
 
 	cosInfo, err := client.GetClassOfService(ctx)
@@ -97,9 +143,14 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 	if options.BackupPath != "" {
 		lines, warnings = appendUpgradeBackupPathCheck(lines, warnings, options.BackupPath)
 	}
-	packageLines, packageWarnings := upgradePackagePreflightLines()
-	lines = append(lines, packageLines...)
-	warnings += packageWarnings
+	if options.Remote {
+		lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+			"package preflight skipped over TCP; run 'arca check upgrade' via the router's local Unix socket")
+	} else {
+		packageLines, packageWarnings := upgradePackagePreflightLines()
+		lines = append(lines, packageLines...)
+		warnings += packageWarnings
+	}
 	lines = append(lines, upgradeReleaseReadinessLines()...)
 	lines = append(lines, upgradeRollbackGuidanceLines()...)
 
@@ -112,9 +163,79 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 	return lines, nil
 }
 
+func upgradeTelemetryIssues(live grpcclient.TelemetryCatalog) []string {
+	target := grpcclient.NewTelemetryCatalog()
+	var issues []string
+	if live.EventSchemaVersion != target.EventSchemaVersion || live.Encoding != target.Encoding {
+		issues = append(issues, fmt.Sprintf("telemetry event format differs from target %s (%s)", target.EventSchemaVersion, target.Encoding))
+	}
+	// Additive paths in either version are fine. Require the three paths
+	// used by the readiness probes and compare contracts for shared paths.
+	paths := make(map[string]grpcclient.TelemetryPathInfo, len(live.Paths))
+	for _, path := range live.Paths {
+		if _, exists := paths[path.Path]; exists {
+			issues = append(issues, fmt.Sprintf("duplicate telemetry path %q", path.Path))
+		}
+		paths[path.Path] = path
+	}
+	for _, want := range target.Paths {
+		got, ok := paths[want.Path]
+		if !ok {
+			switch want.Path {
+			case "/system", "/interfaces", "/config/running":
+				issues = append(issues, "missing telemetry path "+want.Path)
+			}
+			continue
+		}
+		if got.PayloadSchema != want.PayloadSchema || got.Cardinality != want.Cardinality {
+			issues = append(issues, fmt.Sprintf("telemetry %s advertises %q (%q); target expects %s (%s)",
+				want.Path, got.PayloadSchema, got.Cardinality, want.PayloadSchema, want.Cardinality))
+		}
+	}
+	return issues
+}
+
+// The version string cannot identify a vendor backport. Report only the
+// prerequisites selected by the validated running configuration.
+func coreUpgradeRequirements(cfg *model.RouterConfig) []string {
+	p := cfg.Protocols
+	if p == nil {
+		return nil
+	}
+	var checks []string
+	if p.ISIS != nil {
+		checks = append(checks, "IS-IS: verify isisd is enabled on the target router")
+	}
+	if p.LDP != nil {
+		checks = append(checks, "LDP: verify ldpd is enabled on the target router")
+	}
+	if p.MPLS != nil && len(p.MPLS.Interfaces) > 0 {
+		checks = append(checks, "MPLS: verify the target VPP linux_nl plugin includes the last-label withdrawal fix (FD.io 02ee58d565); the 26.10 version alone is insufficient")
+	}
+	if sr := p.SegmentRouting; sr != nil && len(sr.Labels) > 0 {
+		checks = append(checks, "SR-MPLS: verify srmpls_plugin.so is enabled on the target router")
+	}
+	return checks
+}
+
+func ipv6OutputFilterUnits(cfg *model.RouterConfig) []string {
+	var units []string
+	for name, iface := range cfg.Interfaces {
+		for unit, logical := range iface.Units {
+			if inet6 := logical.Family["inet6"]; inet6 != nil && inet6.Output != "" {
+				units = append(units, fmt.Sprintf("%s.%d", name, unit))
+			}
+		}
+	}
+	slices.Sort(units)
+	return units
+}
+
 type upgradePackageCheck struct {
 	Path        string
 	Description string
+	Directory   bool
+	Executable  bool
 }
 
 func upgradePackagePreflightLines() ([]string, int) {
@@ -123,11 +244,11 @@ func upgradePackagePreflightLines() ([]string, int) {
 
 func upgradePackagePreflightLinesWithRoot(root string) ([]string, int) {
 	checks := []upgradePackageCheck{
-		{Path: "/usr/sbin/arca-routerd", Description: "daemon binary"},
-		{Path: "/usr/bin/arca", Description: "CLI binary"},
+		{Path: "/usr/sbin/arca-routerd", Description: "daemon binary", Executable: true},
+		{Path: "/usr/bin/arca", Description: "CLI binary", Executable: true},
 		{Path: "/usr/lib/systemd/system/arca-routerd.service", Description: "systemd unit"},
-		{Path: "/etc/arca-router", Description: "configuration directory"},
-		{Path: "/var/lib/arca-router", Description: "state directory"},
+		{Path: "/etc/arca-router", Description: "configuration directory", Directory: true},
+		{Path: "/var/lib/arca-router", Description: "state directory", Directory: true},
 	}
 
 	lines := []string{"  package preflight:"}
@@ -144,8 +265,16 @@ func upgradePackagePreflightLinesWithRoot(root string) ([]string, int) {
 			continue
 		}
 		kind := "file"
-		if info.IsDir() {
+		if check.Directory {
 			kind = "directory"
+		}
+		if (check.Directory && !info.IsDir()) || (!check.Directory && !info.Mode().IsRegular()) {
+			lines, warnings = appendUpgradePreflightWarning(lines, warnings, fmt.Sprintf("%s at %s must be a %s", check.Description, check.Path, kind))
+			continue
+		}
+		if check.Executable && info.Mode().Perm()&0111 == 0 {
+			lines, warnings = appendUpgradePreflightWarning(lines, warnings, fmt.Sprintf("%s has no execute bits at %s", check.Description, check.Path))
+			continue
 		}
 		lines = append(lines, fmt.Sprintf("    %s: %s present", check.Description, kind))
 	}
@@ -173,16 +302,16 @@ func upgradeRollbackGuidanceLines() []string {
 		"  rollback guidance:",
 		"    keep the pre-upgrade package artifact or repository pin available until post-upgrade validation passes",
 		"    keep a fresh configuration backup and verify at least one rollback archive entry before replacing packages",
-		"    if daemon startup fails after upgrade, restore the previous package, then use arca backup/show configuration rollback output to recover config",
+		"    a configuration export does not include history; for SQLite, save a consistent database snapshot before upgrading (scripts/backup-sqlite.py)",
+		"    keep arca-routerd stopped while restoring the previous package and matching datastore; see docs/operations/maintenance.md",
 	}
 }
 
 func upgradeReleaseReadinessLines() []string {
 	return []string{
 		"  release readiness:",
-		"    complete docs/v0.10-operational-runbook.md or docs/v0.10-operational-runbook.ja.md before release sign-off",
-		"    attach docs/v0.10-release-readiness.md evidence for package build, tests, compatibility output, and accepted warnings",
-		fmt.Sprintf("    record lab-only HA/restart/churn gaps and NETCONF capability gaps in %s", compat.DeferredGateDocument),
+		fmt.Sprintf("    review measured scale, restart and HA limits in %s or docs/operations/readiness.ja.md", compat.DeferredGateDocument),
+		"    attach package, compatibility, NETCONF and 24-hour resource evidence before release sign-off",
 		"    release sign-off must list owner, date, commit/tag, accepted warnings, and deferred gates",
 	}
 }
@@ -206,31 +335,44 @@ func appendUpgradeBackupPathCheck(lines []string, warnings int, path string) ([]
 	if strings.TrimSpace(path) == "" {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path must not be empty")
 	}
-	if _, err := os.Stat(path); err == nil {
+	if _, err := os.Lstat(path); err == nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path already exists: "+path)
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path cannot be checked: "+err.Error())
 	}
 
-	dir := filepath.Dir(path)
+	dir, name := filepath.Split(path)
+	if name == "" {
+		return appendUpgradePreflightWarning(lines, warnings, "backup path must name a file: "+path)
+	}
+	if dir == "" {
+		dir = "."
+	}
 	if info, err := os.Stat(dir); err != nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup directory unavailable: "+err.Error())
 	} else if !info.IsDir() {
 		return appendUpgradePreflightWarning(lines, warnings, "backup directory is not a directory: "+dir)
 	}
 
-	probePath := filepath.Join(dir, fmt.Sprintf(".arca-upgrade-preflight-%d-%d.tmp", os.Getpid(), time.Now().UnixNano()))
-	file, err := os.OpenFile(probePath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	file, err := os.CreateTemp(dir, ".arca-upgrade-preflight-*.tmp")
 	if err != nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup directory is not writable: "+err.Error())
 	}
 	closeErr := file.Close()
+	probePath := file.Name()
+	linkErr := os.Link(probePath, probePath+".link")
 	removeErr := os.Remove(probePath)
+	if linkErr == nil {
+		removeErr = errors.Join(removeErr, os.Remove(probePath+".link"))
+	}
 	if closeErr != nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path probe close failed: "+closeErr.Error())
 	}
-	if removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+	if removeErr != nil {
 		return appendUpgradePreflightWarning(lines, warnings, "backup path probe cleanup failed: "+removeErr.Error())
+	}
+	if linkErr != nil {
+		return appendUpgradePreflightWarning(lines, warnings, "backup directory must support hard links: "+linkErr.Error())
 	}
 
 	return append(lines, "  backup path: writable "+path), warnings
@@ -247,7 +389,7 @@ func commitRollbackArchiveWarnings(ctx context.Context, client showClient) []str
 	if strings.TrimSpace(configText) == "" {
 		return []string{"commit safety warning: latest rollback archive has no config text"}
 	}
-	if err := validateConfigurationText(configText); err != nil {
+	if err := validateRestorableConfigurationText(configText); err != nil {
 		return []string{"commit safety warning: latest rollback archive validation failed: " + err.Error()}
 	}
 	return nil

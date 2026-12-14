@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Recalculate HA timing and validate the two observation windows offline."""
+
+import argparse
+import csv
+import gzip
+import hashlib
+import json
+import math
+import re
+from pathlib import Path
+
+
+def check_packets(directory, events):
+    start = events["failure"]
+    old, new = events["failed_node"], events["survivor"]
+    first = None
+    previous = None
+    received = missing = 0
+    with gzip.open(directory / "udp.csv.gz", "rt", encoding="ascii") as stream:
+        for row in csv.DictReader(stream):
+            now = float(row["monotonic"])
+            seq, node = int(row["sequence"]), int(row["node"])
+            if not math.isfinite(now) or (previous and now < previous[0]):
+                raise ValueError("invalid UDP timestamp")
+            if not previous and now >= start:
+                raise ValueError("missing pre-failure traffic")
+            if first is None and node == new:
+                if now <= start or previous is None:
+                    raise ValueError("standby forwarded before failure")
+                if start - previous[0] >= 1:
+                    raise ValueError("traffic stopped before failure")
+                first = now
+                missing = seq - previous[1] - 1
+                if missing < 0:
+                    raise ValueError("duplicate or reversed sequence at takeover")
+            elif node != (old if first is None else new):
+                raise ValueError(f"unexpected forwarding node at sequence {seq}")
+            elif previous and seq != previous[1] + 1:
+                raise ValueError(f"sequence discontinuity at {seq}")
+            elif previous and now - previous[0] >= 1:
+                raise ValueError(f"traffic paused before sequence {seq}")
+            received += 1
+            previous = now, seq
+    if first is None or first - start > 5:
+        raise ValueError("no takeover within five seconds")
+    if not previous or abs(events["rejoin_end"] - previous[0]) >= 1:
+        raise ValueError("missing end-of-test traffic")
+    return {
+        "received": received,
+        "missing": missing,
+        "failover_ms": round(1000 * (first - start)),
+    }
+
+
+def check_metrics(record, phase, node):
+    status = record["status"]
+    required = {
+        "arca_router_ha_configured": 1,
+        "arca_router_ha_converged": 1,
+        "arca_router_ha_vrrp_groups": 1,
+        "arca_router_ha_convergence_issues": 0,
+        "arca_router_frr_vrrp_observed_groups": 1,
+        "arca_router_frr_vrrp_error": 0,
+        "arca_router_vpp_lcp_pairs": 2,
+        "arca_router_vpp_lcp_inconsistencies": 0,
+        "arca_router_vpp_lcp_reconcile_error": 0,
+        "arca_router_config_sync_etcd_healthy": 1,
+        "arca_router_config_version": status["version"],
+    }
+    # During the outage the watch can advance between the two HTTP reads.
+    if phase == "rejoin":
+        required["arca_router_config_sync_running_revision"] = status["revision"]
+    seen = set()
+    for line in record["metrics"].splitlines():
+        key, _, value = line.partition(" ")
+        if key not in required:
+            continue
+        if key in seen or value != str(required[key]):
+            raise ValueError(f"node {node} {phase}: invalid or duplicate {key}")
+        seen.add(key)
+    if missing := required.keys() - seen:
+        raise ValueError(f"node {node} {phase}: missing {sorted(missing)}")
+
+
+def check_package(directory, old, new, package_dir):
+    expected = {}
+    for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+        with (package_dir / relative).open("rb") as binary:
+            expected[relative] = hashlib.file_digest(binary, "sha256").hexdigest()
+    root = None
+    for node, suffix in ((old, ""), (new, ""), (old, "-rejoin")):
+        name = f"node{node}{suffix}"
+        env = json.loads((directory / name / "environment.json").read_text())
+        args = env["arguments"]
+        if (
+            len(args) != 5
+            or args[1:4] != ["--node", str(node), "--evidence-dir"]
+            or Path(args[4]).name != name
+        ):
+            raise ValueError(f"{name}: incorrect node or evidence directory")
+        if root is None:
+            root = args[0]
+        if not root or args[0] != root:
+            raise ValueError(f"{name}: inconsistent package path")
+        for relative, digest in expected.items():
+            if env["binaries"][f"{root}/{relative}"]["sha256"] != digest:
+                raise ValueError(
+                    f"{name}: {relative} does not match the supplied package"
+                )
+    return root
+
+
+def records(stream, package):
+    for record in map(json.loads, stream):
+        if package and record["package"] != package:
+            raise ValueError("HA sample refers to a different package")
+        yield record
+
+
+def check_transition(directory, events, package=None):
+    old, new = events["failed_node"], events["survivor"]
+    failure, healthy = events["failure"], events["healthy"]
+    baseline = set()
+    takeover = None
+    for node, role in ((old, "master"), (new, "backup")):
+        last = None
+        previous = None
+        with gzip.open(directory / f"node{node}" / "metrics.jsonl.gz", "rt") as stream:
+            for record in records(stream, package):
+                now = record["monotonic"]
+                if not math.isfinite(now) or (previous is not None and now <= previous):
+                    raise ValueError(f"invalid transition timestamp on node {node}")
+                previous = now
+                if now > healthy:
+                    break
+                status = record["status"]
+                if status["id"] != node:
+                    raise ValueError(f"invalid transition sample on node {node}")
+                if now <= failure:
+                    last = record
+                elif node == old:
+                    raise ValueError("failed node still reporting after failure")
+                elif takeover is not None:
+                    raise ValueError(
+                        "recovery event does not follow first healthy master"
+                    )
+                elif (
+                    status["role"] == "master"
+                    and status["sync"]
+                    and status["ha"]["converged"]
+                ):
+                    takeover = record
+        if last is None or failure - last["monotonic"] > 1:
+            raise ValueError(f"missing pre-failure status on node {node}")
+        status = last["status"]
+        if (
+            status["role"] != role
+            or not status["sync"]
+            or not status["ha"]["converged"]
+        ):
+            raise ValueError(f"unexpected pre-failure state on node {node}")
+        check_metrics(last, "before", node)
+        baseline.add((status["version"], status["revision"]))
+    if len(baseline) != 1 or takeover is None or healthy - takeover["monotonic"] > 1:
+        raise ValueError("inconsistent baseline or missing healthy takeover sample")
+    version, revision = baseline.pop()
+    status = takeover["status"]
+    if not (
+        version >= 2
+        and version == status["version"]
+        and 0 < revision <= status["revision"]
+    ):
+        raise ValueError("unexpected configuration at takeover")
+    check_metrics(takeover, "takeover", new)
+    return version, revision
+
+
+def check_window(records, events, phase, node, role):
+    start, end = events[phase], events[phase + "_end"]
+    last = start
+    revision = version = None
+    count = 0
+    for record in records:
+        now = record["monotonic"]
+        if not start <= now <= end:
+            continue
+        status = record["status"]
+        if not (
+            last <= now <= last + 10
+            and (not count or last < now)
+            and status["id"] == node
+            and status["role"] == role
+            and status["sync"]
+            and status["ha"]["configured"]
+            and status["ha"]["converged"]
+            and status["ha"]["vrrp_groups"] == 1
+            and status["ha"]["issue_count"] == 0
+            and status["version"] >= 3
+            and status["revision"] > 0
+        ):
+            raise ValueError(f"invalid {phase} status or polling gap on node {node}")
+        check_metrics(record, phase, node)
+        # Local commit visibility can precede the etcd watch callback.
+        # During outage the revision may advance while the version stays put.
+        if version is not None and (
+            version != status["version"]
+            or status["revision"] < revision
+            or (phase == "rejoin" and revision != status["revision"])
+        ):
+            raise ValueError(f"unexpected configuration change on node {node}")
+        version, revision = status["version"], status["revision"]
+        last = now
+        count += 1
+    if count < 2 or end - last > 10:
+        raise ValueError(f"incomplete {phase} evidence on node {node}")
+    return version, revision, count
+
+
+def report(directory, min_hold=0, package_dir=None):
+    events = json.loads((directory / "events.json").read_text())
+    hold = events["hold_seconds"]
+    old, new = events["failed_node"], events["survivor"]
+    if not (
+        {old, new} == {2, 3}
+        and hold > 0
+        and hold >= min_hold
+        and events["failure"] <= events["healthy"] <= events["outage"]
+        and events["outage"] + hold <= events["outage_end"] <= events["rejoin"]
+        and events["rejoin"] + hold <= events["rejoin_end"] <= events["withdrawn"]
+    ):
+        raise ValueError("invalid HA event order or hold duration")
+    delay = events["healthy"] - events["failure"]
+    if delay > 15:
+        raise ValueError("HA status recovery exceeded fifteen seconds")
+    result = check_packets(directory, events)
+    package = check_package(directory, old, new, package_dir) if package_dir else None
+    previous_version, previous_revision = check_transition(directory, events, package)
+    revisions = set()
+    samples = {}
+    for phase, node, role, suffix in (
+        ("outage", new, "master", ""),
+        ("rejoin", new, "master", ""),
+        ("rejoin", old, "backup", "-rejoin"),
+    ):
+        path = directory / f"node{node}{suffix}" / "metrics.jsonl.gz"
+        with gzip.open(path, "rt", encoding="utf-8") as stream:
+            version, revision, count = check_window(
+                records(stream, package), events, phase, node, role
+            )
+            revisions.add((version, revision))
+            samples[f"{phase}_node{node}"] = count
+    if len(revisions) != 1:
+        raise ValueError(
+            "final configuration version or revision differs between windows or nodes"
+        )
+    version, revision = revisions.pop()
+    if version <= previous_version or revision <= previous_revision:
+        raise ValueError("takeover commit did not advance version and revision")
+    return dict(
+        result,
+        status_ms=round(delay * 1000),
+        hold_seconds=hold,
+        previous_version=previous_version,
+        previous_revision=previous_revision,
+        version=version,
+        revision=revision,
+        status_samples=samples,
+        verified_package_binaries=bool(package),
+    )
+
+
+def check_log(log, result):
+    expected = [
+        f"failover_ms {result['failover_ms']}",
+        f"status_ms {result['status_ms']}",
+        f"PASS HA {result['received']} received {result['missing']} missing",
+    ]
+    actual = [
+        line.strip()
+        for line in log
+        if re.match(r"^(failover_ms|status_ms|PASS HA)\b", line)
+    ]
+    if actual != expected:
+        raise ValueError(
+            f"console results differ from HA evidence: expected {expected}, got {actual}"
+        )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--package-dir",
+        type=Path,
+        help="verify both nodes and the rejoined node against an extracted package",
+    )
+    parser.add_argument(
+        "--min-hold", type=int, default=0, help="minimum seconds per observation window"
+    )
+    parser.add_argument(
+        "--log",
+        type=Path,
+        help="compare timings and packet counts with the console log",
+    )
+    args = parser.parse_args()
+    if args.min_hold < 0:
+        parser.error("--min-hold cannot be negative")
+    try:
+        result = report(args.directory, args.min_hold, args.package_dir)
+        if args.log:
+            with args.log.open() as log:
+                check_log(log, result)
+        print(json.dumps(result, indent=2))
+    except (OSError, EOFError, ValueError, KeyError) as exc:
+        parser.error(str(exc))

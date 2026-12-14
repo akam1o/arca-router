@@ -27,6 +27,7 @@
 
 ## 運用
 
+- [v1.0 の検証結果](operations/readiness.ja.md)
 - [CLI・バックアップ・復元・更新](operations/maintenance.ja.md)
 - [互換性とアップグレード要件](compatibility.md)
 - [症状から障害を調べる](operations/troubleshooting.ja.md)

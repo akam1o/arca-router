@@ -316,12 +316,118 @@ Switching between untagged and tagged still requires removal first.
 On AlmaLinux 10 use the default plugin set with Linux CP and Linux NL enabled
 and VRRP disabled. See the [measurements and EL10 crash limitation](../compatibility.md#ethernet-lab-v0140-candidate).
 
+The Ethernet lab runs `vppctl show interface features` on the egress TAP.
+On each router, look for `enabled=false`, `true`, then `false` for both
+`acl-plugin-out-ip4-fa` and `acl-plugin-out-ip6-fa`. These checks confirm
+attachment and rollback on the intended interface alongside the packet probes.
+During the deny phase, `output/inet/OUT/probe` and `output/inet6/OUT/probe`
+must each gain exactly three hits on that TAP. After rollback, the egress
+port must report no filter counters and forwarding must resume.
+
 On a dedicated Linux lab host with VPP 26.10, Linux bonding and 802.1Q:
 
 ```bash
 go test -tags integration -c -o vxlan.test ./internal/southbound/vpp
-sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
+sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet >ethernet.log 2>&1
 ```
+
+After a successful exit, run `python3 scripts/ethernet-report.py ethernet.log`.
+Use a separate log per run. Replay checks the ordered feature states,
+counter deltas, rollback marker and test completion on all three leaves.
+It requires a test binary that logs the discard hits. It does not identify
+the VPP build or grade losses during LACP failover.
+
+Add `--require-probes` to verify forwarding on the same egress TAP
+before applying the output ACL, while it is active and after rollback.
+Each leaf sends three pings each to `198.51.100.2` and `2001:db8:2::2`
+in each phase. Each destination must return 3, 0 and 3 replies respectively.
+`probe_replies` combines the two families per leaf (6 → 0 → 6).
+If any probe summary is present, replay checks all phases on all three
+leaves even without the flag. Older logs without summaries cannot pass
+`--require-probes`.
+
+To distinguish installed and private libraries, add
+`--libvnet /usr/lib64/libvnet.so.26.10.0` to `irb-lab.py --ethernet`
+on EL10 (Python 3.11 or later). Before traffic, each leaf compares the
+open file's device and inode with the executable `libvnet` mapping in
+its VPP process's `/proc/PID/maps`, then hashes that file. The option
+does not load or replace a library. Pass `--expect-libvnet-sha256 "$digest"`
+to `ethernet-report.py` with the expected lowercase SHA256 from the
+build being tested. Replay requires one matching digest per leaf.
+A checksum printed by the launcher alone is insufficient. This
+identifies the mapped file, not the entire RPM or plugin set.
+
+On AlmaLinux 10.3, `--require-probes` passed on all nine leaves across
+three runs: standard TAP and reduced with policer using the installed
+library, then reduced without policer using the private patched library.
+Each run received 18/18 replies before applying the ACL, 0/18 while
+blocked and 18/18 after rollback. The 18 discard hits per run split
+evenly between IPv4 and IPv6. All egress counters cleared on rollback.
+The private library result does not qualify a distribution RPM.
+
+A repeat with `--libvnet` verified the mapped file on all nine leaves.
+Each profile again returned 18 → 0 → 18 replies. Replay rejected the
+other library's digest for every profile. These SHA256 values identify
+the specific EL10 lab builds, not future package versions:
+
+| Profile | Mapped `libvnet` SHA256 |
+|---|---|
+| Standard TAP and reduced with policer | `f17e42379a7358c2d45076249c02cb3e740fde61c6cf7fed8ac49f4bd9d8b27a` |
+| Reduced without policer, private patch | `91113f67d07a151fe3a4d41fc4c69b16a07dae2aadb4e2e5a4630140d7584091` |
+
+For a separate lab comparison, append `--reduced-ethernet` to the second
+command. This profile enables ping, AF_PACKET, VXLAN, TAP, Linux CP, ACL,
+LACP and policer with other plugins disabled by default. Before traffic,
+the lab checks `vppctl show features` for both `ip4-punt` and `ip6-punt`.
+The ACL must precede the policer, then redirect, with `error-punt` last.
+This checks registration order; it does not configure a rate limit.
+Keep the standard profile for deployment.
+
+On AlmaLinux 10.3, three runs with policer passed all 18 punt order
+checks (two families per leaf) and 54 egress state checks (before,
+during and after filtering). The original reduced profile without
+policer placed `ip6-punt-acl` after `error-punt` and remains unsupported.
+
+To test a candidate VPP fix in the isolated lab, use `--ethernet
+--reduced-ethernet --without-policer`. This requires the policer nodes
+to be absent, each punt ACL to precede its redirect and `error-punt` to
+come last. On the unmodified EL10 build, all three leaves stopped before
+the first probe because the IPv4 punt ACL followed `error-punt`. A
+rejected graph is not a forwarding test result.
+
+For the standard TAP profile, add `--require-punt-order standard` to
+`scripts/ethernet-report.py`. Use `policer` for the reduced profile with
+policer and `without-policer` for the private candidate. Each leaf logs
+the selected profile and both punt arcs before `TestEthernetLab` starts.
+Replay checks these arcs even without the option when profile labels
+are present. Check `ethernet_profile` and `verified_punt_order` alongside
+the egress discard counts. The label records the lab configuration, not
+a complete inventory of loaded plugins. Older standard logs lack the
+arcs and cannot pass `--require-punt-order standard`.
+
+On EL10 the standard profile passed all six punt checks across three
+leaves. In both families the order was STN, ACL, policer, Linux CP,
+redirect and `error-punt`. Dual-stack replies were 18 → 0 → 18.
+Startup also reported that `ioam_plugin.so` could not resolve
+`vxlan6_gpe_rewrite`. The ACL result does not verify IOAM support.
+
+The two reduced profiles also passed all six punt checks each. With
+policer, the IPv6 order matched the standard profile except for STN.
+Without policer, the private build registered Linux CP, ACL, redirect,
+then `error-punt`. Each profile returned 18 → 0 → 18 replies and counted
+nine discards per family. Replay rejected all six wrong profile selections,
+including the two that used the correct library but the wrong plugin set.
+
+With the [private EL10 `libvnet` build](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate),
+the same profile without policer passed three runs across three leaves
+(18 punt order and 54 egress state checks). This patch is not part of
+the arca-router package. One additional run each with the standard
+TAP lab profile and the reduced list plus policer also passed. Across
+all three profiles, 15 leaf tests and 90 egress state checks passed.
+
+Build on a separate disposable VM without routing services. The full
+RPM build ran out of memory on an 8 GiB VM and the kernel killed VPP.
+Only the library-only build passed the tests above.
 
 Each isolated VPP routes between a two-member Linux bond on VLAN 20 and
 a destination namespace. The test checks IPv4 and IPv6 forwarding after

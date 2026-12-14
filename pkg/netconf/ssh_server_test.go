@@ -21,6 +21,74 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+func TestCloseSessionReturnsStatusAndPreservesSSHTransport(t *testing.T) {
+	cfg, _ := testSSHServerConfig(t, "127.0.0.1:0")
+	server, err := NewSSHServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = server.Stop() })
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.SyncConfigUsers(map[string]ConfigUser{"lab": {Role: RoleReadOnly, SSHKey: string(ssh.MarshalAuthorizedKey(signer.PublicKey()))}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	key, err := os.ReadFile(cfg.HostKeyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := ssh.ParsePrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := ssh.Dial("tcp", testSSHServerListenAddr(t, server), &ssh.ClientConfig{
+		User: "lab", Auth: []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		HostKeyCallback: ssh.FixedHostKey(host.PublicKey()), Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	timer := time.AfterFunc(10*time.Second, func() { _ = client.Close() })
+	defer timer.Stop()
+	for range 2 {
+		channel, requests, err := client.OpenChannel("session", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := channel.SendRequest("subsystem", true, ssh.Marshal(struct{ Name string }{"netconf"})); err != nil || !ok {
+			t.Fatalf("NETCONF request: %t, %v", ok, err)
+		}
+		const request = `<hello xmlns="urn:ietf:params:xml:ns:netconf:base:1.0"><capabilities><capability>urn:ietf:params:netconf:base:1.0</capability></capabilities></hello>]]>]]>` +
+			`<rpc xmlns="urn:ietf:params:xml:ns:netconf:base:1.0" message-id="7"><close-session/></rpc>]]>]]>`
+		if _, err := io.WriteString(channel, request); err != nil {
+			t.Fatal(err)
+		}
+		replies, err := io.ReadAll(channel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status := <-requests; status == nil || status.Type != "exit-status" || string(status.Payload) != "\x00\x00\x00\x00" {
+			t.Fatalf("subsystem did not exit cleanly: %v", status)
+		}
+		if got := string(replies); !strings.Contains(got, `message-id="7"`) || !strings.Contains(got, "<ok") || strings.Count(got, "]]>]]>") != 2 {
+			t.Fatalf("incomplete NETCONF close: %s", got)
+		}
+		if server.sessionMgr.Count() != 0 {
+			t.Fatal("closed session still registered")
+		}
+	}
+}
+
 func TestSSHServerStopBeforeStartReleasesProcessLock(t *testing.T) {
 	cfg, dbPath := testSSHServerConfig(t, "127.0.0.1:0")
 	server, err := NewSSHServer(cfg)
