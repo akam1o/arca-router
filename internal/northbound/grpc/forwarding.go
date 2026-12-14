@@ -234,6 +234,9 @@ func (q forwardingQuery) egress(out *strings.Builder, cfg *model.RouterConfig, p
 			out.WriteString("  Next hop: unresolved (no neighbor entry)\n")
 		} else {
 			fmt.Fprintf(out, "  Neighbor: %s\n", path.NeighborMAC)
+			if path.NoNeighborRoute {
+				out.WriteString("  Neighbor has no FIB entry; verify adjacency before assuming delivery\n")
+			}
 		}
 	}
 	if int(path.MTU) > overhead {
@@ -289,18 +292,43 @@ func (s *Server) GetForwardingPath(ctx context.Context, req *apiv1.GetForwarding
 		return "", err
 	}
 	fmt.Fprintf(&out, "VPP: %s (%d candidate paths)\n", route.Prefix, len(route.Paths))
-	overhead := 0
-	if policy := q.steering(cfg, route.Prefix); policy != nil {
-		overhead = 4 * len(policy.Segments)
-		encap := "SR-MPLS"
-		if policy.Source != "" {
-			encap = "SRv6"
-			overhead = 48 + 16*len(policy.Segments)
+	var overhead int
+	if policy := q.steering(cfg, route.Prefix); policy != nil && len(policy.Segments) > 0 {
+		route.Paths, overhead, err = segmentEgress(ctx, reader, &out, policy)
+		if err != nil {
+			return "", err
 		}
-		fmt.Fprintf(&out, "Configured encapsulation: %s policy %s segments %v overhead %d\n", encap, policy.Name, policy.Segments, overhead)
+	}
+	if len(route.Paths) == 0 {
+		out.WriteString("  No resolved forwarding path\n")
 	}
 	for _, path := range route.Paths {
 		q.egress(&out, cfg, path, overhead)
 	}
 	return out.String(), nil
+}
+
+func segmentEgress(ctx context.Context, reader vpp.ForwardingReader, out *strings.Builder, policy *config.SegmentPolicy) ([]vpp.ForwardingPath, int, error) {
+	if policy.Source != "" {
+		first, err := netip.ParseAddr(policy.Segments[0])
+		if err != nil {
+			return nil, 0, err
+		}
+		overhead := 48 + 16*len(policy.Segments)
+		fmt.Fprintf(out, "Configured encapsulation: SRv6 policy %s segments %v overhead %d\n", policy.Name, policy.Segments, overhead)
+		route, err := reader.LookupForwarding(ctx, 0, first)
+		if err != nil {
+			return nil, 0, err
+		}
+		fmt.Fprintf(out, "First SID %s via VPP %s\n", first, route.Prefix)
+		return route.Paths, overhead, nil
+	}
+	label, err := strconv.ParseUint(policy.Segments[0], 10, 20)
+	if err != nil {
+		return nil, 0, err
+	}
+	overhead := 4 * len(policy.Segments)
+	fmt.Fprintf(out, "Configured encapsulation: SR-MPLS policy %s segments %v overhead %d\n", policy.Name, policy.Segments, overhead)
+	paths, err := reader.LookupSegmentLabel(ctx, uint32(label))
+	return paths, overhead, err
 }

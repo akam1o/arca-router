@@ -25,15 +25,37 @@ func (p *VPPPlugin) LookupForwarding(ctx context.Context, table uint32, dst neti
 	if err != nil {
 		return route, err
 	}
-	for i, path := range route.Paths {
+	p.mapForwardingPorts(route.Paths)
+	return route, nil
+}
+
+func (p *VPPPlugin) LookupSegmentLabel(ctx context.Context, label uint32) ([]pkgvpp.ForwardingPath, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if err := p.checkProcess(ctx); err != nil {
+		return nil, err
+	}
+	reader, ok := p.client.(pkgvpp.ForwardingReader)
+	if !ok {
+		return nil, fmt.Errorf("VPP forwarding lookup unavailable")
+	}
+	paths, err := reader.LookupSegmentLabel(ctx, label)
+	if err != nil {
+		return nil, err
+	}
+	p.mapForwardingPorts(paths)
+	return paths, nil
+}
+
+func (p *VPPPlugin) mapForwardingPorts(paths []pkgvpp.ForwardingPath) {
+	for i, path := range paths {
 		if path.Interface == "" {
 			continue
 		}
 		if name := p.findJunosName(path.Index); name != "" {
-			route.Paths[i].Interface = name
+			paths[i].Interface = name
 		}
 	}
-	return route, nil
 }
 
 func (p *VPPPlugin) ForwardingFlowTerms(ingress string) []config.FilterTerm {

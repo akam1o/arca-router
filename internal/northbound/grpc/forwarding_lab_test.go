@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"net/netip"
 	"os"
 	"os/exec"
 	"strings"
@@ -109,6 +110,37 @@ set firewall family inet filter EDGE term pass then accept
 		}
 		if !matched {
 			t.Fatal("predicted ACL did not count three probes")
+		}
+	}
+	segments := client.(vpp.SegmentClient)
+	check(segments.SetSegmentLabel(ctx, vpp.SegmentLabel{Label: 16003, OutLabel: 16003, Interface: idx["host-right"], NextHop: netip.MustParseAddr("198.51.100.2")}, true))
+	running.Protocols = &model.ProtocolsConfig{SegmentRouting: &config.SegmentRoutingConfig{
+		Policies: []config.SegmentPolicy{
+			{Name: "BLUE", BindingSID: "24001", Segments: []string{"16003", "16004"}},
+			{Name: "GREEN", BindingSID: "2001:db8:100::10", Source: "2001:db8:1::1", Segments: []string{"2001:db8:1::2", "2001:db8:400::1"}},
+		},
+		Steering: []config.SegmentSteering{{Prefix: "203.0.113.10/32", Policy: "BLUE"}, {Prefix: "203.0.113.20/32", Policy: "GREEN"}},
+	}}
+	eng.InitializeRunning(running, 2)
+	for i, policy := range []vpp.SegmentPolicy{
+		{BindingLabel: 24001, Labels: []uint32{16003, 16004}},
+		{BindingSID: netip.MustParseAddr("2001:db8:100::10"), Source: netip.MustParseAddr("2001:db8:1::1"), SIDs: []netip.Addr{netip.MustParseAddr("2001:db8:1::2"), netip.MustParseAddr("2001:db8:400::1")}},
+	} {
+		prefix := netip.MustParsePrefix(running.Protocols.SegmentRouting.Steering[i].Prefix)
+		check(segments.SetSegmentPolicy(ctx, policy, true))
+		check(segments.SetSteering(ctx, prefix, policy, true))
+		dst := prefix.Addr().String()
+		out, err := s.GetForwardingPath(ctx, &apiv1.GetForwardingPathRequest{Source: "192.0.2.2", Destination: dst, Ingress: "ge-0/0/0", Protocol: "icmp"})
+		check(err)
+		t.Log(out)
+		if !strings.Contains(out, "Effective MTU: "+[]string{"1492", "1420"}[i]) || !strings.Contains(out, "interface ge-0/0/1") {
+			t.Fatal("incorrect steering diagnosis")
+		}
+		// The CE captures the encapsulated packet without terminating SR.
+		probe := exec.CommandContext(ctx, "nsenter", "-t", os.Getenv("ARCA_PATH_SOURCE"), "-n", "ping", "-n", "-c", "1", "-W", "1", dst)
+		reply, _ := probe.CombinedOutput()
+		if !strings.Contains(string(reply), "1 packets transmitted") {
+			t.Fatal(string(reply))
 		}
 	}
 }

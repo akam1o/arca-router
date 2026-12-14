@@ -58,7 +58,7 @@ api-segment { prefix path }
 socksvr { socket-name /run/vpp/api.sock }
 statseg { socket-name /run/vpp/stats.sock }
 buffers { buffers-per-numa 4096 page-size 4K }
-plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } }
+plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin srmpls_plugin.so { enable } }
 """)
 sp.Popen(["vpp", "-c", "/run/vpp/lab.conf"])
 wait("/run/vpp/cli")
@@ -94,12 +94,16 @@ for i, (name, subnet) in enumerate((("left", "192.0.2"), ("right", "198.51.100")
     run(*ns, "ip", "neigh", "replace", f"{subnet}.1", "lladdr", gateway, "dev", "edge")
     cli(f"set interface tag host-{name} pci=0000:0{i}:00.0")
     cli(f"set interface state host-{name} up")
-    cli(f"set interface mtu ip4 1500 host-{name}")
+    cli(f"set interface mtu packet 1500 host-{name}")
     cli(f"set interface ip address host-{name} {subnet}.1/24")
     for j in range(2, 2 + i):
         cli(f"set ip neighbor host-{name} {subnet}.{j} {mac} static")
     run(*ns, "ping", "-c", "2", "-i", "0.2", "-W", "1", f"{subnet}.1")
 
+cli("mpls table add 0")
+cli("set interface mpls host-right enable")
+cli("set interface ip address host-right 2001:db8:1::1/64")
+cli("set ip neighbor host-right 2001:db8:1::2 02:00:00:00:00:02 static")
 print(run("vtysh", "-c", "show ip route 198.51.100.2 json"))
 print(cli("show ip neighbors"))
 
@@ -134,6 +138,8 @@ with egress_capture() as capture:
     )
     requests = []
     arps = []
+    stacks = []
+    sids = []
     while True:
         try:
             frame = capture.recv(2048)
@@ -143,6 +149,15 @@ with egress_capture() as capture:
             requests.append(socket.inet_ntoa(frame[30:34]))
         if frame[12:14] == b"\x08\x06" and frame[20:22] == b"\x00\x01":
             arps.append(socket.inet_ntoa(frame[38:42]))
+        if frame[12:14] == b"\x88\x47":
+            stacks.append(
+                [int.from_bytes(frame[j : j + 4], "big") >> 12 for j in (14, 18)]
+            )
+        if frame[12:14] == b"\x86\xdd" and frame[20] == 43 and frame[56] == 4:
+            sids.append(socket.inet_ntop(socket.AF_INET6, frame[38:54]))
     print("ICMP egress:", requests, "ARP targets:", arps)
     assert requests == ["198.51.100.2"] * 3
     assert "198.51.100.99" in arps
+    print("MPLS:", stacks, "SRv6:", sids)
+    assert stacks == [[16003, 16004]]
+    assert sids == ["2001:db8:1::2"]

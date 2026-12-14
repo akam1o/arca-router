@@ -14,6 +14,7 @@ import (
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/interface_types"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip_types"
+	"github.com/akam1o/arca-router/pkg/vpp/binapi/mpls"
 	neighborif "go.fd.io/govpp/binapi/interface_types"
 	"go.fd.io/govpp/binapi/ip_neighbor"
 	neighborip "go.fd.io/govpp/binapi/ip_types"
@@ -21,6 +22,7 @@ import (
 
 type ForwardingReader interface {
 	LookupForwarding(context.Context, uint32, netip.Addr) (ForwardingRoute, error)
+	LookupSegmentLabel(context.Context, uint32) ([]ForwardingPath, error)
 }
 
 type ForwardingRoute struct {
@@ -35,6 +37,7 @@ type ForwardingPath struct {
 	Labels                           []uint32
 	Preference, Weight               uint8
 	AdminUp, LinkUp, NeighborChecked bool
+	NoNeighborRoute                  bool
 }
 
 // LookupForwarding returns the longest matching VPP FIB entry. Report every
@@ -54,7 +57,39 @@ func (c *govppClient) LookupForwarding(ctx context.Context, table uint32, dst ne
 	if err != nil || reply.Route.TableID != table || !out.Prefix.Contains(dst) {
 		return out, fmt.Errorf("unexpected VPP route for %s in table %d", dst, table)
 	}
-	for _, raw := range reply.Route.Paths {
+	out.Paths, err = c.forwardingPaths(ctx, dst, reply.Route.Paths)
+	return out, err
+}
+
+// LookupSegmentLabel resolves a non-bottom-of-stack SR-MPLS adjacency.
+func (c *govppClient) LookupSegmentLabel(ctx context.Context, label uint32) ([]ForwardingPath, error) {
+	if c.conn == nil || !validVPNLabel(label) {
+		return nil, fmt.Errorf("invalid MPLS lookup for label %d", label)
+	}
+	dump, err := mpls.NewServiceClient(c.conn).MplsRouteDump(ctx, &mpls.MplsRouteDump{})
+	if err != nil {
+		return nil, err
+	}
+	var paths []fib_types.FibPath
+	for {
+		row, err := dump.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+		r := row.MrRoute
+		if r.MrTableID == 0 && r.MrLabel == label && r.MrEos == 0 && !r.MrIsMulticast {
+			paths = append(paths, r.MrPaths...)
+		}
+	}
+	return c.forwardingPaths(ctx, netip.Addr{}, paths)
+}
+
+func (c *govppClient) forwardingPaths(ctx context.Context, dst netip.Addr, paths []fib_types.FibPath) ([]ForwardingPath, error) {
+	var out []ForwardingPath
+	for _, raw := range paths {
 		path, err := decodeForwardingPath(dst, raw)
 		if err != nil {
 			return out, err
@@ -64,7 +99,7 @@ func (c *govppClient) LookupForwarding(ctx context.Context, table uint32, dst ne
 				return out, err
 			}
 		}
-		out.Paths = append(out.Paths, path)
+		out = append(out, path)
 	}
 	return out, nil
 }
@@ -118,7 +153,7 @@ func (c *govppClient) inspectEgress(ctx context.Context, path *ForwardingPath, d
 		if dst.Is6() {
 			slot = 2
 		}
-		if len(path.Labels) > 0 {
+		if !dst.IsValid() || len(path.Labels) > 0 {
 			slot = 3
 		}
 		if len(row.Mtu) > slot {
@@ -151,6 +186,7 @@ func (c *govppClient) inspectEgress(ctx context.Context, path *ForwardingPath, d
 		n := row.Neighbor
 		if uint32(n.SwIfIndex) == path.Index && n.IPAddress == neighborip.NewAddress(path.NextHop.AsSlice()) {
 			path.NeighborMAC = net.HardwareAddr(n.MacAddress[:]).String()
+			path.NoNeighborRoute = n.Flags&ip_neighbor.IP_API_NEIGHBOR_FLAG_NO_FIB_ENTRY != 0
 		}
 	}
 }
