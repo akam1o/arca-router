@@ -4,6 +4,8 @@
 
 ## CLI が接続できない
 
+デーモン停止中も `arca version` と `arca help` を実行できます。旧版の CLI は `arca --version` と `arca --help` を使ってください。表示されるのはローカル CLI のバージョンです。デーモンのバイナリはルーター上で `arca-routerd --version` を実行して確認します。
+
 ```bash
 systemctl is-active vpp frr arca-routerd
 sudo journalctl -b -u arca-routerd -n 50 --no-pager

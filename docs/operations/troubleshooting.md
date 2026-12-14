@@ -4,6 +4,10 @@ English | [日本語](troubleshooting.ja.md)
 
 ## The CLI cannot connect
 
+`arca version` and `arca help` work while the daemon is stopped. For older
+CLIs, use `arca --version` and `arca --help`. The version identifies the
+local CLI; use `arca-routerd --version` on the router to check its binary.
+
 ```bash
 systemctl is-active vpp frr arca-routerd
 sudo journalctl -b -u arca-routerd -n 50 --no-pager

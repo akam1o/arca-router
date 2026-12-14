@@ -2591,6 +2591,14 @@ func TestOneShotShowTelemetryPathsLiveUsesCatalogRPC(t *testing.T) {
 	}
 }
 
+func TestVersionAndHelpWithoutDaemon(t *testing.T) {
+	for _, command := range []string{"version", "help"} {
+		if handled, code := runLocalOneShotCommand([]string{command}); !handled || code != ExitSuccess {
+			t.Errorf("%s: handled=%v code=%d, want local success", command, handled, code)
+		}
+	}
+}
+
 func TestRunLocalOneShotTelemetryPaths(t *testing.T) {
 	handled, code := runLocalOneShotCommand([]string{"show", "telemetry", "paths"})
 	if !handled || code != ExitSuccess {

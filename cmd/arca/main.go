@@ -59,7 +59,7 @@ func main() {
 		os.Exit(ExitSuccess)
 	}
 	if f.showVersion {
-		fmt.Printf("arca %s (commit %s, built %s)\n", Version, Commit, BuildDate)
+		printVersion()
 		os.Exit(ExitSuccess)
 	}
 
@@ -252,12 +252,6 @@ func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
 		return oneShotCheck(ctx, client, args[1:])
 	case "backup":
 		return oneShotBackup(ctx, client, args[1:])
-	case "version":
-		fmt.Printf("arca %s (commit %s, built %s)\n", Version, Commit, BuildDate)
-		return ExitSuccess
-	case "help":
-		showUsage()
-		return ExitSuccess
 	default:
 		fmt.Fprintf(os.Stderr, "Error: unknown command '%s'\n\n", command)
 		showUsage()
@@ -312,7 +306,21 @@ func oneShotBackup(ctx context.Context, client showClient, args []string) int {
 	return ExitSuccess
 }
 
+func printVersion() {
+	fmt.Printf("arca %s (commit %s, built %s)\n", Version, Commit, BuildDate)
+}
+
 func runLocalOneShotCommand(args []string) (bool, int) {
+	if len(args) > 0 {
+		switch args[0] {
+		case "version":
+			printVersion()
+			return true, ExitSuccess
+		case "help":
+			showUsage()
+			return true, ExitSuccess
+		}
+	}
 	if len(args) >= 2 && args[0] == "show" && args[1] == "compatibility" {
 		if len(args) > 2 {
 			fmt.Fprintln(os.Stderr, "Error: 'show compatibility' does not accept extra arguments")
