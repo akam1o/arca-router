@@ -15,7 +15,7 @@ def run(*args):
     sp.run(args, check=True)
 
 
-def check_punt_order(features):
+def check_punt_order(features, *, policer=True):
     # Without the policer dependency, VPP 26.10 can place the ACL after
     # the terminal error-punt node. Check registration before sending probes.
     for family in ("ip4", "ip6"):
@@ -29,8 +29,14 @@ def check_punt_order(features):
                 active = line.strip() == arc + ":"
             elif active:
                 nodes.append(line.strip())
-        required = [arc + "-acl", arc + "-policer", arc + "-redirect", "error-punt"]
-        if not nodes or nodes[-1] != "error-punt" or [n for n in nodes if n in required] != required:
+        expected = [arc + "-acl", arc + "-redirect", "error-punt"]
+        if policer:
+            expected.insert(1, arc + "-policer")
+        if (
+            not nodes or nodes[-1] != "error-punt"
+            or [n for n in nodes if n in expected] != expected
+            or (not policer and arc + "-policer" in nodes)
+        ):
             raise RuntimeError(f"unexpected {arc} feature order: {nodes}")
         print(f"{arc}: {' '.join(nodes)}", flush=True)
 
@@ -51,7 +57,8 @@ def leaf(binary, index):
                "plugin default { disable } plugin ping_plugin.so { enable } "
                "plugin af_packet_plugin.so { enable } plugin vxlan_plugin.so { enable } "
                "plugin tap_plugin.so { enable }")
-    if reduced:
+    policer = os.environ.get("ARCA_WITHOUT_POLICER") != "1"
+    if reduced and policer:
         plugins += " plugin policer_plugin.so { enable }"
     conf.write_text(f"""unix {{ nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli.sock pidfile /run/vpp/lab.pid }}
 api-segment {{ prefix irb{index} }}
@@ -68,7 +75,8 @@ plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so
                 raise RuntimeError("private VPP did not start")
             time.sleep(0.1)
         if reduced:
-            check_punt_order(sp.check_output(["vppctl", "show", "features"], text=True))
+            check_punt_order(sp.check_output(["vppctl", "show", "features"], text=True),
+                             policer=policer)
         run("vppctl", "create", "host-interface", "name", "uplink")
         run("vppctl", "set", "interface", "state", "host-uplink", "up")
         run("vppctl", "set", "interface", "ip", "address", "host-uplink", f"10.97.0.{index}/24")
@@ -138,10 +146,15 @@ if __name__ == "__main__":
     parser.add_argument("--ethernet", action="store_true", help="run routed VLAN, LACP and filter tests instead of EVPN")
     parser.add_argument("--reduced-ethernet", action="store_true",
                         help="with --ethernet, test the reduced plugin set plus policer")
+    parser.add_argument("--without-policer", action="store_true",
+                        help="with --reduced-ethernet, require correct punt ordering without policer")
     parser.add_argument("--ipfix", action="store_true", help="compare VPP flowprobe records with traffic")
     parser.add_argument("--htb", action="store_true", help="measure competing AF_PACKET flows")
     parser.add_argument("--trunk", action="store_true", help="share a TAP between 802.1Q and QinQ access circuits")
     args = parser.parse_args()
+    if args.without_policer and not args.reduced_ethernet:
+        parser.error("--without-policer requires --reduced-ethernet")
+    os.environ["ARCA_WITHOUT_POLICER"] = str(int(args.without_policer))
     if args.reduced_ethernet and (
         not args.ethernet or args.ipfix or args.htb or args.trunk
         or args.mobility or args.stability

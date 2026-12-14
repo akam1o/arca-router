@@ -341,6 +341,13 @@ checks (two families per leaf) and 54 egress state checks (before,
 during and after filtering). The original reduced profile without
 policer placed `ip6-punt-acl` after `error-punt` and remains unsupported.
 
+To test a candidate VPP fix in the isolated lab, use `--ethernet
+--reduced-ethernet --without-policer`. This requires the policer nodes
+to be absent, each punt ACL to precede its redirect and `error-punt` to
+come last. On the unmodified EL10 build, all three leaves stopped before
+the first probe because the IPv4 punt ACL followed `error-punt`. A
+rejected graph is not a forwarding test result.
+
 Each isolated VPP routes between a two-member Linux bond on VLAN 20 and
 a destination namespace. The test checks IPv4 and IPv6 forwarding after
 LACP convergence with one member down, input and output discard, packet

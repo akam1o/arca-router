@@ -26,6 +26,19 @@ ip6-drop:
 
 
 class PuntOrder(unittest.TestCase):
+    def test_without_policer_requires_direct_acl_ordering(self):
+        features = FEATURES.replace("  ip4-punt-policer\n", "").replace(
+            "  ip6-punt-policer\n", ""
+        )
+        check(features, policer=False)
+        with self.assertRaisesRegex(RuntimeError, "ip4-punt"):
+            check(FEATURES, policer=False)
+        misplaced = features.replace("  ip6-punt-acl\n", "").replace(
+            "ip6-drop:", "  ip6-punt-acl\nip6-drop:"
+        )
+        with self.assertRaisesRegex(RuntimeError, "ip6-punt"):
+            check(misplaced, policer=False)
+
     def test_unrelated_features_and_next_arc(self):
         check(FEATURES.replace("ip6-punt:\n", "ip6-punt:\n  stn-ip6-punt\n"))
 
