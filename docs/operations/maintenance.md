@@ -615,6 +615,20 @@ messages processed per batch, not socket capacity. Replay with
 the recorded arguments and `route-startup.conf`. Evaluate socket drops
 and route convergence separately.
 
+On Debian 12, six pairs of 10,000-route runs with pinned neighbors
+alternated which batch size ran first. The effective receive buffer was
+425,984 bytes throughout the comparison. All 12 runs forwarded after
+convergence, but reducing the batch size did not prevent Netlink loss.
+
+| Messages per batch | Clean runs | Socket replacements | Observed drops (lower bound) | Median add / withdraw (ms) |
+|---:|---:|---:|---:|---:|
+| 2,048 | 4/6 | 2 | 224 | 9,358.5 / 3,681 |
+| 256 | 1/6 | 6 | 2,062 | 9,143 / 3,580.5 |
+
+`--require-clean-netlink` grades the whole run. Replacements count
+both phases, so a run can contribute twice. The slightly lower median
+times at 256 include runs with socket errors.
+
 To test VPP startup settings instead, use `--netlink-buffer vpp-64k`,
 `vpp-2m` or `vpp-8m`. The lab writes `linux-nl { nl-rx-buffer-size N }`
 in bytes and does not override the socket. Replay checks the saved
