@@ -12,35 +12,55 @@ import statistics
 from pathlib import Path
 
 
-def uptime_summary(samples, uptimes):
-    """Compare two elapsed clocks, excluding setup and planned restarts."""
-    if all(value is None for value in uptimes):
+def clock_summary(samples, readings, label="daemon uptime"):
+    """Compare clock increments, excluding setup and planned restarts."""
+    if all(value is None for value in readings):
         return None
-    if len(uptimes) != len(samples):
-        raise ValueError("missing daemon uptime in some churn scrapes")
+    if len(readings) != len(samples):
+        raise ValueError(f"missing {label} in some churn scrapes")
     offsets = []
     previous = -1
-    for sample, uptime in zip(samples, uptimes, strict=True):
-        if uptime is None:
-            raise ValueError(f"missing uptime at cycle {sample['cycle']}")
-        if not math.isfinite(uptime) or uptime < 0 or uptime <= previous:
-            raise ValueError(
-                f"invalid or reset daemon uptime at cycle {sample['cycle']}"
-            )
-        offsets.append(uptime - sample["elapsed"])
-        previous = uptime
+    for sample, value in zip(samples, readings, strict=True):
+        if value is None:
+            raise ValueError(f"missing {label} at cycle {sample['cycle']}")
+        if (
+            type(value) not in (int, float)
+            or not math.isfinite(value)
+            or value < 0
+            or value <= previous
+        ):
+            raise ValueError(f"invalid or reset {label} at cycle {sample['cycle']}")
+        offsets.append(value - sample["elapsed"])
+        previous = value
     spread = max(offsets) - min(offsets)
     if spread > 1:
-        raise ValueError("daemon uptime and churn elapsed time diverge by over 1s")
+        raise ValueError(f"{label} and churn elapsed time diverge by over 1s")
     return {
-        "verified_cycles": len(uptimes),
-        "first_seconds": uptimes[0],
-        "last_seconds": uptimes[-1],
+        "verified_cycles": len(readings),
+        "first_seconds": readings[0],
+        "last_seconds": readings[-1],
         "offset_range_ms": round(1000 * spread, 3),
     }
 
 
-def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=None):
+def scrape_clock_summary(samples, timestamps, started):
+    if type(started) not in (int, float) or not math.isfinite(started) or started <= 0:
+        raise ValueError("invalid lab start timestamp")
+    summary = clock_summary(samples, timestamps, "scrape timestamp")
+    if not summary or summary["first_seconds"] < started:
+        raise ValueError("missing scrape timestamps or first scrape predates lab start")
+    return summary
+
+
+def verify_scrapes(
+    directory,
+    samples,
+    passed,
+    duration,
+    traffic,
+    package_dir=None,
+    require_scrape_clock=False,
+):
     env = json.loads((directory / "environment.json").read_text())
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--seconds", type=int, required=True)
@@ -85,8 +105,11 @@ def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=No
             read_scrape()
         daemon = env["binaries"][package + "/usr/sbin/arca-routerd"]
         uptimes = []
+        timestamps = []
         for row in samples:
             record = read_scrape()
+            if require_scrape_clock:
+                timestamps.append(record.get("unix"))
             if record["package"] != package:
                 raise ValueError(f"unexpected package at cycle {row['cycle']}")
             if ("netconf_marker" in record) != markers or (
@@ -127,14 +150,19 @@ def verify_scrapes(directory, samples, passed, duration, traffic, package_dir=No
                 )
         if next(stream, None) is not None:
             raise ValueError("extra scrapes after last cycle")
-    return {
-        "daemon_uptime": uptime_summary(samples, uptimes),
+    verified = {
+        "daemon_uptime": clock_summary(samples, uptimes),
         "verified_scrapes": len(samples),
         "verified_management_cycles": len(samples) if paired else 0,
         "verified_netconf_cycles": len(samples) if markers else 0,
         "daemon_sha256": daemon["sha256"],
         "verified_package_binaries": bool(package_dir),
     }
+    if require_scrape_clock:
+        verified["scrape_clock"] = scrape_clock_summary(
+            samples, timestamps, env.get("started_unix")
+        )
+    return verified
 
 
 def verify_resources(samples, result):
@@ -206,7 +234,17 @@ def resource_trends(quarters):
     return trends
 
 
-def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
+def summarize(
+    lines,
+    partial,
+    evidence=None,
+    min_seconds=0,
+    package_dir=None,
+    *,
+    require_scrape_clock=False,
+):
+    if require_scrape_clock and not evidence:
+        raise ValueError("--require-scrape-clock requires --evidence-dir")
     samples = []
     collections = []
     result = None
@@ -332,7 +370,15 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
                 raise ValueError(f"{key} differs from final report")
     if evidence:
         report.update(
-            verify_scrapes(evidence, samples, passed, duration, traffic, package_dir)
+            verify_scrapes(
+                evidence,
+                samples,
+                passed,
+                duration,
+                traffic,
+                package_dir,
+                require_scrape_clock,
+            )
         )
     return report
 
@@ -347,6 +393,11 @@ if __name__ == "__main__":
         "--require-resource-windows",
         action="store_true",
         help="require all resource medians including fresh GC data in quarters 2–4",
+    )
+    parser.add_argument(
+        "--require-scrape-clock",
+        action="store_true",
+        help="check archived Unix scrape timestamps against monotonic churn time",
     )
     parser.add_argument(
         "--require-uptime",
@@ -390,6 +441,7 @@ if __name__ == "__main__":
                 args.evidence_dir,
                 args.min_seconds,
                 args.package_dir,
+                require_scrape_clock=args.require_scrape_clock,
             )
         if args.require_uptime and not report["daemon_uptime"]:
             parser.error("missing per-cycle daemon uptime")

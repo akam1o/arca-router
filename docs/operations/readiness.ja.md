@@ -95,12 +95,14 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   --evidence-dir "$lab/run-01" >"$lab/churn.log" 2>&1
 sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
   --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf \
-  --require-resource-windows --require-uptime
+  --require-resource-windows --require-uptime --require-scrape-clock
 ```
 
 同じ試験の途中記録を比較するときは `hourly` を使います。開始からの経過秒数で 1 時間目は `(0, 3600]`、2 時間目は `(3600, 7200]` と区切ります。終了した時間帯のうち測定値があるものだけを表示するため、時間番号と測定件数で欠落を確認してください。その時間帯に新しい GC 測定値がなければ生存ヒープの中央値は `null` です。進行中の時間帯と負荷試験後の ping 時間は含まず、試験時間の合否判定には使いません。四分割の境界は途中記録が延びると変わります。
 
 `--require-uptime` は負荷試験の各サイクルで `arca_routerd_uptime_seconds` を必須とし、デーモンの稼働時間が連続しているか確認します。負荷試験前の計画再起動は対象外です。`daemon_uptime` で照合したサイクル数と最初・最後の稼働時間を確認してください。
+
+`--require-scrape-clock` は Prometheus の保存記録にあるラボホストの UNIX 時刻を照合します。負荷試験の最初の取得時刻がラボ開始時刻以降で、各サイクルの時刻が前回より進み、単調時計による経過時間との差の変動幅が試験全体で 1 秒以内であることを要求します。`scrape_clock` に最初と最後の UNIX 時刻と変動幅 `offset_range_ms` を表示します。デーモンが連続稼働していても時刻補正で不合格になる場合があります。絶対時刻の正確さは判定しません。
 
 隔離ラボで設定を変更するのは負荷試験の 1 プロセスだけです。準備後の最初のコミットを起点に、`first_churn_version` から `last_churn_version` まで設定バージョンが 1 ずつ増えることを要求します。全管理 API の値が一致しても欠番は不合格です。3 OS の保存記録では、90 分試験は 2〜1,081、再起動検査後の別の 10 分試験は 4〜123 で、いずれも欠番はありませんでした。
 

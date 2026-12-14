@@ -97,10 +97,10 @@ class ChurnDuration(unittest.TestCase):
 
     def test_daemon_clock_is_relative_to_churn_not_setup(self):
         samples = [{"cycle": i + 1, "elapsed": i * 5 + 0.1} for i in range(3)]
-        check = report["uptime_summary"]
+        check = report["clock_summary"]
         self.assertIsNone(check(samples, []))
         self.assertIsNone(check(samples, [None, None, None]))
-        with self.assertRaisesRegex(ValueError, "missing uptime at cycle 2"):
+        with self.assertRaisesRegex(ValueError, "missing daemon uptime at cycle 2"):
             check(samples, [30, None, 40])
         self.assertEqual(check(samples, [30, 35.02, 40])["offset_range_ms"], 20)
         for values in (
@@ -112,6 +112,24 @@ class ChurnDuration(unittest.TestCase):
         ):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 check(samples, values)
+
+    def test_scrape_clock_requires_order_and_checks_intermediate_skew(self):
+        rows = [{"cycle": i + 1, "elapsed": i * 5 + 0.1} for i in range(3)]
+        check = report["scrape_clock_summary"]
+        self.assertEqual(check(rows, [100, 105.01, 110], 90)["offset_range_ms"], 10)
+        for stamps in (
+            [100, 107, 110],
+            [100, 100, 110],
+            [100, None, 110],
+            [None] * 3,
+            [80, 85, 90],
+            [100, True, 110],
+            [100, float("inf"), 110],
+        ):
+            with self.subTest(stamps=stamps), self.assertRaises(ValueError):
+                check(rows, stamps, 90)
+        with self.assertRaisesRegex(ValueError, "requires --evidence-dir"):
+            summarize(log("time 65000ms"), False, require_scrape_clock=True)
 
     def test_ping_tail_does_not_extend_churn(self):
         result = summarize(log("time 65000ms"), False, min_seconds=60)

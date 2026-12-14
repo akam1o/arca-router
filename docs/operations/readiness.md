@@ -133,13 +133,21 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   --evidence-dir "$lab/run-01" >"$lab/churn.log" 2>&1
 sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
   --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf \
-  --require-resource-windows --require-uptime
+  --require-resource-windows --require-uptime --require-scrape-clock
 ```
 
 `--require-uptime` requires `arca_routerd_uptime_seconds` in every
 churn scrape. The daemon must stay up throughout the measured cycles.
 Planned restarts before churn are excluded. Check `daemon_uptime` for
 the number of verified cycles and the first and last readings.
+
+`--require-scrape-clock` checks the lab host's Unix timestamps in the
+archived Prometheus records. The first churn scrape must not predate lab
+startup. Timestamps must advance every cycle, and the difference between
+each timestamp and monotonic elapsed time must vary by at most one second
+over the run. `scrape_clock` reports the first and last Unix times and
+`offset_range_ms`. A wall-clock adjustment can fail this check even if
+daemon uptime is continuous. It does not verify absolute clock accuracy.
 
 The isolated churn test has one writer. From `first_churn_version` to
 `last_churn_version`, each commit must advance the configuration version
