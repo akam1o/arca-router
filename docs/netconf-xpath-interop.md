@@ -193,7 +193,11 @@ make netconf-standard-xpath-evidence-verify
 The default targets write ncclient and libnetconf2 evidence under
 `artifacts/netconf-clients/` and require standard `:xpath` advertisement. The
 dedicated standard XPath targets write the same required capability evidence
-under `artifacts/netconf-clients/standard-xpath/`. Run
+under `artifacts/netconf-clients/standard-xpath/`. Each dedicated client
+run starts a second server with `standard_xpath=0` and saves the records
+under that client's `suppressed/` directory. Only the standard advertisement
+is suppressed: the Arca subset must remain available, and the interface
+predicate must still return `ge-0/0/0` without `xe-0/0/0`. Run
 `make netconf-pyez-evidence` only when supplementary PyEZ evidence is useful.
 
 `netconf-console` is acceptable only when the deployed tool is confirmed not to

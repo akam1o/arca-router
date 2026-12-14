@@ -146,3 +146,10 @@ if ! "${PYTHON:-python3}" "$ROOT/$SCRIPT" "${client_args[@]}" \
 fi
 cat "$TMPDIR/client.stdout"
 cat "$TMPDIR/client.stderr" >&2
+
+# Dedicated XPath evidence pairs two independent server sessions. Leave the
+# default (unset) client run and supplementary clients as single sessions.
+if [[ "${NETCONF_STANDARD_XPATH:-}" == 1 && -n "$EVIDENCE_DIR" && "${SCRIPT##*/}" == ncclient_interop.py ]]; then
+  NETCONF_STANDARD_XPATH=0 NETCONF_INTEROP_EVIDENCE_DIR="$EVIDENCE_DIR/suppressed" \
+    bash "$ROOT/tests/netconf_clients/run_interop.sh" "$SCRIPT"
+fi

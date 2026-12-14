@@ -203,3 +203,9 @@ if ! "$TMPDIR/libnetconf2-xpath-interop" "$HOST" "$PORT" "$USERNAME" "$CLIENT_KE
   cat "$TMPDIR/netconf-interop-server.log" >&2
   exit 1
 fi
+
+# The explicit standard XPath evidence run also covers compatibility mode.
+if [[ "${NETCONF_STANDARD_XPATH:-}" == 1 && -n "$EVIDENCE_DIR" ]]; then
+  NETCONF_STANDARD_XPATH=0 NETCONF_INTEROP_EVIDENCE_DIR="$EVIDENCE_DIR/suppressed" \
+    bash "$ROOT/tests/netconf_clients/libnetconf2_interop.sh"
+fi

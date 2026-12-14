@@ -165,6 +165,9 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
   `netconf-client-libnetconf2-standard-xpath-evidence`, or run
   `make netconf-standard-xpath-evidence` and
   `make netconf-standard-xpath-evidence-verify` locally.
+  Each dedicated XPath artifact must include the `suppressed/` records
+  from the second server session. Both CI and `make release-evidence-check`
+  verify that only the standard advertisement disappears.
 
 - [ ] **FRR apply on a live host**: commits apply through `frr.conf` and
   `frr-reload.py` on Debian 12 (FRR 8.4) and Debian 13 (FRR 10.3) with the
