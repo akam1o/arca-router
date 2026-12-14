@@ -1,5 +1,6 @@
 """TestCoreLab: three isolated FRR routers connected by two veth links."""
 
+import fcntl
 import grp
 import json
 import os
@@ -106,6 +107,13 @@ if "--router" in sys.argv:
 
 if os.getpid() != 1:
     sys.exit("use TestCoreLab")
+# The routers have private network and mount namespaces, but share host RAM.
+# Acquire the lock before replacing /run with the lab's private tmpfs.
+lab_lock = open("/run/arca-core-lab.lock", "a")
+try:
+    fcntl.flock(lab_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    sys.exit("another core lab is already running on this host")
 configs = json.load(sys.stdin)
 run("mount", "-t", "tmpfs", "tmpfs", "/run")
 for directory in ("frr", "vpp", "arca-core-private"):

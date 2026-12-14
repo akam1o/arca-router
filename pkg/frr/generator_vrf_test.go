@@ -118,6 +118,9 @@ func TestGenerateFRRConfigComposesRoutingInstancePolicyChains(t *testing.T) {
 	if !strings.Contains(text, "  route-map vpn import ARCA-BLUE-VRF-IMPORT") {
 		t.Fatalf("FRR config missing synthetic route-map reference:\n%s", text)
 	}
+	if strings.Index(text, "  route-map vpn import ARCA-BLUE-VRF-IMPORT") > strings.Index(text, "  import vpn\n") {
+		t.Fatalf("VRF import enabled before policy:\n%s", text)
+	}
 }
 
 func TestGenerateFRRConfigRejectsVPNExportWithoutRD(t *testing.T) {

@@ -1,6 +1,7 @@
 package frr
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -81,6 +82,11 @@ func ReadVPNState(ctx context.Context, tables map[string]VPNTable, v4, v6 bool) 
 }
 
 func (s VPNState) addLocalLabels(raw []byte, tables map[string]VPNTable, installed map[uint32]string, ipv6 bool) error {
+	// With no NLRI, vtysh returns an empty object on a successful show.
+	// A missing bgpd is a command error handled by runVtyshCommand.
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("{}")) {
+		return nil
+	}
 	var bgp struct {
 		VRFName string
 		Routes  struct {

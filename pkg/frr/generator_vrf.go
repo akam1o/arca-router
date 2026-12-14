@@ -52,6 +52,14 @@ func GenerateVRFConfig(vrfs []VRFConfig) (string, error) {
 				}
 				b.WriteString(" !\n")
 				fmt.Fprintf(&b, " address-family %s unicast\n", family)
+				// Bind filters before enabling route exchange. A live vtysh
+				// session processes each command as soon as it is received.
+				if vrf.ImportRouteMap != "" {
+					fmt.Fprintf(&b, "  route-map vpn import %s\n", vrf.ImportRouteMap)
+				}
+				if vrf.ExportRouteMap != "" {
+					fmt.Fprintf(&b, "  route-map vpn export %s\n", vrf.ExportRouteMap)
+				}
 				if len(vrf.ExportTargets) > 0 {
 					for _, prefix := range vrf.VPNNetworks {
 						if prefix.Addr().Is4() == (family == "ipv4") {
@@ -74,12 +82,6 @@ func GenerateVRFConfig(vrfs []VRFConfig) (string, error) {
 				if len(vrf.ImportTargets) > 0 {
 					fmt.Fprintf(&b, "  rt vpn import %s\n", strings.Join(vrf.ImportTargets, " "))
 					b.WriteString("  import vpn\n")
-				}
-				if vrf.ImportRouteMap != "" {
-					fmt.Fprintf(&b, "  route-map vpn import %s\n", vrf.ImportRouteMap)
-				}
-				if vrf.ExportRouteMap != "" {
-					fmt.Fprintf(&b, "  route-map vpn export %s\n", vrf.ExportRouteMap)
 				}
 				b.WriteString(" exit-address-family\n")
 				b.WriteString("!\n")

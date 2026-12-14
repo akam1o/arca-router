@@ -19,6 +19,7 @@ func TestVPNLabelOwnership(t *testing.T) {
 		{"nhVrfName":"BLUE","valid":true,"sourced":true,"local":true,"bestpath":{"overall":true},"remoteLabel":81}
 	]}}}}}`
 	for _, bad := range []string{
+		"{}\n",
 		strings.Replace(detail, "65000:100", "65000:101", 1),
 		strings.Replace(detail, "81", "83", 1),
 		strings.Replace(detail, `"local":true`, `"local":false`, 1),
