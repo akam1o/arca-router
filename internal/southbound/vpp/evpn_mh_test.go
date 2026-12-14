@@ -77,7 +77,11 @@ func TestEVPNSegmentReconciliation(t *testing.T) {
 		t.Fatal("must wait for zebra to acknowledge link up", ops)
 	}
 	seg.Up, seg.DF = true, true
+	c.learned = map[[6]byte]bool{{2, 0, 0, 0, 0, 9}: true}
 	sync()
+	if !slices.Contains(ops, "bridge fdb replace 02:00:00:00:00:09 dev ara10100 master static vlan 100") {
+		t.Fatal("did not promote synchronized MAC to local", ops)
+	}
 	if len(v.tunnels) != 1 || v.tunnels[remote] == nil || !c.flood[v.tunnels[remote].index] || !state.Peers[partner] {
 		t.Fatal("incorrect split horizon or DF flood state")
 	}

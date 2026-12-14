@@ -417,8 +417,10 @@ func (p *VPPPlugin) syncLocalMACs(ctx context.Context, v *dynamicVNI, want, move
 			continue
 		}
 		op := "add"
-		if moves[mac] {
-			op = "replace" // supersede the previous VTEP in the Linux FDB
+		// Zebra may have synchronized the other leaf's MAC onto this
+		// segment already. Promote it to a local static entry atomically.
+		if moves[mac] || v.plan.esi != "" {
+			op = "replace"
 		}
 		if err := update(op, mac); err != nil {
 			result = errors.Join(result, err)
