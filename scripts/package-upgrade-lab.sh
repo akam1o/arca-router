@@ -203,7 +203,7 @@ for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
 done
 install -o arca-router -g arca-router -m 0600 /root/backup.db "$db"
 if [[ -e /etc/almalinux-release ]]; then restorecon "$db"; fi
-[[ $digest == "$(sha256sum "$db" | cut -d' ' -f1)" ]]
+python3 backup-sqlite.py --verify /run/online.json "$db" >/dev/null
 echo "PASS restored SQLite snapshot $digest"
 systemctl start arca-routerd
 verify before-upgrade "$old"

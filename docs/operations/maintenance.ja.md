@@ -48,12 +48,21 @@ test -s before.conf
 単体の SQLite 構成では、コミット履歴と監査記録を保持するためデータベース全体も保存します。etcd は対象外です。最終的な設定書き出しと保存の前に設定変更を凍結し、編集中のセッションを終了します。ルータ上のソースツリーで `sqlite3` を含む Python 3.11 以降を使います。サービスの `-datastore` を変更している場合は入力パスを合わせてください。
 
 ```bash
-dest=$(sudo mktemp -d /root/arca-backup.XXXXXXXX)
-sudo python3 scripts/backup-sqlite.py /var/lib/arca-router/config.db "$dest/config.db"
-sudo sha256sum "$dest/config.db"
+set -o pipefail
+dest=$(sudo mktemp -d /root/arca-backup.XXXXXXXX) &&
+  sudo python3 scripts/backup-sqlite.py /var/lib/arca-router/config.db "$dest/config.db" |
+  sudo tee "$dest/manifest.json"
 ```
 
 稼働中に本体ファイルだけをコピーすると、先行書き込みログ（WAL）に残るコミット済みの変更を取りこぼすことがあります。SQLite バックアップ API でこれらを含めて保存し、単独ファイルの整合性、スキーマ（1 または 2）、稼働設定とコミット履歴の一致を検査してから、ハードリンクでモード `0600` のファイルを作成します。新規の非公開ディレクトリを使ってください。既存ファイルや付随ファイルがあれば拒否します。出力されたコミット ID と SHA256 をパッケージ版と一緒に記録し、本体は秘密情報として保管します。書き込み負荷でタイムアウトした場合は書き込みを止めて再実行します。
+
+保存時の JSON マニフェストは信頼できる場所に保管します。転送したファイルを使用する前に、元のマニフェストと照合してください。
+
+```bash
+sudo python3 scripts/backup-sqlite.py --verify "$dest/manifest.json" "$dest/config.db"
+```
+
+`--verify` は稼働中のデータベースには使わず、オフラインのコピーにだけ使います。シンボリックリンク、グループ・その他への権限、SQLite の付随ファイルがあれば拒否します。SHA256 の一致を確認してから読み取り専用で開き、整合性と履歴を再検査してスキーマとコミット ID を照合します。失敗したファイルは復元に使わないでください。
 
 復旧時は `arca-routerd` を停止し、パッケージスクリプトによる自動起動も抑止します。障害時の本体と `-wal`、`-shm`、`-journal` があれば一緒に別ディレクトリへ退避します。旧パッケージと検証済みのデータベースを戻し、設定されたパス、サービス実行ユーザーの所有権、アクセス権限、SELinux コンテキストを確認します。別のデータベースの付随ファイルは流用しません。起動後に `arca show configuration`、`arca check upgrade` と転送を確認します。保存後の変更は復元したデータベースには含まれません。
 

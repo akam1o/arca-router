@@ -6,7 +6,7 @@
 - **CLI**: `arca version` and `arca help` now work while the daemon is stopped.
 - **Interactive history**: command recall is session-only. The CLI no longer reads or writes `/tmp/.arca-history`. Review any existing file as sensitive data.
 - **Configuration backups**: publish a completed, synced file without overwriting an existing entry. The destination must support hard links. `arca check upgrade backup` checks this requirement. Exports with redacted secrets are rejected.
-- **SQLite rollback**: `scripts/backup-sqlite.py` saves a standalone snapshot including committed WAL changes and checks the running configuration against commit history before publication. See the [backup procedure](docs/operations/maintenance.md#save-the-sqlite-database).
+- **SQLite rollback**: `scripts/backup-sqlite.py` saves a standalone snapshot including committed WAL changes and checks the running configuration against commit history before publication. Use `--verify` to check an offline copy against the saved JSON manifest. See the [backup procedure](docs/operations/maintenance.md#save-the-sqlite-database).
 - **Upgrade preflight**: `arca check upgrade` flags the FRR daemons, [VPP last-label fix](docs/compatibility.md#mpls-prerequisite) and SR-MPLS plugin needed by the running core configuration.
   Local checks validate package file types and binary execute bits. TCP clients skip local package checks and direct operators to the router.
   Preflight also compares live telemetry schemas with the target CLI and lists IPv6 output filter attachments for the [EL10 VPP plugin check](docs/compatibility.md#ethernet-lab-v0140-candidate).

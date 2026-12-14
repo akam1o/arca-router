@@ -1,6 +1,7 @@
 """Exercise the standalone snapshot against the real datastore migrations."""
 
 import hashlib
+import json
 import os
 import runpy
 import sqlite3
@@ -10,7 +11,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-backup = runpy.run_path(str(ROOT / "scripts/backup-sqlite.py"))["backup"]
+helper = runpy.run_path(str(ROOT / "scripts/backup-sqlite.py"))
+backup = helper["backup"]
+verify_snapshot = helper["verify_snapshot"]
 
 
 class SnapshotTest(unittest.TestCase):
@@ -63,6 +66,32 @@ class SnapshotTest(unittest.TestCase):
             backup(self.source, self.target)
         self.assertEqual(self.target.read_bytes(), b"existing")
         self.assertFalse(list(self.target.parent.glob(".arca-db-*")))
+
+    def test_verify_offline_copy(self):
+        original = backup(self.source, self.target)
+        receipt = self.target.with_suffix(".json")
+        receipt.write_text(json.dumps(original))
+        staged = self.target.with_name("staged.db")
+        self.target.rename(staged)
+        self.assertEqual(verify_snapshot(staged, receipt), original)
+        for suffix in ("-shm", "-wal", "-journal"):
+            sidecar = Path(str(staged) + suffix)
+            sidecar.touch()
+            with self.assertRaises(FileExistsError):
+                verify_snapshot(staged, receipt)
+            sidecar.unlink()
+        staged.chmod(0o644)
+        with self.assertRaises(ValueError):
+            verify_snapshot(staged, receipt)
+        staged.chmod(0o600)
+        for change in ({"schema": 1}, {"commit_id": "other"}, {"sha256": "0" * 64}):
+            receipt.write_text(json.dumps(original | change))
+            with self.assertRaises(ValueError):
+                verify_snapshot(staged, receipt)
+        receipt.write_text(json.dumps(original))
+        staged.write_bytes(staged.read_bytes()[:-1])
+        with self.assertRaisesRegex(ValueError, "SHA256"):
+            verify_snapshot(staged, receipt)
 
     def test_invalid_snapshots_not_published(self):
         for change in (

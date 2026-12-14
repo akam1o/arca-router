@@ -66,9 +66,10 @@ and snapshot. From the repository checkout on the router, use Python 3.11+
 with `sqlite3` and adjust the source if the service overrides `-datastore`:
 
 ```bash
-dest=$(sudo mktemp -d /root/arca-backup.XXXXXXXX)
-sudo python3 scripts/backup-sqlite.py /var/lib/arca-router/config.db "$dest/config.db"
-sudo sha256sum "$dest/config.db"
+set -o pipefail
+dest=$(sudo mktemp -d /root/arca-backup.XXXXXXXX) &&
+  sudo python3 scripts/backup-sqlite.py /var/lib/arca-router/config.db "$dest/config.db" |
+  sudo tee "$dest/manifest.json"
 ```
 
 The SQLite backup API includes committed data still in the write-ahead log
@@ -79,6 +80,19 @@ using a hard link. Use a fresh private directory. An existing file or
 sidecar is rejected. Record the reported commit ID and SHA256 with the
 package version and protect the snapshot as a secret. If the copy times
 out under write load, stop writes before retrying.
+
+Keep the original JSON manifest in trusted storage. After transferring
+the snapshot, verify the offline copy against that manifest before use:
+
+```bash
+sudo python3 scripts/backup-sqlite.py --verify "$dest/manifest.json" "$dest/config.db"
+```
+
+Use `--verify` on a standalone copy only, never on the live database.
+It rejects symlinks, group or other permissions, and SQLite sidecars.
+It checks the digest before opening SQLite read-only, then repeats the
+integrity and history checks and compares the schema and commit ID.
+If either check fails, do not install the snapshot.
 
 For rollback, stop `arca-routerd` and prevent package scripts from
 starting it. Keep the failed database and any `-wal`, `-shm` and `-journal`
