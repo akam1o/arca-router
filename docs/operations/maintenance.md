@@ -682,6 +682,14 @@ Use `--require-netlink-followup` to require at least one sample after
 each commit as well as samples during the commit. A replacement first
 observed after the response may have started before it.
 
+Six further pairs of pinned Debian 12 runs collected 3,000 post-commit
+samples across 24 changes (24–250 per change). All 12 runs forwarded
+after convergence. The clean gate passed 2/6 with the default buffer and
+6/6 with an effective 4 MiB. Four default-buffer additions showed a
+socket replacement before the response and a polling error in the log.
+Only one showed a nonzero drop count (533). Sampling through convergence
+found no additional replacements or drops in this series.
+
 In four additional pairs of pinned Debian 12 runs (10,000 routes),
 all eight forwarded after convergence. The clean gate passed 2/4 with
 the default buffer and 4/4 with an effective 4 MiB. During one default
