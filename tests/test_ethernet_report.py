@@ -33,6 +33,42 @@ def log():
 
 
 class EthernetReplay(unittest.TestCase):
+    def test_reduced_profile_requires_both_arcs_before_each_leaf(self):
+        lines = []
+        for line in log():
+            if "=== RUN" in line:
+                leaf = line.split()[0]
+                for arc in ("ip4-punt", "ip6-punt"):
+                    lines.append(f"{leaf} {arc}: {arc}-acl {arc}-redirect error-punt")
+            lines.append(line)
+        self.assertEqual(
+            replay(lines, punt="without-policer")["leaf3"]["verified_punt_order"],
+            "without-policer",
+        )
+        with self.assertRaisesRegex(ValueError, "ip4-punt"):
+            replay(lines, punt="policer")
+        with_policer = [
+            line.replace("ip4-punt-acl", "ip4-punt-acl ip4-punt-policer").replace(
+                "ip6-punt-acl", "ip6-punt-acl ip6-punt-policer"
+            )
+            for line in lines
+        ]
+        for result in replay(with_policer, punt="policer").values():
+            self.assertEqual(result["verified_punt_order"], "policer")
+        for bad in (
+            lines[:1] + lines[2:],
+            lines[:1] + lines,
+            lines[:1] + [lines[2], lines[1]] + lines[3:],
+            [
+                line.replace(
+                    "ip6-punt-redirect error-punt", "error-punt ip6-punt-redirect"
+                )
+                for line in lines
+            ],
+        ):
+            with self.assertRaisesRegex(ValueError, "leaf1"):
+                replay(bad, punt="without-policer")
+
     def test_nonzero_baseline(self):
         results = replay(log())
         self.assertEqual(results["leaf3"]["discard_hits"], {"inet": 3, "inet6": 3})

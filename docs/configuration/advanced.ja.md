@@ -252,6 +252,8 @@ AlmaLinux 10.3 で policer を有効にして 3 回実行し、punt の登録順
 
 隔離ラボで VPP の修正候補を試すには `--ethernet --reduced-ethernet --without-policer` を指定します。policer ノードがなく、各 punt ACL が redirect より前、`error-punt` が末尾であることを要求します。未修正の EL10 ビルドでは、IPv4 の punt ACL が `error-punt` より後にあったため、全 3 リーフで最初の疎通試験前に停止しました。登録順で停止した場合は転送試験の結果には含めません。
 
+限定構成の再検証では `scripts/ethernet-report.py` に `--require-punt-order policer` を追加します。policer なしの修正候補には `--require-punt-order without-policer` を使います。各リーフで `TestEthernetLab` の開始前に IPv4・IPv6 の punt 処理順がそれぞれ 1 回記録されていることを要求します。出力破棄件数と併せて `verified_punt_order` を確認してください。標準構成は処理順を記録しないため、この指定を省略します。
+
 VPP の `vnet_config_init` は並べ替えた処理列の末尾を既定の終端にします。修正候補では IPv4・IPv6 の各 punt ACL が対応する redirect より前に来るよう直接指定し、policer への依存をなくします。変更対象は `libvnet` で、出力 ACL プラグインとは異なります。検証時は同じ版の VPP ソースのコピーからビルドし、専用のマウント名前空間だけでライブラリを差し替えます。
 
 修正候補の `libvnet` では、policer なしの限定構成で 3 リーフを 3 回検証し、punt の登録順 18 件と出力 ACL の状態 54 件がすべて合格しました。遮断と復元、既存 ACL の保持も確認しました。arca-router の配布パッケージにはこの修正を含みません。

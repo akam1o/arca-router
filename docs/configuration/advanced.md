@@ -362,6 +362,13 @@ come last. On the unmodified EL10 build, all three leaves stopped before
 the first probe because the IPv4 punt ACL followed `error-punt`. A
 rejected graph is not a forwarding test result.
 
+For reduced profiles, add `--require-punt-order policer` to
+`scripts/ethernet-report.py` or use `--require-punt-order without-policer`
+for the candidate without policer. Each leaf must log both punt arcs
+exactly once before `TestEthernetLab` starts. Check `verified_punt_order`
+alongside the egress discard counts. Omit this option for the standard
+profile, which does not log these arcs.
+
 With the [private EL10 `libvnet` build](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate),
 the same profile without policer passed three runs across three leaves
 (18 punt order and 54 egress state checks). This patch is not part of

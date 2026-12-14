@@ -15,6 +15,18 @@ def run(*args):
     sp.run(args, check=True)
 
 
+def check_punt_nodes(arc, nodes, *, policer):
+    expected = [arc + "-acl", arc + "-redirect", "error-punt"]
+    if policer:
+        expected.insert(1, arc + "-policer")
+    if (
+        not nodes or nodes[-1] != "error-punt"
+        or [n for n in nodes if n in expected] != expected
+        or (not policer and arc + "-policer" in nodes)
+    ):
+        raise RuntimeError(f"unexpected {arc} feature order: {nodes}")
+
+
 def check_punt_order(features, *, policer=True):
     # Without the policer dependency, VPP 26.10 can place the ACL after
     # the terminal error-punt node. Check registration before sending probes.
@@ -29,15 +41,7 @@ def check_punt_order(features, *, policer=True):
                 active = line.strip() == arc + ":"
             elif active:
                 nodes.append(line.strip())
-        expected = [arc + "-acl", arc + "-redirect", "error-punt"]
-        if policer:
-            expected.insert(1, arc + "-policer")
-        if (
-            not nodes or nodes[-1] != "error-punt"
-            or [n for n in nodes if n in expected] != expected
-            or (not policer and arc + "-policer" in nodes)
-        ):
-            raise RuntimeError(f"unexpected {arc} feature order: {nodes}")
+        check_punt_nodes(arc, nodes, policer=policer)
         print(f"{arc}: {' '.join(nodes)}", flush=True)
 
 

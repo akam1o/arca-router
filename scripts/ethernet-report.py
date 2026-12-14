@@ -4,20 +4,31 @@
 import argparse
 import json
 import re
+import runpy
 from pathlib import Path
 
+check_punt_nodes = runpy.run_path(str(Path(__file__).with_name("irb-lab.py")))[
+    "check_punt_nodes"
+]
 FEATURE = re.compile(
     r"(\S+) (ip[46])-output: acl-plugin-out-\2-fa enabled=(true|false)"
 )
 COUNTER = re.compile(r"(\S+) output/(inet6?)/OUT/probe discard hits: (\d+) -> (\d+)")
 
 
-def check_leaf(lines):
+def check_leaf(lines, punt):
     events = []
     taps = set()
     hits = {}
+    arcs = []
     for line in lines:
-        if line == "=== RUN   TestEthernetLab":
+        if punt and line.startswith(("ip4-punt:", "ip6-punt:")):
+            if events:
+                raise ValueError("punt order recorded after test start")
+            arc, _, nodes = line.partition(":")
+            check_punt_nodes(arc, nodes.split(), policer=punt == "policer")
+            arcs.append(arc)
+        elif line == "=== RUN   TestEthernetLab":
             events.append("start")
         elif line.startswith(("--- FAIL:", "--- SKIP:")):
             raise ValueError(line)
@@ -59,10 +70,15 @@ def check_leaf(lines):
         "passed",
     ]:
         raise ValueError(f"incomplete or inconsistent output ACL evidence: {events}")
-    return {"tap": taps.pop(), "feature_checks": 6, "discard_hits": hits}
+    result = {"tap": taps.pop(), "feature_checks": 6, "discard_hits": hits}
+    if punt:
+        if arcs != ["ip4-punt", "ip6-punt"]:
+            raise ValueError(f"incomplete or repeated punt order: {arcs}")
+        result["verified_punt_order"] = punt
+    return result
 
 
-def replay(lines):
+def replay(lines, *, punt=None):
     leaves = {f"leaf{i}": [] for i in range(1, 4)}
     for line in lines:
         name, _, text = line.partition(" ")
@@ -71,8 +87,8 @@ def replay(lines):
     results = {}
     for name, output in leaves.items():
         try:
-            results[name] = check_leaf(output)
-        except ValueError as exc:
+            results[name] = check_leaf(output, punt)
+        except (ValueError, RuntimeError) as exc:
             raise ValueError(f"{name}: {exc}") from exc
     return results
 
@@ -80,9 +96,14 @@ def replay(lines):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument(
+        "--require-punt-order",
+        choices=("policer", "without-policer"),
+        help="verify both reduced-profile punt arcs before each leaf test",
+    )
     args = parser.parse_args()
     try:
         with args.log.open() as stream:
-            print(json.dumps(replay(stream), indent=2))
+            print(json.dumps(replay(stream, punt=args.require_punt_order), indent=2))
     except (OSError, ValueError) as exc:
         parser.error(str(exc))
