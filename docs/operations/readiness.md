@@ -7,6 +7,35 @@ English | [日本語](readiness.ja.md)
 on each OS: 2,880 commits and 720,100/720,100 ICMP replies per run.
 Separate runs cannot establish continuous 24-hour stability.
 
+## Debian 13: nine hours of continuous configuration changes
+
+The isolated `73daaf8` run completed on 2026-12-15 at 06:09 JST.
+Configuration churn lasted 32,400 seconds. The fixed-count ping ran
+for 33,720.079 seconds and received **1,620,100/1,620,100 replies**
+(average / maximum RTT 17.658 / 25.121 ms). The extra ping time does
+not extend the churn interval. One AF_PACKET `Network is down` message
+followed the final PASS during lab teardown.
+
+All 6,480 cycles matched consecutive versions 2–6,481 across management
+APIs, NETCONF descriptions and Prometheus. Replay checked both package
+binaries, 6,481 daemon commits including bootstrap, and seven overlapping
+snapshots. The longest sample gap was 5.086 s. Commit / management p99
+was 6.925 / 157.034 ms. The daemon uptime and scrape clock offset ranges
+were 14.836 and 6.249 ms respectively.
+
+| Median after warm-up | Quarter 2 | Quarter 3 | Quarter 4 | Q4 − Q2 |
+|---|---:|---:|---:|---:|
+| RSS (KiB) | 64,428 | 64,656 | 64,668 | +240 |
+| Live heap after fresh GC (bytes) | 3,031,972 | 3,034,096 | 3,035,440 | +3,468 |
+| SQLite including sidecars (bytes) | 10,543,328 | 14,733,584 | 18,968,848 | +8,425,520 |
+
+Each quarter contained 1,620 samples. Quarters 2–4 had 532, 527 and
+530 fresh heap readings. Median descriptors, sockets and goroutines
+stayed at 20, 5 and 46. RSS, live heap and SQLite medians increased in
+both intervals. This trend alone does not establish a leak or rule one
+out. Replay passed `--min-seconds 32400` and correctly rejected
+`--min-seconds 86400`. The 24-hour check remains open.
+
 ## Scale and recovery
 
 These measurements use `5bdc578`, VPP 26.10 and virtual AF_PACKET links.
