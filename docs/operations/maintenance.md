@@ -649,6 +649,27 @@ The larger buffer accommodated a burst exceeding the default capacity.
 This supports receive-buffer pressure as a cause of resynchronization,
 but does not establish a minimum buffer size for production.
 
+#### Six-size comparison
+
+In a further 36 sampled Debian 12 runs, each buffer size occupied each
+position once across six rounds. Each run added and withdrew 10,000
+routes with dynamic ARP on `73daaf8`. All passed the post-convergence
+probes. Errors count runs; replacements and losses cover both actions.
+
+| Effective buffer | Runs with errors | Replacements | Observed Netlink drops | ICMP warm-up losses | Median add / withdraw (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 425,984 bytes | 4/6 | 4 | ≥251 | 8 | 9,715 / 3,630 |
+| 1 MiB | 1/6 | 2 | ≥156 | 4 | 9,386 / 3,735 |
+| 2 MiB | 1/6 | 1 | ≥1,744 | 2 | 9,481 / 3,740 |
+| 4 MiB | 0/6 | 0 | 0 | 0 | 9,316.5 / 3,663 |
+| 8 MiB | 0/6 | 0 | 0 | 0 | 9,400 / 3,611 |
+| 16 MiB | 0/6 | 0 | 0 | 0 | 9,350.5 / 3,619 |
+
+The 1 MiB run with errors replaced the socket on both addition and
+withdrawal. All 1,744 observed drops at 2 MiB came from a single addition.
+The smallest size without errors in this series was 4 MiB effective
+(`--netlink-buffer 2m`). Burst sizes varied between runs.
+
 On AlmaLinux 10.3 (`73daaf8`, 10,000 routes, dynamic ARP), all six
 sampled runs passed without Netlink errors, socket replacements, counter
 increases or warm-up losses. Each size was tested once. The peaks below
