@@ -451,9 +451,11 @@ def traffic(node, seconds):
             ping.kill()
             ping.wait()
     print(output)
-    sent, received = map(
-        int, re.search(r"(\d+) packets transmitted, (\d+) received", output).groups()
+    summary = re.search(
+        r"(\d+) packets transmitted, (\d+) received, 0% packet loss,", output
     )
+    assert summary, "missing ping summary, packet loss, duplicates or errors"
+    sent, received = map(int, summary.groups())
     assert ping.returncode == 0 and sent == received == seconds * 50
 
 

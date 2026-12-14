@@ -4,6 +4,7 @@
 import argparse
 import gzip
 import json
+import math
 import re
 import statistics
 from pathlib import Path
@@ -59,15 +60,18 @@ def verify_scrapes(directory, samples, passed, duration, traffic):
     return {"verified_scrapes": len(samples), "daemon_sha256": daemon["sha256"]}
 
 
-def summarize(lines, partial, evidence=None):
+def summarize(lines, partial, evidence=None, min_seconds=0):
     samples = []
     collections = []
     result = None
     traffic = None
+    rtt = None
     passed = False
     for line in lines:
         if line.startswith('{"cycle":'):
             row = json.loads(line)
+            if not math.isfinite(row["elapsed"]) or row["elapsed"] <= 0:
+                raise ValueError("invalid elapsed time")
             if row["cycle"] != len(samples) + 1 or result is not None:
                 raise ValueError("missing or out-of-order cycle")
             if samples:
@@ -82,12 +86,24 @@ def summarize(lines, partial, evidence=None):
                 if row["gc_cycles_total"] > prev["gc_cycles_total"]:
                     collections.append((row["elapsed"], row["heap_live_bytes"]))
             samples.append(row)
-            traffic = None
-        elif samples and (
-            match := re.match(r"(\d+) packets transmitted, (\d+) received,", line)
-        ):
+            traffic = rtt = None
+        elif samples and re.match(r"\d+ packets transmitted,", line):
+            match = re.match(
+                r"(\d+) packets transmitted, (\d+) received, 0% packet loss,", line
+            )
+            if not match or traffic is not None:
+                raise ValueError("loss, duplicates, errors or multiple ping summaries")
             traffic = tuple(map(int, match.groups()))
+        elif traffic and (
+            match := re.match(r"rtt min/avg/max/mdev = ([\d./]+) ms", line)
+        ):
+            low, avg, high, mdev = map(float, match[1].split("/"))
+            if rtt or not 0 <= low <= avg <= high or mdev < 0:
+                raise ValueError("invalid or duplicate RTT summary")
+            rtt = {"min": low, "avg": avg, "max": high, "mdev": mdev}
         elif line.startswith('{"resources":'):
+            if result is not None:
+                raise ValueError("multiple final resource reports")
             result = json.loads(line)["resources"]
         elif result and line.startswith("PASS management and forwarding "):
             passed = True
@@ -101,8 +117,15 @@ def summarize(lines, partial, evidence=None):
     if passed and (not traffic or not traffic[0] or traffic[0] != traffic[1]):
         raise ValueError("missing or lossy churn traffic")
     duration = result["churn_seconds"] if result else samples[-1]["elapsed"]
-    if duration < samples[-1]["elapsed"]:
-        raise ValueError("duration shorter than last sample")
+    if not math.isfinite(duration) or duration < samples[-1]["elapsed"]:
+        raise ValueError("invalid duration or shorter than last sample")
+    if min_seconds and (
+        not passed
+        or duration < min_seconds
+        or samples[-1]["elapsed"] < min_seconds - 5
+        or traffic[0] < (min_seconds + 2) * 50
+    ):
+        raise ValueError(f"insufficient completed churn coverage for {min_seconds}s")
     quarters = []
     for i in range(4):
         lo, hi = duration * i / 4, duration * (i + 1) / 4
@@ -122,8 +145,20 @@ def summarize(lines, partial, evidence=None):
         "seconds": duration,
         "cycles": len(samples),
         "received": traffic[1] if traffic else None,
+        "rtt_ms": rtt,
         "quarters": quarters,
     }
+    for key in ("commit_ms", "management_ms"):
+        if any(key in row for row in samples) or (result and key in result):
+            values = sorted(row[key] for row in samples)
+            if any(not math.isfinite(value) or value < 0 for value in values):
+                raise ValueError(f"invalid {key} sample")
+            report[key] = {
+                f"p{p}": values[(p * len(values) + 99) // 100 - 1]
+                for p in (50, 95, 99, 100)
+            }
+            if result and report[key] != result[key]:
+                raise ValueError(f"{key} differs from final report")
     if evidence:
         report.update(verify_scrapes(evidence, samples, passed, duration, traffic))
     return report
@@ -135,12 +170,26 @@ if __name__ == "__main__":
     parser.add_argument(
         "--evidence-dir", type=Path, help="check archived Prometheus samples"
     )
-    parser.add_argument("--partial", action="store_true", help="allow unfinished logs")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--partial", action="store_true", help="allow unfinished logs")
+    mode.add_argument(
+        "--min-seconds",
+        type=int,
+        default=0,
+        help="require completed churn and traffic for at least this long",
+    )
     args = parser.parse_args()
+    if args.min_seconds < 0:
+        parser.error("--min-seconds cannot be negative")
     try:
         with args.log.open() as stream:
             print(
-                json.dumps(summarize(stream, args.partial, args.evidence_dir), indent=2)
+                json.dumps(
+                    summarize(
+                        stream, args.partial, args.evidence_dir, args.min_seconds
+                    ),
+                    indent=2,
+                )
             )
     except (OSError, EOFError, ValueError, KeyError) as exc:
         parser.error(str(exc))

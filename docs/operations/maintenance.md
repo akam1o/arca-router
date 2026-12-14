@@ -220,6 +220,15 @@ and the final PASS. For an ongoing run add `--partial`; `complete: false`
 means the result is provisional. Check the duration and trends separately:
 completion alone does not establish 24-hour stability.
 
+For a completed four-hour run, add `--min-seconds 14400`. For a full day
+use `--min-seconds 86400`. This checks the elapsed time, a sample at or
+after the start of the last five-second interval, and at least 50 probes
+per second including the two extra seconds. It cannot be combined with
+`--partial`. Review the resource trends separately. The report rejects
+duplicate ICMP replies and errors, extracts the ping RTT summary in ms,
+and recomputes commit and management percentiles when timings are present.
+They must match the lab's final report.
+
 On Debian 13, a 30-minute run of `97cc416` completed 360 commits with
 `/interfaces` telemetry and 90,100/90,100 ICMP replies (mean RTT 17.799 ms,
 maximum 24.354 ms). Median descriptors and sockets were 20 and 5 in every
