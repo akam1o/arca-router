@@ -139,6 +139,7 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
   ```
 - [ ] **Local release readiness**: local checks pass
   ```bash
+  # Python 3.11+ with sqlite3 for the online datastore backup tests
   make release-check
   ```
 - [ ] **Local release evidence check**: local checks plus default and standard

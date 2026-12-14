@@ -12,7 +12,7 @@ const (
 	NMSTelemetrySnapshot      = "arca.nms.telemetry-snapshot.v1"
 	AuditSchema               = "arca.audit.v1"
 	GRPCAPIPackage            = "arca.router.v1"
-	DeferredGateDocument      = "docs/v0.11-deferred-gates.md"
+	DeferredGateDocument      = "docs/operations/readiness.md"
 )
 
 // Policy describes the release compatibility guarantees for this build line.

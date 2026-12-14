@@ -287,16 +287,16 @@ func upgradeRollbackGuidanceLines() []string {
 		"  rollback guidance:",
 		"    keep the pre-upgrade package artifact or repository pin available until post-upgrade validation passes",
 		"    keep a fresh configuration backup and verify at least one rollback archive entry before replacing packages",
-		"    if daemon startup fails after upgrade, restore the previous package, then use arca backup/show configuration rollback output to recover config",
+		"    a configuration export does not include history; for SQLite, save a consistent database snapshot before upgrading (scripts/backup-sqlite.py)",
+		"    keep arca-routerd stopped while restoring the previous package and matching datastore; see docs/operations/maintenance.md",
 	}
 }
 
 func upgradeReleaseReadinessLines() []string {
 	return []string{
 		"  release readiness:",
-		"    complete docs/v0.10-operational-runbook.md or docs/v0.10-operational-runbook.ja.md before release sign-off",
-		"    attach docs/v0.10-release-readiness.md evidence for package build, tests, compatibility output, and accepted warnings",
-		fmt.Sprintf("    record lab-only HA/restart/churn gaps and NETCONF capability gaps in %s", compat.DeferredGateDocument),
+		fmt.Sprintf("    review measured scale, restart and HA limits in %s or docs/operations/readiness.ja.md", compat.DeferredGateDocument),
+		"    attach package, compatibility, NETCONF and 24-hour resource evidence before release sign-off",
 		"    release sign-off must list owner, date, commit/tag, accepted warnings, and deferred gates",
 	}
 }

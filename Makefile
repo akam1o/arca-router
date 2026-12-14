@@ -78,6 +78,7 @@ check: fmt vet test ## Run all checks (fmt, vet, test)
 
 release-check: package-lint script-lint netconf-client-lint ## Run local release readiness checks
 	@echo "Running release readiness checks..."
+	$(PYTHON) tests/test_backup_sqlite.py
 	go test ./...
 	go vet ./...
 	git diff --check

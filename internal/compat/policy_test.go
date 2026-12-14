@@ -64,7 +64,7 @@ func TestDeferredCompatibilityGates(t *testing.T) {
 	if strings.Contains(gates, "startup datastore") {
 		t.Fatalf("DeferredCompatibilityGates() = %q, want startup datastore formalized as unsupported instead of deferred", gates)
 	}
-	if DeferredGateDocument != "docs/v0.11-deferred-gates.md" {
-		t.Fatalf("DeferredGateDocument = %q, want docs/v0.11-deferred-gates.md", DeferredGateDocument)
+	if DeferredGateDocument != "docs/operations/readiness.md" {
+		t.Fatalf("DeferredGateDocument = %q, want current validation results", DeferredGateDocument)
 	}
 }

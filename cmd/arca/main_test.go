@@ -1468,6 +1468,9 @@ func TestUpgradeRollbackGuidanceLines(t *testing.T) {
 		"rollback guidance:",
 		"previous package",
 		"configuration backup",
+		"scripts/backup-sqlite.py",
+		"keep arca-routerd stopped",
+		"matching datastore",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("upgradeRollbackGuidanceLines() = %q, want substring %q", got, want)
@@ -1479,9 +1482,9 @@ func TestUpgradeReleaseReadinessLines(t *testing.T) {
 	got := strings.Join(upgradeReleaseReadinessLines(), "\n")
 	for _, want := range []string{
 		"release readiness:",
-		"docs/v0.10-operational-runbook",
-		"docs/v0.10-release-readiness.md",
-		"docs/v0.11-deferred-gates.md",
+		"docs/operations/readiness.md",
+		"docs/operations/readiness.ja.md",
+		"24-hour resource evidence",
 		"release sign-off must list owner",
 	} {
 		if !strings.Contains(got, want) {

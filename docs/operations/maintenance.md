@@ -57,6 +57,40 @@ test -s before.conf
 
 Resolve preflight errors first. Also save `hardware.yaml`, VPP startup settings, FRR daemon settings and the previous packages off the router. The configuration export does not include those files.
 
+### Save the SQLite database
+
+For a standalone SQLite router, also save the full database to preserve
+commit history and audit records. This does not back up etcd. Freeze
+configuration changes and finish pending sessions before the final export
+and snapshot. From the repository checkout on the router, use Python 3.11+
+with `sqlite3` and adjust the source if the service overrides `-datastore`:
+
+```bash
+dest=$(sudo mktemp -d /root/arca-backup.XXXXXXXX)
+sudo python3 scripts/backup-sqlite.py /var/lib/arca-router/config.db "$dest/config.db"
+sudo sha256sum "$dest/config.db"
+```
+
+The SQLite backup API includes committed data still in the write-ahead log
+(WAL) while the daemon runs. Copying the live main file alone can miss it.
+The script checks the standalone snapshot's integrity, schema (1 or 2)
+and current commit against its history before publishing a `0600` file
+using a hard link. Use a fresh private directory. An existing file or
+sidecar is rejected. Record the reported commit ID and SHA256 with the
+package version and protect the snapshot as a secret. If the copy times
+out under write load, stop writes before retrying.
+
+For rollback, stop `arca-routerd` and prevent package scripts from
+starting it. Keep the failed database and any `-wal`, `-shm` and `-journal`
+files together in a separate directory. Restore the previous package and
+its verified snapshot to the configured path, with the service account's
+ownership, restrictive permissions and the correct SELinux context.
+Never reuse sidecars from a different database. Restart the service and
+check `arca show configuration`, `arca check upgrade` and forwarding.
+Changes made after the snapshot are absent from the restored database.
+
+### Check feature prerequisites
+
 For a core router, run the target CLI's `arca check upgrade` against the
 running daemon. It lists manual checks based on the current configuration:
 verify `isisd=yes` for IS-IS and `ldpd=yes` for LDP in `/etc/frr/daemons`.

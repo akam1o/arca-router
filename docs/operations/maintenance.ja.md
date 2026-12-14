@@ -43,6 +43,22 @@ test -s before.conf
 
 事前検査のエラーを解消します。設定エクスポートに含まれない `hardware.yaml`、VPP 起動設定、FRR デーモン設定、旧パッケージもルータ外に保管します。
 
+### SQLite データベースを保存する
+
+単体の SQLite 構成では、コミット履歴と監査記録を保持するためデータベース全体も保存します。etcd は対象外です。最終的な設定書き出しと保存の前に設定変更を凍結し、編集中のセッションを終了します。ルータ上のソースツリーで `sqlite3` を含む Python 3.11 以降を使います。サービスの `-datastore` を変更している場合は入力パスを合わせてください。
+
+```bash
+dest=$(sudo mktemp -d /root/arca-backup.XXXXXXXX)
+sudo python3 scripts/backup-sqlite.py /var/lib/arca-router/config.db "$dest/config.db"
+sudo sha256sum "$dest/config.db"
+```
+
+稼働中に本体ファイルだけをコピーすると、先行書き込みログ（WAL）に残るコミット済みの変更を取りこぼすことがあります。SQLite バックアップ API でこれらを含めて保存し、単独ファイルの整合性、スキーマ（1 または 2）、稼働設定とコミット履歴の一致を検査してから、ハードリンクでモード `0600` のファイルを作成します。新規の非公開ディレクトリを使ってください。既存ファイルや付随ファイルがあれば拒否します。出力されたコミット ID と SHA256 をパッケージ版と一緒に記録し、本体は秘密情報として保管します。書き込み負荷でタイムアウトした場合は書き込みを止めて再実行します。
+
+復旧時は `arca-routerd` を停止し、パッケージスクリプトによる自動起動も抑止します。障害時の本体と `-wal`、`-shm`、`-journal` があれば一緒に別ディレクトリへ退避します。旧パッケージと検証済みのデータベースを戻し、設定されたパス、サービス実行ユーザーの所有権、アクセス権限、SELinux コンテキストを確認します。別のデータベースの付随ファイルは流用しません。起動後に `arca show configuration`、`arca check upgrade` と転送を確認します。保存後の変更は復元したデータベースには含まれません。
+
+### 機能別の前提条件を確認する
+
 コアルータでは更新先の CLI から稼働中のデーモンに対して `arca check upgrade` を実行します。稼働設定に応じて手動確認項目が表示されます。`/etc/frr/daemons` で IS-IS には `isisd=yes`、LDP には `ldpd=yes` が必要です。MPLS では更新先の VPP ビルド記録で[最終ラベル撤回時の修正](../compatibility.md#mpls-prerequisite)を確認してください。`26.10` というバージョンだけではバックポートの有無を判別できません。SR-MPLS では更新先の検証機で `vppctl show plugins` に `srmpls_plugin.so` があることも確認します。CLI はリモートのファイルを検査しないため、確認後も警告は残ります。
 
 IPv6 出力フィルターを適用している場合は、対象の論理インターフェースが表示されます。EL10 では更新先の VPP 起動設定と[既知のプラグイン制約](../compatibility.md#ethernet-lab-v0140-candidate)を照合します。標準のプラグイン構成で Linux CP と Linux NL を有効にし、VPP の `vrrp_plugin.so` を無効にしてください。FRR の `vrrpd` とは別の設定です。
