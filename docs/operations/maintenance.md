@@ -152,6 +152,19 @@ the final commit. The lab rejects missing or reordered sequence numbers and
 reports `max_reply_gap_ms` from the timestamps of consecutive replies.
 Save the console output; the wrapper deletes the overlay on exit.
 
+Check one saved console log per run. Choose `debian12`, `debian13` or
+`el10` to match the package release suffix:
+
+```bash
+python3 scripts/package-upgrade-report.py guest.log --target debian13
+```
+
+The report checks the package names, CLI builds, service and LCP checks,
+backup and restore order, stage probes and final packet summaries. It
+requires five distinct commits with versions 2, 3, 4, 5 and 3: the last
+commit starts from the restored version 2 database. The guest calculates
+the maximum reply gap; the console does not contain individual timestamps.
+
 In the 2,304 MiB guest, the default VPP installer reserved 959 two-MiB
 hugepages, and the kernel killed APT. The lab sets `VPP_INSTALL_SKIP_SYSCTL=1`
 for installation and starts VPP with 4 KiB buffers. This skips the package's
@@ -172,6 +185,10 @@ after upgrade and after restoring the previous database.
 Repeating the tests with the same systemd journal capture used on EL10
 gave 1,500/1,500 replies on each Debian guest. Maximum gaps were 40.11 ms
 on Debian 12 and 34.41 ms on Debian 13.
+
+With `d38d4c0`, both Debian guests also passed the configuration export,
+restore and overwrite checks. Each received 1,500/1,500 replies; maximum
+gaps were 45.60 ms on Debian 12 and 31.96 ms on Debian 13.
 
 ## Test RPM upgrade and rollback on AlmaLinux 10
 
@@ -197,6 +214,9 @@ AlmaLinux 10.3 (`6.12.0-264.24.1.el10_3.x86_64`, FRR 10.6.1, VPP
 to `1.0.0~dev-1.el10` (`d52c2bb`) upgrade and rollback. The maximum
 reply gap was 390.72 ms. At all three stages SELinux was enforcing, both
 LCP pairs were consistent, and the CLI committed a hostname change.
+
+The `d38d4c0` run passed the same configuration round trip and overwrite
+checks as Debian, with 4,500/4,500 replies and a maximum gap of 129.97 ms.
 
 ## Rehearse a binary upgrade under traffic
 
