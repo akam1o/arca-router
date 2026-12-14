@@ -659,8 +659,47 @@ def durable_state(db):
     return running, history
 
 
+def cleanup_snapshot(db, state):
+    running, history = state
+    # SQLite rows contain only scalar values. Hash their tuple representation
+    # so even BLOB columns are covered without exporting configuration text.
+    return {
+        "running_sha256": hashlib.sha256(repr(running).encode()).hexdigest(),
+        "history_sha256": hashlib.sha256(repr(history).encode()).hexdigest(),
+        "history_rows": len(history),
+        "locks": db.execute("SELECT COUNT(*) FROM config_locks").fetchone()[0],
+        "candidates": db.execute("SELECT COUNT(*) FROM candidate_configs").fetchone()[
+            0
+        ],
+        "matched": db.execute(
+            "SELECT COUNT(*) FROM config_locks JOIN candidate_configs USING(session_id) "
+            "WHERE target='candidate' AND config_text LIKE '%uncommitted%'"
+        ).fetchone()[0],
+    }
+
+
+def verify_cleanup(data):
+    before, after = data["before"], data["after"]
+    for key in ("running_sha256", "history_sha256"):
+        if not re.fullmatch("[0-9a-f]{64}", before[key]) or before[key] != after[key]:
+            raise ValueError(f"invalid or changed {key}")
+    if not 0 < before["history_rows"] == after["history_rows"]:
+        raise ValueError("empty or changed commit history")
+    for key in ("locks", "candidates", "matched"):
+        if before[key] != 1 or after[key] != 0:
+            raise ValueError(f"unexpected candidate cleanup: {key}")
+    rows = data["startup_cleanup"]
+    if (
+        len(rows) != 1
+        or not 0 <= data["previous_audit_id"] < rows[0]["id"]
+        or rows[0]["result"] != "success"
+        or rows[0]["details"] != "removed 1 lock(s), 1 candidate config(s)"
+    ):
+        raise ValueError("missing, stale or invalid startup cleanup audit")
+
+
 @contextmanager
-def pending_candidate():
+def pending_candidate(evidence=None):
     command, data = netconf_request(
         "<lock><target><candidate/></target></lock>",
         "<edit-config><target><candidate/></target><config>"
@@ -681,6 +720,7 @@ def pending_candidate():
                     client,
                 )
                 before = durable_state(db)
+                snapshot = cleanup_snapshot(db, before)
                 audit_id = db.execute(
                     "SELECT COALESCE(MAX(id), 0) FROM audit_log"
                 ).fetchone()[0]
@@ -690,16 +730,26 @@ def pending_candidate():
             if client.poll() is None:
                 client.kill()
     with closing(sqlite3.connect("file:router.db?mode=ro", uri=True)) as db:
-        assert not db.execute("SELECT 1 FROM config_locks").fetchone()
-        assert not db.execute("SELECT 1 FROM candidate_configs").fetchone()
-        assert durable_state(db) == before
+        after = durable_state(db)
+        assert after == before
         cleanup = db.execute(
-            "SELECT result, details FROM audit_log WHERE id > ? AND action='startup_cleanup'",
+            "SELECT id, result, details FROM audit_log WHERE id > ? AND action='startup_cleanup'",
             (audit_id,),
         ).fetchall()
-        assert cleanup == [("success", "removed 1 lock(s), 1 candidate config(s)")], (
-            cleanup
-        )
+        data = {
+            "before": snapshot,
+            "after": cleanup_snapshot(db, after),
+            "previous_audit_id": audit_id,
+            "startup_cleanup": [
+                {"id": key, "result": result, "details": details}
+                for key, result, details in cleanup
+            ],
+        }
+    verify_cleanup(data)
+    if evidence:
+        raw = (json.dumps(data) + "\n").encode()
+        (evidence / "cleanup.json").write_bytes(raw)
+        print("cleanup_sha256", hashlib.sha256(raw).hexdigest())
     print(
         "PASS NETCONF candidate cleanup and unchanged running configuration and history"
     )
@@ -707,7 +757,7 @@ def pending_candidate():
 
 def restarts(root, token, node, daemon, frr, vpp, evidence):
     commit(token, "survive-restart")
-    with pending_candidate(), interruption(node, "routerd", evidence):
+    with pending_candidate(evidence), interruption(node, "routerd", evidence):
         daemon.kill()
         daemon.wait(timeout=5)
         daemon = start_router(root)

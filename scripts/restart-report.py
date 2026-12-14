@@ -2,27 +2,36 @@
 """Replay readiness-lab restart probes against the original console log."""
 
 import argparse
+import hashlib
 import json
 import runpy
 from pathlib import Path
 
-restart_summary = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))[
-    "restart_summary"
-]
+lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
+restart_summary = lab["restart_summary"]
 
 
-def replay(directory, lines):
+def replay(directory, lines, require_cleanup=False):
     records = []
+    digests = []
     cleaned = complete = False
     for line in lines:
         if line.startswith('{"restart":'):
             records.append(json.loads(line))
+        elif line.startswith("cleanup_sha256 "):
+            digests.append(line.strip())
         elif line.startswith("PASS NETCONF candidate cleanup and unchanged"):
             cleaned = len(records) == 1
         elif line.startswith("PASS management and forwarding "):
             complete = len(records) == 3
     if len(records) != 3 or not cleaned or not complete:
         raise ValueError("expected three restarts, candidate cleanup and final PASS")
+    path = directory / "cleanup.json"
+    if require_cleanup or digests or path.exists():
+        raw = path.read_bytes()
+        if digests != ["cleanup_sha256 " + hashlib.sha256(raw).hexdigest()]:
+            raise ValueError("cleanup evidence differs from console log")
+        lab["verify_cleanup"](json.loads(raw))
     for name, record in zip(("routerd", "frr", "vpp"), records):
         timing = json.loads((directory / f"{name}.timing.json").read_text())
         summary = restart_summary(
@@ -37,9 +46,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
+    parser.add_argument(
+        "--require-cleanup",
+        action="store_true",
+        help="require SQLite cleanup evidence even for older logs",
+    )
     args = parser.parse_args()
     try:
         with args.log.open() as stream:
-            print(json.dumps(replay(args.evidence_dir, stream), indent=2))
+            print(
+                json.dumps(
+                    replay(args.evidence_dir, stream, args.require_cleanup), indent=2
+                )
+            )
     except (OSError, ValueError, TypeError, KeyError) as exc:
         parser.error(str(exc))

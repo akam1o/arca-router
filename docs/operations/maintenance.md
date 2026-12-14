@@ -335,8 +335,12 @@ sequences and maximum gaps with the console results. It requires at least
 10 replies before each restart and 20 after readiness. Duplicate or
 reversed sequences and backwards ping timestamps invalidate the trace.
 Loss counts only holes between replies because stopping ping can leave
-an outstanding request. Replay checks the cleanup success line in the log;
-the live lab checks SQLite before and after the restart.
+an outstanding request. The live lab compares SQLite rows before and after
+the restart. `cleanup.json` stores counts, SHA256 fingerprints of the running
+configuration and commit history, and the new cleanup audit result without
+exporting the configuration text. Replay checks the file digest against the
+console, then verifies the counts, fingerprints and audit ID. Add
+`--require-cleanup` to reject older runs that only logged cleanup success.
 
 To retain evidence after namespace teardown, add `--evidence-dir "$lab/run-01"`
 and redirect stdout and stderr to a separate file. Choose a new directory
