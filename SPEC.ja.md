@@ -1,4 +1,4 @@
-# arca-router 設定仕様（v0.16.x）
+# arca-router 設定仕様（v0.18.x）
 
 このドキュメントは arca-router の設定構文とセマンティクスを定義します。
 
@@ -34,7 +34,7 @@ arca-router は Junos 風の `set` コマンド構文を採用しています。
 
 この仕様で扱うコマンド名は `arca-routerd` と `arca` のみです。廃止済みの command entrypoint はメンテナンス対象外です。
 
-> v0.16.x は VPP 26.10 系が必須です。更新前に以下を実施してください。
+> v0.18.x は VPP 26.10 系が必須です。更新前に以下を実施してください。
 >
 > 1. [互換性を確認する](docs/compatibility.md)
 > 2. [設定をバックアップする](docs/operations/maintenance.ja.md)
@@ -660,6 +660,15 @@ VRRP group ID は数値で `1` から `255` の範囲です。VRRP priority は�
 FRR VRRP 設定を適用する前に、arca-routerd は FRR `vrrpd` が前提にする Linux state を準備します。LCP interface 上に arca 管理の macvlan interface（`arv4-<id>-<hash>` または `arv6-<id>-<hash>`）を作成し、RFC VRRP virtual MAC を設定し、virtual address を `/32` または `/128` として付与して up にします。準備した interface 名は `/var/lib/arca-router/vrrp-interfaces.json` に保存されるため、daemon 再起動後も stale な arca 管理 macvlan interface を削除できます。この処理には `CAP_NET_ADMIN` が必要で、packaged systemd unit には含まれています。
 
 ### MPLS and Routing Instances
+
+IPv4 のコア網には `protocols isis` と `protocols ldp` を使います。
+テナント経路は `inet-vpn`、`inet6-vpn` 専用の iBGP グループで交換します。
+[コアと PE の設定手順](docs/configuration/advanced.ja.md#mpls)を参照してください。
+
+`protocols segment-routing` では IPv6 ロケータ、ローカル SID、MPLS ラベル操作、
+名前付きポリシー、宛先別の経路制御を設定します。ポリシーごとに MPLS ラベル
+2～16 個または SID 1～4 個を転送順に指定します。
+[Segment Routing の設定例](docs/configuration/advanced.ja.md#segment-routing)を参照してください。
 
 ```
 set protocols mpls interface ge-0/0/0
@@ -1442,6 +1451,8 @@ sudo vppctl show interface addr
 
 ## バージョン履歴
 
+- **v0.18.x**: SR-MPLS・SRv6 の明示経路と宛先別の経路制御
+- **v0.17.x**: IS-IS、LDP、デュアルスタック MPLS L3VPN
 - **v0.16.x**: RPKI、IPv4 FlowSpec、NAT44、NAT64
 - **v0.15.x**: IPFIX、送信元別の通信量集計、出力ポリシング、DSCP マーキング、AF_PACKET シェーピング
 - **v0.14.x**: EVPN タグ付き収容、VRF ごとの L3 VLAN、LACP active/passive、IPv4・IPv6 ステートレスフィルター

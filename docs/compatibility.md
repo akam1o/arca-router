@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.17.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.18.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.17 supports direct, preflighted upgrades from:
+v0.18 supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
@@ -13,8 +13,9 @@ v0.17 supports direct, preflighted upgrades from:
 - v0.14.x
 - v0.15.x
 - v0.16.x
+- v0.17.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.17.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.18.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -23,7 +24,8 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.17 retains SQLite schema 2 and VPP 26.10. Enable `isisd` and `ldpd`
+v0.18 retains SQLite schema 2 and VPP 26.10. Enable `srmpls_plugin.so`
+for SR-MPLS. Enable `isisd` and `ldpd`
 before applying the corresponding [core protocols](configuration/advanced.md#mpls).
 Enable `flowprobe` for IPFIX
 and `policer` for output policing. Review the [scheduler prerequisites](configuration/advanced.md#qos)
@@ -44,7 +46,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.17.0-*.deb
+  ./arca-router_0.18.0-*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -98,6 +100,45 @@ make pkg-deb
 
 Install the matching VPP and core plugin packages together and restart
 VPP. The arca-router package does not replace system VPP plugins.
+
+## Segment routing diamond
+
+On Debian 13 with VPP `26.10.0-27~g69027bb09` and FRR 10.3, the
+four VPP routers used OSPFv2 and OSPFv3 over LCP. Linux forwarding was
+disabled. The underlay preferred A–B–D over A–C–D. Two customer hosts
+sent and received probes. The lab used the [configuration parser and VPP plugin](configuration/advanced.md#segment-routing)
+for the SR delta and captured packets on both candidate paths.
+
+| Payload | Initial | B–D down | B–D restored | Maximum inner IP packet |
+| --- | --- | --- | --- | --- |
+| Ordinary IPv4 and IPv6 | B | C | B | 1500 bytes |
+| IPv4 with labels 16003, 16004 | C | C | C | 1492 bytes |
+| IPv6 via End, End.DT6 | C | C | C | 1420 bytes |
+
+Each phase returned three replies per destination, carried a 1500-byte
+outer packet, rejected one extra byte and passed a subsequent small probe.
+The VPP IPv4, IPv6 and MPLS MTUs inherit the packet MTU. Setting each
+one separately in the CLI reset the others in this build. Replaying the
+same intent from a fresh plugin process preserved the policies. Removing
+both policies restored ordinary forwarding to both selected destinations.
+
+File-backed SQLite stores `<database>.segments.json` alongside the database.
+Startup adopts a matching configuration only for the same Linux boot, VPP
+PID and process start time. Keep VPP SR objects under exclusive management;
+restart VPP before replaying if the checkpoint is missing or state was changed
+externally. Remove SR configuration before downgrading.
+
+Run in a disposable Debian 13 VM with Python 3.12+, `ethtool`, `iproute2`,
+`iputils-ping`, `util-linux`, FRR and VPP installed. Use a directory outside
+`/tmp` and `/run` because both are overmounted inside the lab:
+
+```bash
+lab=$(mktemp -d /var/tmp/arca-sr.XXXXXXXX)
+go test -c -o "$lab/segment.test" ./internal/southbound/vpp
+cp scripts/segment-lab.py "$lab/"
+sudo timeout 240 unshare -n -m --propagation private -p -f --kill-child --mount-proc \
+  python3 -u "$lab/segment-lab.py"
+```
 
 ## IS-IS and LDP control plane (v0.17)
 

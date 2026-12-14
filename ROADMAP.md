@@ -16,13 +16,6 @@ These versions describe the proposed sequence. Each milestone includes a
 forwarding test so that configuration support can be distinguished from
 working dataplane behavior.
 
-### v0.18.0 - Segment Routing
-
-- Add SR-MPLS and SRv6 locators, local SIDs and explicit segment lists.
-- Steer selected traffic through a policy while other traffic follows the IGP.
-- **Verify:** In a diamond topology, compare actual paths and effective MTU
-  for both traffic classes before and after a path failure.
-
 ### v0.19.0 - EVPN Multihoming
 
 - Build on LACP and EVPN with Ethernet Segment Identifiers, Type 1 and
