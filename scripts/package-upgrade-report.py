@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 
-def report(text, target):
+def report(text, target, require_online=False):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
     normalized = "\n".join(lines)
@@ -96,6 +96,27 @@ def report(text, target):
     committed(0, "before-upgrade")
     expect(r"configuration backup written to /root/before\.conf")
     expect("set system host-name before-upgrade")
+    snapshots = [
+        line
+        for line in lines
+        if line.startswith(('{"schema":', "PASS online SQLite", "PASS restored SQLite"))
+    ]
+    digest = None
+    if snapshots or require_online or "backup-sqlite.py: OK" in lines:
+        if len(snapshots) != 3 or lines.count("backup-sqlite.py: OK") != 1:
+            raise ValueError("expected one verified online SQLite snapshot and restore")
+        snapshot = json.loads(expect(r'\{"schema":.*\}')[0])
+        digest = snapshot["sha256"]
+        if (
+            snapshot["schema"] != 2
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            or not re.fullmatch(
+                r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", snapshot["commit_id"]
+            )
+            or snapshot["commit_id"][:8] != commits[0][0]
+        ):
+            raise ValueError("snapshot schema, digest or pre-upgrade commit mismatch")
+        expect(f"PASS online SQLite snapshot {digest}")
     stage("before-upgrade", 1)
     committed(1, "after-upgrade")
     expect(r"configuration backup written to /root/after\.conf")
@@ -108,6 +129,8 @@ def report(text, target):
     expect(r"/root/after\.conf: OK")
     expect("PASS configuration backup round trip and overwrite protection")
     committed(3, "before-rollback")
+    if digest:
+        expect(f"PASS restored SQLite snapshot {digest}")
     stage("before-upgrade", 2)
     committed(4, "restored")
     count = 4500 if rpm else 1500
@@ -131,6 +154,7 @@ def report(text, target):
         "packages": packages,
         "old_commit": versions[0][1],
         "new_commit": versions[1][1],
+        "online_snapshot_sha256": digest,
         "received": count,
         "max_reply_gap_ms": gap,
     }
@@ -140,14 +164,24 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument(
+        "--require-online",
+        action="store_true",
+        help="require online SQLite backup and restore evidence",
+    )
+    parser.add_argument(
         "--target", required=True, choices=("debian12", "debian13", "el10")
     )
     args = parser.parse_args()
     try:
         print(
             json.dumps(
-                report(args.log.read_text(errors="replace"), args.target), indent=2
+                report(
+                    args.log.read_text(errors="replace"),
+                    args.target,
+                    args.require_online,
+                ),
+                indent=2,
             )
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))

@@ -30,9 +30,10 @@ if (( $# > 5 )); then
     cmdline+=' systemd.mask=systemd-networkd-wait-online.service'
 fi
 cp "$(dirname "$0")/package-upgrade-lab.sh" "$work/seed/user-data"
+cp "$(dirname "$0")/backup-sqlite.py" "$work/seed/"
 cd "$work/seed"
 echo 'instance-id: arca-package' >meta-data
-sha256sum -- *."$format" >checksums
+sha256sum -- *."$format" backup-sqlite.py >checksums
 genisoimage -quiet -output ../seed.iso -volid cidata -joliet -rock .
 cd ..
 qemu-img create -f qcow2 -F qcow2 -b "$base" test.qcow2 "$disk"

@@ -113,7 +113,9 @@ bash scripts/package-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
 
 ゲストは APT 用にユーザーモードネットワークを使います。FRR、`frr-pythontools` など追加の依存 DEB をすべて引数の末尾に指定すると NIC なしで実行します。カーネルを直接起動する場合は、同じイメージから取り出したカーネルと対応する initramfs の絶対パスを `LAB_KERNEL` と `LAB_INITRD` に設定します。
 
-一時的な差分ディスクから起動し、シリアルコンソールに出力します。`scripts/package-upgrade-lab.sh` はこのゲスト専用の cloud-init ユーザーデータです。v0.20.0 をインストールして配布ユニットを起動し、ホスト名のコミットと設定の書き出し後にデーモンを停止して SQLite をバックアップします。更新・復元中は 2 つの端末用名前空間の間で VPP 経由の ICMP を流します。終了時に差分ディスクを削除するため、コンソール出力を保存してください。
+一時的な差分ディスクから起動し、シリアルコンソールに出力します。`scripts/package-upgrade-lab.sh` はこのゲスト専用の cloud-init ユーザーデータです。v0.20.0 をインストールして配布ユニットを起動し、ホスト名のコミットと設定の書き出し後にデーモンの稼働中に SQLite をバックアップします。更新・復元中は 2 つの端末用名前空間の間で VPP 経由の ICMP を流します。終了時に差分ディスクを削除するため、コンソール出力を保存してください。
+
+ゲストには `sqlite3` を含む Python 3.11 以降が必要です。起動用 ISO に `backup-sqlite.py` を収録し、ゲスト内でハッシュを確認します。停止前にデーモンの PID が不変であること、保存ファイルのモードが `0600` で SHA256 が出力と一致することを確認します。復旧時は更新後のデータベースと付随ファイルを退避し、保存したファイルの所有者をサービス実行ユーザーに設定します。EL10 では SELinux コンテキストを復元し、旧デーモン起動前に再度 SHA256 を照合します。
 
 更新後はホスト名を変更して設定を書き出し、旧版の設定ファイルを新しい CLI で読み込んで `commit check` と `commit and-quit` を実行します。再出力したファイルと旧版の SHA256 が一致し、3 ファイルともモード `0600` で、上書きの試行が失敗して 2 番目のファイルが変化しないことを確認します。コンソールの `PASS configuration backup round trip and overwrite protection` が目印です。CLI での復元とデータベースの復元を区別するため、別のホスト名をコミットしてから旧パッケージとデータベースを復元します。
 
@@ -132,8 +134,10 @@ EL10 と同じ systemd journal 経由の記録方式で再試験した結果、�
 試験ごとにコンソールを保存し、パッケージに合わせて `debian12`、`debian13`、`el10` のいずれかを指定します。
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13
+python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online
 ```
+
+`--require-online` はスキーマ 2、保存時のコミット ID と更新前の短縮 ID の一致、更新前と復元後の SHA256 の一致を必須とします。デーモン停止中にコピーした旧記録ではこの指定を省きます。その場合 `online_snapshot_sha256: null` と表示します。
 
 Debian のローカルビルド名（`-1~debian13`）と公開ファイル名（`-1.debian13`）の両方に対応します。パッケージのバージョンとアーキテクチャは変更しないでください。
 

@@ -175,10 +175,17 @@ probe_ce /run/traffic.log -D -i 0.02 -c "$count" -W 1 &
 probe=$!
 sleep 1
 start=$EPOCHREALTIME
-systemctl stop arca-routerd
 db=/var/lib/arca-router/config.db
+pid=$(systemctl show --property MainPID --value arca-routerd)
+[[ $pid -gt 0 ]]
+python3 backup-sqlite.py "$db" /root/backup.db | tee /run/online.json
+[[ $(stat -c %a /root/backup.db) == 600 ]]
+[[ $(systemctl show --property MainPID --value arca-routerd) == "$pid" ]]
+digest=$(python3 -c 'import json; print(json.load(open("/run/online.json"))["sha256"])')
+[[ $digest == "$(sha256sum /root/backup.db | cut -d' ' -f1)" ]]
+echo "PASS online SQLite snapshot $digest"
+systemctl stop arca-routerd
 test ! -s "$db-wal"
-cp -p "$db" /root/backup.db
 "${upgrade[@]}"
 systemctl start arca-routerd
 verify before-upgrade "$new"
@@ -189,7 +196,15 @@ change_hostname before-rollback
 systemctl stop arca-routerd
 test ! -s "$db-wal"
 "${rollback[@]}"
-cp -p /root/backup.db "$db"
+[[ $(systemctl show --property MainPID --value arca-routerd) == 0 ]]
+mkdir -m 700 /root/failed-state
+for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+    if [[ -e $file ]]; then mv "$file" /root/failed-state/; fi
+done
+install -o arca-router -g arca-router -m 0600 /root/backup.db "$db"
+if [[ -e /etc/almalinux-release ]]; then restorecon "$db"; fi
+[[ $digest == "$(sha256sum "$db" | cut -d' ' -f1)" ]]
+echo "PASS restored SQLite snapshot $digest"
 systemctl start arca-routerd
 verify before-upgrade "$old"
 change_hostname restored

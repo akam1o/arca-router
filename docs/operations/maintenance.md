@@ -173,7 +173,14 @@ to the kernel and matching initramfs extracted from the same image.
 The wrapper boots a temporary overlay and streams the serial console.
 `scripts/package-upgrade-lab.sh` is cloud-init user-data for this guest only.
 It installs v0.20.0, starts the packaged unit, commits a hostname, exports
-the configuration, stops the daemon and backs up SQLite. After upgrading,
+the configuration and snapshots SQLite while the original daemon is running.
+The guest needs Python 3.11+ with `sqlite3`. The wrapper includes
+`backup-sqlite.py` on the seed ISO and checks its digest in the guest.
+Before stopping the daemon, the lab checks that its PID stayed the same,
+the snapshot mode is `0600` and its SHA256 matches the reported value.
+On rollback it moves the newer database and sidecars aside, installs the
+snapshot as the service user, restores the EL10 SELinux context and checks
+the digest again before starting the previous daemon. After upgrading,
 the guest changes the hostname and exports the new configuration. The
 upgraded CLI restores the old export with `commit check` and `commit and-quit`.
 The resulting export must match the original SHA256. All three exports
@@ -195,8 +202,13 @@ Check one saved console log per run. Choose `debian12`, `debian13` or
 `el10` to match the package release suffix:
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13
+python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online
 ```
+
+`--require-online` requires schema 2, a snapshot commit ID matching the
+short ID of the pre-upgrade commit, and matching SHA256 records before
+upgrade and after restore. Omit it for older stopped-daemon copies;
+those report `online_snapshot_sha256: null`.
 
 The report accepts both local Debian names (`-1~debian13`) and published
 asset names (`-1.debian13`). Keep the package version and architecture intact.
