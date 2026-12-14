@@ -42,6 +42,7 @@ type VPPPlugin struct {
 	vpn         vpnFIB
 	vpnSaved    vpnFIB
 	vpnPath     string
+	segmentPath string
 	counterPath string
 	checkpoint  counterCheckpoint
 	bonds       map[string][]string
@@ -320,7 +321,8 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	}
 
 	// Remove dependent steering and labels before changing any ports.
-	if diff.SegmentRoutingChanged {
+	changeSR := diff.SegmentRoutingChanged && !p.resumeSegments(diff)
+	if changeSR {
 		if err := p.changeSegments(ctx, diff.OldConfig, diff.NewConfig, false, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, err, rollbackOps)
 		}
@@ -439,7 +441,7 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 	}
 
-	if diff.SegmentRoutingChanged {
+	if changeSR {
 		if err := p.changeSegments(ctx, diff.NewConfig, diff.OldConfig, true, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, err, rollbackOps)
 		}
@@ -500,6 +502,12 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		binding := flowBindingFor(diff.NewConfig)
 		p.flow = flowState{binding: binding, recoverRates: p.resumeEVPN && binding.peer != ""}
 		rollbackOps = append(rollbackOps, func(context.Context) error { p.flow = old; return nil })
+	}
+	if changeSR && p.segmentPath != "" && p.vppPID != 0 {
+		if err := p.saveSegments(diff.NewConfig); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+		rollbackOps = append(rollbackOps, func(context.Context) error { return p.saveSegments(diff.OldConfig) })
 	}
 	if drainVPN || ether || diff.SegmentRoutingChanged || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps

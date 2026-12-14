@@ -222,14 +222,14 @@ route("A", "2001:db8:300::/48", "2001:db8:13::2 host-toC")
 route("C", "2001:db8:400::/48", "2001:db8:34::2 host-toD")
 
 
-def configure(delete=False):
-    for node in "ACD" if delete else "DCA":
+def configure(operation):
+    for node in "ACD" if operation == "delete" else "DCA":
         print(
             ns(
                 node,
                 "env",
                 f"ARCA_SR_NODE={node}",
-                f"ARCA_SR_DELETE={int(delete)}",
+                f"ARCA_SR_OP={operation}",
                 str(Path(__file__).with_name("segment.test")),
                 "-test.run=^TestSegmentLab$",
                 "-test.v",
@@ -237,7 +237,7 @@ def configure(delete=False):
         )
 
 
-configure()
+configure("add")
 for node in "ABCD":
     print(node, cli(node, "show interface address"))
 
@@ -337,6 +337,8 @@ def verify(via):
 
 
 verify("B")
+configure("resume")
+print("PASS persisted replay on running VPP")
 ns("B", "ip", "link", "set", "toD", "down")
 check_igp("C")
 verify("C")
@@ -348,7 +350,7 @@ for node in "ABCD":
     print(node, cli(node, "show sr localsids"))
 print(cli("A", "show ip fib 10.0.46.130"))
 print(cli("C", "show mpls fib"))
-configure(True)
+configure("delete")
 assert "24001" not in cli("A", "show sr mpls policies")
 assert "2001:db8:100::10" not in cli("A", "show sr policies")
 for addr in ("10.0.46.130", "2001:db8:46::130"):
