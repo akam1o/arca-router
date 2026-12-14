@@ -722,6 +722,21 @@ Replay with `--expect-netlink-batch-delay-ms 50` or `1` to require an
 explicit match in both the arguments and the saved startup file. An
 omitted delay does not count as an explicitly tested 50 ms setting.
 
+On Debian 12, six alternating pairs used dynamic ARP, continuous CE
+traffic, 10,000 routes, a 425,984-byte receive buffer and 2,048 messages
+per batch. All 12 runs passed the three-table and post-convergence probe
+checks, but every run failed both `--require-clean-netlink` and
+`--require-lossless-traffic`. Shortening the delay did not prevent loss.
+
+| Delay | Socket replacements | Netlink drops (lower bound) | Missing ICMP replies between responses | Max reply interval | Median add / withdraw (ms) |
+|---:|---:|---:|---:|---:|---:|
+| 50 ms | 12 | 1,231 | 26 | 115.37 ms | 9,313 / 5,603.5 |
+| 1 ms | 10 | 1,797 | 20 | 135.96 ms | 9,652 / 5,565.5 |
+
+The ICMP counts exclude six outstanding requests at shutdown for 50 ms
+and three for 1 ms. All runs logged polling errors; one 50 ms run also
+logged a read error.
+
 On Debian 12, six pairs of 10,000-route runs with pinned neighbors
 alternated which batch size ran first. The effective receive buffer was
 425,984 bytes throughout the comparison. All 12 runs forwarded after
