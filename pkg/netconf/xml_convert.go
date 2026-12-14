@@ -1164,6 +1164,19 @@ func writeEVPNXML(buf *bytes.Buffer, evpn *config.EVPNConfig) error {
 			}
 			buf.WriteString("</access-interface>\n")
 		}
+		if entry.ESI != "" {
+			if err := writeStringListXML(buf, "esi", []string{entry.ESI}, "        "); err != nil {
+				return err
+			}
+		}
+		if entry.RedundancyMode != "" {
+			if err := writeStringListXML(buf, "redundancy-mode", []string{entry.RedundancyMode}, "        "); err != nil {
+				return err
+			}
+		}
+		if entry.DFPreference != 0 {
+			fmt.Fprintf(buf, "        <df-preference>%d</df-preference>\n", entry.DFPreference)
+		}
 		if entry.GatewayAddress != "" {
 			buf.WriteString("        <gateway-address>")
 			if err := xml.EscapeText(buf, []byte(entry.GatewayAddress)); err != nil {
@@ -1570,6 +1583,17 @@ type xmlIPFIX struct {
 
 // Zero represents an omitted tag internally. Reject an explicit zero before
 // it can turn a tagged service into an untagged access port.
+type xmlDFPreference uint16
+
+func (pref *xmlDFPreference) UnmarshalText(text []byte) error {
+	n, err := strconv.ParseUint(strings.TrimSpace(string(text)), 10, 16)
+	if err != nil || n == 0 {
+		return fmt.Errorf("DF preference must be between 1 and 65535")
+	}
+	*pref = xmlDFPreference(n)
+	return nil
+}
+
 type xmlVLANID int
 
 func (id *xmlVLANID) UnmarshalText(text []byte) error {
@@ -1590,23 +1614,26 @@ type xmlFilter struct {
 
 type xmlEVPNProtocol struct {
 	VNIs []struct {
-		ID                 int       `xml:"id"`
-		Type               string    `xml:"type"`
-		BridgeDomain       string    `xml:"bridge-domain"`
-		VLANID             xmlVLANID `xml:"vlan-id"`
-		InnerVLANID        xmlVLANID `xml:"inner-vlan-id"`
-		RoutingInstance    string    `xml:"routing-instance"`
-		RouteDistinguisher string    `xml:"route-distinguisher"`
-		VRFTarget          string    `xml:"vrf-target"`
-		VRFTargetImport    []string  `xml:"vrf-target-import"`
-		VRFTargetExport    []string  `xml:"vrf-target-export"`
-		SourceInterface    string    `xml:"source-interface"`
-		SourceAddress      string    `xml:"source-address"`
-		MulticastGroup     string    `xml:"multicast-group"`
-		RemoteVTEP         string    `xml:"remote-vtep"`
-		AccessInterface    string    `xml:"access-interface"`
-		GatewayAddress     string    `xml:"gateway-address"`
-		GatewayAddressV6   string    `xml:"gateway-address-v6"`
+		ID                 int             `xml:"id"`
+		Type               string          `xml:"type"`
+		BridgeDomain       string          `xml:"bridge-domain"`
+		VLANID             xmlVLANID       `xml:"vlan-id"`
+		InnerVLANID        xmlVLANID       `xml:"inner-vlan-id"`
+		RoutingInstance    string          `xml:"routing-instance"`
+		RouteDistinguisher string          `xml:"route-distinguisher"`
+		VRFTarget          string          `xml:"vrf-target"`
+		VRFTargetImport    []string        `xml:"vrf-target-import"`
+		VRFTargetExport    []string        `xml:"vrf-target-export"`
+		SourceInterface    string          `xml:"source-interface"`
+		SourceAddress      string          `xml:"source-address"`
+		MulticastGroup     string          `xml:"multicast-group"`
+		RemoteVTEP         string          `xml:"remote-vtep"`
+		AccessInterface    string          `xml:"access-interface"`
+		ESI                string          `xml:"esi"`
+		RedundancyMode     string          `xml:"redundancy-mode"`
+		DFPreference       xmlDFPreference `xml:"df-preference"`
+		GatewayAddress     string          `xml:"gateway-address"`
+		GatewayAddressV6   string          `xml:"gateway-address-v6"`
 	} `xml:"vni"`
 }
 
@@ -1669,6 +1696,9 @@ func evpnConfigFromXML(evpn *xmlEVPNProtocol) *config.EVPNConfig {
 			MulticastGroup:     vni.MulticastGroup,
 			RemoteVTEP:         vni.RemoteVTEP,
 			AccessInterface:    vni.AccessInterface,
+			ESI:                vni.ESI,
+			RedundancyMode:     vni.RedundancyMode,
+			DFPreference:       int(vni.DFPreference),
 			GatewayAddress:     vni.GatewayAddress,
 			GatewayAddressV6:   vni.GatewayAddressV6,
 		}
@@ -2404,6 +2434,9 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/evpn/vni/multicast-group":         {},
 	"config/protocols/evpn/vni/remote-vtep":             {},
 	"config/protocols/evpn/vni/access-interface":        {},
+	"config/protocols/evpn/vni/esi":                     {},
+	"config/protocols/evpn/vni/redundancy-mode":         {},
+	"config/protocols/evpn/vni/df-preference":           {},
 	"config/protocols/evpn/vni/gateway-address":         {},
 	"config/protocols/evpn/vni/gateway-address-v6":      {},
 	"config/protocols/ospf":                             {},
@@ -2620,6 +2653,9 @@ var configTextContentPaths = map[string]struct{}{
 	"config/protocols/evpn/vni/multicast-group":     {},
 	"config/protocols/evpn/vni/remote-vtep":         {},
 	"config/protocols/evpn/vni/access-interface":    {},
+	"config/protocols/evpn/vni/esi":                 {},
+	"config/protocols/evpn/vni/redundancy-mode":     {},
+	"config/protocols/evpn/vni/df-preference":       {},
 	"config/protocols/evpn/vni/gateway-address":     {},
 	"config/protocols/evpn/vni/gateway-address-v6":  {},
 
@@ -3823,6 +3859,14 @@ func countConfigElements(cfg *config.Config) int {
 					count++
 				}
 				if vni.InnerVLANID != 0 {
+					count++
+				}
+				for _, value := range []string{vni.AccessInterface, vni.GatewayAddress, vni.GatewayAddressV6, vni.ESI, vni.RedundancyMode} {
+					if value != "" {
+						count++
+					}
+				}
+				if vni.DFPreference != 0 {
 					count++
 				}
 				if vni.RoutingInstance != "" {

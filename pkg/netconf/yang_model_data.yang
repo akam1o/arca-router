@@ -542,6 +542,24 @@ module arca-router {
           description "Untagged port or tagged trunk for a dynamic L2 VNI.";
         }
 
+        leaf esi {
+          type string { pattern '03(:[0-9a-f]{2}){9}'; }
+          description "Type 3 Ethernet segment: shared LACP system MAC and 24-bit discriminator.";
+        }
+
+        leaf redundancy-mode {
+          type enumeration {
+            enum all-active;
+            enum single-active;
+          }
+          description "CE attachment mode for this Ethernet segment.";
+        }
+
+        leaf df-preference {
+          type uint16 { range "1..65535"; }
+          description "Designated forwarder preference; higher wins.";
+        }
+
         leaf remote-vtep {
           type string;
           description "Remote VTEP unicast address for VXLAN replication.";

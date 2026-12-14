@@ -762,6 +762,7 @@ func TestV08EVPNConfigXMLRoundTrip(t *testing.T) {
 					MulticastGroup:     "239.0.0.10",
 				},
 				10020: {VNI: 10020, Type: "l2", BridgeDomain: "BD-20", AccessInterface: "ge-0/0/1", VLANID: 300, InnerVLANID: 20, GatewayAddress: "172.23.1.1/24", RoutingInstance: "BLUE"},
+				10100: {VNI: 10100, Type: "l2", BridgeDomain: "TENANT", AccessInterface: "ae0", ESI: "03:02:00:00:00:00:01:00:00:64", RedundancyMode: "all-active", DFPreference: 500},
 				20010: {
 					VNI:             20010,
 					Type:            "l3",
@@ -804,6 +805,9 @@ func TestV08EVPNConfigXMLRoundTrip(t *testing.T) {
 		"set protocols evpn vni 20010 routing-instance BLUE",
 		"set protocols evpn vni 20010 remote-vtep 198.51.100.20",
 		"set protocols evpn vni 10020 access-interface ge-0/0/1",
+		"set protocols evpn vni 10100 esi 03:02:00:00:00:00:01:00:00:64",
+		"set protocols evpn vni 10100 redundancy-mode all-active",
+		"set protocols evpn vni 10100 df-preference 500",
 		"set protocols evpn vni 10020 inner-vlan-id 20",
 		"set protocols evpn vni 10020 gateway-address 172.23.1.1/24",
 	} {
