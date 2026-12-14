@@ -46,7 +46,21 @@ configured member subnets of VRFs with export targets for that family.
 Review all export targets before committing. Check `show bgp ipv4 vpn`
 and `show bgp ipv6 vpn` in `vtysh` on both PEs.
 
+Use FRR 10.3 for the PE dataplane. Every three seconds arca checks the
+local RD and service label in `show bgp ipv4 vpn json detail` and its
+IPv6 equivalent against the installed BGP entries in `show mpls table json`.
+Only matching labels trigger a VPP lookup in the tenant table. IPv4
+push paths arrive via Linux netlink. For VPNv6 over IPv4, Linux can reject
+the route (`B>r`); arca reads the selected, resolved two-label path from
+zebra and programs it on the MPLS uplink. Check both `show ip6 fib` and
+`show mpls fib` in VPP. Reserve the service labels for FRR and arca.
+
 ## MPLS
+
+**Before enabling label distribution**, use a VPP 26.10 build containing
+the [upstream MPLS withdrawal fix](https://github.com/FDio/vpp/commit/02ee58d565f2322b0f9143ed59a8439668d52d16).
+The stock `26.10.0-27~g69027bb09` Linux netlink plugin can crash VPP when
+the last MPLS route disappears. See the [backport instructions](../compatibility.md#mpls-prerequisite).
 
 ```text
 set protocols mpls interface ge-0/0/0

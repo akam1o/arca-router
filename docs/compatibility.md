@@ -78,7 +78,28 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
-## IS-IS and LDP control plane (v0.17 development)
+## MPLS prerequisite
+
+For LDP and L3VPN use a VPP 26.10 build with the
+[FD.io MPLS MFIB fix](https://github.com/FDio/vpp/commit/02ee58d565f2322b0f9143ed59a8439668d52d16).
+The release-series check alone cannot detect this backport. On stock
+`26.10.0-27~g69027bb09` the PE crashed in `mfib_table_unlock` when the
+last Linux MPLS route disappeared. MPLS has no multicast FIB to unlock.
+
+For source revision `69027bb09`, apply the
+[26.10 backport](../build/vpp/vpp-26.10-mpls-mfib.patch) in the VPP source
+tree before rebuilding the matching packages:
+
+```bash
+git apply --check /path/to/arca-router/build/vpp/vpp-26.10-mpls-mfib.patch
+git apply /path/to/arca-router/build/vpp/vpp-26.10-mpls-mfib.patch
+make pkg-deb
+```
+
+Install the matching VPP and core plugin packages together and restart
+VPP. The arca-router package does not replace system VPP plugins.
+
+## IS-IS and LDP control plane (v0.17)
 
 On Debian 13 with FRR 10.3, three isolated routers loaded the generated
 configuration. Both edge routers learned the remote /32 through IS-IS.

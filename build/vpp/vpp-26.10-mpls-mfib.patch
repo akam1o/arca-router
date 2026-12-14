@@ -1,0 +1,15 @@
+Backport of FD.io VPP 02ee58d565f2322b0f9143ed59a8439668d52d16
+by Pavel Lavrukhin, "linux-cp: do not unlock an mfib for MPLS tables".
+Applies to the 26.10 branch at 69027bb09 (Apache-2.0).
+
+diff --git a/src/plugins/linux-cp/lcp_router.c b/src/plugins/linux-cp/lcp_router.c
+--- a/src/plugins/linux-cp/lcp_router.c
++++ b/src/plugins/linux-cp/lcp_router.c
+@@ -1027,4 +1027,6 @@ lcp_router_table_unlock (lcp_router_table_t *nlt)
+       fib_table_unlock (nlt->nlt_fib_index, nlt->nlt_proto, lcp_rt_fib_src);
+-      mfib_table_unlock (nlt->nlt_mfib_index, nlt->nlt_proto, MFIB_SOURCE_PLUGIN_LOW);
++      /* MPLS has no mfib: find_or_create_and_lock returned ~0 */
++      if (FIB_PROTOCOL_MPLS != nlt->nlt_proto)
++        mfib_table_unlock (nlt->nlt_mfib_index, nlt->nlt_proto, MFIB_SOURCE_PLUGIN_LOW);
+ 
+       hash_unset (lcp_router_table_db[nlt->nlt_proto], nlt->nlt_id);

@@ -36,7 +36,13 @@ VPNv6 の全ピアには同一の IPv4 `local-address` を指定します。FRR 
 
 このピアでは VPN 経路だけを交換します。経路の受け渡しは `vrf-target import` と `vrf-target export` で制御し、RD は PE・VRF ごとに異なる値を使います。VPN ファミリーを有効にすると、エクスポート先を指定した各 VRF で、そのファミリーの所属インターフェースに設定済みのサブネットを広告します。コミット前に全 VRF のエクスポート先を確認してください。両端の PE で `vtysh` の `show bgp ipv4 vpn` と `show bgp ipv6 vpn` を確認します。
 
+PE には FRR 10.3 を使います。arca は 3 秒ごとに `show bgp ipv4 vpn json detail` と IPv6 版のローカル RD・サービスラベルを `show mpls table json` の登録済み BGP エントリーと照合します。一致したラベルだけを VPP のテナント別経路表に対応付けます。IPv4 のラベル付与経路は Linux netlink から取り込みます。IPv4 網上の VPNv6 では Linux が経路登録を拒否する場合があります（`B>r`）。arca は zebra が選択・解決した 2 段ラベルの経路を読み、MPLS 上りポートに設定します。VPP の `show ip6 fib` と `show mpls fib` を確認してください。サービスラベルは FRR と arca 専用にします。
+
 ## MPLS
+
+**ラベル配布を有効にする前に**、[MPLS 経路削除時の上流修正](https://github.com/FDio/vpp/commit/02ee58d565f2322b0f9143ed59a8439668d52d16)を含む VPP 26.10 を用意してください。
+`26.10.0-27~g69027bb09` 標準の Linux netlink プラグインでは最後の MPLS 経路が消えると VPP が異常終了する場合があります。
+[修正の適用手順](../compatibility.md#mpls-prerequisite)を参照してください。
 
 ```text
 set protocols mpls interface ge-0/0/0
