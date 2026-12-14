@@ -23,6 +23,42 @@ func testAuthorizedKey(t *testing.T) string {
 	return string(ssh.MarshalAuthorizedKey(key))
 }
 
+func TestKeyOnlySyncPreservesPlaceholderAndRepairsDrift(t *testing.T) {
+	db := newTestUserDatabase(t)
+	users := map[string]ConfigUser{"robot": {Role: RoleReadOnly, SSHKey: testAuthorizedKey(t)}}
+	syncUser := func() *User {
+		t.Helper()
+		if err := db.SyncConfigUsers(users); err != nil {
+			t.Fatal(err)
+		}
+		user, err := db.GetUser("robot")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return user
+	}
+	first := syncUser()
+	if syncUser().PasswordHash != first.PasswordHash {
+		t.Fatal("unchanged key-only account was rehashed")
+	}
+	hash, err := auth.HashPassword("TemporaryPass123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateUser("robot", hash, RoleAdmin, true); err != nil {
+		t.Fatal(err)
+	}
+	if user := syncUser(); user.PasswordHash != first.PasswordHash || user.Role != RoleReadOnly {
+		t.Fatal("drifted user was not reconciled")
+	}
+	if err := db.SyncConfigUsers(nil); err != nil {
+		t.Fatal(err)
+	}
+	if syncUser().PasswordHash == first.PasswordHash {
+		t.Fatal("removed user's placeholder was retained")
+	}
+}
+
 func TestSyncConfigUsersCreatesUpdatesAndRemovesConfigUsers(t *testing.T) {
 	userDB := newTestUserDatabase(t)
 	hash, err := auth.HashPassword("ConfigPass123")

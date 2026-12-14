@@ -34,6 +34,8 @@ func (udb *UserDatabase) SyncConfigUsers(users map[string]ConfigUser) error {
 	if err != nil {
 		return err
 	}
+	udb.syncMu.Lock()
+	defer udb.syncMu.Unlock()
 	if _, err := db.Exec(configManagedUsersSchema); err != nil {
 		return fmt.Errorf("create config-managed users table: %w", err)
 	}
@@ -56,7 +58,22 @@ func (udb *UserDatabase) SyncConfigUsers(users map[string]ConfigUser) error {
 	}
 
 	var syncErrs []string
+	// Retain only placeholders generated here for current key-only users.
+	// Never trust an existing database hash as proof of disabled passwords.
+	next := make(map[string]string)
 	for name, user := range users {
+		if user.PasswordHash == "" {
+			user.PasswordHash = udb.keyOnlyHashes[name]
+			if user.PasswordHash == "" {
+				hash, err := unusablePasswordHash()
+				if err != nil {
+					syncErrs = append(syncErrs, fmt.Sprintf("%s: %v", name, err))
+					continue
+				}
+				user.PasswordHash = hash
+			}
+			next[name] = user.PasswordHash
+		}
 		if err := udb.syncConfigUser(name, user); err != nil {
 			syncErrs = append(syncErrs, fmt.Sprintf("%s: %v", name, err))
 			continue
@@ -65,6 +82,7 @@ func (udb *UserDatabase) SyncConfigUsers(users map[string]ConfigUser) error {
 			syncErrs = append(syncErrs, fmt.Sprintf("%s: mark config-managed: %v", name, err))
 		}
 	}
+	udb.keyOnlyHashes = next
 	for name := range managed {
 		if _, ok := users[name]; ok {
 			continue
@@ -88,31 +106,12 @@ func (udb *UserDatabase) syncConfigUser(name string, user ConfigUser) error {
 	if role == "" {
 		role = RoleReadOnly
 	}
-	_, getErr := udb.GetUser(name)
-	exists := getErr == nil
-	switch {
-	case !exists:
-		hash := user.PasswordHash
-		if hash == "" {
-			unusable, err := unusablePasswordHash()
-			if err != nil {
-				return err
-			}
-			hash = unusable
-		}
-		if err := udb.CreateUser(name, hash, role); err != nil {
+	current, getErr := udb.GetUser(name)
+	if getErr != nil {
+		if err := udb.CreateUser(name, user.PasswordHash, role); err != nil {
 			return err
 		}
-	case user.PasswordHash == "":
-		// Key-only user: replace any password the configuration set earlier.
-		unusable, err := unusablePasswordHash()
-		if err != nil {
-			return err
-		}
-		if err := udb.UpdateUser(name, unusable, role, true); err != nil {
-			return err
-		}
-	default:
+	} else if current.PasswordHash != user.PasswordHash || current.Role != role || !current.Enabled {
 		if err := udb.UpdateUser(name, user.PasswordHash, role, true); err != nil {
 			return err
 		}

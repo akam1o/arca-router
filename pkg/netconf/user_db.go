@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -37,10 +38,12 @@ const (
 
 // UserDatabase manages user authentication data
 type UserDatabase struct {
-	db          *sql.DB
-	path        string
-	log         *logger.Logger
-	auditLogger *audit.Logger // Optional: for audit trail to datastore
+	syncMu        sync.Mutex
+	keyOnlyHashes map[string]string
+	db            *sql.DB
+	path          string
+	log           *logger.Logger
+	auditLogger   *audit.Logger // Optional: for audit trail to datastore
 }
 
 // User represents a user account
