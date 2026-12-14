@@ -16,7 +16,9 @@ v0.16.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時�
 | BFD | `protocols bfd` | FRR bfdd | BFD |
 | VRRP | `protocols vrrp` | FRR vrrpd + macvlan | 切り替え・切り戻し |
 | VRF | `routing-instances` | 経路表の分離 | VRF |
-| MPLS | `protocols mpls` | VPP ポートでの有効化 | 有効化のみ |
+| IS-IS | `protocols isis` | FRR の IPv4 レベル 2 ポイントツーポイント・パッシブ設定、VPP LCP の OSI 転送 | — |
+| MPLS / LDP | `protocols mpls`, `protocols ldp` | IPv4 のラベル配布と Linux netlink 経由の VPP 中継転送 | 有効化のみ |
+| MP-BGP | `protocols bgp group … family` | VPNv4・VPNv6 専用 iBGP セッションと VRF のルートターゲット | — |
 | EVPN/VXLAN | `protocols evpn` | 静的 VXLAN、[動的 EVPN と Symmetric IRB](../vxlan-lab.ja.md) | — |
 | QoS | `class-of-service` | VPP 出力ポリシングと DSCP マーキング、`qdisc: true` の AF_PACKET で Linux HTB | — |
 | IPFIX | `forwarding-options ipfix` | IPv4・IPv6 の受信記録と `arca show top-talkers` による集計 | — |

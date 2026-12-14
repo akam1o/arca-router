@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -857,6 +858,27 @@ func (c *govppClient) DeleteInterfaceAddress(ctx context.Context, ifIndex uint32
 		return fmt.Errorf("delete interface address returned error code: %d", reply.Retval)
 	}
 
+	return nil
+}
+
+// EnsureISISPunt enables the bidirectional LCP cross-connect for IS-IS.
+// VPP 26.10 exposes a global registration, with no unregister operation.
+func (c *govppClient) EnsureISISPunt(ctx context.Context) error {
+	if c.conn == nil {
+		return fmt.Errorf("not connected to VPP")
+	}
+	const isis = 0x83
+	svc := lcp.NewServiceClient(c.conn)
+	current, err := svc.LcpOsiProtoGet(ctx, &lcp.LcpOsiProtoGet{})
+	if err != nil {
+		return fmt.Errorf("read LCP OSI protocols: %w", err)
+	}
+	if slices.Contains(current.OsiProtos, byte(isis)) {
+		return nil
+	}
+	if _, err := svc.LcpOsiProtoEnable(ctx, &lcp.LcpOsiProtoEnable{OsiProto: isis}); err != nil {
+		return fmt.Errorf("enable LCP IS-IS forwarding: %w", err)
+	}
 	return nil
 }
 

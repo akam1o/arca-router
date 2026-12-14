@@ -11,6 +11,7 @@ import (
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
+	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/device"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
@@ -576,6 +577,32 @@ func TestInitRecordsRedactedLCPReconciliationError(t *testing.T) {
 		t.Fatalf("LCPReconciliationStatus().LastError = %q, want redacted reconciliation error", status.LastError)
 	}
 	assertVPPStatusErrorRedacted(t, status.LastError)
+}
+
+func TestISISRequiresLCPPuntOnlyWhenEnabling(t *testing.T) {
+	ctx := t.Context()
+	client := pkgvpp.NewMockClient()
+	plugin := NewVPPPlugin(client, &device.HardwareConfig{}, testLogger())
+	if err := plugin.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := plugin.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	before := model.NewRouterConfig()
+	after := before.Clone()
+	after.Protocols = &model.ProtocolsConfig{ISIS: &config.ISISConfig{
+		NET: "49.0001.0000.0000.0001.00", Interfaces: []string{"ge-0/0/0"},
+	}}
+	client.EnsureISISPuntError = errors.New("OSI handler unavailable")
+	if err := plugin.ApplyChanges(ctx, engine.ComputeDiff(before, after)); !errors.Is(err, client.EnsureISISPuntError) {
+		t.Fatalf("IS-IS must fail without a working LCP punt: %v", err)
+	}
+	if err := plugin.ApplyChanges(ctx, engine.ComputeDiff(after, before)); err != nil {
+		t.Fatalf("removal should not require OSI registration: %v", err)
+	}
 }
 
 func TestValidateChangesAllowsMPLSConfig(t *testing.T) {

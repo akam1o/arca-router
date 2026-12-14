@@ -20,6 +20,27 @@ set routing-instances BLUE interface ge-0/0/1
 
 Check the BLUE membership with `arca show routing-instances` and compare the VRF and default tables before testing reachability.
 
+### Dedicated VPN peers
+
+Use a separate iBGP group for VPNv4 and VPNv6. The example assumes
+that the local AS is 65000 and the core can reach both IPv4 transport
+addresses. Enable only the families required by the remote PE.
+
+```text
+set protocols bgp group CORE type internal
+set protocols bgp group CORE family inet-vpn unicast
+set protocols bgp group CORE family inet6-vpn unicast
+set protocols bgp group CORE neighbor 192.0.2.3 peer-as 65000
+set protocols bgp group CORE neighbor 192.0.2.3 local-address 192.0.2.1
+```
+
+These peers exchange VPN routes only. Use `vrf-target import` and
+`vrf-target export` to control membership. Use a different route
+distinguisher per PE and VRF. Enabling a VPN family originates the
+configured member subnets of VRFs with export targets for that family.
+Review all export targets before committing. Check `show bgp ipv4 vpn`
+and `show bgp ipv6 vpn` in `vtysh` on both PEs.
+
 ## MPLS
 
 ```text
@@ -35,6 +56,12 @@ maintenance window. Check `sudo vtysh -c 'show daemons'` before committing.
 Use a unique NET and transport address on each router. This example uses
 an IPv4 level-2 point-to-point core link and advertises a separate local
 /32 passively, without forming an adjacency on that port.
+
+Enable `linux_cp_plugin.so`, `linux_nl_plugin.so` and `lcp-sync` in
+VPP. When IS-IS is configured, arca registers OSI protocol `0x83` with
+LCP to pass IS-IS frames between VPP and Linux. VPP 26.10 keeps this
+global registration until VPP restarts. Removing the IS-IS configuration
+stops the adjacencies. Match the link MTUs on both ends.
 
 ```text
 set interfaces ge-0/0/0 unit 0 family inet address 10.0.12.1/30

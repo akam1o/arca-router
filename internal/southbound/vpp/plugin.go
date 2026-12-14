@@ -400,6 +400,11 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	}
 
 	// 3. Apply MPLS forwarding state before interfaces are removed.
+	if diff.ISISChanged && diff.NewConfig != nil && diff.NewConfig.Protocols != nil && diff.NewConfig.Protocols.ISIS != nil {
+		if err := p.client.EnsureISISPunt(ctx); err != nil {
+			return p.rollbackApplyError(ctx, fmt.Errorf("prepare IS-IS control plane: %w", err), rollbackOps)
+		}
+	}
 	if diff.MPLSChanged {
 		if err := p.applyMPLSChanges(ctx, diff.OldMPLS, diff.NewMPLS, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("update MPLS interfaces: %w", err), rollbackOps)

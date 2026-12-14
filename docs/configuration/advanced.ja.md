@@ -20,6 +20,20 @@ set routing-instances BLUE interface ge-0/0/1
 
 `arca show routing-instances` で BLUE の所属を確認し、VRF とデフォルトの経路表を比較してから疎通を試します。
 
+### VPN 専用ピア
+
+VPNv4・VPNv6 用に独立した iBGP グループを作成します。次の例では自 AS を 65000 とし、両端の IPv4 トランスポートアドレスにコア網から到達できることを前提とします。対向 PE で必要なアドレスファミリーだけを有効にしてください。
+
+```text
+set protocols bgp group CORE type internal
+set protocols bgp group CORE family inet-vpn unicast
+set protocols bgp group CORE family inet6-vpn unicast
+set protocols bgp group CORE neighbor 192.0.2.3 peer-as 65000
+set protocols bgp group CORE neighbor 192.0.2.3 local-address 192.0.2.1
+```
+
+このピアでは VPN 経路だけを交換します。経路の受け渡しは `vrf-target import` と `vrf-target export` で制御し、RD は PE・VRF ごとに異なる値を使います。VPN ファミリーを有効にすると、エクスポート先を指定した各 VRF で、そのファミリーの所属インターフェースに設定済みのサブネットを広告します。コミット前に全 VRF のエクスポート先を確認してください。両端の PE で `vtysh` の `show bgp ipv4 vpn` と `show bgp ipv6 vpn` を確認します。
+
 ## MPLS
 
 ```text
@@ -31,6 +45,8 @@ set protocols mpls interface ge-0/0/0
 ### IS-IS と LDP
 
 `/etc/frr/daemons` で `isisd` と `ldpd` を有効にし、メンテナンス時に FRR を再起動します。コミット前に `sudo vtysh -c 'show daemons'` で起動を確認してください。NET とトランスポートアドレスはルーターごとに変えます。次の例では IPv4 のレベル 2 ポイントツーポイント回線で隣接関係を確立し、別ポートの /32 は隣接関係を作らずに広告します。
+
+VPP で `linux_cp_plugin.so`、`linux_nl_plugin.so` と `lcp-sync` を有効にしてください。IS-IS を設定すると、arca は VPP と Linux の間で IS-IS フレームを渡すために OSI プロトコル `0x83` を LCP に登録します。IS-IS 設定を削除すると隣接関係は解消されますが、VPP 26.10 ではこの共通の登録は VPP 再起動まで残ります。回線の両端で MTU を合わせてください。
 
 ```text
 set interfaces ge-0/0/0 unit 0 family inet address 10.0.12.1/30

@@ -4,9 +4,16 @@ import grp
 import json
 import os
 from pathlib import Path
+import re
 import subprocess as sp
 import sys
 import time
+
+vpp_transit = os.getenv("ARCA_CORE_VPP") == "1"
+vpn = os.getenv("ARCA_CORE_VPN") == "1"
+vpp_pe = os.getenv("ARCA_CORE_PE") == "1"
+if vpp_pe and not (vpn and vpp_transit):
+    sys.exit("ARCA_CORE_PE requires both ARCA_CORE_VPP and ARCA_CORE_VPN")
 
 
 def run(*args):
@@ -19,6 +26,26 @@ def wait_for(check, what, timeout=45):
         if time.monotonic() >= deadline:
             raise TimeoutError(what)
         time.sleep(0.25)
+
+
+def start_vpp(index):
+    for path in ("/dev/shm", "/tmp", "/run/vpp"):
+        run("mount", "-t", "tmpfs", "tmpfs", path)
+    run("mount", "-t", "sysfs", "sysfs", "/sys")
+    conf = Path("/run/vpp/startup.conf")
+    conf.write_text("""unix { nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }
+api-segment { prefix corelab }
+socksvr { socket-name /run/vpp/api.sock }
+statseg { socket-name /run/vpp/stats.sock }
+buffers { buffers-per-numa 4096 page-size 4K }
+plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } }
+linux-cp { lcp-sync }
+""")
+    vpp = sp.Popen(["vpp", "-c", conf], stdin=sp.DEVNULL, stdout=sys.stderr)
+    wait_for(lambda: Path("/run/vpp/api.sock").exists(), "VPP API", 10)
+    sp.run([sys.argv[1], "-test.run", "^TestCoreLab$"], check=True, stdout=sys.stderr,
+           env=dict(os.environ, ARCA_CORE_SETUP="1", ARCA_CORE_ID=str(index+1)), timeout=25)
+    return vpp
 
 
 def router():
@@ -35,9 +62,17 @@ def router():
     run("ip", "link", "set", "lo", "up")
     run("sysctl", "-qw", "net.ipv4.ip_forward=1", "net.mpls.platform_labels=100000")
     print("ready", flush=True)
-    Path("/etc/frr/frr.conf").write_text(json.loads(input()))
+    index, config = json.loads(input())
+    Path("/etc/frr/frr.conf").write_text(config)
     daemons = []
-    for name in ("zebra", "isisd", "ldpd"):
+    if vpp_pe or (vpp_transit and index == 1):
+        daemons.append(start_vpp(index))
+        run("sysctl", "-qw", "net.ipv4.ip_forward=0")
+    services = ["zebra", "isisd", "ldpd"]
+    if vpn and index != 1:
+        services.append("bgpd")
+        run("sysctl", "-qw", f"net.ipv6.conf.all.forwarding={int(not vpp_pe)}", "net.ipv4.tcp_l3mdev_accept=1")
+    for name in services:
         daemons.append(sp.Popen(["/usr/lib/frr/" + name, "-P", "0", "-f", "/dev/null"],
                                 stdin=sp.DEVNULL, stdout=sys.stderr))
         wait_for(lambda: Path(f"/run/frr/{name}.vty").exists(), name, 5)
@@ -56,10 +91,10 @@ if os.getpid() != 1:
     sys.exit("use TestCoreLab")
 configs = json.load(sys.stdin)
 run("mount", "-t", "tmpfs", "tmpfs", "/run")
-for directory in ("frr", "arca-core-private"):
+for directory in ("frr", "vpp", "arca-core-private"):
     Path("/run", directory).mkdir()
 nodes = [sp.Popen(["unshare", "--net", "--mount", "--propagation", "private",
-                   sys.executable, __file__, "--router"], text=True, stdin=sp.PIPE,
+                   sys.executable, __file__, sys.argv[1], "--router"], text=True, stdin=sp.PIPE,
                   stdout=sp.PIPE) for _ in configs]
 
 
@@ -71,38 +106,157 @@ def show(i, command):
     return ns(i, "vtysh", "-c", "show " + command)
 
 
+customers = {}
+
+
+def customer(i, tenant, *args):
+    return run("nsenter", "-t", str(customers[i, tenant].pid), "-n", *args)
+
+
+def add_customer(i, tenant, vrf):
+    proc = sp.Popen(["unshare", "-n", "cat"], stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+    print("ready", file=proc.stdin, flush=True)
+    assert proc.stdout.readline().strip() == "ready"
+    customers[i, tenant] = proc
+    name = f"wire{tenant+3}" if vpp_pe else f"ge0-0-{tenant+3}"
+    ns(i, "ip", "link", "add", vrf, "type", "vrf", "table", str((i+1)*100+tenant))
+    ns(i, "ip", "link", "set", vrf, "up")
+    ns(i, "ip", "link", "add", name, "type", "veth", "peer", "name", "ce")
+    ns(i, "ip", "link", "set", "ce", "netns", str(proc.pid))
+    if not vpp_pe:
+        ns(i, "ip", "link", "set", name, "master", vrf)
+    ns(i, "ip", "link", "set", name, "up")
+    customer(i, tenant, "ip", "link", "set", "ce", "up")
+    ttl = 64 + 64*tenant
+    customer(i, tenant, "sysctl", "-qw", f"net.ipv4.ip_default_ttl={ttl}", f"net.ipv6.conf.ce.hop_limit={ttl}")
+    for base, mask in ((f"10.100.{i+1}.", "/24"), (f"2001:db8:{i+1}::", "/64")):
+        opts = ["nodad"] if ":" in base else []
+        if not vpp_pe:
+            ns(i, "ip", "addr", "add", base+"1"+mask, "dev", name, *opts)
+        customer(i, tenant, "ip", "addr", "add", base+"2"+mask, "dev", "ce", *opts)
+        customer(i, tenant, "ip", "route", "add", "default", "via", base+"1")
+
+
+def verify_vpn():
+    for i in (0, 2):
+        for vrf in ("BLUE", "RED"):
+            for family, prefix in (("ip", f"10.100.{3-i}.0/24"), ("ipv6", f"2001:db8:{3-i}::/64")):
+                wait_for(lambda: prefix in show(i, f"{family} route vrf {vrf} bgp"), f"{vrf} {prefix}", 75)
+    for i in (0, 2):
+        for tenant in (0, 1):
+            for addr in (f"10.100.{3-i}.2", f"2001:db8:{3-i}::2"):
+                replies = customer(i, tenant, "ping", "-c3", "-W1", addr)
+                assert "3 received" in replies, replies
+                # Identical addresses: distinguish the responding customer by
+                # its independently configured initial TTL / hop limit.
+                ttls = [int(t) for t in re.findall(r"ttl=(\d+)", replies)]
+                assert len(ttls) == 3 and all(60+64*tenant <= t <= 64+64*tenant for t in ttls), replies
+                print("PASS VRF", i, tenant, addr, ttls)
+
+
+def labels():
+    result = []
+    for src, dst in ((0, 2), (2, 0)):
+        route = ns(src, "ip", "route", "show", f"192.0.2.{dst+1}")
+        match = re.search(r"encap mpls\s+(\d+)", route)
+        if not match:
+            return []
+        result.append(int(match[1]))
+    return result
+
+
+def transit_counts():
+    fib = ns(1, "vppctl", "-s", "/run/vpp/cli", "show", "mpls", "fib")
+    return {int(label): int(packets) for label, packets in re.findall(
+        r"(?m)^(\d+):eos/[^\n]*\n(?:[ \t]+[^\n]*\n)*?[ \t]+[^\n]*proto:mpls[^\n]*to:\[(\d+):", fib)}
+
+
+def check_forwarding():
+    start = time.monotonic()
+    # LDP may back off while IS-IS is still restoring transport reachability.
+    wait_for(labels, "LDP label push in both directions", 135)
+    stack = labels()
+    print("LDP labels", stack)
+    if vpp_transit:
+        wait_for(lambda: set(stack) <= transit_counts().keys(), "VPP MPLS FIB convergence")
+        before = transit_counts()
+        print("Label convergence in seconds", round(time.monotonic() - start, 2))
+    for src, dst in ((0, 2), (2, 0)):
+        target = f"192.0.2.{dst+1}"
+        replies = ns(src, "ping", "-I", f"192.0.2.{src+1}", "-c3", "-W1", target)
+        assert "3 received" in replies, replies
+        print(replies)
+    if vpp_transit:
+        after = transit_counts()
+        assert all(after[label] - before[label] >= 6 for label in stack), (before, after)
+        print("PASS VPP MPLS packet counters", before, after)
+    return stack
+
+
 for i, node in enumerate(nodes):
     assert node.stdout.readline().strip() == "ready"
-    ns(i, "ip", "link", "add", "ge0-0-2", "type", "dummy")
-    ns(i, "ip", "addr", "add", f"192.0.2.{i+1}/32", "dev", "ge0-0-2")
-    ns(i, "ip", "link", "set", "ge0-0-2", "up")
+    if vpp_pe or (vpp_transit and i == 1):
+        ns(i, "ip", "link", "add", "wire2", "type", "dummy")
+        ns(i, "ip", "link", "set", "wire2", "up")
+    else:
+        ns(i, "ip", "link", "add", "ge0-0-2", "type", "dummy")
+        ns(i, "ip", "addr", "add", f"192.0.2.{i+1}/32", "dev", "ge0-0-2")
+        ns(i, "ip", "link", "set", "ge0-0-2", "up")
+    if vpn and i != 1:
+        for tenant, vrf in enumerate(("BLUE", "RED")):
+            add_customer(i, tenant, vrf)
 for link, subnet in enumerate((12, 23)):
     run("ip", "link", "add", "left", "type", "veth", "peer", "name", "right")
     for side, dev in enumerate(("left", "right")):
         i = link + side
         name = "ge0-0-1" if i == 1 and link == 1 else "ge0-0-0"
+        if vpp_pe or (vpp_transit and i == 1):
+            name = f"wire{link if i == 1 else 0}"
         run("ip", "link", "set", dev, "netns", str(nodes[i].pid))
         ns(i, "ip", "link", "set", dev, "name", name)
+        if vpp_transit:
+            # AF_PACKET sees veth packets before hardware checksum completion.
+            ns(i, "ethtool", "-K", name, "tx", "off")
+        if vpp_pe or (vpp_transit and i == 1):
+            ns(i, "ip", "link", "set", name, "up")
+            continue
         ns(i, "ip", "addr", "add", f"10.0.{subnet}.{side+1}/30", "dev", name)
         ns(i, "ip", "link", "set", name, "up")
         ns(i, "sysctl", "-qw", f"net.mpls.conf.{name}.input=1")
-for node, config in zip(nodes, configs):
-    print(json.dumps(config), file=node.stdin, flush=True)
+for i, (node, config) in enumerate(zip(nodes, configs)):
+    print(json.dumps([i, config]), file=node.stdin, flush=True)
 for node in nodes:
     assert node.stdout.readline().strip() == "configured"
 try:
     wait_for(lambda: "192.0.2.3/32" in show(0, "ip route isis") and
              "192.0.2.1/32" in show(2, "ip route isis"), "IS-IS convergence")
     print("PASS IS-IS reachability")
-    for src, dst in ((0, 2), (2, 0)):
-        target = f"192.0.2.{dst+1}"
-        wait_for(lambda: "encap mpls" in ns(src, "ip", "route", "show", target), "LDP label push")
-        print(ns(src, "ip", "route", "show", target))
-        replies = ns(src, "ping", "-I", f"192.0.2.{src+1}", "-c3", "-W1", target)
-        assert "3 received" in replies, replies
-        print(replies)
+    initial = check_forwarding()
+    if vpn:
+        verify_vpn()
+    if vpp_transit:
+        link_name = "wire0" if vpp_pe else "ge0-0-0"
+        ns(2, "ip", "link", "set", link_name, "down")
+        wait_for(lambda: "192.0.2.3/32" not in show(0, "ip route isis") and
+                 initial[0] not in transit_counts(), "withdrawal of remote path and label", 65)
+        print("PASS route and transit label withdrawal")
+        ns(2, "ip", "link", "set", link_name, "up")
+        check_forwarding()
+        if vpn:
+            verify_vpn()
+        print("PASS link recovery")
 finally:
+    if vpp_transit:
+        for command in ("show interface", "show lcp", "show errors", "show mpls fib", "show ip fib"):
+            print(ns(1, "vppctl", "-s", "/run/vpp/cli", *command.split()))
+        print(ns(1, "ip", "-br", "address"))
     for i in range(3):
-        for command in ("isis neighbor", "ip route isis", "mpls ldp neighbor", "mpls table"):
+        for command in ("isis neighbor", "ip route isis", "mpls ldp discovery", "mpls ldp neighbor", "mpls table"):
             print(i, command, show(i, command))
         print(ns(i, "ip", "-f", "mpls", "route"))
+        if vpn and i != 1:
+            if vpp_pe:
+                for command in ("show mpls fib", "show ip fib", "show ip6 fib", "show errors"):
+                    print(i, ns(i, "vppctl", "-s", "/run/vpp/cli", *command.split()))
+            for command in ("running-config", "bgp summary", "bgp ipv4 vpn", "bgp ipv6 vpn", "ip route vrf BLUE", "ipv6 route vrf BLUE"):
+                print(i, command, show(i, command))

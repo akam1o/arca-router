@@ -3,8 +3,10 @@ package frr_test
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/akam1o/arca-router/internal/model"
 	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/frr"
+	"github.com/akam1o/arca-router/pkg/vpp"
 )
 
 const core = `set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/30
@@ -71,6 +74,10 @@ func TestCoreLab(t *testing.T) {
 	if path == "" {
 		t.Skip("set ARCA_CORE_LAB to scripts/core-lab.py on a disposable Linux host")
 	}
+	if os.Getenv("ARCA_CORE_SETUP") == "1" {
+		setupCoreVPP(t)
+		return
+	}
 	var configs []string
 	for n, links := range [][]string{{"10.0.12.1/30"}, {"10.0.12.2/30", "10.0.23.1/30"}, {"10.0.23.2/30"}} {
 		var b strings.Builder
@@ -81,6 +88,9 @@ func TestCoreLab(t *testing.T) {
 			for _, protocol := range []string{"isis", "ldp", "mpls"} {
 				fmt.Fprintf(&b, "set protocols %s interface ge-0/0/%d\n", protocol, port)
 			}
+		}
+		if os.Getenv("ARCA_CORE_VPN") == "1" && n != 1 {
+			writeLabPE(&b, n+1)
 		}
 		cfg, err := config.NewParser(strings.NewReader(b.String())).Parse()
 		if err != nil {
@@ -103,12 +113,94 @@ func TestCoreLab(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), "unshare", "--net", "--mount", "--propagation", "private", "--pid", "--fork", "--kill-child", "--mount-proc", "python3", "-u", path)
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), "unshare", "--net", "--mount", "--propagation", "private", "--pid", "--fork", "--kill-child", "--mount-proc", "python3", "-u", path, bin)
 	cmd.Stdin = strings.NewReader(string(data))
 	out, err := cmd.CombinedOutput()
 	t.Log(string(out))
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func writeLabPE(b *strings.Builder, id int) {
+	fmt.Fprintf(b, `set routing-options autonomous-system 65000
+set routing-options router-id 192.0.2.%[1]d
+set protocols bgp group CORE type internal
+set protocols bgp group CORE family inet-vpn unicast
+set protocols bgp group CORE family inet6-vpn unicast
+set protocols bgp group CORE neighbor 192.0.2.%[2]d peer-as 65000
+set protocols bgp group CORE neighbor 192.0.2.%[2]d local-address 192.0.2.%[1]d
+`, id, 4-id)
+	for i, vrf := range []string{"BLUE", "RED"} {
+		fmt.Fprintf(b, `set interfaces ge-0/0/%[1]d unit 0 family inet address 10.100.%[2]d.1/24
+set interfaces ge-0/0/%[1]d unit 0 family inet6 address 2001:db8:%[2]d::1/64
+set routing-instances %[3]s instance-type vrf
+set routing-instances %[3]s route-distinguisher 65000:%[4]d
+set routing-instances %[3]s vrf-target target:65000:%[5]d
+set routing-instances %[3]s interface ge-0/0/%[1]d
+`, i+3, id, vrf, id*100+i, 100+i)
+	}
+}
+
+func setupCoreVPP(t *testing.T) {
+	if _, err := os.Stat("/run/arca-core-private"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := t.Context()
+	c := vpp.NewGovppClientWithOptions(vpp.GovppClientOptions{SocketPath: "/run/vpp/api.sock", StatsSocketPath: "/run/vpp/stats.sock"})
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(c.Connect(ctx))
+	defer func() { must(c.Close()) }()
+	must(c.EnsureISISPunt(ctx))
+	must(c.EnsureISISPunt(ctx))
+	id, err := strconv.Atoi(os.Getenv("ARCA_CORE_ID"))
+	must(err)
+	ports := [][]string{{"10.0.12.2/30"}, {"10.0.23.1/30"}, {"192.0.2.2/32"}}
+	if id != 2 {
+		uplink := map[int]string{1: "10.0.12.1/30", 3: "10.0.23.2/30"}[id]
+		access := []string{fmt.Sprintf("10.100.%d.1/24", id), fmt.Sprintf("2001:db8:%d::1/64", id)}
+		ports = [][]string{{uplink}, nil, {fmt.Sprintf("192.0.2.%d/32", id)}, access, access}
+	}
+	for port, addresses := range ports {
+		if addresses == nil {
+			continue
+		}
+		iface, err := c.CreateInterface(ctx, &vpp.CreateInterfaceRequest{
+			Type: vpp.InterfaceTypeAFPacket, DeviceInstance: fmt.Sprintf("wire%d", port),
+			Name: fmt.Sprintf("ge-0/0/%d", port), PCIAddress: fmt.Sprintf("0000:00:0%d.0", port+3),
+		})
+		must(err)
+		idx := iface.SwIfIndex
+		must(c.SetInterfaceUp(ctx, idx))
+		host := fmt.Sprintf("ge0-0-%d", port)
+		must(c.CreateLCPInterface(ctx, idx, host))
+		if port >= 3 {
+			vrf := []string{"BLUE", "RED"}[port-3]
+			table := uint32(id*100 + port - 3)
+			for _, ipv6 := range []bool{false, true} {
+				must(c.AddIPTable(ctx, vpp.IPTable{ID: table, Name: vrf, IsIPv6: ipv6}))
+				must(c.SetInterfaceTable(ctx, idx, table, ipv6))
+			}
+			must(exec.CommandContext(ctx, "ip", "link", "set", host, "master", vrf).Run())
+		}
+		for _, cidr := range addresses {
+			ip, prefix, err := net.ParseCIDR(cidr)
+			must(err)
+			prefix.IP = ip
+			must(c.SetInterfaceAddress(ctx, idx, prefix))
+		}
+		if port < 2 {
+			must(c.SetMPLSInterface(ctx, idx, true))
+		}
 	}
 }
 

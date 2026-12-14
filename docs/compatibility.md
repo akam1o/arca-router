@@ -93,6 +93,23 @@ go test -c -o ./core.test ./pkg/frr
 sudo env ARCA_CORE_LAB="$PWD/scripts/core-lab.py" ./core.test -test.run '^TestCoreLab$' -test.v
 ```
 
+With `ARCA_CORE_VPP=1`, the middle router used VPP `26.10.0-27~g69027bb09`
+instead of Linux forwarding. The Go client configured AF_PACKET and LCP,
+registered OSI protocol `0x83` twice to test idempotence and enabled MPLS
+on both transit interfaces. `linux_nl_plugin.so` imported the label routes.
+The lab checks both label entries before measuring traffic: a probe sent
+before VPP installed the entry was dropped in an earlier run.
+
+| Event | Observed result |
+| --- | --- |
+| Three echo requests each way | All six replies received. Both VPP end-of-stack label counters increased by six. |
+| Right-hand link disabled | The left router lost the remote /32 and VPP removed the corresponding label. |
+| Link restored | Both label paths were ready after 49.85 seconds. The same probes and counter checks passed again. |
+
+The measured time includes IS-IS and LDP recovery. It is a single
+observation, not a convergence guarantee. This run used Linux edge
+routers and `ethtool` to turn off veth TX checksum offload.
+
 ## NAT64 lab (v0.16 development)
 
 On Debian 13 with VPP `26.10.0-27~g69027bb09`, an IPv6-only client
