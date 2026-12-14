@@ -405,6 +405,7 @@ func writeProtocols(b *strings.Builder, pc *ProtocolConfig) {
 	writeOSPF(b, "ospf", pc.OSPF)
 	writeOSPF(b, "ospf3", pc.OSPF3)
 	writeCore(b, pc)
+	writeSegmentRouting(b, pc.SegmentRouting)
 	writeMPLS(b, pc.MPLS)
 	writeVRRP(b, pc.VRRP)
 }

@@ -19,6 +19,8 @@ func (p *Parser) parseProtocols(config *Config) error {
 	}
 
 	switch protocol {
+	case "segment-routing":
+		return p.parseSegmentRouting(config.Protocols)
 	case "isis", "ldp":
 		return p.parseCore(config.Protocols, protocol)
 	case "bfd":

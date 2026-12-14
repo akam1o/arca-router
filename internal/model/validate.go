@@ -52,6 +52,9 @@ func (c *RouterConfig) Validate() error {
 	if err := legacy.ValidateCore(); err != nil {
 		return err
 	}
+	if err := legacy.ValidateSegmentRouting(); err != nil {
+		return err
+	}
 	if err := legacy.ValidateFlowSpec(); err != nil {
 		return err
 	}

@@ -37,6 +37,9 @@ func (c *Config) Validate() error {
 	if err := c.ValidateCore(); err != nil {
 		return err
 	}
+	if err := c.ValidateSegmentRouting(); err != nil {
+		return err
+	}
 	if err := c.ValidateFlowSpec(); err != nil {
 		return err
 	}
