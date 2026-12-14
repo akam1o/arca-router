@@ -249,6 +249,9 @@ func (c *Config) ValidateEthernet() error {
 		}
 	}
 	if c.Protocols != nil && c.Protocols.EVPN != nil {
+		if err := c.validateEthernetSegments(); err != nil {
+			return err
+		}
 		for _, v := range c.Protocols.EVPN.VNIs {
 			if v == nil {
 				continue

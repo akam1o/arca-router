@@ -50,6 +50,43 @@ func TestEVPNConfigRoundTrip(t *testing.T) {
 	assertSetCommandRoundTrip(t, cfg)
 }
 
+func TestEVPNEthernetSegment(t *testing.T) {
+	const base = "set protocols evpn vni 10100 "
+	cfg := parseSetCommands(t,
+		"set routing-options autonomous-system 65000",
+		"set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24",
+		"set interfaces ge-0/0/1 ether-options 802.3ad ae0",
+		"set interfaces ae0 aggregated-ether-options lacp active",
+		base+"type l2", base+"bridge-domain TENANT", base+"source-interface ge-0/0/0",
+		base+"source-address 192.0.2.1", base+"access-interface ae0",
+		base+"esi 03:02:00:00:00:00:01:00:00:64", base+"redundancy-mode all-active", base+"df-preference 500",
+	)
+	v := cfg.Protocols.EVPN.VNIs[10100]
+	for _, mode := range []string{"all-active", "single-active"} {
+		v.RedundancyMode = mode
+		if err := cfg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		assertSetCommandRoundTrip(t, cfg)
+	}
+	for _, mutate := range []func(*EVPNVNI){
+		func(v *EVPNVNI) { v.ESI = "03:03:00:00:00:00:01:00:00:64" },
+		func(v *EVPNVNI) { v.ESI = "03:02:00:00:00:00:01:00:00:00" },
+		func(v *EVPNVNI) { v.ESI = "" },
+		func(v *EVPNVNI) { v.DFPreference = 65536 },
+		func(v *EVPNVNI) { v.RedundancyMode = "dual" },
+		func(v *EVPNVNI) { v.VLANID = 20 },
+		func(v *EVPNVNI) { v.AccessInterface = "" },
+	} {
+		bad := *v
+		mutate(&bad)
+		cfg.Protocols.EVPN.VNIs[10100] = &bad
+		if cfg.Validate() == nil {
+			t.Fatalf("accepted invalid segment %+v", bad)
+		}
+	}
+}
+
 func TestEVPNTrunkIsolation(t *testing.T) {
 	cfg := parseSetCommands(t,
 		"set routing-options autonomous-system 65000",
