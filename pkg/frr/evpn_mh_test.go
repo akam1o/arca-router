@@ -8,6 +8,32 @@ import (
 	"testing"
 )
 
+func TestLocalSegmentElection(t *testing.T) {
+	const esi = "03:02:00:00:00:00:01:00:00:64"
+	const data = `[{"esi":"` + esi + `","accessPort":"ara10100","flags":["local","remote","df","readyForBgp","bridgePort","operUp"],"vniCount":1,"dfPreference":500,"vteps":[{"vtep":"192.0.2.2"}]}]`
+	read := func(s string) (LocalSegment, error) { return localSegment([]byte(s), 10100, esi, 500) }
+	for _, tc := range []struct {
+		json   string
+		up, df bool
+	}{
+		{data, true, true},
+		{strings.Replace(data, `"df"`, `"nonDF"`, 1), true, false},
+		{strings.Replace(data, `,"operUp"`, "", 1), false, false},
+	} {
+		got, err := read(tc.json)
+		if err != nil || got.Up != tc.up || got.DF != tc.df || len(got.Peers) != 1 || got.Peers[0].String() != "192.0.2.2" {
+			t.Fatalf("segment %+v: %v", got, err)
+		}
+	}
+	for _, invalid := range []string{"[]", "null", strings.Replace(data, "ara10100", "ara10101", 1),
+		strings.Replace(data, "500", "400", 1), strings.Replace(data, "remote", "bypass", 1),
+		strings.Replace(data, "remote", "nonDF", 1), strings.Replace(data, "readyForBgp", "remote", 1)} {
+		if _, err := read(invalid); err == nil {
+			t.Errorf("accepted stale or unsafe election %s", invalid)
+		}
+	}
+}
+
 func TestEVPNMassWithdrawal(t *testing.T) {
 	const esi = "03:02:00:00:00:00:01:00:00:64"
 	const first = `{"vtep_ip":"192.0.2.1","flags":["ead-per-es","ead-per-evi"]}`

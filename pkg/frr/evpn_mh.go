@@ -1,13 +1,67 @@
 package frr
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"os/exec"
 	"slices"
 )
+
+// LocalSegment is zebra's election result for one managed access bond.
+type LocalSegment struct {
+	Up    bool
+	DF    bool
+	Peers []netip.Addr
+}
+
+func ReadLocalSegment(ctx context.Context, vni int, esi string, preference int) (LocalSegment, error) {
+	data, err := exec.CommandContext(ctx, "vtysh", "-d", "zebra", "-c", "show evpn es detail json").Output()
+	if err != nil {
+		return LocalSegment{}, fmt.Errorf("read EVPN segments: %w", err)
+	}
+	return localSegment(data, vni, esi, preference)
+}
+
+func localSegment(data []byte, vni int, esi string, preference int) (LocalSegment, error) {
+	var entries []struct {
+		ESI, AccessPort        string
+		VNICount, DFPreference int
+		Flags                  []string
+		Vteps                  []struct{ Vtep netip.Addr }
+	}
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return LocalSegment{}, fmt.Errorf("decode EVPN segments: %w", err)
+	}
+	var result LocalSegment
+	found := false
+	for _, e := range entries {
+		if e.ESI != esi {
+			continue
+		}
+		has := func(flag string) bool { return slices.Contains(e.Flags, flag) }
+		if found || e.AccessPort != fmt.Sprintf("ara%d", vni) || e.VNICount != 1 || e.DFPreference != preference ||
+			!has("local") || !has("bridgePort") || !has("readyForBgp") || has("bypass") || has("df") == has("nonDF") {
+			return LocalSegment{}, fmt.Errorf("inconsistent local segment %s on VNI %d", esi, vni)
+		}
+		found = true
+		result.Up = has("operUp")
+		result.DF = result.Up && has("df")
+		for _, peer := range e.Vteps {
+			if !peer.Vtep.Is4() || !peer.Vtep.IsGlobalUnicast() {
+				return LocalSegment{}, fmt.Errorf("invalid peer on segment %s", esi)
+			}
+			result.Peers = append(result.Peers, peer.Vtep)
+		}
+	}
+	if !found {
+		return LocalSegment{}, fmt.Errorf("missing local segment %s on VNI %d", esi, vni)
+	}
+	return result, nil
+}
 
 // A Type 2 MAC can outlive a failed PE's attachment. Require both Type 1
 // advertisements for this exact VNI as well as an imported IMET tunnel.
