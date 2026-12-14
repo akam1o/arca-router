@@ -57,3 +57,21 @@ commit comment "Restore known good configuration" and-quit
     - EL10: prepare the [patched RPMs](../setup-rhel10.md).
 3. Restart VPP and arca-routerd. Compare `arca show lcp`, `arca show routes`, neighbor state and end-to-end connectivity with the baseline.
 4. If package compatibility blocks startup, restore the previous matched package set and settings. Check datastore schema compatibility before starting an older daemon. A configuration rollback alone cannot change the VPP API version.
+
+## Rehearse a binary upgrade under traffic
+
+Use a disposable Debian 13 VM with VPP 26.10 (AF_PACKET and Linux CP), FRR 10.3, Python 3.13, OpenSSH, iproute2, iputils-ping, ethtool and util-linux. From the source tree, extract both verified DEBs outside `/tmp` and `/run`. Run one lab at a time.
+
+```bash
+lab=$(mktemp -d /var/tmp/arca-test.XXXXXXXX)
+dpkg-deb -x arca-router_0.19.0-1.debian13_amd64.deb "$lab/old"
+dpkg-deb -x arca-router_0.20.0-1.debian13_amd64.deb "$lab/new"
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/readiness-lab.py "$lab/old" --upgrade "$lab/new"
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/readiness-lab.py "$lab/new" --seconds 300
+```
+
+The first run keeps VPP and FRR running, checks the rollback archive, stops the daemon, copies its SQLite database and switches binaries. It then restores the previous database and binaries and verifies a fresh commit. `ready_ms` ends at the first successful configuration read, not the first forwarded packet. This tests binary and datastore compatibility; package scripts and systemd are outside the lab.
+
+The second run sends 1,200-byte ICMP payloads every 20 ms between two namespaces and changes an interface description every five seconds. Each cycle checks CLI, telemetry, NETCONF, Web/NMS and metrics, then reports daemon RSS, descriptors and sockets. Compare samples after warm-up. A short run cannot establish 24-hour stability. With v0.19 and v0.20, OpenSSH can exit 255 after `close-session`; the lab reports this separately and still requires all three NETCONF messages including the final OK.

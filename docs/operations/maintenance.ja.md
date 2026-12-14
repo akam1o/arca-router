@@ -57,3 +57,21 @@ commit comment "Restore known good configuration" and-quit
     - EL10：[パッチ適用済み RPM](../setup-rhel10.md) を準備します。
 3. VPP と arca-routerd を再起動し、`arca show lcp`、`arca show routes`、隣接状態、端点間の疎通を更新前と比較します。
 4. 互換性の問題で起動できない場合は、旧パッケージ一式と対応する設定に戻します。旧デーモン起動前に保存データのスキーマ互換性を確認します。設定の復元だけでは VPP API のバージョンは戻りません。
+
+## 通信中のバイナリ更新を予行する
+
+専用の Debian 13 VM に VPP 26.10（AF_PACKET、Linux CP）、FRR 10.3、Python 3.13、OpenSSH、iproute2、iputils-ping、ethtool、util-linux を用意します。ソースツリーから、検証済みの DEB を `/tmp` と `/run` の外に展開します。試験は直列で実行してください。
+
+```bash
+lab=$(mktemp -d /var/tmp/arca-test.XXXXXXXX)
+dpkg-deb -x arca-router_0.19.0-1.debian13_amd64.deb "$lab/old"
+dpkg-deb -x arca-router_0.20.0-1.debian13_amd64.deb "$lab/new"
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/readiness-lab.py "$lab/old" --upgrade "$lab/new"
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/readiness-lab.py "$lab/new" --seconds 300
+```
+
+最初の試験では VPP・FRR を稼働させたまま、履歴を確認し、デーモン停止後に SQLite を退避してバイナリを更新します。続いて旧 DB と旧バイナリに戻し、新規コミットを確認します。`ready_ms` は停止要求から設定を読み出せるまでの時間です。転送断の長さとは異なります。パッケージスクリプトや systemd の試験は別途必要です。
+
+次の試験では 2 つの名前空間の間で 1,200 バイトの ICMP ペイロードを 20 ms 間隔で送り、5 秒ごとにインターフェースの説明を更新します。毎回 CLI、テレメトリー、NETCONF、Web/NMS、メトリクスを確認し、デーモンの RSS・ファイル記述子数・ソケット数を記録します。起動直後を除いて推移を比較してください。短時間の結果だけでは 24 時間の安定性は判定できません。v0.19・v0.20 で `close-session` 後に OpenSSH が 255 で終了した場合は別途記録し、最後の OK を含む NETCONF メッセージ 3 件の受信を必須とします。
