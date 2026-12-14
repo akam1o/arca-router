@@ -6,6 +6,7 @@ import csv
 import gzip
 import json
 import math
+import re
 from pathlib import Path
 
 
@@ -51,6 +52,33 @@ def check_packets(directory, events):
     }
 
 
+def check_metrics(record, phase, node):
+    status = record["status"]
+    required = {
+        "arca_router_ha_configured": 1,
+        "arca_router_ha_converged": 1,
+        "arca_router_ha_vrrp_groups": 1,
+        "arca_router_ha_convergence_issues": 0,
+        "arca_router_frr_vrrp_observed_groups": 1,
+        "arca_router_frr_vrrp_error": 0,
+        "arca_router_vpp_lcp_pairs": 2,
+        "arca_router_vpp_lcp_inconsistencies": 0,
+        "arca_router_vpp_lcp_reconcile_error": 0,
+        "arca_router_config_sync_etcd_healthy": 1,
+        "arca_router_config_version": status["version"],
+    }
+    seen = set()
+    for line in record["metrics"].splitlines():
+        key, _, value = line.partition(" ")
+        if key not in required:
+            continue
+        if key in seen or value != str(required[key]):
+            raise ValueError(f"node {node} {phase}: invalid or duplicate {key}")
+        seen.add(key)
+    if missing := required.keys() - seen:
+        raise ValueError(f"node {node} {phase}: missing {sorted(missing)}")
+
+
 def check_window(records, events, phase, node, role):
     start, end = events[phase], events[phase + "_end"]
     last = start
@@ -63,22 +91,19 @@ def check_window(records, events, phase, node, role):
         status = record["status"]
         if not (
             last <= now <= last + 10
+            and (not count or last < now)
             and status["id"] == node
             and status["role"] == role
             and status["sync"]
+            and status["ha"]["configured"]
             and status["ha"]["converged"]
+            and status["ha"]["vrrp_groups"] == 1
+            and status["ha"]["issue_count"] == 0
             and status["version"] >= 3
             and status["revision"] > 0
         ):
             raise ValueError(f"invalid {phase} status or polling gap on node {node}")
-        metrics = set(record["metrics"].splitlines())
-        for expected in (
-            "arca_router_ha_converged 1",
-            "arca_router_config_sync_etcd_healthy 1",
-            f"arca_router_config_version {status['version']}",
-        ):
-            if expected not in metrics:
-                raise ValueError(f"node {node} {phase}: expected {expected}")
+        check_metrics(record, phase, node)
         # Local commit visibility can precede the etcd watch callback.
         # During outage the revision may advance while the version stays put.
         if version is not None and (
@@ -92,16 +117,17 @@ def check_window(records, events, phase, node, role):
         count += 1
     if count < 2 or end - last > 10:
         raise ValueError(f"incomplete {phase} evidence on node {node}")
-    return version, revision
+    return version, revision, count
 
 
-def report(directory):
+def report(directory, min_hold=0):
     events = json.loads((directory / "events.json").read_text())
     hold = events["hold_seconds"]
     old, new = events["failed_node"], events["survivor"]
     if not (
         {old, new} == {2, 3}
         and hold > 0
+        and hold >= min_hold
         and events["failure"] <= events["healthy"] <= events["outage"]
         and events["outage"] + hold <= events["outage_end"] <= events["rejoin"]
         and events["rejoin"] + hold <= events["rejoin_end"] <= events["withdrawn"]
@@ -112,6 +138,7 @@ def report(directory):
         raise ValueError("HA status recovery exceeded fifteen seconds")
     result = check_packets(directory, events)
     revisions = set()
+    samples = {}
     for phase, node, role, suffix in (
         ("outage", new, "master", ""),
         ("rejoin", new, "master", ""),
@@ -119,9 +146,11 @@ def report(directory):
     ):
         path = directory / f"node{node}{suffix}" / "metrics.jsonl.gz"
         with gzip.open(path, "rt", encoding="utf-8") as stream:
-            revisions.add(
-                check_window(map(json.loads, stream), events, phase, node, role)
+            version, revision, count = check_window(
+                map(json.loads, stream), events, phase, node, role
             )
+            revisions.add((version, revision))
+            samples[f"{phase}_node{node}"] = count
     if len(revisions) != 1:
         raise ValueError(
             "final configuration version or revision differs between windows or nodes"
@@ -133,14 +162,46 @@ def report(directory):
         hold_seconds=hold,
         version=version,
         revision=revision,
+        status_samples=samples,
     )
+
+
+def check_log(log, result):
+    expected = [
+        f"failover_ms {result['failover_ms']}",
+        f"status_ms {result['status_ms']}",
+        f"PASS HA {result['received']} received {result['missing']} missing",
+    ]
+    actual = [
+        line.strip()
+        for line in log
+        if re.match(r"^(failover_ms|status_ms|PASS HA)\b", line)
+    ]
+    if actual != expected:
+        raise ValueError(
+            f"console results differ from HA evidence: expected {expected}, got {actual}"
+        )
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--min-hold", type=int, default=0, help="minimum seconds per observation window"
+    )
+    parser.add_argument(
+        "--log",
+        type=Path,
+        help="compare timings and packet counts with the console log",
+    )
     args = parser.parse_args()
+    if args.min_hold < 0:
+        parser.error("--min-hold cannot be negative")
     try:
-        print(json.dumps(report(args.directory), indent=2))
+        result = report(args.directory, args.min_hold)
+        if args.log:
+            with args.log.open() as log:
+                check_log(log, result)
+        print(json.dumps(result, indent=2))
     except (OSError, EOFError, ValueError, KeyError) as exc:
         parser.error(str(exc))

@@ -379,8 +379,8 @@ ten minutes. The default of five seconds is a smoke test.
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/ha-lab.py "$lab/dev" --etcd /usr/bin/etcd --hold 600 \
-  --evidence-dir "$lab/ha-01"
-sudo python3 scripts/ha-report.py "$lab/ha-01"
+  --evidence-dir "$lab/ha-01" >"$lab/ha-01.log" 2>&1
+sudo python3 scripts/ha-report.py "$lab/ha-01" --min-hold 600 --log "$lab/ha-01.log"
 ```
 
 Choose a new directory outside the private mounts and save the console
@@ -391,11 +391,16 @@ compressed Prometheus scrapes paired with Web status. The returning node
 uses a separate `-rejoin` directory. The files are private to root; the
 offline report can also run on a copy readable by the operator.
 
-Compare the report with `PASS HA`. It recalculates the takeover gap,
+`--min-hold 600` requires at least ten minutes in each phase. `--log`
+compares the two recovery times and the `PASS HA` packet counts with the
+saved evidence. The report recalculates the takeover gap,
 rejects pauses of one second or more outside takeover and checks both
 observation windows for role, sync, configuration version and matching
-Prometheus values. Status samples more than ten seconds apart fail the
-report. The etcd watch may catch up just after the takeover commit; the
+Prometheus values. Each sample must show one observed VRRP group and two
+consistent LCP pairs. Missing or duplicate required metrics, repeated
+timestamps and polling gaps over ten seconds fail the report.
+`status_samples` counts the checks by node and phase.
+The etcd watch may catch up just after the takeover commit; the
 survivor's final revision must match both nodes after rejoin.
 
 The lab creates two isolated FRR/VPP routers with separate real addresses
