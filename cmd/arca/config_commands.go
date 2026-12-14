@@ -113,11 +113,6 @@ func archivedConfigurationBackupText(ctx context.Context, client showClient, rol
 	return archivedConfigurationText(ctx, client, rollbackNum)
 }
 
-func validateConfigurationText(text string) error {
-	_, err := parseValidatedConfiguration(text)
-	return err
-}
-
 func parseValidatedConfiguration(text string) (*model.RouterConfig, error) {
 	cfg, err := pkgconfig.NewParser(strings.NewReader(text)).Parse()
 	if err != nil {
@@ -134,10 +129,15 @@ func parseValidatedConfiguration(text string) (*model.RouterConfig, error) {
 }
 
 func validateRestorableConfigurationText(text string) error {
+	_, err := parseRestorableConfiguration(text)
+	return err
+}
+
+func parseRestorableConfiguration(text string) (*model.RouterConfig, error) {
 	if pkgconfig.ContainsRedactedSecretValue(text) {
-		return fmt.Errorf("redacted configuration text cannot be restored")
+		return nil, fmt.Errorf("redacted configuration text cannot be restored")
 	}
-	return validateConfigurationText(text)
+	return parseValidatedConfiguration(text)
 }
 
 func (sh *interactiveShell) cmdSet(ctx context.Context, args []string) error {

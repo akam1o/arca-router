@@ -112,6 +112,14 @@ started from v0.20.0 on the three platforms above. Ubuntu 24.04 and EL9
 also receive packages but are outside this validation matrix.
 
 For EL10 IPv6 output ACLs, use the [tested plugin configuration](../compatibility.md#ethernet-lab-v0140-candidate).
+
+`arca check upgrade` lists logical interfaces with IPv6 output filters
+in the running configuration. The same warning labels additional units
+from the latest validated rollback entry as `latest rollback archive`.
+Check older entries separately if you plan to restore one. On the EL10
+router, inspect `vppctl show features` under `ip6-punt`: ACL must precede
+policer, then redirect, with `error-punt` last in the standard profile.
+The CLI does not inspect the live VPP graph.
 Use the [physical NIC checklist](../physical-nic-lab.md) for IPFIX congestion and native traffic management.
 
 For the remaining full-day test, use one candidate build and one

@@ -1264,7 +1264,28 @@ set interfaces ge-0/0/1 unit 10 family inet6 filter output EDGE
 		} else if strings.Count(text, "ip6-punt-acl") != 1 ||
 			!strings.Contains(text, "IPv6 output ACL on ge-0/0/1.10, ge-0/0/2.0: for EL10") ||
 			!strings.Contains(text, "vppctl show features") ||
-			!strings.Contains(text, "ip6-punt-acl before ip6-punt-policer and error-punt last") {
+			!strings.Contains(text, "ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last") {
+			t.Fatal(text)
+		}
+	}
+	for _, tc := range []struct {
+		running, archive, want string
+	}{
+		{base, base + outputs, "latest rollback archive: ge-0/0/1.10, ge-0/0/2.0"},
+		{base + outputs, base + outputs, "ge-0/0/1.10, ge-0/0/2.0: for EL10"},
+		{base + "set interfaces ge-0/0/2 unit 0 family inet6 filter output EDGE\n", base + outputs, "ge-0/0/2.0; latest rollback archive: ge-0/0/1.10: for EL10"},
+	} {
+		client := &fakeInteractiveClient{
+			runningText:   tc.running,
+			history:       []grpcclient.CommitInfo{{CommitID: "latest"}},
+			commitDetails: map[string]grpcclient.CommitInfo{"latest": {ConfigText: tc.archive}},
+		}
+		lines, err := upgradePreflightLinesWithOptions(t.Context(), client, upgradePreflightOptions{Remote: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		text := strings.Join(lines, "\n")
+		if !strings.Contains(text, tc.want) || strings.Count(text, "ip6-punt-acl") != 1 {
 			t.Fatal(text)
 		}
 	}

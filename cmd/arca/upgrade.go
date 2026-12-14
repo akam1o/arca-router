@@ -45,6 +45,7 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 
 	lines := []string{"upgrade preflight:"}
 	warnings := 0
+	var runningACLs, archiveACLs []string
 	if strings.TrimSpace(runningText) == "" {
 		lines, warnings = appendUpgradePreflightWarning(lines, warnings, "running configuration is empty")
 	} else {
@@ -56,11 +57,7 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 			for _, requirement := range coreUpgradeRequirements(cfg) {
 				lines, warnings = appendUpgradePreflightWarning(lines, warnings, requirement)
 			}
-			if units := ipv6OutputFilterUnits(cfg); len(units) != 0 {
-				lines, warnings = appendUpgradePreflightWarning(lines, warnings,
-					"IPv6 output ACL on "+strings.Join(units, ", ")+": for EL10 use the default VPP plugin set with Linux CP and Linux NL enabled and vrrp_plugin.so disabled; "+
-						"reduced plugins crashed on 26.10.0-28~gfc97036. On the router, check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer and error-punt last")
-			}
+			runningACLs = ipv6OutputFilterUnits(cfg)
 			// The CLI can run remotely. Never infer the router's sysctls
 			// from the client host or assume which driver backs the port.
 			if cfg.Protocols != nil && cfg.Protocols.VRRP != nil {
@@ -88,11 +85,28 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 		lines, warnings = appendUpgradePreflightWarning(lines, warnings, "latest rollback archive has no config text")
 	} else {
 		lines = append(lines, fmt.Sprintf("  rollback archive: latest commit %s available", shortCommitID(rollbackCommitID)))
-		if err := validateRestorableConfigurationText(rollbackConfigText); err != nil {
+		if cfg, err := parseRestorableConfiguration(rollbackConfigText); err != nil {
 			lines, warnings = appendUpgradePreflightWarning(lines, warnings, "latest rollback archive validation failed: "+err.Error())
 		} else {
 			lines = append(lines, "  rollback archive validation: ok")
+			archiveACLs = ipv6OutputFilterUnits(cfg)
 		}
+	}
+	if len(runningACLs) > 0 || len(archiveACLs) > 0 {
+		var targets []string
+		if len(runningACLs) > 0 {
+			targets = append(targets, strings.Join(runningACLs, ", "))
+		}
+		archiveACLs = slices.DeleteFunc(archiveACLs, func(unit string) bool {
+			_, found := slices.BinarySearch(runningACLs, unit)
+			return found
+		})
+		if len(archiveACLs) > 0 {
+			targets = append(targets, "latest rollback archive: "+strings.Join(archiveACLs, ", "))
+		}
+		lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+			"IPv6 output ACL on "+strings.Join(targets, "; ")+": for EL10 use the default VPP plugin set with Linux CP and Linux NL enabled and vrrp_plugin.so disabled; "+
+				"reduced plugins crashed on 26.10.0-28~gfc97036. On the router, check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last")
 	}
 
 	catalog, err := client.GetTelemetryCatalog(ctx)

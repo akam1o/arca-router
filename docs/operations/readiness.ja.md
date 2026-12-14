@@ -80,6 +80,8 @@ Debian 13 と AlmaLinux では Netlink ソケットエラーの記録はあり�
 の更新元は上記 3 OS とも v0.20.0 です。Ubuntu 24.04 と EL9 にもパッケージを配布しますが、この表の検証対象外です。
 
 EL10 の IPv6 出力 ACL には[検証済みのプラグイン構成](../compatibility.md#ethernet-lab-v0140-candidate)を使います。
+
+`arca check upgrade` は稼働設定で IPv6 出力フィルターを使う論理インターフェースを列挙します。検証に合格した最新の復元用設定にだけ含まれる対象は、同じ警告内で `latest rollback archive` として区別します。さらに古い設定を復元する場合は別途確認してください。CLI は VPP の実際の登録順を検査しません。EL10 ルーターで `vppctl show features` を実行し、標準構成の `ip6-punt` で ACL、policer、redirect の順に並び、末尾が `error-punt` であることを確認します。
 IPFIX 輻輳とネイティブのトラフィック管理は[物理 NIC チェックリスト](../physical-nic-lab.md)を参照してください。
 
 残る 24 時間試験では、同じ候補ビルドを使い、
