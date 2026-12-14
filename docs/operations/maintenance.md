@@ -10,6 +10,11 @@ The packaged service reads `/etc/arca-router/hardware.yaml` for port mapping. It
 
 Run `arca` from the shell, then enter these commands interactively. Stop if the diff includes unexpected changes or validation fails.
 
+Use the arrow keys to recall commands within this session. Older versions
+saved commands in `/tmp/.arca-history`, which may contain sensitive values.
+Review that file separately during an upgrade. The CLI no longer reads or
+writes it. The router's commit history remains available across sessions.
+
 ```text
 configure
 set interfaces ge-0/0/0 description "Lab uplink"

@@ -125,9 +125,10 @@ func runInteractive(ctx context.Context, f *cliFlags) int {
 	}
 
 	completer := createCompleter()
+	// Configuration commands can include secrets. Keep readline history
+	// in this session only, even when several users share the CLI host.
 	rl, err := readline.NewEx(&readline.Config{
 		Prompt:              sh.buildPrompt(),
-		HistoryFile:         "/tmp/.arca-history",
 		AutoComplete:        completer,
 		InterruptPrompt:     "^C",
 		EOFPrompt:           "exit",
