@@ -3,6 +3,7 @@
 
 import argparse
 import gzip
+import itertools
 import json
 import math
 import re
@@ -82,6 +83,41 @@ def verify_scrapes(directory, samples, passed, duration, traffic):
     }
 
 
+def verify_resources(samples, result):
+    # The lab's final summary uses equal sample counts and includes stale
+    # heap readings. Check it independently of the time-based quarters.
+    window = len(samples) // 4
+    if len(samples) < 12 or result["window"] != window:
+        raise ValueError("invalid resource summary window")
+    peaks = {}
+    for key in (
+        "rss_kib",
+        "fds",
+        "sockets",
+        "goroutines",
+        "heap_live_bytes",
+        "gc_cycles_total",
+        "sqlite_bytes",
+    ):
+        if (
+            key == "sqlite_bytes"
+            and key not in result
+            and not any(key in row for row in samples)
+        ):
+            continue
+        values = [row[key] for row in samples]
+        if any(type(value) is not int or value < 0 for value in values):
+            raise ValueError(f"invalid {key} sample")
+        peaks[key] = max(values)
+        if result[key] != {
+            "peak": peaks[key],
+            "second_quarter_median": statistics.median(values[window : 2 * window]),
+            "last_quarter_median": statistics.median(values[-window:]),
+        }:
+            raise ValueError(f"{key} differs from final report")
+    return peaks
+
+
 def summarize(lines, partial, evidence=None, min_seconds=0):
     samples = []
     collections = []
@@ -94,7 +130,7 @@ def summarize(lines, partial, evidence=None, min_seconds=0):
             row = json.loads(line)
             if not math.isfinite(row["elapsed"]) or row["elapsed"] <= 0:
                 raise ValueError("invalid elapsed time")
-            if row["cycle"] != len(samples) + 1 or result is not None:
+            if row["cycle"] != len(samples) + 1 or result is not None or traffic:
                 raise ValueError("missing or out-of-order cycle")
             if samples:
                 prev = samples[-1]
@@ -108,7 +144,6 @@ def summarize(lines, partial, evidence=None, min_seconds=0):
                 if row["gc_cycles_total"] > prev["gc_cycles_total"]:
                     collections.append((row["elapsed"], row["heap_live_bytes"]))
             samples.append(row)
-            traffic = rtt = None
         elif samples and re.match(r"\d+ packets transmitted,", line):
             match = re.match(
                 r"(\d+) packets transmitted, (\d+) received, 0% packet loss,", line
@@ -141,8 +176,12 @@ def summarize(lines, partial, evidence=None, min_seconds=0):
     duration = result["churn_seconds"] if result else samples[-1]["elapsed"]
     if not math.isfinite(duration) or duration < samples[-1]["elapsed"]:
         raise ValueError("invalid duration or shorter than last sample")
+    times = [0, *(row["elapsed"] for row in samples), duration]
+    max_gap = round(max(b - a for a, b in itertools.pairwise(times)), 3)
     if min_seconds and (
         not passed
+        or not rtt
+        or max_gap > 10
         or duration < min_seconds
         or samples[-1]["elapsed"] < min_seconds - 5
         or traffic[0] < (min_seconds + 2) * 50
@@ -166,10 +205,13 @@ def summarize(lines, partial, evidence=None, min_seconds=0):
         "complete": passed,
         "seconds": duration,
         "cycles": len(samples),
+        "max_sample_gap_seconds": max_gap,
         "received": traffic[1] if traffic else None,
         "rtt_ms": rtt,
         "quarters": quarters,
     }
+    if result:
+        report["peaks"] = verify_resources(samples, result)
     for key in ("commit_ms", "management_ms"):
         if any(key in row for row in samples) or (result and key in result):
             values = sorted(row[key] for row in samples)

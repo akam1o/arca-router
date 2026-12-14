@@ -268,12 +268,29 @@ duplicate ICMP replies and errors, extracts the ping RTT summary in ms,
 and recomputes commit and management percentiles when timings are present.
 They must match the lab's final report.
 
+With `--min-seconds`, the RTT summary is required and the longest gap
+between samples, including the start and end boundaries, must not exceed
+ten seconds (two sampling intervals). `peaks` and the lab's count-based
+quarter medians are recomputed from the log. The separate `quarters`
+comparison uses elapsed time and excludes stale heap readings.
+
 On Debian 13, a 30-minute run of `97cc416` completed 360 commits with
 `/interfaces` telemetry and 90,100/90,100 ICMP replies (mean RTT 17.799 ms,
 maximum 24.354 ms). Median descriptors and sockets were 20 and 5 in every
 quarter. Median RSS rose from 43,496 KiB in the second quarter to 59,192 KiB
 in the last, with a peak of 119,416 KiB. This run does not establish a
 long-term memory plateau.
+
+#### Four-hour configuration churn
+
+Debian 12 (`4be93d7`) completed 2,880 commits in 14,400 seconds.
+All 720,100 ICMP probes received replies (mean/maximum RTT 17.020/25.233 ms).
+The longest sample gap was 5.052 s. RSS peaked at 120,612 KiB. Median
+RSS moved from 67,960 to 68,252 KiB between the second and last hours;
+median live heap moved from 3,009,704 to 3,015,896 bytes (210 and 207
+fresh samples). Median descriptors went from 22 to 20, while sockets and
+goroutines stayed at 5 and 46. This run predates per-cycle management
+version records and does not cover the 24-hour leak check.
 
 ### Measure recovery
 
