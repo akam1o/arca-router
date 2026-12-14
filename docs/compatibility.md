@@ -612,7 +612,11 @@ tests a cold FRR and VPP upgrade with overlapping dual-stack tenants.
 The [four-hour churn tests](operations/maintenance.md#four-hour-configuration-churn)
 on Debian 12, Debian 13 and AlmaLinux 10.3 each completed 2,880 commits without
 ICMP loss during churn. The results cover the listed builds and topologies
-only. The 24-hour resource check is still open.
+only. Separate [90-minute management tests](operations/readiness.md)
+verified both binaries from the extracted `7696e49` packages and matched
+3,240 commit versions across telemetry, Web, NMS and Prometheus with
+810,300/810,300 ICMP replies across the three platforms.
+The 24-hour resource check is still open.
 
 ## Deferred Gates
 

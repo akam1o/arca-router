@@ -39,11 +39,15 @@ runs checked NETCONF replies before per-commit descriptions were recorded
 | Platform | RTT avg / max (ms) | Commit / management p99 (ms) | Longest sample gap (s) | RSS (KiB) | Live heap (bytes) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Debian 12 | 17.237 / 24.864 | 7.838 / 161.512 | 5.061 | 68,300 → 68,544 | 2,978,288 → 2,993,520 |
+| Debian 13 | 17.883 / 24.527 | 6.956 / 165.363 | 5.073 | 61,992 → 64,296 | 3,022,184 → 3,016,712 |
 | AlmaLinux 10.3 | 4.121 / 6.411 | 5.485 / 153.522 | 5.057 | 63,364 → 64,064 | 3,039,872 → 3,039,424 |
 
 Arrows compare medians in the second and final 22.5-minute windows.
 Only samples following a new GC contribute to live heap. Median descriptor,
 socket and goroutine counts stayed at 20, 5 and 46 respectively.
+Debian 13 had the largest increase in median RSS (2,304 KiB) while
+median live heap fell by 5,472 bytes. Track these separately in the
+full-day test.
 
 ## Upgrade decision
 
