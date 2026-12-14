@@ -60,13 +60,29 @@ daemon hashes against the extracted package.
 | Platform | Routerd / FRR / VPP ready (ms) | VPP gap (ms) / lost | Management p99 (ms) | Add / withdraw (ms) |
 | --- | ---: | ---: | ---: | ---: |
 | Debian 12 | 503 / 90 / 1,445 | 1,416.05 / 58 | 178.814 | 9,544 / 5,469 |
+| Debian 13 | 352 / 185 / 1,024 | 1,072.12 / 44 | 150.177 | 13,587 / 4,639 |
 | AlmaLinux 10.3 | 297 / 173 / 1,101 | 1,135.03 / 53 | 146.881 | 13,173 / 4,805 |
 
 On Debian 12, VPP logged a Netlink socket error between the add and
 withdrawal summaries. The withdrawal commit took 3,686 ms. Both tables
 passed verification at 5,469 ms, with both CE neighbors still pinned.
-The AlmaLinux run logged no Netlink socket error. Both platforms retained
+Debian 13 and AlmaLinux logged no Netlink socket error. All three platforms retained
 the two history entries and cleared one lock and one candidate at startup.
+
+## Package rollback with an online SQLite backup
+
+Each KVM guest upgraded from v0.20.0 to `73daaf8` (`1.0.0~dev`), then
+returned to v0.20.0 and its database. Before restarting the old daemon,
+`backup-sqlite.py --verify` matched the restored database to the SHA256,
+schema 2 and commit ID recorded while the old daemon was running.
+The first commit after rollback returned version 3 after the upgraded
+database had reached version 5. SELinux stayed enforcing on AlmaLinux.
+
+| Guest | ICMP replies / sent | Maximum reply gap (ms) |
+| --- | ---: | ---: |
+| Debian 12 | 1,500 / 1,500 | 64.14 |
+| Debian 13 | 1,500 / 1,500 | 44.01 |
+| AlmaLinux 10.3 | 4,500 / 4,500 | 144.91 |
 
 ## Upgrade decision
 

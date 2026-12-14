@@ -616,6 +616,9 @@ only. Separate [90-minute management tests](operations/readiness.md)
 verified both binaries from the extracted `7696e49` packages and matched
 3,240 commit versions across telemetry, Web, NMS and Prometheus with
 810,300/810,300 ICMP replies across the three platforms.
+KVM package tests upgraded v0.20.0 to `73daaf8` and restored v0.20.0
+with an online SQLite backup on all three platforms. The restored files
+matched their saved manifests before startup; all 7,500 ICMP probes received replies.
 The 24-hour resource check is still open.
 
 ## Deferred Gates
