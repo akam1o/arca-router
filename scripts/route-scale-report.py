@@ -4,10 +4,38 @@
 import argparse
 import gzip
 import json
+import re
 import runpy
 from pathlib import Path
 
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
+
+
+def arp_replay(directory, action):
+    base = directory / f"routes-{action}"
+    before, committed, final = [
+        Path(f"{base}-{stage}.txt").read_text()
+        for stage in ("before", "committed", "neighbors")
+    ]
+    if not lab["dynamic_neighbors"](before) or not lab["dynamic_neighbors"](final):
+        raise ValueError(f"{action}: missing dynamic CE neighbors")
+    if any(
+        "PERMANENT" in text or re.search(r"\sS\s+02:00:00:00:00:", text)
+        for text in (before, committed, final)
+    ):
+        raise ValueError(f"{action}: static neighbor in dynamic run")
+    output = Path(f"{base}-arp.ping").read_text()
+    probes = re.findall(r"^PING (\S+)", output, re.MULTILINE)
+    counts = re.findall(
+        r"^1 packets transmitted, ([01]) received,", output, re.MULTILINE
+    )
+    if not counts or counts[-1] != "1" or probes != ["10.42.2.2"] * len(counts):
+        raise ValueError(f"{action}: invalid ARP warm-up probes")
+    return {
+        "both_dynamic_at_commit": lab["dynamic_neighbors"](committed),
+        "warmup_sent": len(counts),
+        "warmup_lost": counts.count("0"),
+    }
 
 
 def replay(directory, lines):
@@ -23,7 +51,9 @@ def replay(directory, lines):
     args = json.loads((directory / "environment.json").read_text())["arguments"]
     options = argparse.ArgumentParser(add_help=False)
     options.add_argument("--routes", required=True, type=int)
-    count = options.parse_known_args(args)[0].routes
+    options.add_argument("--dynamic-arp", action="store_true")
+    settings = options.parse_known_args(args)[0]
+    count = settings.routes
     prefixes, probes = lab["route_batch"](count)
     previous = 0
     for action, record in zip(("add", "withdraw"), records):
@@ -40,6 +70,8 @@ def replay(directory, lines):
             raise ValueError(f"{action}: inconsistent timing")
         previous = finished
         added = action == "add"
+        if settings.dynamic_arp:
+            record["arp"] = arp_replay(directory, action)
         if not lab["routes_match"](
             data["rib"], data["fib"], prefixes if added else set()
         ):

@@ -899,8 +899,22 @@ def check_route_probe(output, addr, added):
         raise ValueError(f"unexpected route probe result: {output}")
 
 
-def route_scale(nodes, token, daemon, count, evidence):
-    prefixes, probes = route_batch(count)
+def neighbor_tables():
+    return run("ip", "neigh", "show") + "\n" + cli("show ip neighbors") + "\n"
+
+
+def dynamic_neighbors(text):
+    return all(
+        re.search(
+            rf"^\s*[\d.]+\s+10\.42\.{i}\.2\s+D\s+02:00:00:00:00:0{i}\s+host-link{i}\s*$",
+            text,
+            re.MULTILINE,
+        )
+        for i in (1, 2)
+    )
+
+
+def pin_lcp_neighbors():
     # Linux Netlink can rebuild VPP state from the kernel during a burst.
     # Mirror the lab's static CE neighbors on the LCP interfaces as well.
     for i in (1, 2):
@@ -916,6 +930,12 @@ def route_scale(nodes, token, daemon, count, evidence):
             "dev",
             f"ge0-0-{i - 1}",
         )
+
+
+def route_scale(nodes, token, daemon, count, evidence, dynamic=False):
+    prefixes, probes = route_batch(count)
+    if not dynamic:
+        pin_lcp_neighbors()
     for addr in probes:
         run(
             "nsenter",
@@ -933,6 +953,36 @@ def route_scale(nodes, token, daemon, count, evidence):
     snapshot = {}
 
     def converged(expected):
+        if dynamic:
+            # Generate demand for both CE adjacencies, including after a
+            # Netlink resync. Keep these probes separate from scored pings.
+            probe = sp.run(
+                [
+                    "nsenter",
+                    "-t",
+                    str(nodes[0].pid),
+                    "-n",
+                    "ping",
+                    "-c",
+                    "1",
+                    "-W",
+                    "0.2",
+                    "10.42.2.2",
+                ],
+                capture_output=True,
+                text=True,
+                env={**os.environ, "LC_ALL": "C"},
+                timeout=3,
+                check=False,
+            )
+            if evidence:
+                with (evidence / f"routes-{action}-arp.ping").open("a") as stream:
+                    stream.write(probe.stdout)
+            if probe.returncode == 1:
+                return False
+            probe.check_returncode()
+            if not dynamic_neighbors(neighbor_tables()):
+                return False
         rib = json.loads(run("vtysh", "-d", "zebra", "-c", "show ip route static json"))
         fib = cli("show ip fib")
         snapshot.update(rib=rib, fib=fib)
@@ -943,11 +993,19 @@ def route_scale(nodes, token, daemon, count, evidence):
         for prefix in sorted(prefixes)
     )
     for action, extra in (("add", config), ("withdraw", "")):
+        if dynamic:
+            baseline = neighbor_tables()
+            if evidence:
+                (evidence / f"routes-{action}-before.txt").write_text(baseline)
+            if not dynamic_neighbors(baseline):
+                raise ValueError(f"{action}: missing baseline dynamic neighbors")
         start = time.monotonic()
         commit(token, "routes-" + action, extra)
         committed = time.monotonic()
         expected = prefixes if extra else set()
         snapshot.clear()
+        if dynamic and evidence:
+            (evidence / f"routes-{action}-committed.txt").write_text(neighbor_tables())
         try:
             wait(
                 lambda expected=expected: converged(expected),
@@ -961,7 +1019,7 @@ def route_scale(nodes, token, daemon, count, evidence):
                 with gzip.open(evidence / f"routes-{action}.json.gz", "wt") as stream:
                     json.dump(snapshot, stream)
                 (evidence / f"routes-{action}-neighbors.txt").write_text(
-                    run("ip", "neigh", "show") + "\n" + cli("show ip neighbors") + "\n"
+                    neighbor_tables()
                 )
         print(
             json.dumps(
@@ -1010,6 +1068,7 @@ def main():
     parser.add_argument("--restarts", action="store_true")
     parser.add_argument("--throughput", action="store_true")
     parser.add_argument("--routes", type=int, default=0)
+    parser.add_argument("--dynamic-arp", action="store_true")
     parser.add_argument("--iperf-root", type=Path)
     parser.add_argument(
         "--evidence-dir", type=Path, help="new private directory outside lab mounts"
@@ -1017,6 +1076,8 @@ def main():
     args = parser.parse_args()
     if args.routes and not 3 <= args.routes <= 10000:
         parser.error("--routes must be 3..10000")
+    if args.dynamic_arp and not args.routes:
+        parser.error("--dynamic-arp requires --routes")
     root = args.package.resolve()
     prefix = args.iperf_root.resolve() if args.iperf_root else None
     other = args.upgrade.resolve() if args.upgrade else None
@@ -1032,8 +1093,11 @@ def main():
         daemon = start_router(root)
         print(run(root / "usr/bin/arca", "version"))
         print(cli("show interface address"))
-        for i in (1, 2):
-            cli(f"set ip neighbor host-link{i} 10.42.{i}.2 02:00:00:00:00:0{i} static")
+        if not args.dynamic_arp:
+            for i in (1, 2):
+                cli(
+                    f"set ip neighbor host-link{i} 10.42.{i}.2 02:00:00:00:00:0{i} static"
+                )
         print(
             run(
                 "nsenter",
@@ -1054,7 +1118,7 @@ def main():
         if args.throughput:
             throughput(nodes, prefix)
         if args.routes:
-            route_scale(nodes, token, daemon, args.routes, evidence)
+            route_scale(nodes, token, daemon, args.routes, evidence, args.dynamic_arp)
         if other:
             with traffic(nodes[0], 8):
                 daemon = upgrade(root, other, daemon, token)

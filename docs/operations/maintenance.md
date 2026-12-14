@@ -401,7 +401,7 @@ console output in `scale.log`. The directory retains compressed table
 snapshots, monotonic times and the six ping logs. Snapshot compression
 and traffic probes are outside the reported convergence interval.
 
-The scale lab pins both CE neighbors in VPP and on the Linux LCP
+By default the scale lab pins both CE neighbors in VPP and on the Linux LCP
 interfaces. Inspect `routes-{add,withdraw}-neighbors.txt` for both tables.
 On Debian 12 with VPP-only static neighbors, a Netlink socket error
 coincided with all 10,000 VPP routes pointing to unresolved ARP despite
@@ -415,6 +415,24 @@ On AlmaLinux 10.3 (FRR 10.6.1, VPP 26.10, `5bdc578`) with both
 neighbors pinned, 10,000 routes converged in 13,115 ms on addition
 and 4,782 ms on withdrawal. Commit times were 12,790 and 4,769 ms.
 The saved tables and all six probe logs passed replay.
+
+Add `--dynamic-arp` to `--routes 10000` to let the router learn both
+CE MACs. The CEs still know their gateway MACs. After each commit, the
+lab probes `10.42.2.2` until it receives a reply and checks both dynamic
+VPP neighbors before accepting the tables. `converged_ms` includes this
+warm-up. Replay checks the before/commit/final neighbor snapshots and
+reports `warmup_sent` and `warmup_lost` separately from the route probes.
+Check the console for `Error polling netlink socket`; the burst does not
+always trigger it.
+
+On Debian 12 (`5bdc578`), a Netlink error during the 10,000-route
+addition coincided with both dynamic entries disappearing at commit.
+Two warm-up packets were lost; the third received a reply and both
+entries returned. Addition took 9,655 ms and withdrawal 3,456 ms.
+All nine route probes succeeded after convergence and none succeeded
+after withdrawal. On AlmaLinux 10.3 both entries remained present at
+commit (14,713 / 4,801 ms). These runs include initial ARP learning
+losses (one of three initial probes returned on each OS).
 
 ```bash
 python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01"
