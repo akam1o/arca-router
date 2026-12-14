@@ -611,12 +611,16 @@ def churn(root, token, daemon, node, seconds):
         print(json.dumps({"resources": report}))
 
 
-def interruption_summary(name, output, timing):
-    replies = re.findall(
+def ping_replies(output):
+    return re.findall(
         r"^\[(\d+)\.(\d{6})\] \d+ bytes from 10\.42\.2\.2: icmp_seq=(\d+) ",
         output,
         re.MULTILINE,
     )
+
+
+def interruption_summary(name, output, timing):
+    replies = ping_replies(output)
     counts = re.findall(
         r"^(\d+) packets transmitted, (\d+) received,", output, re.MULTILINE
     )
@@ -695,8 +699,14 @@ def interruption(node, name, evidence):
         try:
             wait(lambda: path.read_text().count("bytes from") >= 10, "baseline", ping)
             timing = {"before": path.read_text().count("bytes from")}
+
+            def mark(action, phase):
+                timing.setdefault("route_marks", []).append(
+                    [action, phase, path.read_text().count("bytes from")]
+                )
+
             timing["start_ns"] = time.monotonic_ns()
-            yield
+            yield mark
             timing["ready_ns"] = time.monotonic_ns()
             previous = path.read_text().count("bytes from")
             timing["at_ready"] = previous
@@ -1215,6 +1225,7 @@ def route_scale(
     buffer=None,
     sample=False,
     steps=1,
+    mark=None,
 ):
     _, probes = route_batch(count)
     if not dynamic:
@@ -1287,6 +1298,8 @@ def route_scale(
         if not check_neighbors(baseline):
             raise ValueError(f"{action}: invalid baseline CE neighbors")
         netlink_before = netlink_sample(vpp, buffer) if buffer else None
+        if mark:
+            mark(action, "start")
         start = time.monotonic()
         snapshot.clear()
         committed = None
@@ -1294,6 +1307,8 @@ def route_scale(
             with watch_netlink(vpp, netlink_before, sample) as observations:
                 commit(token, "routes-" + action, extra)
                 committed = time.monotonic()
+                if mark:
+                    mark(action, "committed")
                 try:
                     if dynamic and evidence:
                         (evidence / f"routes-{action}-committed.txt").write_text(
@@ -1306,6 +1321,8 @@ def route_scale(
                     )
                 finally:
                     finished = time.monotonic()
+                    if mark:
+                        mark(action, "converged")
         finally:
             if committed is not None:
                 final = neighbor_tables()
@@ -1491,7 +1508,7 @@ def main():
                 if args.route_traffic
                 else nullcontext()
             )
-            with monitor:
+            with monitor as mark:
                 route_scale(
                     nodes,
                     token,
@@ -1503,6 +1520,7 @@ def main():
                     buffer=args.netlink_buffer,
                     sample=args.sample_netlink,
                     steps=args.route_steps,
+                    mark=mark,
                 )
         if other:
             with traffic(nodes[0], 8):

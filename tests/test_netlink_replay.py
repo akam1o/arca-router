@@ -39,6 +39,34 @@ class NetlinkReplay(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "requires --package-dir"):
             report["replay"](None, [], require_default_10k=True)
 
+    def test_gap_recovery_uses_first_mark_that_includes_the_reply(self):
+        check = report["gap_recoveries"]
+        marks = [
+            ["add", "start", 10],
+            ["add", "committed", 11],
+            ["add", "converged", 11],
+        ]
+        timing = {"before": 10, "at_ready": 12, "route_marks": marks}
+        trace = "".join(
+            f"[{n}.000000] 64 bytes from 10.42.2.2: icmp_seq={n} ttl=63 time=1 ms\n"
+            for n in [*range(1, 11), 13, 15]
+        )
+        self.assertEqual(
+            check(timing, trace, ["add"]),
+            [
+                {"missing": 2, "resumed_seq": 13, "next_mark": ["add", "committed"]},
+                {"missing": 1, "resumed_seq": 15, "next_mark": None},
+            ],
+        )
+        for invalid in (
+            marks[:2],
+            marks[::-1],
+            marks[:2] + [["add", "converged", 10]],
+            marks[:2] + [["add", "converged", 13]],
+        ):
+            with self.assertRaisesRegex(ValueError, "route traffic mark"):
+                check(timing | {"route_marks": invalid}, trace, ["add"])
+
     def test_continuous_traffic_covers_changes_and_counts_only_internal_loss(self):
         check = report["route_traffic"]
         with tempfile.TemporaryDirectory() as tmp:

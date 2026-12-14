@@ -177,7 +177,42 @@ def check_clean_netlink(snapshots, errors, steps=1):
                 raise ValueError("nonzero Netlink drop counter")
 
 
-def route_traffic(directory, logged, start, end, require_lossless):
+def gap_recoveries(timing, trace, actions):
+    """Locate the first reply after each gap, not the time of packet loss."""
+    marks = timing["route_marks"]
+    expected = [
+        (action, phase)
+        for action in actions
+        for phase in ("start", "committed", "converged")
+    ]
+    if not isinstance(marks, list) or len(marks) != len(expected):
+        raise ValueError("incomplete route traffic marks")
+    previous = timing["before"]
+    for mark, (action, phase) in zip(marks, expected, strict=True):
+        if (
+            not isinstance(mark, list)
+            or len(mark) != 3
+            or mark[:2] != [action, phase]
+            or type(mark[2]) is not int
+            or not previous <= mark[2] <= timing["at_ready"]
+        ):
+            raise ValueError(f"invalid route traffic mark: {action} {phase}")
+        previous = mark[2]
+
+    seq = [int(n) for _, _, n in lab["ping_replies"](trace)]
+    gaps = []
+    for index, number in enumerate(seq[1:], 1):
+        missing = number - seq[index - 1] - 1
+        if missing:
+            # A mark counts replies already visible in the ping output.
+            boundary = next((m[:2] for m in marks if m[2] > index), None)
+            gaps.append(
+                {"missing": missing, "resumed_seq": number, "next_mark": boundary}
+            )
+    return gaps
+
+
+def route_traffic(directory, logged, start, end, require_lossless, actions=()):
     timing = json.loads((directory / "route-traffic.timing.json").read_text())
     if not timing["start_ns"] / 1e9 <= start <= end <= timing["ready_ns"] / 1e9:
         raise ValueError("route traffic does not cover all changes")
@@ -193,6 +228,8 @@ def route_traffic(directory, logged, start, end, require_lossless):
     result["unanswered_tail"] = (
         sent - result["received"] - result["lost_between_replies"]
     )
+    if "route_marks" in timing:
+        result["gap_recoveries"] = gap_recoveries(timing, trace, actions)
     if require_lossless and result["lost_between_replies"]:
         raise ValueError("missing continuous route traffic replies")
     if require_lossless and result["unanswered_tail"] > 1:
@@ -412,7 +449,12 @@ def replay(
     if settings.route_traffic:
         # One run-wide trace, not a separate loss count for every stage.
         records[-1]["traffic_in_run"] = route_traffic(
-            directory, traffic, first_start, previous, require_lossless_traffic
+            directory,
+            traffic,
+            first_start,
+            previous,
+            require_lossless_traffic,
+            [record["action"] for record in records],
         )
     if require_clean_netlink:
         check_clean_netlink(snapshots, netlink_errors, settings.route_steps)

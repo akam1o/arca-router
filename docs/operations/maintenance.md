@@ -591,6 +591,15 @@ and missing sequence numbers between replies across the whole run.
 gap or more than one unanswered request at shutdown. This is independent
 of `--require-clean-netlink` and the per-stage destination checks.
 
+For each add and withdrawal, `route_marks` records the number of replies
+visible in the ping log at `start`, `committed` and `converged`. Replay
+lists each internal gap under `traffic_in_run.gap_recoveries`: `missing`
+counts skipped sequence numbers, `resumed_seq` is the first reply after
+the gap, and `next_mark` is the first checkpoint that includes that reply
+(`null` after the last checkpoint). This locates the observed recovery,
+not the exact loss time or its cause. Older traces without checkpoints
+omit `gap_recoveries`.
+
 On Debian 12, six alternating pairs of single-burst 10,000-route runs
 with the default buffer passed all post-convergence checks. All 12 runs
 failed the clean Netlink check with polling errors. Pinned neighbors
