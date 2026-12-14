@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import signal
+import statistics
 import subprocess as sp
 import sys
 import time
@@ -87,9 +88,9 @@ def cli(cmd):
     return run("vppctl", "-s", "/run/vpp/cli", cmd)
 
 
-def fabric():
+def fabric(count=2):
     nodes = []
-    for i in (1, 2):
+    for i in range(1, count + 1):
         node = sp.Popen(["unshare", "-n", "cat"], stdin=sp.PIPE)
         nodes.append(node)
         wait(
@@ -272,8 +273,10 @@ def netconf():
 
 def exercise(root, token):
     arca = root / "usr/bin/arca"
+    runtime = {}
     assert "ge-0/0/1" in run(arca, "show", "interfaces")
-    assert run(arca, "show", "telemetry", "path", "/interfaces", "count", "1")
+    for path in ("/system", "/interfaces"):
+        assert run(arca, "show", "telemetry", "path", path, "count", "1")
     status = netconf()
     if status:
         assert status == 255 and re.match(r"arca 0\.(19|20)\.", run(arca, "version"))
@@ -290,6 +293,12 @@ def exercise(root, token):
             assert payload
             if port == 8080:
                 assert json.loads(payload)
+            else:
+                for line in payload.decode().splitlines():
+                    if line.startswith("arca_routerd_go_"):
+                        name, value = line.split()
+                        runtime[name.removeprefix("arca_routerd_go_")] = int(value)
+    return runtime
 
 
 def commit(token, description, extra=""):
@@ -400,6 +409,7 @@ def traffic(node, seconds):
 def churn(root, token, daemon, node, seconds):
     cycles = 0
     version = 0
+    samples = []
     with traffic(node, seconds + 2):
         start = time.monotonic()
         while time.monotonic() - start < seconds:
@@ -407,19 +417,39 @@ def churn(root, token, daemon, node, seconds):
             current = commit(token, f"cycle-{cycles}")
             assert current > version
             version = current
-            exercise(root, token)
+            runtime = exercise(root, token)
             cycles += 1
+            sample = resources(daemon) | runtime
+            samples.append(sample)
             print(
                 json.dumps(
                     {
                         "cycle": cycles,
                         "version": version,
                         "elapsed": round(time.monotonic() - start, 3),
-                        **resources(daemon),
+                        **sample,
                     }
                 )
             )
             time.sleep(max(0, min(start + seconds, before + 5) - time.monotonic()))
+        duration = time.monotonic() - start
+    # Compare equal windows after the first quarter of the run. A transient
+    # connection at a sampling boundary should not dominate the comparison.
+    if cycles >= 12:
+        window = cycles // 4
+        report = {
+            "cycles": cycles,
+            "churn_seconds": round(duration, 3),
+            "window": window,
+        }
+        for key in samples[0]:
+            values = [sample[key] for sample in samples]
+            report[key] = {
+                "peak": max(values),
+                "second_quarter_median": statistics.median(values[window : 2 * window]),
+                "last_quarter_median": statistics.median(values[-window:]),
+            }
+        print(json.dumps({"resources": report}))
 
 
 @contextmanager

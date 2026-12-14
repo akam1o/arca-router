@@ -77,6 +77,24 @@ The first run keeps VPP and FRR running, checks the rollback archive, stops the 
 
 The second run sends 1,200-byte ICMP payloads every 20 ms between two namespaces and changes an interface description every five seconds. Each cycle checks CLI, telemetry, NETCONF, Web/NMS and metrics, then reports daemon RSS, descriptors and sockets. Compare samples after warm-up. A short run cannot establish 24-hour stability. With v0.19 and v0.20, OpenSSH can exit 255 after `close-session`; the lab reports this separately and still requires all three NETCONF messages including the final OK.
 
+Telemetry probes cover `/system` and `/interfaces`. After at least 12 cycles,
+the final `resources` record reports the peak and the medians of the second
+and last quarters for each counter. Compare those windows to distinguish a
+temporary connection from persistent growth. `churn_seconds` excludes the
+time spent waiting for the last ICMP probes. For the 24-hour check, use
+`--seconds 86400` and allow extra time for the probes to finish.
+
+For builds exposing Go metrics, compare RSS with `arca_routerd_go_heap_live_bytes`
+and `arca_routerd_go_goroutines`. Compare live heap samples only after
+`arca_routerd_go_gc_cycles_total` advances: scraping does not force a collection.
+
+On Debian 13, a 30-minute run of `97cc416` completed 360 commits with
+`/interfaces` telemetry and 90,100/90,100 ICMP replies (mean RTT 17.799 ms,
+maximum 24.354 ms). Median descriptors and sockets were 20 and 5 in every
+quarter. Median RSS rose from 43,496 KiB in the second quarter to 59,192 KiB
+in the last, with a peak of 119,416 KiB. This run does not establish a
+long-term memory plateau.
+
 ### Measure recovery
 
 Enable the VPP Linux Netlink plugin and install iperf3 for the TCP test. Use `--throughput` for two sequential ten-second single-stream tests, one per direction. `--restarts` measures the longest gap between consecutive ICMP replies during each independent restart.
@@ -115,6 +133,9 @@ In a separate run, the switch from the extracted v0.20.0 EL10 RPM to
 `97cc416` and restoration took 324 and 377 ms respectively (400/400 replies).
 Extract each verified RPM into a separate empty directory with
 `rpm2cpio /path/to/package.rpm | cpio -idm --no-absolute-filenames`.
+
+On Debian 12, switching from the extracted v0.20.0 DEB to the `0b65851`
+daemon and restoring the old release took 716 and 652 ms (400/400 replies).
 
 ### Test IPv4 gateway failover
 

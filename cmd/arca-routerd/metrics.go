@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	runtimemetrics "runtime/metrics"
 	"strconv"
 	"strings"
 	"time"
@@ -486,6 +487,29 @@ func (s metricsSource) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Read the last GC's live set without forcing a collection. Keep the sample
+// buffer local because concurrent Prometheus scrapes can overlap.
+func writeRuntimeMetrics(b *strings.Builder) {
+	samples := []runtimemetrics.Sample{
+		{Name: "/gc/heap/live:bytes"},
+		{Name: "/gc/cycles/total:gc-cycles"},
+		{Name: "/sched/goroutines:goroutines"},
+	}
+	runtimemetrics.Read(samples)
+	for i, m := range []struct{ name, kind, help string }{
+		{"arca_routerd_go_heap_live_bytes", "gauge", "Bytes marked live by the last completed garbage collection."},
+		{"arca_routerd_go_gc_cycles_total", "counter", "Garbage collection cycles completed since process start."},
+		{"arca_routerd_go_goroutines", "gauge", "Current number of Go goroutines."},
+	} {
+		if samples[i].Value.Kind() != runtimemetrics.KindUint64 {
+			continue
+		}
+		writeMetricHelp(b, m.name, m.help)
+		writeMetricType(b, m.name, m.kind)
+		writeMetricValue(b, m.name, float64(samples[i].Value.Uint64()))
+	}
+}
+
 func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -503,6 +527,7 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetricHelp(&b, "arca_routerd_uptime_seconds", "Seconds since arca-routerd started.")
 	writeMetricType(&b, "arca_routerd_uptime_seconds", "counter")
 	writeMetricValue(&b, "arca_routerd_uptime_seconds", metrics.UptimeSeconds)
+	writeRuntimeMetrics(&b)
 
 	writeMetricHelp(&b, "arca_router_config_version", "Current running configuration version.")
 	writeMetricType(&b, "arca_router_config_version", "gauge")

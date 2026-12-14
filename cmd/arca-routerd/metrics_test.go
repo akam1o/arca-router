@@ -224,6 +224,9 @@ func TestMetricsEndpointExportsRouterMetrics(t *testing.T) {
 	for _, want := range []string{
 		"arca_routerd_up 1",
 		"arca_router_config_version 42",
+		"# TYPE arca_routerd_go_heap_live_bytes gauge\narca_routerd_go_heap_live_bytes ",
+		"# TYPE arca_routerd_go_gc_cycles_total counter\narca_routerd_go_gc_cycles_total ",
+		"# TYPE arca_routerd_go_goroutines gauge\narca_routerd_go_goroutines ",
 		"arca_router_config_sync_etcd_enabled 1",
 		"arca_router_config_sync_etcd_healthy 1",
 		"arca_router_config_sync_etcd_revision 123",
