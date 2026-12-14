@@ -41,6 +41,7 @@ type MockClient struct {
 	SetInterfaceAddressError    error
 	DeleteInterfaceAddressError error
 	SetMPLSInterfaceError       error
+	EnsureISISPuntError         error
 	AddIPTableError             error
 	DeleteIPTableError          error
 	SetInterfaceTableError      error
@@ -478,6 +479,13 @@ func (m *MockClient) DeleteInterfaceAddress(ctx context.Context, ifIndex uint32,
 		"Address not configured",
 		"Address must be configured before it can be deleted",
 	)
+}
+
+func (m *MockClient) EnsureISISPunt(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return m.EnsureISISPuntError
 }
 
 // SetMPLSInterface enables or disables MPLS forwarding on a mock interface.

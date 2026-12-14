@@ -204,6 +204,8 @@ func (c *ProtocolsConfig) Clone() *ProtocolsConfig {
 		OSPF:  c.OSPF.Clone(),
 		OSPF3: c.OSPF3.Clone(),
 		MPLS:  c.MPLS.Clone(),
+		ISIS:  c.ISIS.Clone(),
+		LDP:   c.LDP.Clone(),
 		VRRP:  c.VRRP.Clone(),
 	}
 }
@@ -314,6 +316,8 @@ func (g *BGPGroup) Clone() *BGPGroup {
 		return nil
 	}
 	clone := &BGPGroup{
+		VPNv4:  g.VPNv4,
+		VPNv6:  g.VPNv6,
 		Type:   g.Type,
 		Import: g.Import,
 		Export: g.Export,

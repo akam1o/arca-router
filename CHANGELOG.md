@@ -1,6 +1,14 @@
 # Changelog
 
-## v0.16.0 - Internet Edge (current)
+## v0.17.0 - Service Provider Routing (current)
+
+- **IS-IS and LDP**: configure IPv4 level-2 point-to-point and passive interfaces, an LDP transport address and MPLS uplinks. See the [core configuration guide](docs/configuration/advanced.md#mpls).
+- **MPLS L3VPN**: exchange VPNv4 and VPNv6 routes on dedicated iBGP sessions. Export configured member subnets, select VRFs by route target and forward overlapping tenant prefixes through VPP.
+- **PE forwarding**: match local BGP service labels with zebra's installed MPLS entries. Program VPNv6 paths over an IPv4 LDP core and checkpoint managed entries for file-backed SQLite.
+- **Upgrade**: direct upgrades from v0.16.x retain SQLite schema 2 and VPP 26.10. Enable `isisd` and `ldpd` for the corresponding protocols. Before using MPLS, install a VPP build with the [last-label withdrawal fix](docs/compatibility.md#mpls-prerequisite).
+- **Validation**: the [PE–P–PE lab](docs/compatibility.md#mpls-l3vpn-lab) verified overlapping dual-stack networks, service-label counters, link recovery, selective import withdrawal and reconciliation worker restart.
+
+## v0.16.0 - Internet Edge
 
 - **RPKI**: match IPv4 and IPv6 BGP imports on `valid`, `invalid` or `unknown`. Inspect received and filtered paths and check prefix origins with `arca show bgp validation`.
 - **IPv4 FlowSpec**: accept discard and rate-limit rules from one trusted peer on a filtered ingress port. See the [BGP guide](docs/configuration/bgp.md).

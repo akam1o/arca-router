@@ -774,6 +774,18 @@ func writeProtocolsXML(buf *bytes.Buffer, protocols *config.ProtocolConfig) erro
 		}
 	}
 
+	if protocols.ISIS != nil {
+		if err := xml.NewEncoder(buf).EncodeElement(protocols.ISIS, xml.StartElement{Name: xml.Name{Local: "isis"}}); err != nil {
+			return err
+		}
+		buf.WriteByte('\n')
+	}
+	if protocols.LDP != nil {
+		if err := xml.NewEncoder(buf).EncodeElement(protocols.LDP, xml.StartElement{Name: xml.Name{Local: "ldp"}}); err != nil {
+			return err
+		}
+		buf.WriteByte('\n')
+	}
 	if protocols.MPLS != nil {
 		if err := writeMPLSXML(buf, protocols.MPLS); err != nil {
 			return err
@@ -949,6 +961,12 @@ func writeBGPXML(buf *bytes.Buffer, bgp *config.BGPConfig) error {
 				buf.WriteString("\n")
 			}
 
+			if group.VPNv4 {
+				buf.WriteString("        <inet-vpn>true</inet-vpn>\n")
+			}
+			if group.VPNv6 {
+				buf.WriteString("        <inet6-vpn>true</inet6-vpn>\n")
+			}
 			if group.Import != "" {
 				buf.WriteString(`        <import>`)
 				if err := xml.EscapeText(buf, []byte(group.Import)); err != nil {
@@ -1819,6 +1837,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 				Groups    []struct {
 					Name      string `xml:"name"`
 					Type      string `xml:"type"`
+					VPNv4     bool   `xml:"inet-vpn"`
+					VPNv6     bool   `xml:"inet6-vpn"`
 					Import    string `xml:"import"`
 					Export    string `xml:"export"`
 					Neighbors []struct {
@@ -1831,9 +1851,11 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 					} `xml:"neighbor"`
 				} `xml:"group"`
 			} `xml:"bgp"`
-			EVPN  *xmlEVPNProtocol `xml:"evpn"`
-			OSPF  *xmlOSPFProtocol `xml:"ospf"`
-			OSPF3 *xmlOSPFProtocol `xml:"ospf3"`
+			EVPN  *xmlEVPNProtocol   `xml:"evpn"`
+			OSPF  *xmlOSPFProtocol   `xml:"ospf"`
+			OSPF3 *xmlOSPFProtocol   `xml:"ospf3"`
+			ISIS  *config.ISISConfig `xml:"isis"`
+			LDP   *config.LDPConfig  `xml:"ldp"`
 			MPLS  *struct {
 				Interfaces []string `xml:"interface"`
 			} `xml:"mpls"`
@@ -2081,6 +2103,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 
 			for _, group := range root.Protocols.BGP.Groups {
 				cfgGroup := &config.BGPGroup{
+					VPNv4:     group.VPNv4,
+					VPNv6:     group.VPNv6,
 					Type:      group.Type,
 					Import:    group.Import,
 					Export:    group.Export,
@@ -2114,6 +2138,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 			cfg.Protocols.OSPF3 = ospfConfigFromXML(root.Protocols.OSPF3)
 		}
 
+		cfg.Protocols.ISIS = root.Protocols.ISIS
+		cfg.Protocols.LDP = root.Protocols.LDP
 		// MPLS
 		if root.Protocols.MPLS != nil {
 			cfg.Protocols.MPLS = &config.MPLSConfig{
@@ -2342,6 +2368,8 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/bgp/group":                        {},
 	"config/protocols/bgp/group/name":                   {},
 	"config/protocols/bgp/group/type":                   {},
+	"config/protocols/bgp/group/inet-vpn":               {},
+	"config/protocols/bgp/group/inet6-vpn":              {},
 	"config/protocols/bgp/group/import":                 {},
 	"config/protocols/bgp/group/export":                 {},
 	"config/protocols/bgp/group/neighbor":               {},
@@ -2394,6 +2422,13 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/ospf3/area/interface/priority":    {},
 	"config/protocols/ospf3/area/interface/bfd":         {},
 	"config/protocols/ospf3/area/interface/bfd-profile": {},
+	"config/protocols/isis":                             {},
+	"config/protocols/isis/net":                         {},
+	"config/protocols/isis/interface":                   {},
+	"config/protocols/isis/passive-interface":           {},
+	"config/protocols/ldp":                              {},
+	"config/protocols/ldp/transport-address":            {},
+	"config/protocols/ldp/interface":                    {},
 	"config/protocols/mpls":                             {},
 	"config/protocols/mpls/interface":                   {},
 	"config/protocols/vrrp":                             {},
@@ -2531,6 +2566,8 @@ var configTextContentPaths = map[string]struct{}{
 
 	"config/protocols/bgp/group/name":                   {},
 	"config/protocols/bgp/group/type":                   {},
+	"config/protocols/bgp/group/inet-vpn":               {},
+	"config/protocols/bgp/group/inet6-vpn":              {},
 	"config/protocols/bgp/group/import":                 {},
 	"config/protocols/bgp/group/export":                 {},
 	"config/protocols/bgp/group/neighbor/ip":            {},
@@ -2576,6 +2613,11 @@ var configTextContentPaths = map[string]struct{}{
 	"config/protocols/ospf3/area/interface/priority":    {},
 	"config/protocols/ospf3/area/interface/bfd":         {},
 	"config/protocols/ospf3/area/interface/bfd-profile": {},
+	"config/protocols/isis/net":                         {},
+	"config/protocols/isis/interface":                   {},
+	"config/protocols/isis/passive-interface":           {},
+	"config/protocols/ldp/transport-address":            {},
+	"config/protocols/ldp/interface":                    {},
 	"config/protocols/mpls/interface":                   {},
 	"config/protocols/vrrp/group/name":                  {},
 	"config/protocols/vrrp/group/interface":             {},
@@ -3127,6 +3169,27 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 			mergeOSPFConfig(&existing.Protocols.OSPF3, edit.Protocols.OSPF3)
 		}
 
+		if i := edit.Protocols.ISIS; i != nil {
+			if existing.Protocols.ISIS == nil {
+				existing.Protocols.ISIS = &config.ISISConfig{}
+			}
+			dst := existing.Protocols.ISIS
+			if i.NET != "" {
+				dst.NET = i.NET
+			}
+			dst.Interfaces = mergeCoreLinks(dst.Interfaces, i.Interfaces)
+			dst.Passive = mergeCoreLinks(dst.Passive, i.Passive)
+		}
+		if l := edit.Protocols.LDP; l != nil {
+			if existing.Protocols.LDP == nil {
+				existing.Protocols.LDP = &config.LDPConfig{}
+			}
+			dst := existing.Protocols.LDP
+			if l.Transport != "" {
+				dst.Transport = l.Transport
+			}
+			dst.Interfaces = mergeCoreLinks(dst.Interfaces, l.Interfaces)
+		}
 		if edit.Protocols.MPLS != nil {
 			if existing.Protocols.MPLS == nil {
 				existing.Protocols.MPLS = &config.MPLSConfig{}
@@ -3226,6 +3289,15 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 	}
 
 	return existing, nil
+}
+
+func mergeCoreLinks(dst, src []string) []string {
+	for _, name := range src {
+		if !slices.Contains(dst, name) {
+			dst = append(dst, name)
+		}
+	}
+	return dst
 }
 
 func mergeSystemServices(system *config.SystemConfig, editServices *config.SystemServicesConfig) {
@@ -3395,6 +3467,9 @@ func calculateConfigDepth(cfg *config.Config) int {
 		}
 		if cfg.Protocols.OSPF3 != nil && len(cfg.Protocols.OSPF3.Areas) > 0 {
 			maxDepth = max(maxDepth, 5)
+		}
+		if cfg.Protocols.ISIS != nil || cfg.Protocols.LDP != nil {
+			maxDepth = max(maxDepth, 3)
 		}
 		if cfg.Protocols.MPLS != nil && len(cfg.Protocols.MPLS.Interfaces) > 0 {
 			maxDepth = max(maxDepth, 3)
@@ -3623,6 +3698,12 @@ func countConfigElements(cfg *config.Config) int {
 			}
 			for _, group := range cfg.Protocols.BGP.Groups {
 				count += 2 // <group> + <name>
+				if group.VPNv4 {
+					count++
+				}
+				if group.VPNv6 {
+					count++
+				}
 				if group.Type != "" {
 					count++
 				}
@@ -3746,6 +3827,12 @@ func countConfigElements(cfg *config.Config) int {
 					}
 				}
 			}
+		}
+		if i := cfg.Protocols.ISIS; i != nil {
+			count += 2 + len(i.Interfaces) + len(i.Passive)
+		}
+		if l := cfg.Protocols.LDP; l != nil {
+			count += 2 + len(l.Interfaces)
 		}
 		if cfg.Protocols.MPLS != nil && len(cfg.Protocols.MPLS.Interfaces) > 0 {
 			count++ // <mpls>

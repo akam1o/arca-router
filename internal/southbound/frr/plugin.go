@@ -373,6 +373,8 @@ func hasFRRRelevantChanges(diff *engine.ConfigDiff) bool {
 		return false
 	}
 	return diff.BFDChanged ||
+		diff.ISISChanged ||
+		diff.LDPChanged ||
 		diff.BGPChanged ||
 		diff.EVPNChanged ||
 		diff.OSPFChanged ||

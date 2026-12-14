@@ -72,7 +72,9 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 		b.WriteString(" address-family ipv4 unicast\n")
 
 		for _, n := range neighbors {
-			if !n.IsIPv6 {
+			if n.VPNv4 || n.VPNv6 {
+				fmt.Fprintf(&b, "  no neighbor %s activate\n", n.IP)
+			} else if !n.IsIPv6 {
 				fmt.Fprintf(&b, "  neighbor %s activate\n", n.IP)
 				if n.SoftReconfigurationInbound {
 					fmt.Fprintf(&b, "  neighbor %s soft-reconfiguration inbound\n", n.IP)
@@ -117,6 +119,22 @@ func GenerateBGPConfig(cfg *BGPConfig) (string, error) {
 		b.WriteString(" exit-address-family\n")
 	}
 
+	for _, family := range []string{"ipv4", "ipv6"} {
+		started := false
+		for _, n := range neighbors {
+			if (family == "ipv4" && !n.VPNv4) || (family == "ipv6" && !n.VPNv6) {
+				continue
+			}
+			if !started {
+				fmt.Fprintf(&b, " !\n address-family %s vpn\n", family)
+				started = true
+			}
+			fmt.Fprintf(&b, "  neighbor %s activate\n  neighbor %s send-community extended\n", n.IP, n.IP)
+		}
+		if started {
+			b.WriteString(" exit-address-family\n")
+		}
+	}
 	if cfg.FlowPeer != "" {
 		// Scope FRR's own PBR to a reserved, absent device. Enforcement
 		// belongs to the selected VPP input ACL, not every Linux port.

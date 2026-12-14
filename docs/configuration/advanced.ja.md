@@ -20,13 +20,63 @@ set routing-instances BLUE interface ge-0/0/1
 
 `arca show routing-instances` で BLUE の所属を確認し、VRF とデフォルトの経路表を比較してから疎通を試します。
 
+### VPN 専用ピア
+
+VPNv4・VPNv6 用に独立した iBGP グループを作成します。次の例では自 AS を 65000 とし、両端の IPv4 トランスポートアドレスにコア網から到達できることを前提とします。対向 PE で必要なアドレスファミリーだけを有効にしてください。
+
+```text
+set protocols bgp group CORE type internal
+set protocols bgp group CORE family inet-vpn unicast
+set protocols bgp group CORE family inet6-vpn unicast
+set protocols bgp group CORE neighbor 192.0.2.3 peer-as 65000
+set protocols bgp group CORE neighbor 192.0.2.3 local-address 192.0.2.1
+```
+
+VPNv6 の全ピアには同一の IPv4 `local-address` を指定します。FRR は IPv4 MPLS コア上で、この PE アドレスを IPv4 射影 IPv6 アドレスとしてネクストホップに設定します。Linux 側の LCP 上りポートでは `net.ipv4.conf.<interface>.arp_announce=2` を設定し、ARP 要求の送信元に PE の /32 ではなくリンク上のアドレスを使います。
+
+このピアでは VPN 経路だけを交換します。経路の受け渡しは `vrf-target import` と `vrf-target export` で制御し、RD は PE・VRF ごとに異なる値を使います。VPN ファミリーを有効にすると、エクスポート先を指定した各 VRF で、そのファミリーの所属インターフェースに設定済みのサブネットを広告します。コミット前に全 VRF のエクスポート先を確認してください。両端の PE で `vtysh` の `show bgp ipv4 vpn` と `show bgp ipv6 vpn` を確認します。
+
+PE には FRR 10.3 を使います。arca は 3 秒ごとに `show bgp ipv4 vpn json detail` と IPv6 版のローカル RD・サービスラベルを `show mpls table json` の登録済み BGP エントリーと照合します。一致したラベルだけを VPP のテナント別経路表に対応付けます。IPv4 のラベル付与経路は Linux netlink から取り込みます。IPv4 網上の VPNv6 では Linux が経路登録を拒否する場合があります（`B>r`）。arca は zebra が選択・解決した 2 段ラベルの経路を読み、MPLS 上りポートに設定します。VPP の `show ip6 fib` と `show mpls fib` を確認してください。サービスラベルは FRR と arca 専用にします。
+
 ## MPLS
+
+**ラベル配布を有効にする前に**、[MPLS 経路削除時の上流修正](https://github.com/FDio/vpp/commit/02ee58d565f2322b0f9143ed59a8439668d52d16)を含む VPP 26.10 を用意してください。
+`26.10.0-27~g69027bb09` 標準の Linux netlink プラグインでは最後の MPLS 経路が消えると VPP が異常終了する場合があります。
+[修正の適用手順](../compatibility.md#mpls-prerequisite)を参照してください。
 
 ```text
 set protocols mpls interface ge-0/0/0
 ```
 
 `sudo vppctl show mpls interface` で対象ポートを確認します。この設定はインターフェースで MPLS を有効にするもので、ラベル配布や端点間のラベル交換パス構築は含みません。
+
+### IS-IS と LDP
+
+`/etc/frr/daemons` で `isisd` と `ldpd` を有効にし、メンテナンス時に FRR を再起動します。コミット前に `sudo vtysh -c 'show daemons'` で起動を確認してください。NET とトランスポートアドレスはルーターごとに変えます。次の例では IPv4 のレベル 2 ポイントツーポイント回線で隣接関係を確立し、別ポートの /32 は隣接関係を作らずに広告します。
+
+VPP で `linux_cp_plugin.so`、`linux_nl_plugin.so` と `lcp-sync` を有効にしてください。IS-IS を設定すると、arca は VPP と Linux の間で IS-IS フレームを渡すために OSI プロトコル `0x83` を LCP に登録します。IS-IS 設定を削除すると隣接関係は解消されますが、VPP 26.10 ではこの共通の登録は VPP 再起動まで残ります。回線の両端で MTU を合わせてください。
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 10.0.12.1/30
+set interfaces ge-0/0/2 unit 0 family inet address 192.0.2.1/32
+set protocols isis net 49.0001.0000.0000.0001.00
+set protocols isis interface ge-0/0/0
+set protocols isis interface ge-0/0/2 passive
+set protocols mpls interface ge-0/0/0
+set protocols ldp transport-address 192.0.2.1
+set protocols ldp interface ge-0/0/0
+```
+
+既定経路表のタグなし IPv4 unit 0 を使います。LDP はトランスポートアドレスをルーター ID にも使います。LDP の調査前に対向からこのアドレスへの経路を確認してください。Linux にラベルを登録するには `mpls_router`、`mpls_iptunnel`、0 より大きい `net.mpls.platform_labels` と、対象 Linux インターフェースでの MPLS 入力の有効化が必要です。
+
+```sh
+sudo vtysh -c 'show isis neighbor'
+sudo vtysh -c 'show ip route isis'
+sudo vtysh -c 'show mpls ldp neighbor'
+sudo vtysh -c 'show mpls table'
+ip -f mpls route
+sudo vppctl show mpls fib
+```
 
 ## EVPN / VXLAN
 

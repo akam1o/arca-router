@@ -11,6 +11,8 @@ import (
 // Instead of re-applying the entire configuration, southbound plugins use this
 // to apply only what changed.
 type ConfigDiff struct {
+	ISISChanged     bool
+	LDPChanged      bool
 	FirewallChanged bool
 	IPFIXChanged    bool
 	NAT44Changed    bool
@@ -108,6 +110,8 @@ func (d *ConfigDiff) HasChanges() bool {
 		d.EVPNChanged ||
 		d.OSPFChanged ||
 		d.OSPF3Changed ||
+		d.ISISChanged ||
+		d.LDPChanged ||
 		d.MPLSChanged ||
 		d.VRRPChanged ||
 		d.StaticRoutesChanged ||
@@ -259,6 +263,15 @@ func containsAddress(addrs []UnitAddress, target UnitAddress) bool {
 }
 
 func computeProtocolDiff(old, new *model.RouterConfig, diff *ConfigDiff) {
+	before, after := old.Protocols, new.Protocols
+	if before == nil {
+		before = &model.ProtocolsConfig{}
+	}
+	if after == nil {
+		after = &model.ProtocolsConfig{}
+	}
+	diff.ISISChanged = !reflect.DeepEqual(before.ISIS, after.ISIS)
+	diff.LDPChanged = !reflect.DeepEqual(before.LDP, after.LDP)
 	oldBFD := getBFD(old)
 	newBFD := getBFD(new)
 	if !reflect.DeepEqual(oldBFD, newBFD) {
@@ -447,7 +460,8 @@ func bgpEqual(a, b *model.BGPConfig) bool {
 		if !ok {
 			return false
 		}
-		if ag.Type != bg.Type || ag.Import != bg.Import || ag.Export != bg.Export {
+		if ag.Type != bg.Type || ag.Import != bg.Import || ag.Export != bg.Export ||
+			ag.VPNv4 != bg.VPNv4 || ag.VPNv6 != bg.VPNv6 {
 			return false
 		}
 		if len(ag.Neighbors) != len(bg.Neighbors) {

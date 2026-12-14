@@ -20,13 +20,93 @@ set routing-instances BLUE interface ge-0/0/1
 
 Check the BLUE membership with `arca show routing-instances` and compare the VRF and default tables before testing reachability.
 
+### Dedicated VPN peers
+
+Use a separate iBGP group for VPNv4 and VPNv6. The example assumes
+that the local AS is 65000 and the core can reach both IPv4 transport
+addresses. Enable only the families required by the remote PE.
+
+```text
+set protocols bgp group CORE type internal
+set protocols bgp group CORE family inet-vpn unicast
+set protocols bgp group CORE family inet6-vpn unicast
+set protocols bgp group CORE neighbor 192.0.2.3 peer-as 65000
+set protocols bgp group CORE neighbor 192.0.2.3 local-address 192.0.2.1
+```
+
+All VPNv6 peers must share one IPv4 `local-address`. FRR advertises this
+PE address as an IPv4-mapped IPv6 next hop over the IPv4 MPLS core.
+On Linux LCP uplinks, set `net.ipv4.conf.<interface>.arp_announce=2`
+so ARP requests use the on-link address rather than the PE /32.
+
+These peers exchange VPN routes only. Use `vrf-target import` and
+`vrf-target export` to control membership. Use a different route
+distinguisher per PE and VRF. Enabling a VPN family originates the
+configured member subnets of VRFs with export targets for that family.
+Review all export targets before committing. Check `show bgp ipv4 vpn`
+and `show bgp ipv6 vpn` in `vtysh` on both PEs.
+
+Use FRR 10.3 for the PE dataplane. Every three seconds arca checks the
+local RD and service label in `show bgp ipv4 vpn json detail` and its
+IPv6 equivalent against the installed BGP entries in `show mpls table json`.
+Only matching labels trigger a VPP lookup in the tenant table. IPv4
+push paths arrive via Linux netlink. For VPNv6 over IPv4, Linux can reject
+the route (`B>r`); arca reads the selected, resolved two-label path from
+zebra and programs it on the MPLS uplink. Check both `show ip6 fib` and
+`show mpls fib` in VPP. Reserve the service labels for FRR and arca.
+
 ## MPLS
+
+**Before enabling label distribution**, use a VPP 26.10 build containing
+the [upstream MPLS withdrawal fix](https://github.com/FDio/vpp/commit/02ee58d565f2322b0f9143ed59a8439668d52d16).
+The stock `26.10.0-27~g69027bb09` Linux netlink plugin can crash VPP when
+the last MPLS route disappears. See the [backport instructions](../compatibility.md#mpls-prerequisite).
 
 ```text
 set protocols mpls interface ge-0/0/0
 ```
 
 Inspect `sudo vppctl show mpls interface` for the mapped port. This enables MPLS on an interface; it does not distribute labels or construct an end-to-end label-switched path.
+
+### IS-IS and LDP
+
+Enable `isisd` and `ldpd` in `/etc/frr/daemons` and restart FRR during a
+maintenance window. Check `sudo vtysh -c 'show daemons'` before committing.
+Use a unique NET and transport address on each router. This example uses
+an IPv4 level-2 point-to-point core link and advertises a separate local
+/32 passively, without forming an adjacency on that port.
+
+Enable `linux_cp_plugin.so`, `linux_nl_plugin.so` and `lcp-sync` in
+VPP. When IS-IS is configured, arca registers OSI protocol `0x83` with
+LCP to pass IS-IS frames between VPP and Linux. VPP 26.10 keeps this
+global registration until VPP restarts. Removing the IS-IS configuration
+stops the adjacencies. Match the link MTUs on both ends.
+
+```text
+set interfaces ge-0/0/0 unit 0 family inet address 10.0.12.1/30
+set interfaces ge-0/0/2 unit 0 family inet address 192.0.2.1/32
+set protocols isis net 49.0001.0000.0000.0001.00
+set protocols isis interface ge-0/0/0
+set protocols isis interface ge-0/0/2 passive
+set protocols mpls interface ge-0/0/0
+set protocols ldp transport-address 192.0.2.1
+set protocols ldp interface ge-0/0/0
+```
+
+Use untagged IPv4 unit 0 ports in the default table. LDP uses the
+transport address as its router ID. Check that the peer can reach it
+before diagnosing LDP. Linux label installation requires `mpls_router`,
+`mpls_iptunnel`, a nonzero `net.mpls.platform_labels` and MPLS input
+enabled on the participating Linux links.
+
+```sh
+sudo vtysh -c 'show isis neighbor'
+sudo vtysh -c 'show ip route isis'
+sudo vtysh -c 'show mpls ldp neighbor'
+sudo vtysh -c 'show mpls table'
+ip -f mpls route
+sudo vppctl show mpls fib
+```
 
 ## EVPN / VXLAN
 

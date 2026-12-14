@@ -16,13 +16,6 @@ These versions describe the proposed sequence. Each milestone includes a
 forwarding test so that configuration support can be distinguished from
 working dataplane behavior.
 
-### v0.17.0 - Service Provider Routing
-
-- Add IS-IS and LDP, and synchronize label forwarding between FRR and VPP.
-- Extend VRFs to MPLS L3VPN with MP-BGP VPNv4/VPNv6 and route-target policy.
-- **Verify:** Use a PE–P–PE topology to check label operations, isolation
-  between tenants with overlapping prefixes and recovery after a link failure.
-
 ### v0.18.0 - Segment Routing
 
 - Add SR-MPLS and SRv6 locators, local SIDs and explicit segment lists.

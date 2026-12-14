@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.16.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v0.17.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.16 supports direct, preflighted upgrades from:
+v0.17 supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
@@ -12,8 +12,9 @@ v0.16 supports direct, preflighted upgrades from:
 - v0.13.x
 - v0.14.x
 - v0.15.x
+- v0.16.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.16.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.17.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -22,7 +23,9 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.16 retains SQLite schema 2 and VPP 26.10. Enable `flowprobe` for IPFIX
+v0.17 retains SQLite schema 2 and VPP 26.10. Enable `isisd` and `ldpd`
+before applying the corresponding [core protocols](configuration/advanced.md#mpls).
+Enable `flowprobe` for IPFIX
 and `policer` for output policing. Review the [scheduler prerequisites](configuration/advanced.md#qos)
 if using `linux-htb` or `linux-htb-ef`, which now select active schedulers.
 Remove managed traffic policies and export settings before downgrading.
@@ -41,7 +44,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.16.0-*.deb
+  ./arca-router_0.17.0-*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -74,6 +77,99 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. `mgmtd` is not used. `frr-pythontools` is required on Debian; on RHEL `frr-reload.py` ships with the `frr` package. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
+
+## MPLS prerequisite
+
+For LDP and L3VPN use a VPP 26.10 build with the
+[FD.io MPLS MFIB fix](https://github.com/FDio/vpp/commit/02ee58d565f2322b0f9143ed59a8439668d52d16).
+The release-series check alone cannot detect this backport. On stock
+`26.10.0-27~g69027bb09` the PE crashed in `mfib_table_unlock` when the
+last Linux MPLS route disappeared. MPLS has no multicast FIB to unlock.
+
+For source revision `69027bb09`, apply the
+[26.10 backport](../build/vpp/vpp-26.10-mpls-mfib.patch) in the VPP source
+tree before rebuilding the matching packages:
+
+```bash
+git apply --check /path/to/arca-router/build/vpp/vpp-26.10-mpls-mfib.patch
+git apply /path/to/arca-router/build/vpp/vpp-26.10-mpls-mfib.patch
+make pkg-deb
+```
+
+Install the matching VPP and core plugin packages together and restart
+VPP. The arca-router package does not replace system VPP plugins.
+
+## IS-IS and LDP control plane (v0.17)
+
+On Debian 13 with FRR 10.3, three isolated routers loaded the generated
+configuration. Both edge routers learned the remote /32 through IS-IS.
+Linux installed MPLS encapsulation with labels 17 and 16 respectively
+and received all three echo replies in each direction. Label values are
+allocated dynamically. This baseline uses Linux veth links and the Linux
+MPLS forwarding table.
+
+Run on a disposable Linux host with `zebra`, `isisd`, `ldpd` and `vtysh`:
+
+```sh
+sudo modprobe mpls_router
+sudo modprobe mpls_iptunnel
+go test -c -o ./core.test ./pkg/frr
+sudo env ARCA_CORE_LAB="$PWD/scripts/core-lab.py" ./core.test -test.run '^TestCoreLab$' -test.v
+```
+
+With `ARCA_CORE_VPP=1`, the middle router used VPP `26.10.0-27~g69027bb09`
+instead of Linux forwarding. The Go client configured AF_PACKET and LCP,
+registered OSI protocol `0x83` twice to test idempotence and enabled MPLS
+on both transit interfaces. `linux_nl_plugin.so` imported the label routes.
+The lab checks both label entries before measuring traffic: a probe sent
+before VPP installed the entry was dropped in an earlier run.
+
+| Event | Observed result |
+| --- | --- |
+| Three echo requests each way | All six replies received. Both VPP end-of-stack label counters increased by six. |
+| Right-hand link disabled | The left router lost the remote /32 and VPP removed the corresponding label. |
+| Link restored | Both label paths were ready after 49.85 seconds. The same probes and counter checks passed again. |
+
+The measured time includes IS-IS and LDP recovery. It is a single
+observation, not a convergence guarantee. This run used Linux edge
+routers and `ethtool` to turn off veth TX checksum offload.
+
+## MPLS L3VPN lab
+
+Use the same test executable with FRR 10.3 `bgpd` and the patched VPP
+plugin described above. On Debian amd64, `ARCA_CORE_LINUX_NL` can point
+to a matching, locally rebuilt `linux_nl_plugin.so`. The test bind-mounts
+it inside each router's private mount namespace. Omit this variable if
+the installed plugin already includes the fix.
+
+```bash
+sudo modprobe vrf
+sudo modprobe mpls_router
+sudo modprobe mpls_iptunnel
+sudo env ARCA_CORE_LAB="$PWD/scripts/core-lab.py" \
+  ARCA_CORE_VPN=1 ARCA_CORE_PE=1 ARCA_CORE_VPP=1 \
+  ARCA_CORE_LINUX_NL=/absolute/path/to/linux_nl_plugin.so \
+  ./core.test -test.run '^TestCoreLab$' -test.v
+```
+
+All three routers use VPP AF_PACKET and LCP. Linux IP forwarding is
+disabled. Four customer namespaces reuse `10.100.1.2` and `10.100.3.2`
+and the corresponding `2001:db8:1::2` and `2001:db8:3::2` addresses.
+BLUE uses RT `65000:100` and initial TTL/hop limit 64; RED uses
+`65000:101` and 128. The test checks the responding tenant, not just
+reachability. The PE worker runs the same FRR readers and GoVPP
+reconciliation as `arca-routerd`.
+
+On Debian 13, FRR 10.3 and VPP `26.10.0-27~g69027bb09` with the
+`linux_nl` backport, the full run took 203.68 seconds:
+
+| Event | Observed result |
+| --- | --- |
+| Initial forwarding | All 24 replies received. BLUE returned TTL 62 and RED 126 for both address families. Each of the four service-label counters on each PE advanced by six. |
+| Right PE uplink disabled | The remote /32 and transit label disappeared. The left PE withdrew the remote IPv4 and IPv6 prefixes in both VRFs. |
+| Link restored | Both transport labels were ready after 28.58 seconds. All 24 replies and the eight service-label counter checks passed again. |
+| BLUE import disabled on the left PE | Neither family reached the remote BLUE host. RED still returned three replies per family at the same destinations. Re-enabling import restored both BLUE prefixes. |
+| Both PE reconciliation workers restarted with VPP running | Selective withdrawal and restoration passed again. All 24 final replies and all eight counter checks passed. |
 
 ## NAT64 lab (v0.16 development)
 

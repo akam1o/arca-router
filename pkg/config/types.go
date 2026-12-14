@@ -231,6 +231,8 @@ type RoutingInstance struct {
 
 // ProtocolConfig represents routing protocol configuration
 type ProtocolConfig struct {
+	ISIS *ISISConfig `json:"isis,omitempty"`
+	LDP  *LDPConfig  `json:"ldp,omitempty"`
 	// BFD holds Bidirectional Forwarding Detection configuration
 	BFD *BFDConfig `json:"bfd,omitempty"`
 
@@ -341,6 +343,8 @@ type BGPConfig struct {
 
 // BGPGroup represents a BGP peer group configuration
 type BGPGroup struct {
+	VPNv4 bool `json:"inet-vpn,omitempty"`
+	VPNv6 bool `json:"inet6-vpn,omitempty"`
 	// Type is the group type (internal or external)
 	Type string `json:"type,omitempty"`
 

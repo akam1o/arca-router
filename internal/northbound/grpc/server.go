@@ -1778,6 +1778,17 @@ func replacementPrefixes(path []string) []string {
 					}
 				}
 			}
+		case "isis":
+			switch path[2] {
+			case "net":
+				return prefix(3)
+			case "interface":
+				return prefix(4)
+			}
+		case "ldp":
+			if path[2] == "transport-address" {
+				return prefix(3)
+			}
 		case "mpls":
 			return nil
 		case "vrrp":

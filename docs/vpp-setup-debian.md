@@ -2,6 +2,9 @@
 
 This guide covers VPP 26.10 installation and configuration for arca-router.
 
+For LDP or L3VPN, check the [MPLS prerequisite](compatibility.md#mpls-prerequisite)
+before selecting a VPP package. The version below needs a Linux netlink backport.
+
 **Status**: VPP is **required**
 
 ---

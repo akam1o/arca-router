@@ -1,8 +1,16 @@
 // Package frr provides FRR (Free Range Routing) configuration generation and management.
 package frr
 
+import (
+	"net/netip"
+
+	"github.com/akam1o/arca-router/pkg/config"
+)
+
 // Config represents the complete FRR configuration to be generated.
 type Config struct {
+	ISIS *config.ISISConfig
+	LDP  *config.LDPConfig
 	// Hostname is the router hostname
 	Hostname string
 
@@ -140,6 +148,8 @@ type BFDPeer struct {
 
 // BGPNeighbor represents a BGP neighbor configuration in FRR format.
 type BGPNeighbor struct {
+	VPNv4                      bool
+	VPNv6                      bool
 	SoftReconfigurationInbound bool
 	// IP is the neighbor IP address
 	IP string
@@ -234,6 +244,9 @@ type VRRPGroup struct {
 
 // VRFConfig represents FRR VRF/L3VPN route leaking configuration.
 type VRFConfig struct {
+	VPNRouterID        string
+	VPNv6NextHop       netip.Addr
+	VPNNetworks        []netip.Prefix
 	Name               string
 	ASN                uint32
 	VNI                int

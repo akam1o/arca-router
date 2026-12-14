@@ -2,7 +2,7 @@
 
 [English](feature-matrix.md) | 日本語
 
-v0.16.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。
+v0.17.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。
 
 | 機能 | 設定 | 実行時の処理 | v0.11 検証範囲 |
 | --- | --- | --- | --- |
@@ -16,7 +16,9 @@ v0.16.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。実行時�
 | BFD | `protocols bfd` | FRR bfdd | BFD |
 | VRRP | `protocols vrrp` | FRR vrrpd + macvlan | 切り替え・切り戻し |
 | VRF | `routing-instances` | 経路表の分離 | VRF |
-| MPLS | `protocols mpls` | VPP ポートでの有効化 | 有効化のみ |
+| IS-IS | `protocols isis` | FRR の IPv4 レベル 2 ポイントツーポイント・パッシブ設定、VPP LCP の OSI 転送 | — |
+| MPLS / LDP | `protocols mpls`, `protocols ldp` | IPv4 のラベル配布と Linux netlink 経由の VPP 中継転送 | 有効化のみ |
+| MP-BGP | `protocols bgp group … family` | VPNv4・VPNv6 専用 iBGP、VRF のルートターゲット、VPP サービスラベル（FRR 10.3、修正済み VPP） | — |
 | EVPN/VXLAN | `protocols evpn` | 静的 VXLAN、[動的 EVPN と Symmetric IRB](../vxlan-lab.ja.md) | — |
 | QoS | `class-of-service` | VPP 出力ポリシングと DSCP マーキング、`qdisc: true` の AF_PACKET で Linux HTB | — |
 | IPFIX | `forwarding-options ipfix` | IPv4・IPv6 の受信記録と `arca show top-talkers` による集計 | — |

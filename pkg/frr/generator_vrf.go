@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/akam1o/arca-router/pkg/config"
@@ -46,26 +47,41 @@ func GenerateVRFConfig(vrfs []VRFConfig) (string, error) {
 		if vrfHasVPNConfig(vrf) {
 			for _, family := range []string{"ipv4", "ipv6"} {
 				fmt.Fprintf(&b, "router bgp %d vrf %s\n", vrf.ASN, vrf.Name)
+				if vrf.VPNRouterID != "" {
+					fmt.Fprintf(&b, " bgp router-id %s\n", vrf.VPNRouterID)
+				}
 				b.WriteString(" !\n")
 				fmt.Fprintf(&b, " address-family %s unicast\n", family)
-				if len(vrf.ExportTargets) > 0 {
-					if vrf.RouteDistinguisher == "" {
-						return "", NewInvalidConfigError(fmt.Sprintf("VRF %s: route-distinguisher is required for VPN export", vrf.Name))
-					}
-					fmt.Fprintf(&b, "  rd vpn export %s\n", vrf.RouteDistinguisher)
-					b.WriteString("  export vpn\n")
-					b.WriteString("  label vpn export auto\n")
-					fmt.Fprintf(&b, "  rt vpn export %s\n", strings.Join(vrf.ExportTargets, " "))
-				}
-				if len(vrf.ImportTargets) > 0 {
-					b.WriteString("  import vpn\n")
-					fmt.Fprintf(&b, "  rt vpn import %s\n", strings.Join(vrf.ImportTargets, " "))
-				}
+				// Bind filters before enabling route exchange. A live vtysh
+				// session processes each command as soon as it is received.
 				if vrf.ImportRouteMap != "" {
 					fmt.Fprintf(&b, "  route-map vpn import %s\n", vrf.ImportRouteMap)
 				}
 				if vrf.ExportRouteMap != "" {
 					fmt.Fprintf(&b, "  route-map vpn export %s\n", vrf.ExportRouteMap)
+				}
+				if len(vrf.ExportTargets) > 0 {
+					for _, prefix := range vrf.VPNNetworks {
+						if prefix.Addr().Is4() == (family == "ipv4") {
+							fmt.Fprintf(&b, "  network %s\n", prefix)
+						}
+					}
+					if vrf.RouteDistinguisher == "" {
+						return "", NewInvalidConfigError(fmt.Sprintf("VRF %s: route-distinguisher is required for VPN export", vrf.Name))
+					}
+					fmt.Fprintf(&b, "  rd vpn export %s\n", vrf.RouteDistinguisher)
+					if family == "ipv6" && vrf.VPNv6NextHop.Is4() {
+						// RFC 4659: a VPNv6 route over an IPv4 LSP carries
+						// the PE transport address as an IPv4-mapped next hop.
+						fmt.Fprintf(&b, "  nexthop vpn export ::ffff:%s\n", vrf.VPNv6NextHop)
+					}
+					b.WriteString("  label vpn export auto\n")
+					fmt.Fprintf(&b, "  rt vpn export %s\n", strings.Join(vrf.ExportTargets, " "))
+					b.WriteString("  export vpn\n")
+				}
+				if len(vrf.ImportTargets) > 0 {
+					fmt.Fprintf(&b, "  rt vpn import %s\n", strings.Join(vrf.ImportTargets, " "))
+					b.WriteString("  import vpn\n")
 				}
 				b.WriteString(" exit-address-family\n")
 				b.WriteString("!\n")
@@ -108,6 +124,22 @@ func convertVRFConfigWithPolicyChains(cfg *config.Config, routeMaps []RouteMap) 
 
 	vrfs := make([]VRFConfig, 0, len(names))
 	var extraRouteMaps []RouteMap
+	var vpnSource netip.Addr
+	var routerID string
+	if cfg.Protocols != nil && cfg.Protocols.BGP != nil {
+		for _, group := range cfg.Protocols.BGP.Groups {
+			if group != nil && (group.VPNv4 || group.VPNv6) && cfg.RoutingOptions != nil {
+				routerID = cfg.RoutingOptions.RouterID
+			}
+			if group != nil && group.VPNv6 {
+				for _, peer := range group.Neighbors {
+					if peer != nil {
+						vpnSource, _ = netip.ParseAddr(peer.LocalAddress)
+					}
+				}
+			}
+		}
+	}
 	for _, name := range names {
 		instance := cfg.RoutingInstances[name]
 		if instance == nil {
@@ -139,6 +171,9 @@ func convertVRFConfigWithPolicyChains(cfg *config.Config, routeMaps []RouteMap) 
 		extraRouteMaps = append(extraRouteMaps, importExtra...)
 		extraRouteMaps = append(extraRouteMaps, exportExtra...)
 		vrfs = append(vrfs, VRFConfig{
+			VPNRouterID:        routerID,
+			VPNv6NextHop:       vpnSource,
+			VPNNetworks:        vpnNetworks(cfg, instance),
 			Name:               name,
 			ASN:                asn,
 			RouteDistinguisher: instance.RouteDistinguisher,
@@ -149,6 +184,60 @@ func convertVRFConfigWithPolicyChains(cfg *config.Config, routeMaps []RouteMap) 
 		})
 	}
 	return vrfs, extraRouteMaps, nil
+}
+
+// Originate only explicit VRF member prefixes for the requested VPN families.
+// Redistributing all connected routes would include unmanaged Linux interfaces.
+func vpnNetworks(cfg *config.Config, instance *config.RoutingInstance) []netip.Prefix {
+	if cfg.Protocols == nil || cfg.Protocols.BGP == nil {
+		return nil
+	}
+	var v4, v6 bool
+	for _, group := range cfg.Protocols.BGP.Groups {
+		if group != nil {
+			v4 = v4 || group.VPNv4
+			v6 = v6 || group.VPNv6
+		}
+	}
+	if !v4 && !v6 {
+		return nil
+	}
+	seen := map[netip.Prefix]bool{}
+	var networks []netip.Prefix
+	for _, ref := range instance.Interfaces {
+		name, suffix, tagged := strings.Cut(ref, ".")
+		unit := 0
+		if tagged {
+			n, err := strconv.Atoi(suffix)
+			if err != nil {
+				continue
+			}
+			unit = n
+		}
+		iface := cfg.Interfaces[name]
+		if iface == nil || iface.Units[unit] == nil {
+			continue
+		}
+		for af, f := range iface.Units[unit].Family {
+			enabled := af == "inet" && v4 || af == "inet6" && v6
+			if f == nil || !enabled {
+				continue
+			}
+			for _, cidr := range f.Addresses {
+				prefix, err := netip.ParsePrefix(cidr)
+				if err != nil || !prefix.Addr().IsGlobalUnicast() || prefix.Bits() == 0 {
+					continue
+				}
+				prefix = prefix.Masked()
+				if !seen[prefix] {
+					networks = append(networks, prefix)
+					seen[prefix] = true
+				}
+			}
+		}
+	}
+	sort.Slice(networks, func(i, j int) bool { return networks[i].Compare(networks[j]) < 0 })
+	return networks
 }
 
 func routingInstanceTargets(instance *config.RoutingInstance) ([]string, []string) {

@@ -9,6 +9,60 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 )
 
+func TestVPNGroupRoundTrip(t *testing.T) {
+	cfg, err := XMLToConfig([]byte(`<config><protocols><bgp><group>
+		<name>CORE</name><type>internal</type><inet-vpn>true</inet-vpn><inet6-vpn>true</inet6-vpn>
+		<neighbor><ip>192.0.2.3</ip><peer-as>65000</peer-as></neighbor>
+		</group></bgp></protocols></config>`), DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := ConfigToXML(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range []string{"inet-vpn", "inet6-vpn"} {
+		if !strings.Contains(string(data), "<"+family+">true</"+family+">") {
+			t.Fatalf("missing %s: %s", family, data)
+		}
+	}
+}
+
+func TestCoreProtocolMergeAndRoundTrip(t *testing.T) {
+	cfg := config.NewConfig()
+	cfg.Protocols = &config.ProtocolConfig{
+		ISIS: &config.ISISConfig{NET: "49.0001.0000.0000.0001.00", Interfaces: []string{"ge-0/0/0"}},
+		LDP:  &config.LDPConfig{Transport: "192.0.2.1", Interfaces: []string{"ge-0/0/0"}},
+	}
+	edit, err := XMLToConfig([]byte(`<config><protocols>
+		<isis><interface>ge-0/0/0</interface><passive-interface>ge-0/0/2</passive-interface></isis>
+		<ldp><interface>ge-0/0/1</interface></ldp></protocols></config>`), DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := ApplyConfigEdit(cfg, edit, DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := ConfigToXML(merged, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	round, err := XMLToConfig(data, DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `set protocols isis net 49.0001.0000.0000.0001.00
+set protocols isis interface ge-0/0/0
+set protocols isis interface ge-0/0/2 passive
+set protocols ldp transport-address 192.0.2.1
+set protocols ldp interface ge-0/0/0
+set protocols ldp interface ge-0/0/1`
+	if got := strings.TrimSpace(config.ToSetCommands(round)); got != want {
+		t.Fatalf("unexpected merged configuration:\n%s", got)
+	}
+}
+
 func TestConfigToXMLWritesExplicitOSPFPriorityZero(t *testing.T) {
 	cfg := &config.Config{
 		Interfaces: map[string]*config.Interface{},

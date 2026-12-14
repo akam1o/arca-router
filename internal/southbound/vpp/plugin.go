@@ -39,6 +39,9 @@ type VPPPlugin struct {
 	etherUndo   []func(context.Context) error
 	filters     map[string][]pkgvpp.AppliedFilter
 	flow        flowState
+	vpn         vpnFIB
+	vpnSaved    vpnFIB
+	vpnPath     string
 	counterPath string
 	checkpoint  counterCheckpoint
 	bonds       map[string][]string
@@ -306,6 +309,15 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		diff = engine.ComputeDiff(expandUnits(diff.OldConfig), expandUnits(diff.NewConfig))
 	}
 
+	// Service labels must not outlive their VRF or be redirected to a
+	// different tenant when a table ID is reused by this commit.
+	drainVPN := len(p.vpn.labels)+len(p.vpn.paths) != 0 &&
+		(diff.RoutingInstancesChanged || diff.MPLSChanged || diff.BGPChanged || len(diff.InterfacesRemoved) != 0)
+	if drainVPN {
+		if err := p.drainVPN(ctx, &rollbackOps); err != nil {
+			return p.rollbackApplyError(ctx, err, rollbackOps)
+		}
+	}
 	// Retire the old classifier before its interface index can disappear.
 	if p.flow.binding != flowBindingFor(diff.NewConfig) {
 		if err := p.changeFlowRates(ctx, flowState{}, &rollbackOps); err != nil {
@@ -400,6 +412,11 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 	}
 
 	// 3. Apply MPLS forwarding state before interfaces are removed.
+	if diff.ISISChanged && diff.NewConfig != nil && diff.NewConfig.Protocols != nil && diff.NewConfig.Protocols.ISIS != nil {
+		if err := p.client.EnsureISISPunt(ctx); err != nil {
+			return p.rollbackApplyError(ctx, fmt.Errorf("prepare IS-IS control plane: %w", err), rollbackOps)
+		}
+	}
 	if diff.MPLSChanged {
 		if err := p.applyMPLSChanges(ctx, diff.OldMPLS, diff.NewMPLS, &rollbackOps); err != nil {
 			return p.rollbackApplyError(ctx, fmt.Errorf("update MPLS interfaces: %w", err), rollbackOps)
@@ -463,7 +480,7 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		p.flow = flowState{binding: binding, recoverRates: p.resumeEVPN && binding.peer != ""}
 		rollbackOps = append(rollbackOps, func(context.Context) error { p.flow = old; return nil })
 	}
-	if ether || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
+	if drainVPN || ether || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps
 		p.checkpointCounters(ctx)
 	}

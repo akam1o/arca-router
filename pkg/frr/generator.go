@@ -18,6 +18,9 @@ func GenerateFRRConfig(cfg *config.Config) (*Config, error) {
 		return nil, fmt.Errorf("config is nil")
 	}
 
+	if err := cfg.ValidateCore(); err != nil {
+		return nil, err
+	}
 	if err := cfg.ValidateFlowSpec(); err != nil {
 		return nil, err
 	}
@@ -63,6 +66,11 @@ func GenerateFRRConfig(cfg *config.Config) (*Config, error) {
 	// Convert EVPN/VXLAN control-plane configuration
 	if err := attachEVPNConfig(cfg, frrConfig); err != nil {
 		return nil, NewGenerateError("failed to convert EVPN configuration", err)
+	}
+
+	if cfg.Protocols != nil {
+		frrConfig.ISIS = cfg.Protocols.ISIS.Clone()
+		frrConfig.LDP = cfg.Protocols.LDP.Clone()
 	}
 
 	// Convert OSPF configuration
@@ -259,6 +267,8 @@ func GenerateFRRConfigFile(frrConfig *Config) (string, error) {
 		}
 		b.WriteString(ospf3Config)
 	}
+
+	writeCoreConfig(&b, frrConfig)
 
 	// VRRP configuration
 	if frrConfig.VRRP != nil {
@@ -465,6 +475,8 @@ func convertBGPConfig(cfg *config.Config, ifaceMapping map[string]string) (*BGPC
 	for _, group := range arcaBGP.Groups {
 		for _, neighbor := range group.Neighbors {
 			frrNeighbor := BGPNeighbor{
+				VPNv4:      group.VPNv4,
+				VPNv6:      group.VPNv6,
 				IP:         neighbor.IP,
 				RemoteAS:   neighbor.PeerAS,
 				BFD:        neighbor.BFD,

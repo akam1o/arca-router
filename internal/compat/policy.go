@@ -3,7 +3,7 @@
 package compat
 
 const (
-	PolicyPhase               = "v0.16.x VPP 26.10"
+	PolicyPhase               = "v0.17.x VPP 26.10"
 	CurrentSQLiteSchema       = 2
 	TelemetryEventSchema      = "arca.telemetry.v1"
 	NMSOperationalSchema      = "arca.nms.operational.v1"
@@ -38,8 +38,8 @@ type ComponentSupport struct {
 func CurrentPolicy() Policy {
 	return Policy{
 		Phase:                         PolicyPhase,
-		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x"},
-		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v0.16.x",
+		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x"},
+		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v0.17.x",
 		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v0.x unless a release note explicitly calls out a change",
 		CLICompatibility:              "documented operational commands remain scriptable; automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available",
 		APIVersioning:                 "gRPC uses arca.router.v1; telemetry and NMS JSON schemas are additive within their v1 schema IDs",
@@ -60,13 +60,13 @@ func ComponentMatrix() []ComponentSupport {
 			Component: "VPP",
 			Supported: "26.10 release series",
 			Required:  "vpp, vpp-plugin-core (DEB) or vpp-plugins (RPM), linux-cp plugin; vpp-drivers for avf",
-			Notes:     "binapi is generated from VPP 26.10; other release series need regenerated binapi",
+			Notes:     "binapi is generated from VPP 26.10; other release series need regenerated binapi; MPLS requires the linux_nl last-label fix (FD.io 02ee58d565)",
 		},
 		{
 			Component: "FRR",
 			Supported: "8.4+",
 			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-pythontools",
-			Notes:     "configuration is applied through frr.conf and frr-reload.py; verified with Debian 12 FRR 8.4 and Debian 13 FRR 10.3",
+			Notes:     "configuration is applied through frr.conf and frr-reload.py; verified with Debian 12 FRR 8.4 and Debian 13 FRR 10.3; use FRR 10.3 for MPLS L3VPN and enable isisd and ldpd for the core",
 		},
 		{
 			Component: "SQLite datastore",

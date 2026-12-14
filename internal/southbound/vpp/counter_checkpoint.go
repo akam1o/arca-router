@@ -98,7 +98,11 @@ func (p *VPPPlugin) checkpointCounters(ctx context.Context) {
 }
 
 func (s counterCheckpoint) save(path string) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".acl-counters-*")
+	return saveCheckpoint(path, s)
+}
+
+func saveCheckpoint(path string, s any) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".arca-checkpoint-*")
 	if err != nil {
 		return err
 	}
