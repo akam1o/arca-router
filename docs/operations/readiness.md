@@ -54,6 +54,22 @@ Times are in milliseconds. Each column describes one lab platform.
 - [Independent restarts](maintenance.md#measure-recovery): each component must be ready in five seconds. Routerd and FRR lost no probes as required. The maximum VPP reply gap must stay within five seconds. These tests use connected networks; routing protocol convergence is separate.
 - [IPv4 VRRP](maintenance.md#test-ipv4-gateway-failover): allow five seconds for forwarding and fifteen for healthy master status. No further sequence gaps, reversals or duplicates occurred during ten minutes of outage and ten minutes after rejoin. Tests use one etcd member and one-way UDP; quorum loss, partitions and the return path are outside scope.
 
+## Route diagnostics on Debian 12
+
+With `f0926cc`, adding `10.42.2.99/32` only in VPP left zebra and Linux
+on `10.42.2.0/24`. The first differing sample was at 23:41:48 UTC on
+2026-12-14 and the match returned at 23:41:58. The socket did not change
+and had no observed drops. The subsequent default 10,000-route run with
+dynamic ARP passed the strict gate (9,311 ms add, 3,916 ms withdraw).
+
+In a separate fault injection on `f0926cc-loss`, the kernel reported
+1,830 drops while the disposable VPP was paused. The CLI and Prometheus
+recorded the same count, one replacement and zero drops on the new socket.
+The first two pings after replacement failed when the fixed neighbors
+existed only in VPP. Socket replacement alone does not prove recovery.
+With the same neighbors pinned on Linux LCP interfaces, all three probes
+after replacement succeeded (drop sampled 23:48:32 UTC, replacement 23:48:36).
+
 ## Three-member etcd partition test
 
 The [quorum lab](maintenance.md#test-etcd-partitions-with-bidirectional-traffic)

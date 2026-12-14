@@ -1419,6 +1419,78 @@ def route_monitor(root, evidence, stage):
     return values
 
 
+def check_netlink_loss(root, evidence, vpp, node):
+    # Only the isolated child is paused. Use a separate table so no lab
+    # destination changes its selected path in the default table.
+    pin_lcp_neighbors()
+    time.sleep(2)
+    before = route_monitor(root, evidence, "loss-before")
+    original = netlink_sample(vpp)
+    if original["drops"] or original["effective_bytes"] > 131072:
+        raise ValueError(f"expected a clean small receive buffer: {original}")
+    start = int(time.time())
+    vpp.send_signal(signal.SIGSTOP)
+    try:
+        run(
+            "ip",
+            "-batch",
+            "-",
+            input="".join(
+                f"route add blackhole 198.18.{i // 256}.{i % 256}/32 table 4242\n"
+                for i in range(2000)
+            ),
+        )
+        stalled = netlink_sample(vpp)
+        assert stalled["inode"] == original["inode"] and stalled["drops"] > 0
+        time.sleep(2)
+    finally:
+        vpp.send_signal(signal.SIGCONT)
+
+    def replacement_sampled():
+        return "Socket changed" in run(root / "usr/bin/arca", "show", "lcp")
+
+    wait(replacement_sampled, "VPP route socket replacement", vpp)
+    after = route_monitor(root, evidence, "loss-after")
+    current = netlink_sample(vpp)
+    assert current["inode"] != original["inode"] and current["drops"] == 0
+    assert (
+        after["observed_drops_total"] - before["observed_drops_total"]
+        == stalled["drops"]
+    )
+    assert after["replacements_total"] - before["replacements_total"] == 1
+    drop = after["last_drop_timestamp_seconds"]
+    changed = after["last_replacement_timestamp_seconds"]
+    assert start <= drop <= changed <= time.time()
+    text = (evidence / "loss-after.lcp").read_text()
+    for field, stamp in (("Drop observed", drop), ("Socket changed", changed)):
+        assert (
+            f"{field:18} " + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp))
+            in text
+        )
+    replies = run(
+        "nsenter",
+        "-t",
+        str(node.pid),
+        "-n",
+        "ping",
+        "-c",
+        "3",
+        "-W",
+        "1",
+        "-i",
+        "0.2",
+        "10.42.2.2",
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    (evidence / "loss-after.ping").write_text(replies + "\n")
+    assert "3 packets transmitted, 3 received," in replies
+    print(
+        json.dumps(
+            {"before": original, "stalled": stalled, "after": current, "start": start}
+        )
+    )
+
+
 def check_route_watch(root, evidence):
     target = "10.42.2.99"
     label = f'destination="{target}"'
@@ -1498,6 +1570,7 @@ def main():
     parser.add_argument("--dynamic-arp", action="store_true")
     parser.add_argument("--check-route-monitor", action="store_true")
     parser.add_argument("--check-route-watch", action="store_true")
+    parser.add_argument("--check-netlink-loss", action="store_true")
     parser.add_argument(
         "--sample-netlink",
         action="store_true",
@@ -1543,6 +1616,15 @@ def main():
         parser.error("--check-route-monitor requires --sample-netlink")
     if args.check_route_watch and not args.evidence_dir:
         parser.error("--check-route-watch requires --evidence-dir")
+    if args.check_netlink_loss and (
+        not args.evidence_dir
+        or args.routes
+        or args.seconds
+        or args.restarts
+        or args.upgrade
+        or args.throughput
+    ):
+        parser.error("--check-netlink-loss requires a separate run with --evidence-dir")
     if args.netlink_batch_size and not args.netlink_buffer:
         parser.error("--netlink-batch-size requires --netlink-buffer")
     if args.netlink_batch_delay_ms and not args.netlink_buffer:
@@ -1554,6 +1636,8 @@ def main():
     lock = isolate()
     nodes = fabric()
     nl_rx_bytes = NETLINK_STARTUP_BYTES.get(args.netlink_buffer)
+    if args.check_netlink_loss:
+        nl_rx_bytes = NETLINK_STARTUP_BYTES["vpp-64k"]
     vpp = start_vpp(
         nl_rx_bytes=nl_rx_bytes,
         nl_batch_size=args.netlink_batch_size,
@@ -1598,6 +1682,9 @@ def main():
         exercise(root, token)
         if args.check_route_watch:
             check_route_watch(root, evidence)
+        if args.check_netlink_loss:
+            check_netlink_loss(root, evidence, vpp, nodes[0])
+            exercise(root, token)
         if args.throughput:
             throughput(nodes, prefix)
         if args.routes:

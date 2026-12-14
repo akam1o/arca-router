@@ -52,6 +52,21 @@ func matchRouteSocket(files, table string) (RouteSocket, error) {
 	if err != nil || id == 0 {
 		return RouteSocket{}, errors.New("missing VPP route socket")
 	}
+	return routeSocketByInode(id, table)
+}
+
+// SampleRouteSocket checks the previously identified socket without waiting
+// for the VPP main loop, which can be stalled during notification overload.
+func SampleRouteSocket(id uint64) (RouteSocket, error) {
+	table, err := os.ReadFile("/proc/net/netlink")
+	if err != nil {
+		return RouteSocket{}, err
+	}
+	return routeSocketByInode(id, string(table))
+}
+
+func routeSocketByInode(id uint64, table string) (RouteSocket, error) {
+	inode := strconv.FormatUint(id, 10)
 	for line := range strings.SplitSeq(table, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) != 10 || fields[9] != inode || fields[1] != "0" {

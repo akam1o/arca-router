@@ -521,6 +521,14 @@ To exercise detection and recovery, run the isolated readiness lab with
 `--check-route-watch --evidence-dir "$lab/watch-01"`. It inserts and
 removes a more specific VPP-only route and saves CLI and metrics snapshots.
 
+Use `--check-netlink-loss --evidence-dir "$lab/loss-01"` in a separate
+run. It pauses only the disposable VPP, fills its small receive queue
+with updates in table 4242 and compares the kernel drop counter with
+the CLI and Prometheus after VPP replaces the socket. It checks forwarding
+after recovery. The daemon reads the previous inode before asking VPP for
+the current one. A drop followed by replacement between one-second samples
+can still be missed; inspect the independent replacement count too.
+
 ### Test static route scale
 
 Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a batch of IPv4 host routes through a single next hop. The lab compares all prefixes in zebra, Linux and VPP, then probes the first, middle and last addresses before and after withdrawal. `converged_ms` includes the commit and table reads.

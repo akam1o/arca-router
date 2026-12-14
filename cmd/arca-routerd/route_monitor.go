@@ -29,6 +29,13 @@ func (m *routeMonitor) run(ctx context.Context, reader vpp.RouteSocketReader) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
+		// Capture a counter increase before querying VPP. By the time
+		// show file returns, linux-nl may already have closed this socket.
+		if m.inode != 0 {
+			if s, err := vpp.SampleRouteSocket(m.inode); err == nil && s.Drops > m.snapshot().SocketDrops {
+				m.observe(time.Now(), s, nil)
+			}
+		}
 		query, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
 		socket, err := reader.RouteNetlinkSocket(query)
 		cancel()

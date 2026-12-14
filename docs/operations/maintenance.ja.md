@@ -286,6 +286,8 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 
 隔離した readiness ラボで `--check-route-watch --evidence-dir "$lab/watch-01"` を指定すると、VPP だけにより長いプレフィックスを追加して撤去し、各段階の CLI とメトリクスを保存します。
 
+別の試行で `--check-netlink-loss --evidence-dir "$lab/loss-01"` を指定すると、使い捨ての VPP だけを一時停止し、テーブル 4242 の更新で小さな受信キューをあふれさせます。ソケット交換後にカーネルの欠損数と CLI・Prometheus を照合し、転送復旧を確認します。デーモンは VPP に現在のソケットを問い合わせる前に、前回の inode のカウンターを読み取ります。1 秒の観測間隔内で欠損と交換が続くと見逃す場合があるため、独立した交換回数も確認します。
+
 <a id="test-static-route-scale"></a>
 
 ### 静的経路数を増やして測る
