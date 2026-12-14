@@ -503,6 +503,19 @@ AlmaLinux 10.3（FRR 10.6.1、VPP 26.10、SELinux enforcing）で `97cc416` を�
 
 Debian 12 で展開した v0.20.0 の DEB から `0b65851` のデーモンへの切替は 716 ms、旧版への復元は 652 ms で、400/400 応答でした。
 
+### etcd 分断中の双方向通信を確認する
+
+IPv4 ゲートウェイ試験と同じ Debian 検証環境を使います。`/tmp` の外に展開した etcd と、新しい証跡ディレクトリを指定します。外部クラスターには接続しません。
+
+```bash
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/ha-lab.py "$lab/dev" --quorum --etcd "$lab/usr/bin/etcd" \
+  --evidence-dir "$lab/quorum-01" >"$lab/quorum.log" 2>&1
+sudo python3 scripts/ha-report.py "$lab/quorum-01" --quorum --package-dir "$lab/dev"
+```
+
+3 メンバーを個別のネットワーク名前空間で起動し、クライアント接続を残して TCP 2380 の複製通信だけを遮断します。状態の安定後、1 台分断時には両ルーターで設定版 2 を確認し、過半数喪失時にはコミット失敗を求めます。再接続時は稼働リビジョンが変わらず、次のコミットで設定版 3 になることを確認します。往路側は VRRP の仮想 IP、復路側は当初のマスターの実アドレスを経由して双方から ICMP を送信します。試験中はマスターの交代を許容しません。
+
 <a id="test-ipv4-gateway-failover"></a>
 
 ### IPv4 ゲートウェイの切替試験

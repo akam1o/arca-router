@@ -990,6 +990,29 @@ In a separate run, the switch from the extracted v0.20.0 EL10 RPM to
 On Debian 12, switching from the extracted v0.20.0 DEB to the `0b65851`
 daemon and restoring the old release took 716 and 652 ms (400/400 replies).
 
+### Test etcd partitions with bidirectional traffic
+
+Run the following on an isolated Debian test host with the same prerequisites
+as the IPv4 gateway lab. Use an extracted etcd binary outside `/tmp` and
+a fresh evidence directory. No external cluster is contacted.
+
+```bash
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/ha-lab.py "$lab/dev" --quorum --etcd "$lab/usr/bin/etcd" \
+  --evidence-dir "$lab/quorum-01" >"$lab/quorum.log" 2>&1
+sudo python3 scripts/ha-report.py "$lab/quorum-01" --quorum --package-dir "$lab/dev"
+```
+
+Three etcd members run in distinct network namespaces. The test blocks
+peer replication on TCP 2380 while keeping client connections available.
+It waits for stable member health before writing. Both routers must
+observe version 2 with one member isolated. Without a majority the commit
+must fail; after healing, the same running revision must remain and a new
+commit must produce version 3. The two ICMP streams use the VRRP VIP
+outbound and the original master's real address on the return side.
+The master must stay put. This tests datastore partitions separately from
+router failure.
+
 ### Test IPv4 gateway failover
 
 Use the development build, `vrrpd`, `tc`, `bridge` and an etcd executable

@@ -11,6 +11,7 @@ import subprocess as sp
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 from itertools import pairwise
 from pathlib import Path
@@ -18,6 +19,7 @@ from pathlib import Path
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 run, wait, cli = (lab[name] for name in ("run", "wait", "cli"))
 endpoint = "http://10.99.0.1:2379"
+quorum_endpoints = [f"http://10.99.0.{i}:2379" for i in (11, 12, 13)]
 config = f"""set system host-name readiness
 set chassis cluster enabled true
 set chassis cluster node node0 address 10.99.0.2
@@ -31,7 +33,7 @@ set protocols vrrp group 10 priority 110
 """
 
 
-def router(root, number, evidence):
+def router(root, number, evidence, quorum=False):
     if os.getpid() != 1 or not __debug__:
         sys.exit("router must be PID 1")
     # Outer namespace already holds the host lock. Each node gets its own /run.
@@ -57,10 +59,15 @@ def router(root, number, evidence):
     # New macvlans on EL inherit strict reverse-path checks by default.
     run("sysctl", "-qw", "net.ipv4.conf.default.rp_filter=2")
     token = lab["prepare"]()
-    Path("router.conf").write_text(config)
+    endpoints = quorum_endpoints if quorum else [endpoint]
+    text = config.replace(
+        f"set chassis cluster sync etcd endpoint {endpoint}",
+        "\n".join(f"set chassis cluster sync etcd endpoint {url}" for url in endpoints),
+    )
+    Path("router.conf").write_text(text)
     try:
         daemon = lab["start_router"](
-            root, "--datastore-backend=etcd", "--etcd-endpoints=" + endpoint
+            root, "--datastore-backend=etcd", "--etcd-endpoints=" + ",".join(endpoints)
         )
         assert "10.42.1.1" in run(
             "tc", "-j", "filter", "show", "dev", "link1", "ingress"
@@ -71,7 +78,7 @@ def router(root, number, evidence):
         for command in sys.stdin:
             assert all(p.poll() is None for p in [vpp, daemon, *frr])
             if command.strip() == "withdraw":
-                Path("router.conf").write_text(config.split("set protocols vrrp")[0])
+                Path("router.conf").write_text(text.split("set protocols vrrp")[0])
                 print(lab["commit"](token, "withdraw"), flush=True)
                 continue
             if command.strip() == "removed":
@@ -90,9 +97,9 @@ def router(root, number, evidence):
                 continue
             if command.strip() == "inspect":
                 for sub in ("ha", "vrrp", "lcp"):
-                    text = run(root / "usr/bin/arca", "show", sub)
-                    print(number, sub, text, file=sys.stderr)
-                    fields = " ".join(text.split())
+                    output = run(root / "usr/bin/arca", "show", sub)
+                    print(number, sub, output, file=sys.stderr)
+                    fields = " ".join(output.split())
                     if sub == "ha":
                         assert "Converged yes" in fields
                     elif sub == "lcp":
@@ -110,6 +117,15 @@ def router(root, number, evidence):
                     print(value, file=sys.stderr)
                 print("done", flush=True)
                 continue
+            if quorum and command.strip() == "isolated":
+                try:
+                    lab["commit"](token, "isolated")
+                except urllib.error.HTTPError as exc:
+                    if exc.code not in (500, 503, 504):
+                        raise
+                    print(exc.code, flush=True)
+                    continue
+                raise RuntimeError("commit succeeded without etcd quorum")
             if command.strip() in ("replicated", "takeover"):
                 print(lab["commit"](token, command.strip()), flush=True)
                 continue
@@ -167,7 +183,7 @@ def exchange(proc, cmd):
     return line.strip()
 
 
-def launch(root, number, evidence=None):
+def launch(root, number, evidence=None, *, quorum=False):
     proc = sp.Popen(
         [
             "unshare",
@@ -183,6 +199,7 @@ def launch(root, number, evidence=None):
             root,
             "--node",
             str(number),
+            *(["--quorum"] if quorum else []),
             *(["--evidence-dir", evidence] if evidence else []),
         ],
         stdin=sp.PIPE,
@@ -413,6 +430,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("package", type=Path)
     parser.add_argument("--node", type=int, choices=(2, 3))
+    parser.add_argument("--quorum", action="store_true")
     parser.add_argument("--hold", type=int, default=5)
     parser.add_argument("--etcd", type=Path, default=Path("/usr/bin/etcd"))
     parser.add_argument(
@@ -424,7 +442,7 @@ def main():
     root = args.package.resolve()
     evidence = args.evidence_dir.absolute() if args.evidence_dir else None
     if args.node:
-        router(root, args.node, evidence)
+        router(root, args.node, evidence, args.quorum)
         return
     etcd = args.etcd.resolve()
     lock = lab["isolate"]()
@@ -438,6 +456,16 @@ def main():
         # otherwise change the etcd endpoint's MAC mid-session.
         run("ip", "link", "set", f"br{i}", "address", f"02:00:00:ff:00:0{i}", "up")
     run("ip", "addr", "add", "10.99.0.1/24", "dev", "br0")
+    if args.quorum:
+        if not evidence:
+            parser.error("--quorum requires --evidence-dir")
+        from ha_quorum import verify_quorum
+
+        verify_quorum(
+            etcd, quorum_endpoints, root, evidence, launch, client, converge, exchange
+        )
+        os.close(lock)
+        return
     with open("etcd.log", "w") as log:
         store = sp.Popen(
             [

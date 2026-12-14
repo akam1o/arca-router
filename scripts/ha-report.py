@@ -83,21 +83,23 @@ def check_metrics(record, phase, node):
         raise ValueError(f"node {node} {phase}: missing {sorted(missing)}")
 
 
-def check_package(directory, old, new, package_dir):
+def check_package(directory, old, new, package_dir, *, quorum=False):
     expected = {}
     for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
         with (package_dir / relative).open("rb") as binary:
             expected[relative] = hashlib.file_digest(binary, "sha256").hexdigest()
     root = None
-    for node, suffix in ((old, ""), (new, ""), (old, "-rejoin")):
+    nodes = [(old, ""), (new, "")]
+    if not quorum:
+        nodes.append((old, "-rejoin"))
+    for node, suffix in nodes:
         name = f"node{node}{suffix}"
         env = json.loads((directory / name / "environment.json").read_text())
         args = env["arguments"]
-        if (
-            len(args) != 5
-            or args[1:4] != ["--node", str(node), "--evidence-dir"]
-            or Path(args[4]).name != name
-        ):
+        flags = ["--node", str(node)]
+        if quorum:
+            flags.append("--quorum")
+        if args[1:-1] != [*flags, "--evidence-dir"] or Path(args[-1]).name != name:
             raise ValueError(f"{name}: incorrect node or evidence directory")
         if root is None:
             root = args[0]
@@ -287,9 +289,35 @@ def check_log(log, result):
         )
 
 
+def quorum_report(directory, package_dir):
+    from ha_quorum import replay
+
+    result = replay(directory)
+    package = check_package(directory, 2, 3, package_dir, quorum=True)
+    events = json.loads((directory / "quorum.json").read_text())
+    for index, node in enumerate((2, 3)):
+        with gzip.open(directory / f"node{node}/metrics.jsonl.gz", "rt") as stream:
+            samples = list(records(stream, package))
+        for event in events:
+            phase = event["phase"]
+            matches = [
+                record
+                for record in samples
+                if event["start"] <= record["unix"] <= event["end"]
+                and record["status"] == event["states"][index]
+            ]
+            if not matches:
+                raise ValueError(f"{phase}: missing node {node} status evidence")
+            if phase != "no-quorum":
+                check_metrics(matches[-1], "rejoin", node)
+    result["verified_package_binaries"] = True
+    return result
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--quorum", action="store_true")
     parser.add_argument(
         "--package-dir",
         type=Path,
@@ -307,7 +335,14 @@ if __name__ == "__main__":
     if args.min_hold < 0:
         parser.error("--min-hold cannot be negative")
     try:
-        result = report(args.directory, args.min_hold, args.package_dir)
+        if args.quorum:
+            if not args.package_dir or args.min_hold or args.log:
+                parser.error(
+                    "--quorum requires --package-dir without --min-hold or --log"
+                )
+            result = quorum_report(args.directory, args.package_dir)
+        else:
+            result = report(args.directory, args.min_hold, args.package_dir)
         if args.log:
             with args.log.open() as log:
                 check_log(log, result)

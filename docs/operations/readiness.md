@@ -54,6 +54,25 @@ Times are in milliseconds. Each column describes one lab platform.
 - [Independent restarts](maintenance.md#measure-recovery): each component must be ready in five seconds. Routerd and FRR lost no probes as required. The maximum VPP reply gap must stay within five seconds. These tests use connected networks; routing protocol convergence is separate.
 - [IPv4 VRRP](maintenance.md#test-ipv4-gateway-failover): allow five seconds for forwarding and fifteen for healthy master status. No further sequence gaps, reversals or duplicates occurred during ten minutes of outage and ten minutes after rejoin. Tests use one etcd member and one-way UDP; quorum loss, partitions and the return path are outside scope.
 
+## Three-member etcd partition test
+
+The [quorum lab](maintenance.md#test-etcd-partitions-with-bidirectional-traffic)
+reproduced a lease timeout with one isolated but reachable member on
+`c84d7bf`. After adding per-endpoint probes, `c84d7bf-ha1` passed on both
+systems. Replay matched both package binaries and both nodes' status
+records. The version sequence was 1 → 2 → 2 → 2 → 3, with HTTP 504 during
+quorum loss and final running revision 14. The failed write did not appear
+after rejoin. No ICMP sequence gaps were observed in either direction.
+
+| OS | etcd | Outbound / reverse replies | Maximum gaps (ms) |
+| --- | --- | ---: | ---: |
+| Debian 12 | 3.4.23 | 227 / 223 | 119.737 / 115.989 |
+| Debian 13 | 3.5.16 | 324 / 320 | 115.822 / 116.001 |
+
+This measures writes after partition detection, not uninterrupted write
+availability during an election. After any timeout, check the current
+configuration before deciding whether to submit another commit.
+
 ## Management under load
 
 Each 90-minute run used the extracted `7696e49` package with `--seconds 5400`.
