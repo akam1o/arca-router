@@ -1201,23 +1201,29 @@ def route_scale(
             raise ValueError(f"{action}: invalid baseline CE neighbors")
         netlink_before = netlink_sample(vpp, buffer) if buffer else None
         start = time.monotonic()
-        with watch_netlink(vpp, netlink_before, sample) as observations:
-            commit(token, "routes-" + action, extra)
-            committed = time.monotonic()
         expected = prefixes if extra else set()
         snapshot.clear()
-        if dynamic and evidence:
-            (evidence / f"routes-{action}-committed.txt").write_text(neighbor_tables())
+        committed = None
         try:
-            wait(
-                lambda expected=expected: converged(expected),
-                action + " FRR/VPP routes",
-                daemon,
-            )
+            with watch_netlink(vpp, netlink_before, sample) as observations:
+                commit(token, "routes-" + action, extra)
+                committed = time.monotonic()
+                try:
+                    if dynamic and evidence:
+                        (evidence / f"routes-{action}-committed.txt").write_text(
+                            neighbor_tables()
+                        )
+                    wait(
+                        lambda expected=expected: converged(expected),
+                        action + " FRR/VPP routes",
+                        daemon,
+                    )
+                finally:
+                    finished = time.monotonic()
         finally:
-            finished = time.monotonic()
-            final = neighbor_tables()
-            if evidence:
+            if committed is not None:
+                final = neighbor_tables()
+            if evidence and committed is not None:
                 if buffer:
                     snapshot["netlink"] = {
                         "before": netlink_before,
@@ -1226,6 +1232,9 @@ def route_scale(
                     if sample:
                         snapshot["netlink_samples"] = [
                             s for s in observations if s[0] <= committed
+                        ]
+                        snapshot["netlink_followup"] = [
+                            s for s in observations if committed < s[0] <= finished
                         ]
                 snapshot.update(start=start, committed=committed, finished=finished)
                 with gzip.open(evidence / f"routes-{action}.json.gz", "wt") as stream:

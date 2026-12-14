@@ -95,11 +95,20 @@ def netlink_replay(samples, mode):
     return summary
 
 
-def netlink_trace(data, replaced):
+def netlink_trace(data, replaced, *, through_convergence=False):
     """Report lower bounds; a socket can disappear between observations."""
     rows = data.get("netlink_samples")
     if not isinstance(rows, list) or not rows:
         raise ValueError("missing Netlink observations")
+    end = data["committed"]
+    if through_convergence:
+        followup = data["netlink_followup"]
+        if not isinstance(followup, list) or len(rows[0]) != 4:
+            raise ValueError("invalid Netlink follow-up format")
+        if followup and (not followup[0] or followup[0][0] <= end):
+            raise ValueError("Netlink follow-up must start after commit")
+        rows = rows + followup
+        end = data["finished"]
     before = data["netlink"]["before"]
     previous = data["start"]
     drops = before["drops"]
@@ -122,7 +131,7 @@ def netlink_trace(data, replaced):
                 inode, drops = current, 0
         if not (
             type(stamp) in (int, float)
-            and previous < stamp <= data["committed"]
+            and previous < stamp <= end
             and type(queued) is int
             and queued >= 0
             and type(count) is int
@@ -144,7 +153,7 @@ def netlink_trace(data, replaced):
         "observed_drops": total,
         "sampled_replacements": len(seen) - 1 if width == 4 else None,
         "max_sample_gap_ms": round(1000 * gap, 3),
-        "unsampled_tail_ms": round(1000 * (data["committed"] - previous), 3),
+        "unsampled_tail_ms": round(1000 * (end - previous), 3),
     }
 
 
@@ -177,6 +186,7 @@ def replay(
     require_netlink_samples=False,
     require_clean_netlink=False,
     expect_netlink_batch_size=None,
+    require_netlink_followup=False,
 ):
     records = []
     snapshots = []
@@ -230,7 +240,9 @@ def replay(
         raise ValueError("unexpected Netlink startup configuration")
     if settings.sample_netlink and not settings.netlink_buffer:
         raise ValueError("Netlink sampling requires a buffer mode")
-    if require_netlink_samples and not settings.sample_netlink:
+    if (
+        require_netlink_samples or require_netlink_followup
+    ) and not settings.sample_netlink:
         raise ValueError("expected Netlink sampling")
     if expect_netlink_buffer and settings.netlink_buffer != expect_netlink_buffer:
         raise ValueError("missing or unexpected Netlink buffer mode")
@@ -257,10 +269,16 @@ def replay(
         elif "netlink" in data or "netlink" in record:
             raise ValueError("unexpected Netlink measurements without --netlink-buffer")
         if settings.sample_netlink:
-            record["netlink"]["trace"] = netlink_trace(
-                data, record["netlink"]["socket_replaced"]
-            )
-        elif "netlink_samples" in data:
+            netlink = record["netlink"]
+            replaced = netlink["socket_replaced"]
+            netlink["trace"] = netlink_trace(data, replaced)
+            if require_netlink_followup and not data.get("netlink_followup"):
+                raise ValueError(f"{action}: missing post-commit Netlink observations")
+            if "netlink_followup" in data:
+                netlink["through_convergence"] = netlink_trace(
+                    data, replaced, through_convergence=True
+                )
+        elif "netlink_samples" in data or "netlink_followup" in data:
             raise ValueError("unexpected Netlink samples")
         start, committed, finished = data["start"], data["committed"], data["finished"]
         if not (
@@ -306,6 +324,11 @@ if __name__ == "__main__":
         help="require one socket, zero drop counters and no logged Netlink errors",
     )
     parser.add_argument(
+        "--require-netlink-followup",
+        action="store_true",
+        help="require observations during and after both route commits",
+    )
+    parser.add_argument(
         "--require-netlink-samples",
         action="store_true",
         help="require Netlink socket observations during each commit",
@@ -345,6 +368,7 @@ if __name__ == "__main__":
                         args.require_netlink_samples,
                         args.require_clean_netlink,
                         args.expect_netlink_batch_size,
+                        args.require_netlink_followup,
                     ),
                     indent=2,
                 )

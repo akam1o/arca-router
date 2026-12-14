@@ -158,6 +158,23 @@ class NetlinkReplay(unittest.TestCase):
             with self.subTest(last=last), self.assertRaises(ValueError):
                 self.replay()
 
+    def test_followup_continues_counters_and_excludes_late_samples(self):
+        data = self.data
+        data["finished"] = 2.0
+        data["netlink"]["after"].update(inode=456, drops=3)
+        data["netlink_samples"] = [row + [123] for row in data["netlink_samples"]]
+        data["netlink_followup"] = [[1.6, 0, 10, 123], [1.9, 0, 3, 456]]
+        trace = report["netlink_trace"]
+        self.assertEqual(trace(data, True)["observed_drops"], 3)
+        full = trace(data, True, through_convergence=True)
+        self.assertEqual(full["observed_drops"], 8)
+        self.assertEqual(full["sampled_replacements"], 1)
+        self.assertEqual(full["unsampled_tail_ms"], 100)
+        for row in ([1.5, 0, 10, 123], [2.01, 0, 3, 456], [1.6, 0, 7, 123]):
+            data["netlink_followup"] = [row]
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                trace(data, True, through_convergence=True)
+
 
 if __name__ == "__main__":
     unittest.main()

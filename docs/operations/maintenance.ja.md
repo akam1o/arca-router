@@ -344,7 +344,9 @@ Debian 12（`net.core.rmem_max` は 212,992 バイト）では、起動時に 65
 
 `netlink.before_bytes` と `after_bytes` を ARP 準備中の欠損数と照合します。VPP がソケットを開き直すと `socket_replaced` は `true` になります。新しいカウンターでは旧ソケットの欠損を測れないため `drop_delta` は `null` です。一時的なバッファ設定も失われる場合があります。旧記録には `netlink` がないため `--expect-netlink-buffer` を省略します。
 
-コミット中の経路ソケットを調べるには、選択したバッファモードに `--sample-netlink` を追加し、再検証時に `--require-netlink-samples` を指定します。コミットが戻るまで `/proc/net/netlink` で対象 inode の行を読み、次の読み取りまで 1 ms 待ちます。inode が消えた場合、隔離 VPP が所有する通知購読中の経路ソケットが 1 個に特定できた時点で測定を再開します。旧ソケットを保持せず、新しいソケットのバッファも変更しません。測定自体に負荷がかかるため、同じ測定条件で比較してください。
+コミット中の経路ソケットを調べるには、選択したバッファモードに `--sample-netlink` を追加し、再検証時に `--require-netlink-samples` を指定します。FRR と VPP の経路照合が完了するまで `/proc/net/netlink` で対象 inode の行を読み、次の読み取りまで 1 ms 待ちます。inode が消えた場合、隔離 VPP が所有する通知購読中の経路ソケットが 1 個に特定できた時点で測定を再開します。旧ソケットを保持せず、新しいソケットのバッファも変更しません。測定自体に負荷がかかるため、同じ測定条件で比較してください。
+
+`netlink.trace` は旧記録と比較できるようコミット応答までを集計します。`netlink.through_convergence` は同じ開始時点から経路照合完了までの累計で、コミット中の測定も含むため両方の欠損数を加算しません。こちらの `unsampled_tail_ms` は最終測定から経路照合完了までの時間です。`--require-netlink-followup` では追加・撤回の両方でコミット中と応答後に各 1 件以上の測定を要求します。応答後に初めて観測した交換でも、応答前に始まっていた可能性があります。
 
 `netlink.trace.peak_rmem_bytes` は観測した受信メモリー割当量の最大値です。`sampled_replacements` はコミット中に観測した inode の変更回数で、元のソケットだけを追跡した旧記録では `null` です。`observed_drops` は元のソケットの欠損数の増分と、新しいソケットごとの最終観測値を合計します。`drop_delta` が `null` でも下限値として使えます。観測値がゼロでも測定間の欠損は否定できません。`max_sample_gap_ms` と `unsampled_tail_ms`（最終測定からコミット応答まで）を確認してください。カーネルの欠損数は ARP 再学習中の ICMP 欠損数とは別の指標です。
 

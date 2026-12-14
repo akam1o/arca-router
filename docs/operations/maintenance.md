@@ -658,8 +658,8 @@ Older runs lack the `netlink` object; omit `--expect-netlink-buffer` for them.
 
 To observe route sockets during a commit, add `--sample-netlink`
 to the selected buffer mode and `--require-netlink-samples` to replay. The lab
-reads `/proc/net/netlink` by inode, waiting 1 ms between reads until the
-commit returns. If the inode disappears, sampling resumes when exactly
+reads `/proc/net/netlink` by inode, waiting 1 ms between reads until
+the FRR and VPP route checks pass. If the inode disappears, sampling resumes when exactly
 one subscribed route socket belongs to the lab VPP. The sampler neither
 holds the old socket open nor sets the new buffer size. Sampling adds overhead;
 compare runs with the same sampling options.
@@ -673,6 +673,14 @@ observed count on each new socket. It remains a lower bound even if
 loss between reads. Check `max_sample_gap_ms` and `unsampled_tail_ms`
 (last sample to commit return). These kernel counts are separate from
 lost ICMP probes during ARP recovery.
+
+`netlink.trace` stops at the commit response for comparison with older
+runs. `netlink.through_convergence` covers the same start through route
+verification. It includes the commit samples, so do not add the two
+drop counts. Its `unsampled_tail_ms` ends at route verification.
+Use `--require-netlink-followup` to require at least one sample after
+each commit as well as samples during the commit. A replacement first
+observed after the response may have started before it.
 
 In four additional pairs of pinned Debian 12 runs (10,000 routes),
 all eight forwarded after convergence. The clean gate passed 2/4 with
