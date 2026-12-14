@@ -136,6 +136,10 @@ LCP pairs were consistent, and the CLI committed a hostname change.
 
 ## Rehearse a binary upgrade under traffic
 
+Run the Python labs with assertions enabled. Remove `-O` or `-OO` and
+unset `PYTHONOPTIMIZE` before launching a lab or its Go test wrapper.
+The core and RPKI labs rely on assertions for forwarding and isolation checks.
+
 Use a disposable Debian 13 VM with VPP 26.10 (AF_PACKET, Linux CP and Linux Netlink), FRR 10.3, Python 3.13, OpenSSH, iproute2, iputils-ping, ethtool and util-linux. Debian 12 uses Python 3.11, FRR 8.4.4 and `debian12` DEBs. From the source tree, extract both verified DEBs outside `/tmp` and `/run`. Run one lab at a time.
 
 ```bash

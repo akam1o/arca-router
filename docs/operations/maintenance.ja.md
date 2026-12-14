@@ -98,6 +98,8 @@ AlmaLinux 10.3（`6.12.0-264.24.1.el10_3.x86_64`、FRR 10.6.1、VPP `26.10.0-28~
 
 ## 通信中のバイナリ更新を予行する
 
+Python のラボはアサーションを有効にして実行します。ラボや呼び出し元の Go テストを起動する前に `-O`・`-OO` を外し、`PYTHONOPTIMIZE` を解除してください。コア網と RPKI のラボでは、転送・隔離の判定にアサーションを使います。
+
 専用の Debian 13 VM に VPP 26.10（AF_PACKET、Linux CP、Linux Netlink）、FRR 10.3、Python 3.13、OpenSSH、iproute2、iputils-ping、ethtool、util-linux を用意します。Debian 12 では Python 3.11、FRR 8.4.4、`debian12` 用 DEB を使います。ソースツリーから、検証済みの DEB を `/tmp` と `/run` の外に展開します。試験は直列で実行してください。
 
 ```bash

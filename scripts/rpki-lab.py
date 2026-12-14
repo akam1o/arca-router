@@ -18,6 +18,9 @@ import sys
 import tempfile
 import time
 
+if not __debug__:
+    sys.exit("TestRPKILab requires Python assertions; remove -O and unset PYTHONOPTIMIZE")
+
 
 def read(sock, size):
     data = sock.recv(size, socket.MSG_WAITALL)
