@@ -365,6 +365,16 @@ blocked and 18/18 after rollback. The 18 discard hits per run split
 evenly between IPv4 and IPv6. All egress counters cleared on rollback.
 The private library result does not qualify a distribution RPM.
 
+A repeat with `--libvnet` verified the mapped file on all nine leaves.
+Each profile again returned 18 → 0 → 18 replies. Replay rejected the
+other library's digest for every profile. These SHA256 values identify
+the specific EL10 lab builds, not future package versions:
+
+| Profile | Mapped `libvnet` SHA256 |
+|---|---|
+| Standard TAP and reduced with policer | `f17e42379a7358c2d45076249c02cb3e740fde61c6cf7fed8ac49f4bd9d8b27a` |
+| Reduced without policer, private patch | `91113f67d07a151fe3a4d41fc4c69b16a07dae2aadb4e2e5a4630140d7584091` |
+
 For a separate lab comparison, append `--reduced-ethernet` to the second
 command. This profile enables ping, AF_PACKET, VXLAN, TAP, Linux CP, ACL,
 LACP and policer with other plugins disabled by default. Before traffic,
