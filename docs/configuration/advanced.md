@@ -395,12 +395,21 @@ come last. On the unmodified EL10 build, all three leaves stopped before
 the first probe because the IPv4 punt ACL followed `error-punt`. A
 rejected graph is not a forwarding test result.
 
-For reduced profiles, add `--require-punt-order policer` to
-`scripts/ethernet-report.py` or use `--require-punt-order without-policer`
-for the candidate without policer. Each leaf must log both punt arcs
-exactly once before `TestEthernetLab` starts. Check `verified_punt_order`
-alongside the egress discard counts. Omit this option for the standard
-profile, which does not log these arcs.
+For the standard TAP profile, add `--require-punt-order standard` to
+`scripts/ethernet-report.py`. Use `policer` for the reduced profile with
+policer and `without-policer` for the private candidate. Each leaf logs
+the selected profile and both punt arcs before `TestEthernetLab` starts.
+Replay checks these arcs even without the option when profile labels
+are present. Check `ethernet_profile` and `verified_punt_order` alongside
+the egress discard counts. The label records the lab configuration, not
+a complete inventory of loaded plugins. Older standard logs lack the
+arcs and cannot pass `--require-punt-order standard`.
+
+On EL10 the standard profile passed all six punt checks across three
+leaves. In both families the order was STN, ACL, policer, Linux CP,
+redirect and `error-punt`. Dual-stack replies were 18 → 0 → 18.
+Startup also reported that `ioam_plugin.so` could not resolve
+`vxlan6_gpe_rewrite`. The ACL result does not verify IOAM support.
 
 With the [private EL10 `libvnet` build](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate),
 the same profile without policer passed three runs across three leaves

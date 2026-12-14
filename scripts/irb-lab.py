@@ -100,7 +100,9 @@ plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so
         if library := os.environ.get("ARCA_LAB_LIBVNET"):
             digest = mapped_libvnet_digest(Path(library), Path(f"/proc/{vpp.pid}/maps").read_text())
             print(f"mapped libvnet sha256: {digest}", flush=True)
-        if reduced:
+        if ethernet and os.environ.get("ARCA_IPFIX_LAB") != "1" and os.environ.get("ARCA_HTB_LAB") != "1":
+            profile = "standard" if not reduced else ("policer" if policer else "without-policer")
+            print(f"ethernet profile: {profile}", flush=True)
             check_punt_order(sp.check_output(["vppctl", "show", "features"], text=True),
                              policer=policer)
         run("vppctl", "create", "host-interface", "name", "uplink")

@@ -132,6 +132,24 @@ class EthernetReplay(unittest.TestCase):
         ]
         for result in replay(with_policer, punt="policer").values():
             self.assertEqual(result["verified_punt_order"], "policer")
+        standard = [
+            f"leaf{i} ethernet profile: standard" for i in (1, 2, 3)
+        ] + with_policer
+        self.assertEqual(replay(standard), replay(standard, punt="standard"))
+        self.assertEqual(replay(standard)["leaf1"]["verified_punt_order"], "standard")
+        with self.assertRaisesRegex(ValueError, "missing standard"):
+            replay(with_policer, punt="standard")
+        with self.assertRaisesRegex(ValueError, "unexpected Ethernet profile"):
+            replay(standard, punt="policer")
+        for bad in (
+            standard[1:],
+            standard[:1] + standard,
+            [standard[0].replace("standard", "policer")] + standard[1:],
+            standard[:3] + standard[4:],
+            with_policer[:1] + standard[:3] + with_policer[1:],
+        ):
+            with self.assertRaises(ValueError):
+                replay(bad)
         for bad in (
             lines[:1] + lines[2:],
             lines[:1] + lines,

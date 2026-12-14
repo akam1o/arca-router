@@ -14,6 +14,7 @@ FEATURE = re.compile(
     r"(\S+) (ip[46])-output: acl-plugin-out-\2-fa enabled=(true|false)"
 )
 COUNTER = re.compile(r"(\S+) output/(inet6?)/OUT/probe discard hits: (\d+) -> (\d+)")
+PROFILES = ("standard", "policer", "without-policer")
 
 
 def check_leaf(lines, punt, probes, expected_digest):
@@ -22,17 +23,26 @@ def check_leaf(lines, punt, probes, expected_digest):
     hits = {}
     arcs = []
     digest = None
+    profile = None
     for line in lines:
         if line.startswith("mapped libvnet"):
             match = re.fullmatch(r"mapped libvnet sha256: ([0-9a-f]{64})", line)
             if not match or digest or events or arcs:
                 raise ValueError("invalid, repeated or late libvnet digest")
             digest = match[1]
-        elif punt and line.startswith(("ip4-punt:", "ip6-punt:")):
+        elif line.startswith("ethernet profile:"):
+            profile_name = line.removeprefix("ethernet profile: ")
+            if profile or events or arcs or profile_name not in PROFILES:
+                raise ValueError("invalid, repeated or late Ethernet profile")
+            if punt and punt != profile_name:
+                raise ValueError("unexpected Ethernet profile")
+            profile = punt = profile_name
+        elif line.startswith(("ip4-punt:", "ip6-punt:")):
             if events:
                 raise ValueError("punt order recorded after test start")
             arc, _, nodes = line.partition(":")
-            check_punt_nodes(arc, nodes.split(), policer=punt == "policer")
+            if punt:
+                check_punt_nodes(arc, nodes.split(), policer=punt != "without-policer")
             arcs.append(arc)
         elif line == "=== RUN   TestEthernetLab":
             events.append("start")
@@ -100,6 +110,10 @@ def check_leaf(lines, punt, probes, expected_digest):
         result["libvnet_sha256"] = digest
     if probes:
         result["probe_replies"] = {"baseline": 6, "blocked": 0, "restored": 6}
+    if punt == "standard" and not profile:
+        raise ValueError("missing standard Ethernet profile")
+    if profile:
+        result["ethernet_profile"] = profile
     if punt:
         if arcs != ["ip4-punt", "ip6-punt"]:
             raise ValueError(f"incomplete or repeated punt order: {arcs}")
@@ -123,6 +137,8 @@ def replay(lines, *, punt=None, require_probes=False, expected_digest=None):
             raise ValueError(f"{name}: {exc}") from exc
     if len({result.get("libvnet_sha256") for result in results.values()}) != 1:
         raise ValueError("inconsistent libvnet digests across leaves")
+    if len({result.get("ethernet_profile") for result in results.values()}) != 1:
+        raise ValueError("inconsistent Ethernet profiles across leaves")
     return results
 
 
@@ -140,8 +156,8 @@ if __name__ == "__main__":
     )
     parser.add_argument(
         "--require-punt-order",
-        choices=("policer", "without-policer"),
-        help="verify both reduced-profile punt arcs before each leaf test",
+        choices=PROFILES,
+        help="verify both punt arcs before each leaf test for the selected profile",
     )
     args = parser.parse_args()
     try:
