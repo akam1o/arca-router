@@ -231,6 +231,8 @@ Debian 12・13、AlmaLinux 10 の各 VM で 3 台ずつ、計 9 台が合格し�
 
 AlmaLinux 10 の VPP `26.10.0-28~gfc97036` では `plugin default { disable }` でプラグインを絞ると出力 ACL 試験中に `ip6-punt-acl` で異常終了しました。標準のプラグイン構成で Linux CP・Linux NL を有効、VRRP を無効にしてください。TAP 検証では DPDK も無効にしています。[OS 別の測定結果](../compatibility.md#ethernet-lab-v0140-candidate)
 
+Ethernet 試験では送信側 TAP に対して `vppctl show interface features` を実行します。各ルーターで `acl-plugin-out-ip4-fa` と `acl-plugin-out-ip6-fa` の両方が `enabled=false` → `true` → `false` と遷移することを確認します。疎通試験と併せて、対象インターフェースへの適用とロールバックを検証します。
+
 VPP 26.10、Linux bonding、802.1Q が使える Linux 検証ホストで実行します。
 
 ```bash

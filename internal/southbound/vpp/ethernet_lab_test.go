@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,10 +42,14 @@ func TestEthernetLab(t *testing.T) {
 	}
 	run("ip link add bond0 type bond mode 802.3ad lacp_rate fast miimon 100")
 	taps := map[string]string{}
+	var egressTap string
 	for i := 0; i < 3; i++ {
 		host := fmt.Sprintf("ethlab%d", i)
 		tap := run("vppctl create tap host-if-name " + host)
 		taps[tap] = fmt.Sprintf("ge-0/0/%d", i)
+		if i == 2 {
+			egressTap = tap
+		}
 		run("vppctl set interface state " + tap + " up")
 		if i < 2 {
 			run("ip link set " + host + " down")
@@ -266,9 +271,26 @@ set firewall family inet6 filter EDGE term rest then accept
 		output.Interfaces["ge-0/0/2"].Units[0].Family[family].Output = "OUT"
 	}
 	outDiff := engine.ComputeDiff(active, output)
+	checkOutput := func(enabled bool) {
+		t.Helper()
+		features := strings.ReplaceAll(run("vppctl show interface features "+egressTap), "\r\n", "\n")
+		for _, family := range []string{"ip4", "ip6"} {
+			arc := family + "-output:"
+			node := "acl-plugin-out-" + family + "-fa"
+			_, path, found := strings.Cut(features, "\n"+arc+"\n")
+			path, _, _ = strings.Cut(path, "\n\n")
+			if !found || slices.Contains(strings.Fields(path), node) != enabled {
+				t.Fatalf("%s %s expected %s enabled=%v: %s", egressTap, arc, node, enabled, features)
+			}
+			t.Logf("%s %s %s enabled=%v", egressTap, arc, node, enabled)
+		}
+	}
+	checkOutput(false)
 	must(p.ApplyChanges(ctx, outDiff))
+	checkOutput(true)
 	probe(false)
 	must(p.RollbackChanges(ctx, outDiff))
+	checkOutput(false)
 	probe(true)
 	t.Log("foreign ACL preserved, partial apply reversed, output filters rolled back")
 	testTransportFilters(t, p, active, probe)

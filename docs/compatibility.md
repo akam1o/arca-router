@@ -553,6 +553,12 @@ ACL test. Use the default plugin set with Linux CP and Linux NL enabled and
 VRRP disabled. The lab also disables DPDK for TAP-based testing. The underlying
 VPP fault remains unresolved.
 
+With the default plugins and the lab overrides above, all three AlmaLinux
+10.3 routers on `26.10.0-28~gfc97036` passed 18 feature checks in total.
+On each egress TAP, `ip4-output` and `ip6-output` showed their respective
+ACL plugin nodes only while the filters were applied. Both address families
+blocked the test probes and resumed forwarding after rollback.
+
 ## Verified Lab (v0.11)
 
 v0.11 was validated on two KVM virtual machines, Debian 13.8 with FRR 10.3 and

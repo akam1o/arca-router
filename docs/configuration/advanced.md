@@ -316,6 +316,11 @@ Switching between untagged and tagged still requires removal first.
 On AlmaLinux 10 use the default plugin set with Linux CP and Linux NL enabled
 and VRRP disabled. See the [measurements and EL10 crash limitation](../compatibility.md#ethernet-lab-v0140-candidate).
 
+The Ethernet lab runs `vppctl show interface features` on the egress TAP.
+On each router, look for `enabled=false`, `true`, then `false` for both
+`acl-plugin-out-ip4-fa` and `acl-plugin-out-ip6-fa`. These checks confirm
+attachment and rollback on the intended interface alongside the packet probes.
+
 On a dedicated Linux lab host with VPP 26.10, Linux bonding and 802.1Q:
 
 ```bash
