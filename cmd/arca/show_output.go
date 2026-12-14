@@ -61,6 +61,7 @@ func (sh *interactiveShell) showHelp() {
 		fmt.Println("  backup configuration rollback <N> <path> Save archived config to a file")
 		fmt.Println("  check upgrade [backup <path>] Run upgrade preflight checks")
 		fmt.Println("  configure                     Enter configuration mode")
+		fmt.Println("  monitor twamp <ip:port>       Measure RTT, jitter and loss from this CLI host")
 		fmt.Println("  show configuration            Show running configuration")
 		fmt.Println("  show configuration rollback <N> Show archived config N commits back")
 		fmt.Println("  show interfaces [<name>]      Show interface status")

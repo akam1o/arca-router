@@ -252,6 +252,15 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 		return fmt.Errorf("exit")
 	case "configure":
 		return sh.cmdConfigure(ctx)
+	case "monitor":
+		if sh.mode != modeOperational || len(args) == 0 || args[0] != "twamp" {
+			return fmt.Errorf("use 'monitor twamp <ip:port>' in operational mode")
+		}
+		opts, err := parseTWAMP(args[1:])
+		if err != nil {
+			return err
+		}
+		return opts.run(ctx)
 	case "show":
 		return sh.cmdShow(ctx, args)
 	case "check":

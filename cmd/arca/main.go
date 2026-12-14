@@ -98,6 +98,9 @@ Interactive Mode:
 
 Commands:
   help              Show this help message
+  monitor twamp <ip:port> [source <ip>] [alternate <ip:port>] [alternate-source <ip>]
+                [count <n>] [interval <duration>] [timeout <duration>] [rounds <n>]
+                    Run TWAMP Light from this CLI host
   version           Show version information
   show <subcommand> Show configuration or status
   check upgrade [backup <path>]
@@ -209,6 +212,18 @@ func parseRollbackNumber(raw string) (int, error) {
 // --- One-shot command ---
 
 func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
+	if len(args) >= 2 && args[0] == "monitor" && args[1] == "twamp" {
+		opts, err := parseTWAMP(args[2:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return ExitUsageError
+		}
+		if err := opts.run(ctx); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return ExitOperationError
+		}
+		return ExitSuccess
+	}
 	if len(args) >= 2 && args[0] == "show" && args[1] == "top-talkers" {
 		return showTopTalkers(ctx, args[2:])
 	}
