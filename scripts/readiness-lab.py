@@ -135,7 +135,7 @@ def fabric(count=2):
     return nodes
 
 
-def start_vpp(node_id=1, *, nl_rx_bytes=None):
+def start_vpp(node_id=1, *, nl_rx_bytes=None, nl_batch_size=None):
     Path(
         "vpp.conf"
     ).write_text("""unix { nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }
@@ -146,9 +146,9 @@ buffers { buffers-per-numa 4096 page-size 4K }
 plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } plugin vrrp_plugin.so { disable } }
 linux-cp { lcp-sync }
 """)
-    if nl_rx_bytes is not None:
+    if nl_rx_bytes is not None or nl_batch_size is not None:
         with Path("vpp.conf").open("a") as conf:
-            conf.write(f"linux-nl {{ nl-rx-buffer-size {nl_rx_bytes} }}\n")
+            conf.write(netlink_config(nl_rx_bytes, nl_batch_size) + "\n")
     proc = sp.Popen(["vpp", "-c", "/run/lab/vpp.conf"], stdout=sys.stderr)
     wait(Path("/run/vpp/cli").exists, "VPP", proc)
     for i in (1, 2):
@@ -1001,6 +1001,16 @@ NETLINK_BUFFER_BYTES = {
 # Requests via VPP startup.conf use ordinary SO_RCVBUF and can be capped.
 NETLINK_STARTUP_BYTES = {"vpp-64k": 65536, "vpp-2m": 2 << 20, "vpp-8m": 8 << 20}
 NETLINK_MODES = (*NETLINK_BUFFER_BYTES, *NETLINK_STARTUP_BYTES)
+NETLINK_BATCH_SIZES = (256, 2048)
+
+
+def netlink_config(rx_bytes, batch_size):
+    settings = []
+    if rx_bytes is not None:
+        settings.append(f"nl-rx-buffer-size {rx_bytes}")
+    if batch_size is not None:
+        settings.append(f"nl-batch-size {batch_size}")
+    return "linux-nl { " + " ".join(settings) + " }"
 
 
 def netlink_sample(vpp, mode="default"):
@@ -1264,6 +1274,12 @@ def main():
         choices=NETLINK_MODES,
         help="measure the route socket; vpp-* uses startup.conf, other sizes use SO_RCVBUFFORCE",
     )
+    parser.add_argument(
+        "--netlink-batch-size",
+        type=int,
+        choices=NETLINK_BATCH_SIZES,
+        help="set linux-nl notification batch size in the disposable VPP",
+    )
     parser.add_argument("--iperf-root", type=Path)
     parser.add_argument(
         "--evidence-dir", type=Path, help="new private directory outside lab mounts"
@@ -1277,6 +1293,8 @@ def main():
         parser.error("--netlink-buffer requires --routes and --evidence-dir")
     if args.sample_netlink and not args.netlink_buffer:
         parser.error("--sample-netlink requires --netlink-buffer")
+    if args.netlink_batch_size and not args.netlink_buffer:
+        parser.error("--netlink-batch-size requires --netlink-buffer")
     root = args.package.resolve()
     prefix = args.iperf_root.resolve() if args.iperf_root else None
     other = args.upgrade.resolve() if args.upgrade else None
@@ -1284,11 +1302,11 @@ def main():
     lock = isolate()
     nodes = fabric()
     nl_rx_bytes = NETLINK_STARTUP_BYTES.get(args.netlink_buffer)
-    vpp = start_vpp(nl_rx_bytes=nl_rx_bytes)
+    vpp = start_vpp(nl_rx_bytes=nl_rx_bytes, nl_batch_size=args.netlink_batch_size)
     frr = start_frr()
     if evidence:
         record_environment(evidence, [root, other] if other else [root])
-        if nl_rx_bytes is not None:
+        if nl_rx_bytes is not None or args.netlink_batch_size:
             shutil.copyfile("vpp.conf", evidence / "route-startup.conf")
     token = prepare()
     try:

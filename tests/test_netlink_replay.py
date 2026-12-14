@@ -1,6 +1,8 @@
 """Verify how route replay accounts for counters across VPP socket changes."""
 
+import json
 import runpy
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,6 +12,33 @@ report = runpy.run_path(
 
 
 class NetlinkReplay(unittest.TestCase):
+    def test_batch_must_match_arguments_and_saved_startup(self):
+        lines = ['{"routes": 1}', '{"routes": 1}', "PASS management and forwarding "]
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            args = [
+                "--routes",
+                "1",
+                "--netlink-buffer",
+                "default",
+                "--netlink-batch-size",
+                "256",
+            ]
+            (directory / "environment.json").write_text(json.dumps({"arguments": args}))
+            conf = directory / "route-startup.conf"
+            conf.write_text("linux-nl { nl-batch-size 256 }\n")
+            with self.assertRaisesRegex(ValueError, "unexpected Netlink batch size"):
+                report["replay"](directory, lines, expect_netlink_batch_size=2048)
+            for setting in (
+                "nl-batch-size 2048",
+                "nl-rx-buffer-size 65536 nl-batch-size 256",
+            ):
+                conf.write_text("linux-nl { " + setting + " }\n")
+                with self.assertRaisesRegex(
+                    ValueError, "startup configuration differs"
+                ):
+                    report["replay"](directory, lines, expect_netlink_batch_size=256)
+
     def test_startup_request_is_not_a_forced_socket_size(self):
         samples = self.data["netlink"]
         capped = report["netlink_replay"](samples, "vpp-2m")

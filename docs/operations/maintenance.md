@@ -606,6 +606,15 @@ inspect the lab child. The five sizes above use `SO_RCVBUFFORCE` with
 `CAP_NET_ADMIN` on the disposable VPP route socket before each commit.
 No host sysctl is changed.
 
+To compare notification processing with the same receive buffer, use
+`--netlink-buffer default --sample-netlink --netlink-batch-size 2048`
+and repeat with `256`. Omit `--dynamic-arp` for pinned neighbors.
+This sets `linux-nl { nl-batch-size N }` in the disposable VPP. It limits
+messages processed per batch, not socket capacity. Replay with
+`--expect-netlink-buffer default --expect-netlink-batch-size N` to check
+the recorded arguments and `route-startup.conf`. Evaluate socket drops
+and route convergence separately.
+
 To test VPP startup settings instead, use `--netlink-buffer vpp-64k`,
 `vpp-2m` or `vpp-8m`. The lab writes `linux-nl { nl-rx-buffer-size N }`
 in bytes and does not override the socket. Replay checks the saved

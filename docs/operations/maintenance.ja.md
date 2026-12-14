@@ -325,6 +325,8 @@ Python 3.11 以降で `--package-dir` を指定すると、最初の管理操作
 
 全モードで Linux の `pidfd_getfd`（glibc 2.36 以降）と子プロセスを調べる権限が必要です。上記 5 サイズは `CAP_NET_ADMIN` 権限で `SO_RCVBUFFORCE` を使用し、各コミット前に使い捨て VPP の経路ソケットだけに設定します。ホストの sysctl は変更しません。
 
+受信バッファを変えずに通知の処理件数を比較するには、`--netlink-buffer default --sample-netlink --netlink-batch-size 2048` と `256` の 2 通りで実行します。隣接を固定する場合は `--dynamic-arp` を省略します。隔離 VPP の `linux-nl { nl-batch-size N }` は 1 回に処理する通知件数を制限します。再検証では `--expect-netlink-buffer default --expect-netlink-batch-size N` で記録した引数と `route-startup.conf` を照合し、ソケットの欠損と経路の収束を別々に評価します。
+
 VPP の起動設定を調べるには `--netlink-buffer vpp-64k`、`vpp-2m`、`vpp-8m` のいずれかを使います。`linux-nl { nl-rx-buffer-size N }` にバイト数を指定し、起動後のソケット設定は上書きしません。再検証では保存した `route-startup.conf` と指定モードを照合します。`below_requested_size` はコミット前の実効値が `startup_request_bytes` の 2 倍未満だったことを示します。欠損がなくても要求した容量を確保できたとは限りません。
 
 Debian 12（`net.core.rmem_max` は 212,992 バイト）では、起動時に 65,536 バイトを要求すると実効値は 131,072 バイトでした。2 MiB、8 MiB の要求では、どちらも標準と同じ 425,984 バイトでした。以下の実効 4 MiB の比較で使った指定は `vpp-2m` ではなく `2m` です。

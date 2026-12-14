@@ -156,6 +156,7 @@ def replay(
     expect_netlink_buffer=None,
     require_netlink_samples=False,
     require_clean_netlink=False,
+    expect_netlink_batch_size=None,
 ):
     records = []
     snapshots = []
@@ -183,17 +184,25 @@ def replay(
     options.add_argument("--routes", required=True, type=int)
     options.add_argument("--dynamic-arp", action="store_true")
     options.add_argument("--netlink-buffer", choices=lab["NETLINK_MODES"])
+    options.add_argument(
+        "--netlink-batch-size", type=int, choices=lab["NETLINK_BATCH_SIZES"]
+    )
     options.add_argument("--sample-netlink", action="store_true")
     settings = options.parse_known_args(args)[0]
     startup = lab["NETLINK_STARTUP_BYTES"].get(settings.netlink_buffer)
+    batch = settings.netlink_batch_size
+    if batch and not settings.netlink_buffer:
+        raise ValueError("Netlink batch size requires a buffer mode")
+    if expect_netlink_batch_size and batch != expect_netlink_batch_size:
+        raise ValueError("missing or unexpected Netlink batch size")
     conf = directory / "route-startup.conf"
-    if startup:
+    if startup or batch:
         lines = [
             line
             for line in conf.read_text().splitlines()
-            if "nl-rx-buffer-size" in line
+            if "linux-nl" in line or "nl-rx-buffer-size" in line or "nl-batch-" in line
         ]
-        if lines != [f"linux-nl {{ nl-rx-buffer-size {startup} }}"]:
+        if lines != [lab["netlink_config"](startup, batch)]:
             raise ValueError(
                 "Netlink startup configuration differs from requested mode"
             )
@@ -223,6 +232,8 @@ def replay(
                 data.get("netlink"), settings.netlink_buffer
             )
             snapshots.append(data["netlink"])
+            if batch:
+                record["netlink"]["batch_size"] = batch
         elif "netlink" in data or "netlink" in record:
             raise ValueError("unexpected Netlink measurements without --netlink-buffer")
         if settings.sample_netlink:
@@ -280,6 +291,12 @@ if __name__ == "__main__":
         help="require observations of the original socket during each commit",
     )
     parser.add_argument(
+        "--expect-netlink-batch-size",
+        type=int,
+        choices=lab["NETLINK_BATCH_SIZES"],
+        help="require the recorded linux-nl batch size and matching startup configuration",
+    )
+    parser.add_argument(
         "--expect-netlink-buffer",
         choices=lab["NETLINK_MODES"],
         help="require socket evidence from the specified lab mode",
@@ -307,6 +324,7 @@ if __name__ == "__main__":
                         args.expect_netlink_buffer,
                         args.require_netlink_samples,
                         args.require_clean_netlink,
+                        args.expect_netlink_batch_size,
                     ),
                     indent=2,
                 )
