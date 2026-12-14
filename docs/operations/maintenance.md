@@ -283,14 +283,26 @@ long-term memory plateau.
 
 #### Four-hour configuration churn
 
-Debian 12 (`4be93d7`) completed 2,880 commits in 14,400 seconds.
-All 720,100 ICMP probes received replies (mean/maximum RTT 17.020/25.233 ms).
-The longest sample gap was 5.052 s. RSS peaked at 120,612 KiB. Median
-RSS moved from 67,960 to 68,252 KiB between the second and last hours;
-median live heap moved from 3,009,704 to 3,015,896 bytes (210 and 207
-fresh samples). Median descriptors went from 22 to 20, while sockets and
-goroutines stayed at 5 and 46. This run predates per-cycle management
-version records and does not cover the 24-hour leak check.
+Each run of `4be93d7` completed 2,880 commits in 14,400 seconds and
+received all 720,100 ICMP replies. Arrows compare second-hour and
+last-hour medians. Heap counts include only samples after a new GC.
+
+| Measurement | Debian 12 | AlmaLinux 10.3 (SELinux enforcing) |
+| --- | ---: | ---: |
+| Mean / maximum RTT (ms) | 17.020 / 25.233 | 4.112 / 7.083 |
+| Longest sample gap (s) | 5.052 | 5.070 |
+| Peak RSS (KiB) | 120,612 | 123,676 |
+| RSS (KiB) | 67,960 → 68,252 | 64,376 → 64,816 |
+| Live heap (bytes) | 3,009,704 → 3,015,896 | 3,045,720 → 3,054,132 |
+| Fresh heap samples (second / last hour) | 210 / 207 | 212 / 216 |
+| File descriptors | 22 → 20 | 20 → 20 |
+| Sockets / goroutines (both hours) | 5 / 46 | 5 / 46 |
+
+Before the AlmaLinux churn window, separate routerd, FRR and VPP restarts
+took 288, 177 and 1,312 ms to become ready. The first two lost no probes.
+VPP lost 60 between replies, with a maximum gap of 1,279.92 ms. These
+console results predate raw restart traces and per-cycle management
+version records. The 24-hour leak check remains open.
 
 ### Measure recovery
 
