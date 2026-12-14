@@ -60,7 +60,7 @@
 - [JSON Schema の規約](json-schema-convention.md)
 - [リリース手順](release-process.md)
 - [変更履歴](../CHANGELOG.md)
-- [ロードマップ](../ROADMAP.md)
+- [ロードマップ](../ROADMAP.ja.md)
 
 ## 旧版のリリース記録
 

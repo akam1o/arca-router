@@ -96,7 +96,7 @@ Linux で [go.mod](go.mod) 指定の Go を用意し、`make build` と `make te
 - [開発ガイド](docs/development.md)
 - [コントリビュート](CONTRIBUTING.md)
 - [変更履歴](CHANGELOG.md)
-- [ロードマップ](ROADMAP.md)
+- [ロードマップ](ROADMAP.ja.md)
 
 ## サポートとライセンス
 
