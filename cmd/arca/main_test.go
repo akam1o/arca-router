@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	apiv1 "github.com/akam1o/arca-router/api/v1"
 	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 )
 
@@ -259,6 +260,10 @@ func (f *fakeInteractiveClient) GetNAT64(context.Context, bool) (*grpcclient.NAT
 func (f *fakeInteractiveClient) GetNAT44(context.Context, bool) (*grpcclient.NAT44Info, error) {
 	return &grpcclient.NAT44Info{}, nil
 }
+func (f *fakeInteractiveClient) GetForwardingPath(_ context.Context, req *apiv1.GetForwardingPathRequest) (string, error) {
+	return req.Source + " -> " + req.Destination + "\n", nil
+}
+
 func (f *fakeInteractiveClient) GetOriginValidation(context.Context, string, uint32) (string, error) {
 	return "valid", nil
 }

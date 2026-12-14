@@ -79,6 +79,7 @@ func (sh *interactiveShell) showHelp() {
 		fmt.Println("  show bfd [brief|counters]     Show raw BFD status")
 		fmt.Println("  show bfd peer <ip> [counters] Show BFD peer details")
 		fmt.Println("  show evpn                     Show EVPN/VXLAN overlay intent")
+		fmt.Println("  show forwarding-path source <ip> destination <ip> [vrf <name>] [ingress <port>]")
 		fmt.Println("  show telemetry [path <path>]... [interval <duration>] [count <events>]")
 		fmt.Println("                                Show telemetry events as JSON lines")
 		fmt.Println("  show lcp                      Show VPP LCP reconciliation status")

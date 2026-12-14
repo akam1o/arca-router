@@ -136,6 +136,8 @@ Show subcommands:
   bfd [brief|counters]        Show raw BFD status
   bfd peer <ip> [counters]    Show BFD peer details
   evpn                        Show EVPN/VXLAN overlay intent
+  forwarding-path source <ip> destination <ip> [vrf <name>] [ingress <port>]
+                  [protocol tcp|udp|icmp|icmp6] [source-port <n>] [destination-port <n>]
   telemetry paths [live] [default] [path <path>] [cardinality <hint>] [payload-schema <id>] [encoding <encoding>]
                               Show supported telemetry path catalog
   telemetry [path <path>]... [interval <duration>] [count <events>]
@@ -560,6 +562,17 @@ func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFl
 		printClassOfService(info)
 		return ExitSuccess
 
+	case "forwarding-path":
+		req, err := parseForwardingPath(args[1:])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return ExitUsageError
+		}
+		if err := showForwardingPath(ctx, client, req); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return ExitOperationError
+		}
+		return ExitSuccess
 	case "evpn":
 		if err := showEVPN(ctx, client); err != nil {
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)

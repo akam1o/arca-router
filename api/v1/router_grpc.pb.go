@@ -1613,6 +1613,7 @@ var StateService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	DiagnosticService_GetForwardingPath_FullMethodName    = "/arca.router.v1.DiagnosticService/GetForwardingPath"
 	DiagnosticService_GetRouteText_FullMethodName         = "/arca.router.v1.DiagnosticService/GetRouteText"
 	DiagnosticService_GetBGPSummaryText_FullMethodName    = "/arca.router.v1.DiagnosticService/GetBGPSummaryText"
 	DiagnosticService_GetBGPNeighborText_FullMethodName   = "/arca.router.v1.DiagnosticService/GetBGPNeighborText"
@@ -1630,6 +1631,8 @@ const (
 // troubleshooting and CLI display. Normal automation clients should prefer
 // typed StateService RPCs where available.
 type DiagnosticServiceClient interface {
+	// GetForwardingPath explains a flow against the running configuration and live RIB/FIB.
+	GetForwardingPath(ctx context.Context, in *GetForwardingPathRequest, opts ...grpc.CallOption) (*GetForwardingPathResponse, error)
 	// GetRouteText returns FRR route output for diagnostic display.
 	GetRouteText(ctx context.Context, in *GetRouteTextRequest, opts ...grpc.CallOption) (*GetRouteTextResponse, error)
 	// GetBGPSummaryText returns FRR BGP summary output for diagnostic display.
@@ -1651,6 +1654,16 @@ type diagnosticServiceClient struct {
 
 func NewDiagnosticServiceClient(cc grpc.ClientConnInterface) DiagnosticServiceClient {
 	return &diagnosticServiceClient{cc}
+}
+
+func (c *diagnosticServiceClient) GetForwardingPath(ctx context.Context, in *GetForwardingPathRequest, opts ...grpc.CallOption) (*GetForwardingPathResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetForwardingPathResponse)
+	err := c.cc.Invoke(ctx, DiagnosticService_GetForwardingPath_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *diagnosticServiceClient) GetRouteText(ctx context.Context, in *GetRouteTextRequest, opts ...grpc.CallOption) (*GetRouteTextResponse, error) {
@@ -1731,6 +1744,8 @@ func (c *diagnosticServiceClient) GetBFDText(ctx context.Context, in *GetBFDText
 // troubleshooting and CLI display. Normal automation clients should prefer
 // typed StateService RPCs where available.
 type DiagnosticServiceServer interface {
+	// GetForwardingPath explains a flow against the running configuration and live RIB/FIB.
+	GetForwardingPath(context.Context, *GetForwardingPathRequest) (*GetForwardingPathResponse, error)
 	// GetRouteText returns FRR route output for diagnostic display.
 	GetRouteText(context.Context, *GetRouteTextRequest) (*GetRouteTextResponse, error)
 	// GetBGPSummaryText returns FRR BGP summary output for diagnostic display.
@@ -1754,6 +1769,9 @@ type DiagnosticServiceServer interface {
 // pointer dereference when methods are called.
 type UnimplementedDiagnosticServiceServer struct{}
 
+func (UnimplementedDiagnosticServiceServer) GetForwardingPath(context.Context, *GetForwardingPathRequest) (*GetForwardingPathResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetForwardingPath not implemented")
+}
 func (UnimplementedDiagnosticServiceServer) GetRouteText(context.Context, *GetRouteTextRequest) (*GetRouteTextResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetRouteText not implemented")
 }
@@ -1794,6 +1812,24 @@ func RegisterDiagnosticServiceServer(s grpc.ServiceRegistrar, srv DiagnosticServ
 		t.testEmbeddedByValue()
 	}
 	s.RegisterService(&DiagnosticService_ServiceDesc, srv)
+}
+
+func _DiagnosticService_GetForwardingPath_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetForwardingPathRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(DiagnosticServiceServer).GetForwardingPath(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: DiagnosticService_GetForwardingPath_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(DiagnosticServiceServer).GetForwardingPath(ctx, req.(*GetForwardingPathRequest))
+	}
+	return interceptor(ctx, in, info, handler)
 }
 
 func _DiagnosticService_GetRouteText_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
@@ -1929,6 +1965,10 @@ var DiagnosticService_ServiceDesc = grpc.ServiceDesc{
 	ServiceName: "arca.router.v1.DiagnosticService",
 	HandlerType: (*DiagnosticServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "GetForwardingPath",
+			Handler:    _DiagnosticService_GetForwardingPath_Handler,
+		},
 		{
 			MethodName: "GetRouteText",
 			Handler:    _DiagnosticService_GetRouteText_Handler,

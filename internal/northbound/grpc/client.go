@@ -450,6 +450,16 @@ func (c *Client) GetBGPSummaryText(ctx context.Context) (string, error) {
 	return resp.GetOutput(), nil
 }
 
+func (c *Client) GetForwardingPath(ctx context.Context, req *apiv1.GetForwardingPathRequest) (string, error) {
+	ctx, cancel := contextWithDefaultTimeout(ctx)
+	defer cancel()
+	resp, err := c.diagnostic.GetForwardingPath(ctx, req)
+	if err != nil {
+		return "", err
+	}
+	return resp.GetOutput(), nil
+}
+
 func (c *Client) GetOriginValidation(ctx context.Context, prefix string, asn uint32) (string, error) {
 	ctx, cancel := contextWithDefaultTimeout(ctx)
 	defer cancel()
