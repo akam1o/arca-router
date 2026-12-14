@@ -349,6 +349,11 @@ reply gaps of 31.92, 35.97 and 1,263.96 ms. Only VPP lost probes (52).
 After recovery all 12 management cycles matched and all 3,100 probes
 received replies.
 
+The same strict replay passed on AlmaLinux 10.3 (`5bdc578`). Readiness
+times were 232, 176 and 1,307 ms and maximum gaps were 24.01, 23.93 and
+1,277.94 ms respectively. Only VPP lost probes (60). All 12 subsequent
+management cycles matched and all 3,100 probes received replies.
+
 To retain evidence after namespace teardown, add `--evidence-dir "$lab/run-01"`
 and redirect stdout and stderr to a separate file. Choose a new directory
 under a persistent parent outside the isolated mount points. The lab creates
@@ -405,6 +410,11 @@ Linux neighbors, `5bdc578` converged in 9,969 ms on addition and 3,946 ms
 on withdrawal. A repeat with another Netlink error also passed
 (9,964 / 4,004 ms). This measures route installation with known neighbors;
 it does not establish dynamic ARP recovery after Netlink errors.
+
+On AlmaLinux 10.3 (FRR 10.6.1, VPP 26.10, `5bdc578`) with both
+neighbors pinned, 10,000 routes converged in 13,115 ms on addition
+and 4,782 ms on withdrawal. Commit times were 12,790 and 4,769 ms.
+The saved tables and all six probe logs passed replay.
 
 ```bash
 python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01"
@@ -502,7 +512,13 @@ Both nodes reported revision 14, configuration version 3, healthy sync and
 two consistent LCP pairs after rejoin. Both removed the virtual MAC and
 ARP filters. This run predates the separate `status_ms` measurement.
 
-On Debian 13 with FRR 10.3, VPP 26.10 and etcd 3.5.16, the same daemon
+Repeating on AlmaLinux 10.3 with `5bdc578` gave 2,999 ms to forwarding
+and 3,523 ms to healthy master status. Replay verified 24,076 received
+probes, 59 missing only at takeover, 121 status checks during the outage
+and 121 on each node after rejoin. Both ten-minute windows ended at
+revision 14 and configuration version 3.
+
+On Debian 13 with FRR 10.3, VPP 26.10 and etcd 3.5.16, `0b65851`
 restored forwarding in 3,664 ms and reported a healthy master in 8,021 ms.
 Over both ten-minute windows, 24,143 probes arrived. The only sequence
 gap was at takeover (73 missing). Both nodes finished on revision 14,
