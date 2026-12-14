@@ -161,6 +161,13 @@ CGO_ENABLED=0 go test -c -tags integration -o vxlan.test ./internal/southbound/v
 sudo python3 scripts/irb-lab.py ./vxlan.test --mobility --stability
 ```
 
+Keep the scripts and test binary outside `/tmp`, `/var/tmp` and `/run`,
+which are private to the lab. Use `--cycles 30` to repeat C's Type 5
+withdrawal and restoration 30 times. Each cycle checks both address families
+on A and B, the remaining ECMP path on A, then two replies per family from C
+with TTL or hop limit 62. Timings include polling and synchronization across
+all three leaves. The default is one cycle.
+
 Add `--trunk` to share one TAP between VLAN 20 (bridged) and QinQ 300/20
 (routed). The lab checks the two MAC tables with matching and mismatched frames.
 On three isolated leaves on Debian 13, each bridge learned only its matching

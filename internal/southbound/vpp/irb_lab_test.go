@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -197,17 +198,36 @@ func (p *VPPPlugin) testSymmetricIRB(t *testing.T, ns, dir string, nodes []strin
 			time.Sleep(300 * time.Millisecond)
 		}
 	}
-	change("no ")
-	check(false)
-	barrier("WITHDRAW5")
-	change("")
-	check(true)
-	barrier("RESTORE5")
-	if index != 2 {
-		t.Log(run("ip", "netns", "exec", routedTenant, "ping", "-c", "2", "-W", "1", host(2)))
-		t.Log(run("ip", "netns", "exec", routedTenant, "ping", "-6", "-c", "2", "-W", "1", host6(2)))
+	cycles := 1
+	if raw := os.Getenv("ARCA_IRB_CYCLES"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 1000 {
+			t.Fatalf("invalid IRB cycle count %q", raw)
+		}
+		cycles = n
 	}
-	barrier("REJOIN5")
+	for cycle := range cycles {
+		start := time.Now()
+		change("no ")
+		check(false)
+		barrier(fmt.Sprintf("WITHDRAW5-%d", cycle))
+		withdraw := time.Since(start)
+		start = time.Now()
+		change("")
+		check(true)
+		barrier(fmt.Sprintf("RESTORE5-%d", cycle))
+		restore := time.Since(start)
+		if index != 2 {
+			for _, target := range []string{host(2), host6(2)} {
+				out := run("ip", "netns", "exec", routedTenant, "ping", "-c", "2", "-i", "0.2", "-W", "1", target)
+				if strings.Count(out, "ttl=62") != 2 {
+					t.Fatalf("cycle %d restored path to %s: %s", cycle, target, out)
+				}
+			}
+		}
+		t.Logf("Type 5 cycle %d withdraw_ms=%d restore_ms=%d", cycle+1, withdraw.Milliseconds(), restore.Milliseconds())
+		barrier(fmt.Sprintf("REJOIN5-%d", cycle))
+	}
 	// Drain imported paths before removing the Linux L3 bridge.
 	run("ip", "netns", "exec", ns, "vtysh", "--vty_socket", dir, "--config_dir", dir, "-d", "bgpd", "-c", "configure terminal", "-c", "router bgp 65000 vrf BLUE", "-c", "address-family l2vpn evpn", "-c", "no advertise ipv4 unicast", "-c", "no advertise ipv6 unicast")
 	limit := time.Now().Add(20 * time.Second)

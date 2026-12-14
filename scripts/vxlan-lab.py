@@ -3,10 +3,10 @@
 import argparse
 import contextlib
 import ipaddress
-from pathlib import Path
 import shlex
 import subprocess
 import tempfile
+from pathlib import Path
 
 
 @contextlib.contextmanager
@@ -88,7 +88,10 @@ def synchronize(args, peers):
             stages.append("TYPE5")
         stages.append("IMET")
         if args.irb:
-            stages.extend(["ROUTED", "IRBOK", "ADOPTED5", "WITHDRAW5", "RESTORE5", "REJOIN5", "DRAIN5"])
+            stages.extend(["ROUTED", "IRBOK", "ADOPTED5"])
+            for cycle in range(args.cycles):
+                stages.extend(f"{stage}5-{cycle}" for stage in ("WITHDRAW", "RESTORE", "REJOIN"))
+            stages.append("DRAIN5")
         stages.extend(["ACCESS", "MAC", "FORWARDED"])
         if args.third:
             stages.extend(["BUM", "FLOODED", "LEARNED", "RELEASED", "MOVED", "UNICAST", "DELIVERED"])

@@ -2,12 +2,13 @@
 
 import argparse
 import contextlib
+import fcntl
 import os
-from pathlib import Path
 import runpy
 import subprocess as sp
 import sys
 import time
+from pathlib import Path
 
 
 def run(*args):
@@ -54,13 +55,19 @@ plugins {{ {plugins} plugin linux_cp_plugin.so {{ enable }} plugin acl_plugin.so
             test = "TestIPFIXLab"
         if os.environ.get("ARCA_HTB_LAB") == "1":
             test = "TestHTBLab"
-        run(binary, "-test.v", "-test.run", f"^{test}$", "-test.timeout", "5m")
+        cycles = int(os.environ["ARCA_IRB_CYCLES"])
+        run(binary, "-test.v", "-test.run", f"^{test}$", "-test.timeout", f"{300+cycles*50}s")
     finally:
         vpp.terminate()
         vpp.wait(timeout=5)
 
 
 def fabric(binary, stability, mobility):
+    lock = os.open("/run/arca-core-lab.lock", os.O_CREAT | os.O_WRONLY, 0o600)
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    for path in ("/tmp", "/var/lib/arca-router", "/var/lib/frr", "/var/log/frr"):
+        if Path(path).is_dir():
+            run("mount", "-t", "tmpfs", "tmpfs", path)
     run("mount", "-t", "tmpfs", "tmpfs", "/run")
     run("mount", "-t", "tmpfs", "tmpfs", "/var/tmp")
     run("mount", "-t", "tmpfs", "tmpfs", "/etc/frr")
@@ -82,7 +89,8 @@ def fabric(binary, stability, mobility):
                  sys.executable, "-c", "import runpy,sys; runpy.run_path(sys.argv[1])['leaf'](sys.argv[2],int(sys.argv[3]))",
                  __file__, binary, str(i)], stdin=sp.PIPE, stdout=sp.PIPE))
             peers[ns] = proc
-        opts = argparse.Namespace(evpn=True, irb=True, third=True, mobility=mobility, stability=stability)
+        opts = argparse.Namespace(evpn=True, irb=True, third=True, mobility=mobility, stability=stability,
+                                  cycles=int(os.environ["ARCA_IRB_CYCLES"]))
         try:
             if os.environ.get("ARCA_ETHERNET_LAB") != "1":
                 runpy.run_path(str(Path(__file__).with_name("vxlan-lab.py")))["synchronize"](opts, peers)
@@ -100,12 +108,16 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--stability", action="store_true")
+    parser.add_argument("--cycles", type=int, default=1, help="dual-stack Type 5 withdrawal/restore cycles")
     parser.add_argument("--mobility", action="store_true")
     parser.add_argument("--ethernet", action="store_true", help="run routed VLAN, LACP and filter tests instead of EVPN")
     parser.add_argument("--ipfix", action="store_true", help="compare VPP flowprobe records with traffic")
     parser.add_argument("--htb", action="store_true", help="measure competing AF_PACKET flows")
     parser.add_argument("--trunk", action="store_true", help="share a TAP between 802.1Q and QinQ access circuits")
     args = parser.parse_args()
+    if not 1 <= args.cycles <= 1000:
+        parser.error("--cycles must be 1..1000")
+    os.environ["ARCA_IRB_CYCLES"] = str(args.cycles)
     os.environ["ARCA_ETHERNET_LAB"] = str(int(args.ethernet or args.ipfix or args.htb))
     os.environ["ARCA_HTB_LAB"] = str(int(args.htb))
     os.environ["ARCA_IPFIX_LAB"] = str(int(args.ipfix))

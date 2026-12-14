@@ -83,6 +83,8 @@ CGO_ENABLED=0 go test -c -tags integration -o vxlan.test ./internal/southbound/v
 sudo python3 scripts/irb-lab.py ./vxlan.test --mobility --stability
 ```
 
+スクリプトと試験バイナリは、隔離する `/tmp`、`/var/tmp`、`/run` の外に置きます。`--cycles 30` で C の Type 5 経路撤回と再広告を 30 回繰り返します。各回で A・B の IPv4/IPv6 経路と A の残存 ECMP パスを確認し、復旧後は C から各アドレスファミリーで 2 件ずつ TTL またはホップ制限 62 の応答を確認します。測定時間にはポーリングと 3 リーフ間の同期を含みます。既定は 1 回です。
+
 `--trunk` を追加すると、1 本の TAP で VLAN 20（ブリッジ）と QinQ 300/20（ルーティング）を扱います。タグの一致・不一致に応じて、2 つの MAC テーブルで学習結果を確認します。
 
 Debian 13 上の隔離した 3 台で、各ブリッジは一致する試験フレームだけを学習しました。タグなし、VLAN 21、QinQ 300/21、QinQ 301/20、802.1Q の二重タグはどちらの表にも登録されませんでした。親ポート停止時の MAC 広告撤回と VNI 再作成後の復旧も確認しました。
