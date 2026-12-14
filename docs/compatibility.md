@@ -601,6 +601,12 @@ before switching either peer. The daemon checks the effective LCP parent
 `arp_ignore` setting when applying the group. The operator remains
 responsible for persistent sysctls and reverse-path filtering on the macvlan.
 
+The [IPv4 failover lab](operations/maintenance.md#test-ipv4-gateway-failover)
+on `5bdc578` met the five-second forwarding and fifteen-second healthy
+master targets on Debian 12, Debian 13 and AlmaLinux 10.3. The slowest
+observations were 3,120 ms and 3,523 ms respectively. All three runs used
+one etcd member and checked ten minutes each before and after rejoin.
+
 The [managed IRB lab](vxlan-lab.md)
 tests a cold FRR and VPP upgrade with overlapping dual-stack tenants.
 The [four-hour churn tests](operations/maintenance.md#four-hour-configuration-churn)
@@ -615,15 +621,9 @@ The HA and restart measurements in the maintenance guide cover only the
 documented virtual links, versions and failure modes. They are not service
 availability guarantees.
 
-The following gates are intentionally outside the v0.10 compatibility guarantee
-and are tracked in `docs/v0.11-deferred-gates.md`:
-
-- HA failover soak, FRR/VPP restart recovery, and 24-hour churn lab evidence.
-
-Do not advertise or document support for these gates in v0.10 release notes
-unless release-candidate lab evidence is attached. NETCONF startup datastore
-support is not a deferred v0.11 gate; it remains intentionally unsupported
-unless a future design explicitly reopens the capability.
+See the [original deferred gates](v0.11-deferred-gates.md) for the evidence
+requirements. NETCONF startup datastore support remains intentionally
+unsupported.
 
 ## Audit Export
 

@@ -4,6 +4,7 @@
 import argparse
 import csv
 import gzip
+import hashlib
 import json
 import math
 import re
@@ -82,7 +83,42 @@ def check_metrics(record, phase, node):
         raise ValueError(f"node {node} {phase}: missing {sorted(missing)}")
 
 
-def check_transition(directory, events):
+def check_package(directory, old, new, package_dir):
+    expected = {}
+    for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+        with (package_dir / relative).open("rb") as binary:
+            expected[relative] = hashlib.file_digest(binary, "sha256").hexdigest()
+    root = None
+    for node, suffix in ((old, ""), (new, ""), (old, "-rejoin")):
+        name = f"node{node}{suffix}"
+        env = json.loads((directory / name / "environment.json").read_text())
+        args = env["arguments"]
+        if (
+            len(args) != 5
+            or args[1:4] != ["--node", str(node), "--evidence-dir"]
+            or Path(args[4]).name != name
+        ):
+            raise ValueError(f"{name}: incorrect node or evidence directory")
+        if root is None:
+            root = args[0]
+        if not root or args[0] != root:
+            raise ValueError(f"{name}: inconsistent package path")
+        for relative, digest in expected.items():
+            if env["binaries"][f"{root}/{relative}"]["sha256"] != digest:
+                raise ValueError(
+                    f"{name}: {relative} does not match the supplied package"
+                )
+    return root
+
+
+def records(stream, package):
+    for record in map(json.loads, stream):
+        if package and record["package"] != package:
+            raise ValueError("HA sample refers to a different package")
+        yield record
+
+
+def check_transition(directory, events, package=None):
     old, new = events["failed_node"], events["survivor"]
     failure, healthy = events["failure"], events["healthy"]
     baseline = set()
@@ -91,7 +127,7 @@ def check_transition(directory, events):
         last = None
         previous = None
         with gzip.open(directory / f"node{node}" / "metrics.jsonl.gz", "rt") as stream:
-            for record in map(json.loads, stream):
+            for record in records(stream, package):
                 now = record["monotonic"]
                 if not math.isfinite(now) or (previous is not None and now <= previous):
                     raise ValueError(f"invalid transition timestamp on node {node}")
@@ -181,7 +217,7 @@ def check_window(records, events, phase, node, role):
     return version, revision, count
 
 
-def report(directory, min_hold=0):
+def report(directory, min_hold=0, package_dir=None):
     events = json.loads((directory / "events.json").read_text())
     hold = events["hold_seconds"]
     old, new = events["failed_node"], events["survivor"]
@@ -198,7 +234,8 @@ def report(directory, min_hold=0):
     if delay > 15:
         raise ValueError("HA status recovery exceeded fifteen seconds")
     result = check_packets(directory, events)
-    previous_version, previous_revision = check_transition(directory, events)
+    package = check_package(directory, old, new, package_dir) if package_dir else None
+    previous_version, previous_revision = check_transition(directory, events, package)
     revisions = set()
     samples = {}
     for phase, node, role, suffix in (
@@ -209,7 +246,7 @@ def report(directory, min_hold=0):
         path = directory / f"node{node}{suffix}" / "metrics.jsonl.gz"
         with gzip.open(path, "rt", encoding="utf-8") as stream:
             version, revision, count = check_window(
-                map(json.loads, stream), events, phase, node, role
+                records(stream, package), events, phase, node, role
             )
             revisions.add((version, revision))
             samples[f"{phase}_node{node}"] = count
@@ -229,6 +266,7 @@ def report(directory, min_hold=0):
         version=version,
         revision=revision,
         status_samples=samples,
+        verified_package_binaries=bool(package),
     )
 
 
@@ -253,6 +291,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument(
+        "--package-dir",
+        type=Path,
+        help="verify both nodes and the rejoined node against an extracted package",
+    )
+    parser.add_argument(
         "--min-hold", type=int, default=0, help="minimum seconds per observation window"
     )
     parser.add_argument(
@@ -264,7 +307,7 @@ if __name__ == "__main__":
     if args.min_hold < 0:
         parser.error("--min-hold cannot be negative")
     try:
-        result = report(args.directory, args.min_hold)
+        result = report(args.directory, args.min_hold, args.package_dir)
         if args.log:
             with args.log.open() as log:
                 check_log(log, result)

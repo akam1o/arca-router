@@ -534,7 +534,8 @@ ten minutes. The default of five seconds is a smoke test.
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/ha-lab.py "$lab/dev" --etcd /usr/bin/etcd --hold 600 \
   --evidence-dir "$lab/ha-01" >"$lab/ha-01.log" 2>&1
-sudo python3 scripts/ha-report.py "$lab/ha-01" --min-hold 600 --log "$lab/ha-01.log"
+sudo python3 scripts/ha-report.py "$lab/ha-01" --min-hold 600 \
+  --log "$lab/ha-01.log" --package-dir "$lab/dev"
 ```
 
 Choose a new directory outside the private mounts and save the console
@@ -544,6 +545,11 @@ forwarding node). Each node has its own build metadata, daemon log and
 compressed Prometheus scrapes paired with Web status. The returning node
 uses a separate `-rejoin` directory. The files are private to root; the
 offline report can also run on a copy readable by the operator.
+
+With Python 3.11+, `--package-dir` compares the CLI and daemon SHA256
+from both routers and the returning router against the supplied build.
+It checks the node and phase directories and the package path in each
+scrape. Look for `verified_package_binaries: true`.
 
 `--min-hold 600` requires at least ten minutes in each phase. `--log`
 compares the two recovery times and the `PASS HA` packet counts with the
@@ -563,8 +569,8 @@ healthy master sample must be within one second before the recorded
 recovery event and retain the previous configuration version. The next
 commit must advance both `previous_version` and `previous_revision`.
 After rejoin, each Web revision must match the corresponding Prometheus
-sample. Both Debian 12 and AlmaLinux 10.3 advanced from version 2,
-revision 10 to version 3, revision 14.
+sample. All three `5bdc578` runs advanced from version 2, revision 10
+to version 3, revision 14 and passed the binary checks.
 
 The lab creates two isolated FRR/VPP routers with separate real addresses
 and a single disposable etcd member. It verifies a replicated commit, kills
@@ -609,3 +615,8 @@ restored forwarding in 3,664 ms and reported a healthy master in 8,021 ms.
 Over both ten-minute windows, 24,143 probes arrived. The only sequence
 gap was at takeover (73 missing). Both nodes finished on revision 14,
 configuration version 3, with healthy sync. Filter and MAC removal passed.
+
+Repeating on Debian 13 with `5bdc578` gave 3,120 ms to forwarding and
+3,519 ms to healthy master status. Replay verified 24,055 received probes
+and 62 missing only at takeover. Each ten-minute window contained 121
+samples per active router: 121 during the outage and 242 after rejoin.
