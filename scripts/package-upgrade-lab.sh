@@ -1,5 +1,5 @@
 #!/bin/bash
-# NoCloud user-data for disposable Debian and AlmaLinux guests only.
+# NoCloud user-data for disposable Debian guests only.
 set -euo pipefail
 [[ $(cat /sys/class/dmi/id/product_serial) == arca-disposable-upgrade ]]
 [[ ! -e /etc/arca-router && ! -e /var/lib/arca-router ]]
@@ -16,41 +16,24 @@ sha256sum -c checksums
 # The package otherwise reserves up to 2 GiB in hugepages during install.
 # This small guest uses 4 KiB buffers and only starts VPP after configuration.
 systemctl mask --runtime vpp.service
-if command -v dpkg-deb >/dev/null; then
-    old=$(dpkg-deb -f ./arca-router_0.20.0-*.deb Version)
-    new=$(dpkg-deb -f ./arca-router_1.*.deb Version)
-    dpkg --compare-versions "$new" gt "$old"
-    export VPP_INSTALL_SKIP_SYSCTL=1
-    installed() { dpkg-query -W -f='${Version}' arca-router; }
-    upgrade=(dpkg -i ./arca-router_1.*.deb)
-    rollback=(dpkg -i ./arca-router_0.20.0-*.deb)
-    count=1500
-    if [[ -e offline ]]; then
-        packages=()
-        for file in ./*.deb; do
-            [[ $file == ./arca-router_1.* ]] || packages+=("$file")
-        done
-        apt-get -y --no-install-recommends install "${packages[@]}"
-    else
-        apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
-        apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
-            ./arca-router_0.20.0-*.deb iputils-ping
-    fi
-else
-    [[ -e offline && $(getenforce) == Enforcing ]]
-    echo 'vm.nr_hugepages=0' >/etc/sysctl.d/99-lab.conf
-    old=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' ./arca-router-0.20.0-*.rpm)
-    new=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' ./arca-router-1.*.rpm)
-    installed() { rpm -q --qf '%{VERSION}-%{RELEASE}' arca-router; }
-    upgrade=(rpm -Uvh ./arca-router-1.*.rpm)
-    rollback=(rpm -Uvh --oldpackage ./arca-router-0.20.0-*.rpm)
-    count=4500
+old=$(dpkg-deb -f ./arca-router_0.20.0-*.deb Version)
+new=$(dpkg-deb -f ./arca-router_1.*.deb Version)
+dpkg --compare-versions "$new" gt "$old"
+export VPP_INSTALL_SKIP_SYSCTL=1
+installed() { dpkg-query -W -f='${Version}' arca-router; }
+upgrade=(dpkg -i ./arca-router_1.*.deb)
+rollback=(dpkg -i ./arca-router_0.20.0-*.deb)
+count=1500
+if [[ -e offline ]]; then
     packages=()
-    for file in ./*.rpm; do
-        [[ $file == ./arca-router-1.* ]] || packages+=("$file")
+    for file in ./*.deb; do
+        [[ $file == ./arca-router_1.* ]] || packages+=("$file")
     done
-    dnf -y --disablerepo='*' install "${packages[@]}"
-    nmcli general reload
+    apt-get -y --no-install-recommends install "${packages[@]}"
+else
+    apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
+    apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
+        ./arca-router_0.20.0-*.deb iputils-ping
 fi
 cat >/etc/vpp/startup.conf <<'EOF'
 unix { nodaemon cli-listen /run/vpp/cli.sock gid vpp }
@@ -109,7 +92,6 @@ verify() {
     done
     grep -F "$1" /run/config.out
     [[ $(installed) == "$2" ]]
-    if [[ -e /etc/almalinux-release ]]; then getenforce | grep -x Enforcing; fi
     local pid
     pid=$(systemctl show --property MainPID --value arca-routerd)
     [[ /proc/$pid/exe -ef /usr/sbin/arca-routerd ]]
@@ -202,7 +184,6 @@ for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
     if [[ -e $file ]]; then mv "$file" /root/failed-state/; fi
 done
 install -o arca-router -g arca-router -m 0600 /root/backup.db "$db"
-if [[ -e /etc/almalinux-release ]]; then restorecon "$db"; fi
 python3 backup-sqlite.py --verify /run/online.json "$db" >/dev/null
 echo "PASS restored SQLite snapshot $digest"
 systemctl start arca-routerd

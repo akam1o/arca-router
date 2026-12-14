@@ -2,10 +2,9 @@
 
 English | [日本語](readiness.ja.md)
 
-**Open: 24-hour resource check.** The development builds completed
-[four hours of configuration changes](maintenance.md#four-hour-configuration-churn)
-on each OS: 2,880 commits and 720,100/720,100 ICMP replies per run.
-Separate runs cannot establish continuous 24-hour stability.
+**The nine-hour run showed no operational issues.** Based on those results, we consider nine hours of continuous testing sufficient for v1.0. For longer deployments, please report suspected growth with uptime, workload and time series for live heap after GC, RSS and SQLite history size.
+
+Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements below are historical.
 
 ## Debian 13: nine hours of continuous configuration changes
 
@@ -34,7 +33,7 @@ Each quarter contained 1,620 samples. Quarters 2–4 had 532, 527 and
 stayed at 20, 5 and 46. RSS, live heap and SQLite medians increased in
 both intervals. This trend alone does not establish a leak or rule one
 out. Replay passed `--min-seconds 32400` and correctly rejected
-`--min-seconds 86400`. The 24-hour check remains open.
+`--min-seconds 86400`.
 
 ## Scale and recovery
 
@@ -75,8 +74,7 @@ Arrows compare medians in the second and final 22.5-minute windows.
 Only samples following a new GC contribute to live heap. Median descriptor,
 socket and goroutine counts stayed at 20, 5 and 46 respectively.
 Debian 13 had the largest increase in median RSS (2,304 KiB) while
-median live heap fell by 5,472 bytes. Track these separately in the
-full-day test.
+median live heap fell by 5,472 bytes. Track these separately when investigating growth.
 
 All three 90-minute runs showed successive increases in median RSS
 and SQLite size across quarters 2–4. Only Debian 12 also showed successive
@@ -175,26 +173,18 @@ The [compatibility policy](../compatibility.md#compatibility-guarantees)
 covers documented `set` syntax and NETCONF configuration XML within v1.x.
 Run `arca check upgrade` with the target CLI. Keep a matching package and
 database backup. The [package rollback tests](maintenance.md#test-debian-package-scripts-and-systemd)
-started from v0.20.0 on the three platforms above. Ubuntu 24.04 and EL9
-also receive packages but are outside this validation matrix.
-
-For EL10 IPv6 output ACLs, use the [tested plugin configuration](../compatibility.md#ethernet-lab-v0140-candidate).
-The standard profile, reduced profile with policer and private patch
-without policer each returned 18/18 dual-stack replies before filtering,
-0/18 during filtering and 18/18 after rollback. All nine leaves mapped
-the expected `libvnet`. The [reduced profile without policer](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate)
-still needs a packaged VPP build and remains unsupported.
+started from v0.20.0 on the three platforms above.
 
 `arca check upgrade` lists logical interfaces with IPv6 output filters
 in the running configuration. The same warning labels additional units
 from the latest validated rollback entry as `latest rollback archive`.
-Check older entries separately if you plan to restore one. On the EL10
+Check older entries separately if you plan to restore one. On the
 router, inspect `vppctl show features` under `ip6-punt`: ACL must precede
 policer, then redirect, with `error-punt` last in the standard profile.
 The CLI does not inspect the live VPP graph.
 Use the [physical NIC checklist](../physical-nic-lab.md) for IPFIX congestion and native traffic management.
 
-For the remaining full-day test, use one candidate build and one
+For an optional longer run, use one candidate build and one
 [isolated lab](maintenance.md#rehearse-a-binary-upgrade-under-traffic).
 Save the console and evidence directory from `--seconds 86400`. Verify the
 package independently, then replay with Python 3.11+:

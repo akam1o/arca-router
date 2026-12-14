@@ -1,4 +1,4 @@
-# Debian / EL10 へのインストール
+# Debian へのインストール
 
 [English](install.md) | 日本語
 
@@ -17,9 +17,7 @@ sudo apt-get install -y ./arca-router_*.deb
 sudo systemctl restart vpp
 ```
 
-## AlmaLinux 10 / Rocky Linux 10 / RHEL 10
-
-[EL10 手順](../setup-rhel10.md)の 1〜5 で RPM の導入と VPP 再起動まで進めます。EL10 パッチを適用して VPP 26.10 をビルドし、AppStream から FRR（`frr-reload.py` 同梱）を導入します。転送用ポートは NetworkManager の管理対象外にし、デーモン起動前に SELinux モジュールを確認します。
+大量の経路を変更する場合は、VPP の再起動前に [Netlink 受信バッファの設定](../vpp-setup-debian.md#netlink-buffer-sizing)を確認してください。Debian 12 では 1 万経路の変更で既存通信に欠損が発生しました。検証の目安は `net.core.rmem_max` が 4194304 以上、VPP の `nl-rx-buffer-size` が 4194304（実効 8 MiB が目標）です。設定後はソケット再作成時も含めて実効値と連続転送を確認してください。
 
 ## 両サービスの確認
 

@@ -159,6 +159,32 @@ does not create that directory. Create it before restarting VPP:
 sudo mkdir -p /var/log/vpp
 ```
 
+#### Netlink buffer sizing
+
+For bursts of 10,000 route changes, start by testing a **4 MiB request**
+with a kernel ceiling of at least **4 MiB**. Linux caps `SO_RCVBUF` at
+`net.core.rmem_max` before doubling it for accounting. The target effective
+size is therefore **8 MiB**. The ceiling is host-wide; raising it alone
+does not resize VPP's socket.
+
+1. Check `sysctl net.core.rmem_max`. If lower than 4194304, set
+   `net.core.rmem_max = 4194304` in `/etc/sysctl.d/90-arca-netlink.conf`
+   and load it with `sudo sysctl -p /etc/sysctl.d/90-arca-netlink.conf`.
+   Keep any higher limit.
+2. Add `linux-nl { nl-rx-buffer-size 4194304 }` to `/etc/vpp/startup.conf`
+   or update the existing `linux-nl` block. Start VPP after applying the
+   sysctl. On an existing router, schedule downtime for the restart.
+3. Use `sudo ss -a -f netlink -p -m` to inspect the VPP route socket's
+   `rb` value (target 8388608). Recheck after socket replacement.
+   Local `arca check upgrade` checks only the kernel ceiling; TCP skips it.
+
+With dynamic ARP the default configuration passed the strict test in 0/6
+runs on Debian 12 and 3/3 on Debian 13. Only a temporary, forced 8 MiB
+buffer was tested successfully on Debian 12. The override disappeared on
+socket replacement. The persistent settings above are a starting point,
+not a verified fix. Repeat the [route-scale test](operations/maintenance.md#test-static-route-scale)
+with dynamic ARP and check Netlink drops and continuous forwarding separately.
+
 ### 4. VPP Group Access
 
 The VPP package creates the `vpp` group. The `arca-router` package creates the

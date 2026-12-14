@@ -7,14 +7,13 @@ Choose a task below. Start with a dedicated management interface and keep it sep
 ## First installation
 
 1. [Check platform requirements and lab evidence](reference/feature-matrix.md)
-2. [Install on Debian or EL10](getting-started/install.md)
+2. [Install on Debian](getting-started/install.md)
 3. [Connect two hosts and test forwarding](getting-started/quick-start.md)
 
 ### Platform-specific instructions
 
 - [Debian: configure VPP](vpp-setup-debian.md)
 - [Debian: configure FRR](frr-setup-debian.md)
-- [EL10: build VPP and install the router](setup-rhel10.md)
 
 ## Configuration
 

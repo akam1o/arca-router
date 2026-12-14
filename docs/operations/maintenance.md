@@ -114,9 +114,12 @@ The `26.10` version string cannot identify the backport. For SR-MPLS,
 check `vppctl show plugins` for `srmpls_plugin.so` on the staged router.
 The CLI does not inspect remote files or clear these warnings automatically.
 
+For large route changes, review [Netlink buffer sizing](../vpp-setup-debian.md#netlink-buffer-sizing).
+Local preflight warns below `net.core.rmem_max=4194304`. It cannot verify
+the live VPP socket and skips the kernel check over TCP.
+
 If the running configuration attaches an IPv6 output filter, preflight
-lists the affected logical units. For EL10, check the target VPP startup
-configuration against the [known plugin constraint](../compatibility.md#ethernet-lab-v0140-candidate).
+lists the affected logical units. Check `vppctl show features` for punt ordering.
 Keep the default plugin set, enable Linux CP and Linux NL, and disable
 `vrrp_plugin.so`. This refers to VPP, not FRR's `vrrpd`.
 
@@ -148,7 +151,6 @@ supported source release.
 1. Direct upgrades support v0.10.x through v0.20.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access. If a legacy profile uses `linux-htb` or `linux-htb-ef`, rename the map or meet the [new scheduler requirements](../configuration/advanced.md#qos) before upgrading.
 2. After backup, install arca-router. If still on VPP 24.10, upgrade VPP to 26.10 in the same step.
     - Debian: follow the [package upgrade instructions](../compatibility.md) to switch from `fdio/2410` to `fdio/2610` and keep `startup.conf`.
-    - EL10: prepare the [patched RPMs](../setup-rhel10.md).
 3. Restart VPP and arca-routerd. Compare `arca show lcp`, `arca show routes`, neighbor state and end-to-end connectivity with the baseline.
 4. If package compatibility blocks startup, restore the previous matched package set and settings. Check datastore schema compatibility before starting an older daemon. A configuration rollback alone cannot change the VPP API version.
 
@@ -162,9 +164,9 @@ python3 scripts/verify-release.py v0.20.0 --pr 28
 ```
 
 Use the stable tag and its merged PR number. The verifier checks the
-annotated tag, merge commit and publication status. It downloads the five
-packages and manifest temporarily, checks GitHub's sizes and digests and
-requires five matching SHA256 entries. Keep the output for the maintenance
+annotated tag, merge commit and publication status. It downloads the release packages (two for v1.0, five for v0.20.0)
+ and manifest temporarily, checks GitHub's sizes and digests and
+requires matching SHA256 entries. Keep the output for the maintenance
 record. Verify the copy you install against the same hash.
 
 ## Test Debian package scripts and systemd
@@ -193,7 +195,7 @@ The guest needs Python 3.11+ with `sqlite3`. The wrapper includes
 Before stopping the daemon, the lab checks that its PID stayed the same,
 the snapshot mode is `0600` and its SHA256 matches the reported value.
 On rollback it moves the newer database and sidecars aside, installs the
-snapshot as the service user, restores the EL10 SELinux context and checks
+snapshot as the service user, and checks
 the digest again before starting the previous daemon. After upgrading,
 the guest changes the hostname and exports the new configuration. The
 upgraded CLI restores the old export with `commit check` and `commit and-quit`.
@@ -212,8 +214,7 @@ the final commit. The lab rejects missing or reordered sequence numbers and
 reports `max_reply_gap_ms` from the timestamps of consecutive replies.
 Save the console output; the wrapper deletes the overlay on exit.
 
-Check one saved console log per run. Choose `debian12`, `debian13` or
-`el10` to match the package release suffix:
+Check one saved console log per run. Choose `debian12` or `debian13` to match the package release suffix:
 
 ```bash
 python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online
@@ -257,34 +258,6 @@ on Debian 12 and 34.41 ms on Debian 13.
 With `d38d4c0`, both Debian guests also passed the configuration export,
 restore and overwrite checks. Each received 1,500/1,500 replies; maximum
 gaps were 45.60 ms on Debian 12 and 31.96 ms on Debian 13.
-
-## Test RPM upgrade and rollback on AlmaLinux 10
-
-Use the same wrapper with an AlmaLinux 10.3 **GenericCloud ext4** image
-(root partition 4). Put the four [VPP RPMs](../setup-rhel10.md) under
-`vpp/` and all additional dependency RPMs under `deps/`. Resolve them
-against the guest package database, including `frr` and `frr-selinux`.
-Verify distribution signatures and local build hashes before staging.
-
-```bash
-bash scripts/package-upgrade-guest.sh "$lab"/AlmaLinux-10-GenericCloud-ext4-*.qcow2 \
-  "$lab"/arca-router-0.20.0-*.rpm "$lab"/arca-router-1.*.rpm \
-  "$lab"/vpp/*.rpm "$lab"/deps/*.rpm
-```
-
-The guest has no network adapter and installs the initial packages with
-DNF repositories disabled. It checks SELinux enforcing mode, uses `rpm -U`
-for the upgrade and `--oldpackage` for rollback, and sends 4,500 ICMP
-requests to cover the longer policy installation time.
-
-AlmaLinux 10.3 (`6.12.0-264.24.1.el10_3.x86_64`, FRR 10.6.1, VPP
-`26.10.0-28~gfc97036`) received 4,500/4,500 replies across the v0.20.0
-to `1.0.0~dev-1.el10` (`d52c2bb`) upgrade and rollback. The maximum
-reply gap was 390.72 ms. At all three stages SELinux was enforcing, both
-LCP pairs were consistent, and the CLI committed a hostname change.
-
-The `d38d4c0` run passed the same configuration round trip and overwrite
-checks as Debian, with 4,500/4,500 replies and a maximum gap of 129.97 ms.
 
 ## Rehearse a binary upgrade under traffic
 
@@ -330,7 +303,7 @@ After at least 12 cycles,
 the final `resources` record reports the peak and the medians of the second
 and last quarters for each counter. Compare those windows to distinguish a
 temporary connection from persistent growth. `churn_seconds` excludes the
-time spent waiting for the last ICMP probes. For the 24-hour check, use
+time spent waiting for the last ICMP probes. For an optional 24-hour check, use
 `--seconds 86400` and allow extra time for the probes to finish.
 
 `sqlite_bytes` sums the logical lengths of the configuration database,
@@ -418,7 +391,7 @@ Before the AlmaLinux churn window, separate routerd, FRR and VPP restarts
 took 288, 177 and 1,312 ms to become ready. The first two lost no probes.
 VPP lost 60 between replies, with a maximum gap of 1,279.92 ms. These
 console results predate raw restart traces and per-cycle management
-version records. The 24-hour leak check remains open.
+version records.
 
 ### Measure recovery
 
@@ -1006,8 +979,6 @@ iperf3 RPM tree with dependencies under `usr/lib64`.
 
 In a separate run, the switch from the extracted v0.20.0 EL10 RPM to
 `97cc416` and restoration took 324 and 377 ms respectively (400/400 replies).
-Extract each verified RPM into a separate empty directory with
-`rpm2cpio /path/to/package.rpm | cpio -idm --no-absolute-filenames`.
 
 On Debian 12, switching from the extracted v0.20.0 DEB to the `0b65851`
 daemon and restoring the old release took 716 and 652 ms (400/400 replies).

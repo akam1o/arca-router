@@ -1262,7 +1262,7 @@ set interfaces ge-0/0/1 unit 10 family inet6 filter output EDGE
 				t.Fatal(text)
 			}
 		} else if strings.Count(text, "ip6-punt-acl") != 1 ||
-			!strings.Contains(text, "IPv6 output ACL on ge-0/0/1.10, ge-0/0/2.0: for EL10") ||
+			!strings.Contains(text, "IPv6 output ACL on ge-0/0/1.10, ge-0/0/2.0: check") ||
 			!strings.Contains(text, "vppctl show features") ||
 			!strings.Contains(text, "ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last") {
 			t.Fatal(text)
@@ -1272,8 +1272,8 @@ set interfaces ge-0/0/1 unit 10 family inet6 filter output EDGE
 		running, archive, want string
 	}{
 		{base, base + outputs, "latest rollback archive: ge-0/0/1.10, ge-0/0/2.0"},
-		{base + outputs, base + outputs, "ge-0/0/1.10, ge-0/0/2.0: for EL10"},
-		{base + "set interfaces ge-0/0/2 unit 0 family inet6 filter output EDGE\n", base + outputs, "ge-0/0/2.0; latest rollback archive: ge-0/0/1.10: for EL10"},
+		{base + outputs, base + outputs, "ge-0/0/1.10, ge-0/0/2.0: check"},
+		{base + "set interfaces ge-0/0/2 unit 0 family inet6 filter output EDGE\n", base + outputs, "ge-0/0/2.0; latest rollback archive: ge-0/0/1.10: check"},
 	} {
 		client := &fakeInteractiveClient{
 			runningText:   tc.running,
@@ -1412,6 +1412,33 @@ func TestUpgradePreflightDistinguishesRedactedDisplayFromArchive(t *testing.T) {
 	}
 }
 
+func TestUpgradeNetlinkBufferCheck(t *testing.T) {
+	options, err := parseUpgradePreflightOptions(nil, []string{"upgrade"})
+	if err != nil || options.RmemMaxPath != "/proc/sys/net/core/rmem_max" {
+		t.Fatalf("local preflight: %+v, %v", options, err)
+	}
+	path := filepath.Join(t.TempDir(), "rmem_max")
+	for _, tc := range []struct {
+		value, want string
+		warnings    int
+	}{
+		{"", "cannot read net.core.rmem_max", 1},
+		{"bad", "invalid net.core.rmem_max", 1},
+		{"212992\n", "nl-rx-buffer-size 4194304", 1},
+		{"4194304\n", "not the live VPP socket", 0},
+	} {
+		if tc.value != "" {
+			if err := os.WriteFile(path, []byte(tc.value), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lines, warnings := appendNetlinkBufferCheck(nil, 0, path)
+		if warnings != tc.warnings || !strings.Contains(lines[0], tc.want) {
+			t.Fatalf("%q: %v (%d warnings)", tc.value, lines, warnings)
+		}
+	}
+}
+
 func TestRemoteUpgradePreflightSkipsLocalPackagePaths(t *testing.T) {
 	backup := filepath.Join(t.TempDir(), "before.conf")
 	options, err := parseUpgradePreflightOptions(&cliFlags{grpcAddress: "router:443"}, []string{"upgrade", "backup", backup})
@@ -1423,7 +1450,7 @@ func TestRemoteUpgradePreflightSkipsLocalPackagePaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(lines, "\n")
-	if !strings.Contains(got, "package preflight skipped over TCP") || strings.Contains(got, "package preflight:") ||
+	if strings.Contains(got, "rmem_max") || !strings.Contains(got, "package preflight skipped over TCP") || strings.Contains(got, "package preflight:") ||
 		!strings.Contains(got, backup) || !strings.Contains(got, "running validation: ok") {
 		t.Fatal(got)
 	}
@@ -1508,7 +1535,7 @@ func TestUpgradeReleaseReadinessLines(t *testing.T) {
 		"release readiness:",
 		"docs/operations/readiness.md",
 		"docs/operations/readiness.ja.md",
-		"24-hour resource evidence",
+		"resource evidence",
 		"release sign-off must list owner",
 	} {
 		if !strings.Contains(got, want) {

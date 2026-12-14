@@ -2,14 +2,17 @@
 
 ## Unreleased
 
-- **Upgrade policy**: the v1.0 development line adds v0.20.x to the preflighted direct upgrade sources. SQLite remains at schema 2 and VPP at 26.10. Keep the previous packages and a matching datastore backup for rollback. The 24-hour resource check is still open.
+- **Platform support**: v1.0 targets Debian 12 and 13 (amd64) only. EL9, EL10 and Ubuntu 24.04 packages end with the v0.x line. Plan a separate Debian installation when migrating from those systems.
+
+- **Upgrade policy**: the v1.0 development line adds v0.20.x to the preflighted direct upgrade sources. SQLite remains at schema 2 and VPP at 26.10. Keep the previous packages and a matching datastore backup for rollback.
 - **CLI**: `arca version` and `arca help` now work while the daemon is stopped.
 - **Interactive history**: command recall is session-only. The CLI no longer reads or writes `/tmp/.arca-history`. Review any existing file as sensitive data.
 - **Configuration backups**: publish a completed, synced file without overwriting an existing entry. The destination must support hard links. `arca check upgrade backup` checks this requirement. Exports with redacted secrets are rejected.
 - **SQLite rollback**: `scripts/backup-sqlite.py` saves a standalone snapshot including committed WAL changes and checks the running configuration against commit history before publication. Use `--verify` to check an offline copy against the saved JSON manifest. See the [backup procedure](docs/operations/maintenance.md#save-the-sqlite-database).
 - **Upgrade preflight**: `arca check upgrade` flags the FRR daemons, [VPP last-label fix](docs/compatibility.md#mpls-prerequisite) and SR-MPLS plugin needed by the running core configuration.
   Local checks validate package file types and binary execute bits. TCP clients skip local package checks and direct operators to the router.
-  Preflight also compares live telemetry schemas with the target CLI and lists IPv6 output filter attachments for the [EL10 VPP plugin check](docs/compatibility.md#ethernet-lab-v0140-candidate).
+  Preflight also compares live telemetry schemas with the target CLI and lists IPv6 output filter attachments for manual VPP feature checks.
+  Local checks warn when `net.core.rmem_max` limits [Netlink buffer sizing](docs/vpp-setup-debian.md#netlink-buffer-sizing) for large route changes.
 - **IPv4 VRRP on AF_PACKET**: register the virtual MAC in VPP and mirror ARP requests for the virtual IP to the LCP parent. Before upgrading, run the target CLI's `arca check upgrade` and review [the host settings](docs/configuration/routing.md#vrrp) on both routers. An incompatible `arp_ignore` setting prevents applying the group.
 - **NETCONF**: return a successful SSH exit status after `close-session` without disconnecting other channels. Avoid rehashing disabled passwords for unchanged key-only users on unrelated commits.
 - **Monitoring**: expose live Go heap bytes, completed collections and goroutine count in [Prometheus](docs/observability.md#prometheus).
@@ -91,7 +94,7 @@
 
 - **Generated binapi**: all VPP bindings are generated from the VPP 26.10 API files, including the modules previously taken from govpp's bundled bindings (`af_packet`, `l2`, `mpls`, `vrrp`, `vxlan`), so message CRCs match the running VPP
 - **AVF**: VPP 26.10 removed the `avf` plugin. The `avf` driver now attaches the VF through VPP's device infrastructure with the `iavf` driver (`dev_attach` + `dev_create_port_if`). The DEB recommends `vpp-drivers`, which ships `iavf`
-- **RHEL 10 family**: [docs/setup-rhel10.md](docs/setup-rhel10.md) builds VPP 26.10 RPMs with `build/vpp/vpp-26.10-el10.patch`, which also packages the device drivers in `vpp-plugins`
+- **RHEL 10 family**: [v0.12.0 setup guide](https://github.com/akam1o/arca-router/blob/v0.12.0/docs/setup-rhel10.md) builds VPP 26.10 RPMs with `build/vpp/vpp-26.10-el10.patch`, which also packages the device drivers in `vpp-plugins`
 
 ### CI
 
@@ -99,7 +102,7 @@
 
 ## v0.11.1 - RHEL 10 Support
 
-- **RHEL 10 family**: AlmaLinux 10, Rocky Linux 10, and RHEL 10 (x86_64) are supported. [docs/setup-rhel10.md](docs/setup-rhel10.md) covers building the VPP 24.10 RPMs from source for EL10, FRR from AppStream, NetworkManager, SELinux, and installing arca-router
+- **RHEL 10 family**: AlmaLinux 10, Rocky Linux 10, and RHEL 10 (x86_64) are supported. [v0.11.1 setup guide](https://github.com/akam1o/arca-router/blob/v0.11.1/docs/setup-rhel10.md) covers building the VPP 24.10 RPMs from source for EL10, FRR from AppStream, NetworkManager, SELinux, and installing arca-router
 - **RPM dependencies**: the RPM depends on `vpp-plugins`, the plugin package of VPP's RPM spec, instead of the Debian name `vpp-plugin-core`, which made it uninstallable
 - **SELinux**: the RPM loads `arca-router-vpp` and `arca-router-frr` modules. Without them VPP hung creating af_packet interfaces and FRR vrrpd stayed in `Initialize` with SELinux enforcing
 - **NetworkManager**: the RPM installs a `conf.d` snippet that leaves LCP taps, VRRP macvlans, and VRF devices unmanaged. NetworkManager removed their addresses, and linux-cp then removed them from VPP

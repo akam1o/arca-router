@@ -43,12 +43,6 @@ if [ -d /etc/frr ] && getent group frr >/dev/null 2>&1; then
     fi
 fi
 
-# SELinux context for log directory (RHEL 9)
-if command -v semanage >/dev/null 2>&1 && command -v restorecon >/dev/null 2>&1; then
-    semanage fcontext -a -t var_log_t "/var/log/arca-router(/.*)?" 2>/dev/null || true
-    restorecon -R /var/log/arca-router 2>/dev/null || true
-fi
-
 # Verify VPP/FRR installation
 if command -v systemctl >/dev/null 2>&1; then
     echo ""
@@ -56,11 +50,10 @@ if command -v systemctl >/dev/null 2>&1; then
     if ! systemctl list-unit-files 2>/dev/null | grep -q vpp.service; then
         echo "WARNING: VPP service not found. arca-router requires the VPP 26.10 release series"
         echo "Install VPP (Debian): https://packagecloud.io/fdio/2610"
-        echo "Install VPP (RHEL): build VPP 26.10 RPMs from source, then sudo dnf install vpp vpp-plugins"
     fi
     if ! systemctl list-unit-files 2>/dev/null | grep -q frr.service; then
         echo "WARNING: FRR service not found. arca-router requires FRR 8.4+"
-        echo "Install FRR: sudo apt install frr frr-pythontools (Debian) or sudo dnf install frr (RHEL)"
+        echo "Install FRR: sudo apt install frr frr-pythontools"
     fi
 fi
 
@@ -95,24 +88,6 @@ if [ -f "$VPP_STARTUP_CONF" ]; then
     fi
 fi
 
-# SELinux (RHEL family): load the permissions that the VPP and FRR policies
-# lack for af_packet interfaces and VRRP. Each module needs its policy (vpp_t
-# from vpp-selinux-policy, frr_t from the base policy) to be installed.
-if command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled && command -v semodule >/dev/null 2>&1; then
-    for cil in /usr/share/arca-router/selinux/arca-router-*.cil; do
-        [ -f "$cil" ] || continue
-        if ! semodule -i "$cil" >/dev/null 2>&1; then
-            echo "WARNING: could not load SELinux module $cil; once its VPP/FRR policy is installed, run: semodule -i $cil"
-        fi
-    done
-fi
-
-# NetworkManager must not manage the dataplane NICs either.
-if [ -f /etc/NetworkManager/conf.d/90-arca-router.conf ] && command -v nmcli >/dev/null 2>&1; then
-    systemctl reload NetworkManager >/dev/null 2>&1 || true
-    echo "NOTE: add the NICs in /etc/arca-router/hardware.yaml to NetworkManager's unmanaged-devices (see /etc/NetworkManager/conf.d/90-arca-router.conf)."
-fi
-
 # Check required FRR daemon enablement.
 for daemon in bgpd ospfd ospf6d; do
     if [ -f /etc/frr/daemons ] && ! grep -q "^${daemon}=yes" /etc/frr/daemons; then
@@ -136,12 +111,10 @@ if [ -e /run/vpp/api.sock ]; then
 fi
 
 # Check if this is initial install or upgrade.
-# RPM passes $1 = 1 (install) / 2 (upgrade); DEB passes $1 = configure with the
+# DEB passes $1 = configure with the
 # previously configured version in $2 (empty on initial install).
 INSTALL_MODE=""
 case "$1" in
-    1) INSTALL_MODE=install ;;
-    2) INSTALL_MODE=upgrade ;;
     configure)
         if [ -z "$2" ]; then
             INSTALL_MODE=install

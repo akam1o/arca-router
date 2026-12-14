@@ -38,7 +38,6 @@ other release series, including 24.10, are refused.
 The packages express the same range:
 
 - DEB: `vpp` and `vpp-plugin-core` `>= 26.10, < 27.0`; Recommends `vpp-drivers (>= 26.10)`
-- RPM: `vpp` and `vpp-plugins` `>= 26.10, < 27.0`
 
 Support for another VPP release series requires regenerating binapi from that
 release, adapting any changed APIs, updating `supportedVPPVersions`, and
@@ -82,8 +81,7 @@ import (`acl_types`, `ethernet_types`, `fib_types`, `interface_types`, `ip_types
 
 VPP 26.10 removed the `avf` plugin and its API. arca-router's `avf` hardware
 driver now attaches the VF with the `dev` API and the `iavf` driver, which
-ships in the `vpp-drivers` package on Debian and in `vpp-plugins` on the RHEL 10
-family.
+ships in the `vpp-drivers` package on Debian.
 
 ### Regenerating binapi
 

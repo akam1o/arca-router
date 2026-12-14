@@ -74,7 +74,7 @@ jobs:
         retention-days: 30
 
   build-packages:
-    name: Build DEB/RPM Packages
+    name: Build Debian Package
     runs-on: ubuntu-24.04
     needs: build
 
@@ -94,18 +94,13 @@ jobs:
       run: make install-nfpm
 
     - name: Build DEB package
-      run: make deb
-
-    - name: Build RPM package
-      run: make rpm
+      run: make deb-test
 
     - name: List packages
       run: |
         ls -lh dist/
         echo "=== DEB Package Info ==="
         dpkg-deb --info dist/*.deb || true
-        echo "=== RPM Package Info ==="
-        rpm -qip dist/*.rpm || true
 
     - name: Upload packages
       uses: actions/upload-artifact@v6
@@ -113,7 +108,6 @@ jobs:
         name: packages
         path: |
           dist/*.deb
-          dist/*.rpm
         retention-days: 30
 
   lint:

@@ -66,12 +66,12 @@ flowchart TD
 
 | Component | Requirements |
 | --- | --- |
-| Linux (x86_64) | Debian 12 / 13, AlmaLinux 10, Rocky Linux 10, RHEL 10 |
-| [FD.io VPP](https://fd.io/) | 26.10 (`fdio/2610` on Debian; build RPMs on EL10) |
+| Linux (x86_64) | Debian 12 / 13 |
+| [FD.io VPP](https://fd.io/) | 26.10 (`fdio/2610` on Debian) |
 | [FRRouting (FRR)](https://frrouting.org/) | 8.4+ (`frr-pythontools` on Debian) |
 | NIC | `af_packet` (Linux / virtio), `avf` (Intel VF), `rdma` (Mellanox) |
 
-Ubuntu 24.04 and EL9 packages are also published. See the [feature matrix](docs/reference/feature-matrix.md) for the scope of lab verification.
+See the [feature matrix](docs/reference/feature-matrix.md) for the scope of lab verification.
 
 ## Quick start
 

@@ -66,12 +66,12 @@ flowchart TD
 
 | 項目 | 要件 |
 | --- | --- |
-| Linux (x86_64) | Debian 12 / 13, AlmaLinux 10, Rocky Linux 10, RHEL 10 |
-| [FD.io VPP](https://fd.io/) | 26.10（Debian は `fdio/2610` を使用。EL10 は RPM をビルド） |
+| Linux (x86_64) | Debian 12 / 13 |
+| [FD.io VPP](https://fd.io/) | 26.10（Debian は `fdio/2610` を使用） |
 | [FRRouting（FRR）](https://frrouting.org/) | 8.4 以上（Debian は `frr-pythontools` が必要） |
 | NIC | `af_packet` (Linux / virtio), `avf` (Intel VF), `rdma` (Mellanox) |
 
-Ubuntu 24.04 と EL9 向けにもパッケージを配布しています。ラボ検証の範囲は[機能対応表](docs/reference/feature-matrix.ja.md)で確認できます。
+ラボ検証の範囲は[機能対応表](docs/reference/feature-matrix.ja.md)で確認できます。
 
 ## クイックスタート
 

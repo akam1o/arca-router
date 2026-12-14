@@ -33,7 +33,7 @@ This guide covers the development workflow, local build and test procedures, and
   curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/master/install.sh | sh -s -- -b $(go env GOPATH)/bin
   ```
 
-- **NFPM**: Package builder (for DEB/RPM)
+- **NFPM**: Package builder (for DEB)
   ```bash
   make install-nfpm
   ```
@@ -181,10 +181,6 @@ SOURCE_DATE_EPOCH=1609459200 make build
 # Verify reproducibility (DEB)
 make clean
 make deb-verify
-
-# Verify reproducibility (RPM)
-make clean
-make rpm-verify
 ```
 
 ---
@@ -365,7 +361,7 @@ arca-router uses GitHub Actions for continuous integration and deployment.
    - Generates coverage report
    - Uploads binaries as artifacts
 
-2. **build-packages** - Build DEB/RPM packages
+2. **build-packages** - Build DEB packages
    - Requires: build job success
    - Uses NFPM to create packages
    - Verifies package metadata
@@ -399,24 +395,19 @@ arca-router uses GitHub Actions for continuous integration and deployment.
 1. **create-release** - Build and create GitHub release
    - Extracts version from tag
    - Builds binaries with version
-   - Creates DEB packages for Debian 12, Debian 13, and Ubuntu 24.04, and el9/el10 RPM packages
+   - Creates DEB packages for Debian 12 and 13
    - Generates SHA256 checksums
    - Extracts release notes from CHANGELOG.md
    - Creates GitHub Release
    - Uploads artifacts
 
-2. **verify-packages** - Test packages on multiple distros
-   - Matrix: Debian 12/13, Ubuntu 24.04, Rocky Linux 9
-   - Installs packages
-   - Verifies binaries work
-   - Checks systemd unit files
+2. **verify-packages** - Inspect the published DEBs
+   - Matrix: Debian 12/13
+   - Checks control fields and required files, including the systemd unit
 
 **Release artifacts:**
-- `arca-router_<version>-1~debian12_amd64.deb`
-- `arca-router_<version>-1~debian13_amd64.deb`
-- `arca-router_<version>-1~ubuntu24.04_amd64.deb`
-- `arca-router-<version>-1.el9.x86_64.rpm`
-- `arca-router-<version>-1.el10.x86_64.rpm`
+- `arca-router_<version>-1.debian12_amd64.deb`
+- `arca-router_<version>-1.debian13_amd64.deb`
 - `SHA256SUMS`
 
 See [Release Process Guide](release-process.md) for details.
@@ -427,7 +418,7 @@ See [Release Process Guide](release-process.md) for details.
 
 ### Building Packages Locally
 
-**DEB Package (Debian/Ubuntu):**
+**DEB Package (Debian):**
 ```bash
 # Build DEB package
 make deb
@@ -437,18 +428,6 @@ make deb-test
 
 # Verify reproducibility
 make deb-verify
-```
-
-**RPM Package (RHEL family):**
-```bash
-# Build RPM package
-make rpm
-
-# Test package contents and current package metadata expectations
-make rpm-test
-
-# Verify reproducibility
-make rpm-verify
 ```
 
 ### Package Configuration
@@ -464,21 +443,13 @@ Packages are configured via NFPM: [build/package/nfpm.yaml](../build/package/nfp
 - Grafana dashboard: `/usr/share/arca-router/grafana/arca-routerd-dashboard.json`
 
 The NFPM metadata targets amd64/x86_64 packages. Build package binaries
-in a Linux amd64 environment before running `make deb-package` or
-`make rpm-package`; the package targets reject missing or non-Linux-amd64
+in a Linux amd64 environment before running `make deb-package`;
+the package targets reject missing or non-Linux-amd64
 binaries before invoking NFPM.
 
 The DEB depends on `vpp` and `vpp-plugin-core` (`>= 26.10, < 27.0`) and
 Recommends `vpp-drivers (>= 26.10)`, which provides the `iavf` driver used by
 the `avf` interface driver.
-
-The RPM depends on `vpp` and `vpp-plugins` (`>= 26.10, < 27.0`) and
-`frr >= 8.4`. It does not depend on `frr-pythontools` because RHEL's `frr`
-package ships `frr-reload.py` itself. VPP 26.10 is not packaged for EL10 by
-FD.io, AlmaLinux, or EPEL, so the VPP RPMs are built from source; see
-[setup-rhel10.md](setup-rhel10.md). The RPM also loads the SELinux modules
-`arca-router-vpp` and `arca-router-frr` and installs
-`/etc/NetworkManager/conf.d/90-arca-router.conf`.
 
 **Post-install scripts:**
 - Creates `arca-router` user/group
@@ -544,14 +515,6 @@ docker run --rm -it -v $(pwd)/dist:/packages debian:13 bash
 apt-get update
 dpkg -i /packages/arca-router_*.deb || apt-get install -f -y
 /usr/sbin/arca-routerd --version
-```
-
-**Rocky Linux 9:**
-```bash
-docker run --rm -it -v $(pwd)/dist:/packages rockylinux:9 bash
-# Inspect package metadata and contents; a full install also needs VPP 26.10 RPMs built from source
-rpm -qip /packages/arca-router-*.rpm
-rpm -qpl /packages/arca-router-*.rpm
 ```
 
 ---
@@ -638,8 +601,7 @@ gh pr create                 # Create PR
 
 # Package development
 make deb                     # Build DEB
-make rpm                     # Build RPM
-make deb-test rpm-test       # Test packages
+make deb-test       # Test packages
 
 # Release (maintainers only)
 git tag -a v0.10.0 -m "Release v0.10.0"

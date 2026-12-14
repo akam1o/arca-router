@@ -1,3 +1,0 @@
-; FRR vrrpd binds its raw socket to the primary address; without this VRRP
-; stays in Initialize.
-(allow frr_t node_t (rawip_socket (node_bind)))

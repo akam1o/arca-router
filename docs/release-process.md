@@ -175,7 +175,7 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
   standard daemon set enabled
 
 - [ ] **Manual testing**: Key scenarios verified
-  - Fresh installation (DEB/RPM), when package artifacts are produced
+  - Fresh installation (DEB), when package artifacts are produced
   - Upgrade from previous version
   - VPP/FRR integration
   - FRR apply through `frr-reload.py` with the standard daemon set enabled
@@ -186,10 +186,6 @@ Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
 - [ ] **Package testing**: Verify on all supported distros
   - Debian 12 (Bookworm)
   - Debian 13 (Trixie)
-  - Ubuntu 24.04 LTS (package install)
-  - Rocky Linux 9 container (el9/el10 RPM checks)
-  - RHEL 10 family (AlmaLinux 10 / Rocky Linux 10 / RHEL 10) per
-    [setup-rhel10.md](setup-rhel10.md)
 
 ### 3. Documentation
 
@@ -314,7 +310,7 @@ git push origin v0.10.0
 
 The `release.yml` GitHub Action will automatically:
 1. Build binaries
-2. Create DEB/RPM packages
+2. Create DEB packages
 3. Generate SHA256 checksums
 4. Verify package contents on supported distros
 5. Create or update the GitHub Release
@@ -340,9 +336,9 @@ python3 scripts/verify-release.py v0.20.0 --pr 28
 
 The local annotated tag must match the GitHub tag object and point to the
 PR's merge commit on `main`. The verifier rejects drafts and prereleases.
-It downloads exactly three DEBs, two RPMs and `SHA256SUMS` to temporary
+It downloads the two Debian packages for v1.x (five packages for v0.20.0) and `SHA256SUMS` to temporary
 storage. It checks each asset's size and SHA256 against GitHub, then checks
-all five packages against the manifest. Save all five `SHA256 OK` lines,
+all packages against the manifest. Save all `SHA256 OK` lines,
 the commit and release URL with the sign-off. The temporary files are
 removed after the check.
 
@@ -364,7 +360,7 @@ gh release download v0.20.0 --dir "$lab"
 ```
 
 Use the matching distribution package in a disposable guest. Follow the
-[DEB and RPM maintenance procedures](operations/maintenance.md)
+[Debian maintenance procedures](operations/maintenance.md)
 to exercise the packaged service and rollback under traffic.
 
 ---
@@ -396,13 +392,6 @@ arca-router v0.10.0 is the stabilization and compatibility release for upgrade r
 ```bash
 wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router_0.10.0-1~debian12_amd64.deb
 sudo apt-get install -y ./arca-router_0.10.0-1~debian12_amd64.deb
-```
-
-**RHEL family:**
-```bash
-# Use arca-router-0.10.0-1.el10.x86_64.rpm on EL10 hosts
-wget https://github.com/akam1o/arca-router/releases/download/v0.10.0/arca-router-0.10.0-1.el9.x86_64.rpm
-sudo dnf install -y ./arca-router-0.10.0-1.el9.x86_64.rpm
 ```
 
 See [CHANGELOG](https://github.com/akam1o/arca-router/blob/main/CHANGELOG.md) for full details.
@@ -467,7 +456,7 @@ Fixes #234"
 make check
 
 # Build and test packages
-make deb-test rpm-test
+make deb-test
 
 # Manual testing
 ```
@@ -515,8 +504,8 @@ Each release includes:
 
 ### Binary Artifacts
 
-**DEB Package** (Debian/Ubuntu):
-- **Published filename**: `arca-router_<version>-1.<target>_amd64.deb` (`debian12`, `debian13`, `ubuntu24.04`)
+**DEB Package** (Debian):
+- **Published filename**: `arca-router_<version>-1.<target>_amd64.deb` (`debian12`, `debian13`)
 - **Architecture**: amd64 (x86_64)
 - **Contents**:
   - `/usr/sbin/arca-routerd`
@@ -524,11 +513,6 @@ Each release includes:
   - `/usr/lib/systemd/system/arca-routerd.service`
   - `/etc/arca-router/*.yaml.example`
   - `/usr/share/arca-router/grafana/arca-routerd-dashboard.json`
-
-**RPM Package** (RHEL family):
-- **Filename**: `arca-router-<version>-1.el9.x86_64.rpm` and `arca-router-<version>-1.el10.x86_64.rpm`
-- **Architecture**: x86_64
-- **Contents**: Same as DEB
 
 **Checksums**:
 - **Filename**: `SHA256SUMS`
@@ -570,8 +554,6 @@ Keep existing release tags immutable so recorded hashes remain verifiable.
 
 Check which distro failed:
 - Debian 12 / Debian 13
-- Ubuntu 24.04
-- Rocky Linux 9
 
 Common causes:
 - Missing dependencies in package
@@ -593,7 +575,7 @@ Caused by incorrect tag format.
 - Tag must match pattern `v*.*.*`
 
 **Solution:** Compare the tag target with the merged PR. Correct the
-versioning in a new release and repeat the five-package verification.
+versioning in a new release and repeat the package verification.
 
 ---
 

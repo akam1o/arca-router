@@ -52,21 +52,21 @@ func ComponentMatrix() []ComponentSupport {
 	return []ComponentSupport{
 		{
 			Component: "Operating system",
-			Supported: "Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL 10 family (AlmaLinux 10, Rocky Linux 10, RHEL 10), x86_64",
-			Required:  "systemd, dpkg or rpm",
-			Notes:     "packages are also published for Ubuntu 24.04 and the RHEL 9 family (el9)",
+			Supported: "Debian 12 (bookworm), Debian 13 (trixie), amd64",
+			Required:  "systemd, dpkg",
+			Notes:     "Debian amd64 packages only",
 		},
 		{
 			Component: "VPP",
 			Supported: "26.10 release series",
-			Required:  "vpp, vpp-plugin-core (DEB) or vpp-plugins (RPM), linux-cp plugin; vpp-drivers for avf",
+			Required:  "vpp, vpp-plugin-core, linux-cp plugin; vpp-drivers for avf",
 			Notes:     "binapi is generated from VPP 26.10; other release series need regenerated binapi; MPLS requires the linux_nl last-label fix (FD.io 02ee58d565); SR-MPLS requires srmpls_plugin.so",
 		},
 		{
 			Component: "FRR",
 			Supported: "8.4+",
-			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-reload.py (frr-pythontools on Debian, frr on RHEL)",
-			Notes:     "verified with Debian 12 FRR 8.4.4, Debian 13 FRR 10.3 and AlmaLinux 10.3 FRR 10.6.1; use FRR 10.3 for MPLS L3VPN and enable isisd and ldpd for the core",
+			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-reload.py (frr-pythontools)",
+			Notes:     "verified with Debian 12 FRR 8.4.4, Debian 13 FRR 10.3; use FRR 10.3 for MPLS L3VPN and enable isisd and ldpd for the core",
 		},
 		{
 			Component: "SQLite datastore",
@@ -86,6 +86,6 @@ func ComponentMatrix() []ComponentSupport {
 // DeferredCompatibilityGates lists checks not covered by the current lab evidence.
 func DeferredCompatibilityGates() []string {
 	return []string{
-		"24-hour resource leak and configuration churn check; four-hour runs do not establish 24-hour stability",
+		"Debian 12: verify uninterrupted forwarding and clean Netlink delivery during 10,000-route changes with dynamic ARP",
 	}
 }

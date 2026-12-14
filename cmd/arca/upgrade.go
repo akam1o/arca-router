@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/akam1o/arca-router/internal/compat"
@@ -21,12 +22,16 @@ func upgradePreflightLines(ctx context.Context, client showClient) ([]string, er
 }
 
 type upgradePreflightOptions struct {
-	BackupPath string
-	Remote     bool
+	BackupPath  string
+	Remote      bool
+	RmemMaxPath string
 }
 
 func parseUpgradePreflightOptions(flags *cliFlags, args []string) (upgradePreflightOptions, error) {
-	options := upgradePreflightOptions{Remote: flags != nil && strings.TrimSpace(flags.grpcAddress) != ""}
+	options := upgradePreflightOptions{
+		Remote:      flags != nil && strings.TrimSpace(flags.grpcAddress) != "",
+		RmemMaxPath: "/proc/sys/net/core/rmem_max",
+	}
 	if len(args) == 1 && args[0] == "upgrade" {
 		return options, nil
 	}
@@ -105,8 +110,7 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 			targets = append(targets, "latest rollback archive: "+strings.Join(archiveACLs, ", "))
 		}
 		lines, warnings = appendUpgradePreflightWarning(lines, warnings,
-			"IPv6 output ACL on "+strings.Join(targets, "; ")+": for EL10 use the default VPP plugin set with Linux CP and Linux NL enabled and vrrp_plugin.so disabled; "+
-				"reduced plugins crashed on 26.10.0-28~gfc97036. On the router, check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last")
+			"IPv6 output ACL on "+strings.Join(targets, "; ")+": check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last")
 	}
 
 	catalog, err := client.GetTelemetryCatalog(ctx)
@@ -150,6 +154,9 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 		packageLines, packageWarnings := upgradePackagePreflightLines()
 		lines = append(lines, packageLines...)
 		warnings += packageWarnings
+		if options.RmemMaxPath != "" {
+			lines, warnings = appendNetlinkBufferCheck(lines, warnings, options.RmemMaxPath)
+		}
 	}
 	lines = append(lines, upgradeReleaseReadinessLines()...)
 	lines = append(lines, upgradeRollbackGuidanceLines()...)
@@ -311,7 +318,7 @@ func upgradeReleaseReadinessLines() []string {
 	return []string{
 		"  release readiness:",
 		fmt.Sprintf("    review measured scale, restart and HA limits in %s or docs/operations/readiness.ja.md", compat.DeferredGateDocument),
-		"    attach package, compatibility, NETCONF and 24-hour resource evidence before release sign-off",
+		"    attach package, compatibility, NETCONF and resource evidence before release sign-off",
 		"    release sign-off must list owner, date, commit/tag, accepted warnings, and deferred gates",
 	}
 }
@@ -325,6 +332,25 @@ func upgradeCompatibilityPreflightLines() []string {
 		fmt.Sprintf("  API compatibility: %s, %s", compat.GRPCAPIPackage, compat.TelemetryEventSchema),
 		fmt.Sprintf("  datastore schema guard: SQLite schema 1-%d accepted", compat.CurrentSQLiteSchema),
 	}
+}
+
+func appendNetlinkBufferCheck(lines []string, warnings int, path string) ([]string, int) {
+	// Linux doubles SO_RCVBUF after applying rmem_max. The lab target is 8 MiB effective.
+	const request = 4 << 20
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return appendUpgradePreflightWarning(lines, warnings, "cannot read net.core.rmem_max: "+err.Error())
+	}
+	limit, err := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil {
+		return appendUpgradePreflightWarning(lines, warnings, "invalid net.core.rmem_max")
+	}
+	msg := fmt.Sprintf("net.core.rmem_max=%d bytes (kernel ceiling, not the live VPP socket)", limit)
+	if limit < request {
+		return appendUpgradePreflightWarning(lines, warnings, msg+fmt.Sprintf(
+			"; for 10,000-route changes test a ceiling of at least %d and VPP nl-rx-buffer-size %d; see docs/vpp-setup-debian.md", request, request))
+	}
+	return append(lines, "  "+msg), warnings
 }
 
 func appendUpgradePreflightWarning(lines []string, warnings int, message string) ([]string, int) {

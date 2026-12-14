@@ -30,4 +30,4 @@ v0.20.x requires VPP **26.10** and FRR **8.4+**. Use FRR **10.3** for EVPN multi
 
 **EVPN limitation:** FRR discovers VNIs from kernel VXLAN devices. A VPP tunnel alone does not enable EVPN route exchange. See [known limitations](../compatibility.md#known-limitations).
 
-On Debian `avf` uses `iavf` from `vpp-drivers`; EL10 includes it in `vpp-plugins`. An Intel VF must be bound to `vfio-pci`. For VM ports use [the af_packet lab](../getting-started/quick-start.md).
+On Debian `avf` uses `iavf` from `vpp-drivers`. An Intel VF must be bound to `vfio-pci`. For VM ports use [the af_packet lab](../getting-started/quick-start.md).
