@@ -216,6 +216,9 @@ security-audit: ## Audit installed service users, capabilities, and file/socket 
 
 package-lint: ## Validate package metadata and current service expectations
 	@echo "Linting package metadata..."
+	@sh -n build/package/scripts/netlink-buffer-floor
+	@grep -Fq 'dst: /usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf' $(NFPM_CONFIG)
+	@grep -Fq 'dst: /usr/lib/arca-router/netlink-buffer-floor' $(NFPM_CONFIG)
 	@grep -q 'SupplementaryGroups=vpp frrvty frr' build/systemd/arca-routerd.service
 	@grep -Eq '^ReadWritePaths=.* /etc/frr( |$$)' build/systemd/arca-routerd.service
 	@grep -q 'observability/grafana/arca-routerd-dashboard.json' $(NFPM_CONFIG)
@@ -233,7 +236,7 @@ package-lint: ## Validate package metadata and current service expectations
 		echo "Error: legacy or -v2 command entrypoints remain under cmd/"; \
 		exit 1; \
 	fi
-	@if [ "$$(find build/systemd -maxdepth 1 -type f | wc -l)" -ne 1 ]; then \
+	@if [ "$$(find build/systemd -maxdepth 1 -type f ! -name 50-arca-netlink.conf | wc -l)" -ne 1 ]; then \
 		echo "Error: only the unified arca-routerd systemd service should be packaged"; \
 		exit 1; \
 	fi

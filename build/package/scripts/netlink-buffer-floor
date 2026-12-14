@@ -1,0 +1,17 @@
+#!/bin/sh
+# SO_RCVBUF requests are capped before Linux doubles them for accounting.
+# Preserve larger site limits. Do not change rmem_default or live sockets.
+set -eu
+limit=/proc/sys/net/core/rmem_max
+floor=4194304
+if ! read -r current < "$limit"; then
+    echo "arca-router: cannot read net.core.rmem_max; check VPP Netlink capacity" >&2
+    exit 1
+fi
+if [ "$current" -lt "$floor" ]; then
+    if ! echo "$floor" > "$limit"; then
+        echo "arca-router: cannot raise net.core.rmem_max; check VPP Netlink capacity" >&2
+        exit 1
+    fi
+    echo "arca-router: raised net.core.rmem_max from $current to $floor before VPP startup"
+fi

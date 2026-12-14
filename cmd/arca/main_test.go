@@ -1247,9 +1247,50 @@ set interfaces ge-0/0/1 unit 10 family inet6 address 2001:db8:1::1/64
 	const outputs = `set interfaces ge-0/0/2 unit 0 family inet6 filter output EDGE
 set interfaces ge-0/0/1 unit 10 family inet6 filter output EDGE
 `
+	const features = `ip4-punt:
+  error-punt
+ip6-punt:
+  ip6-punt-acl
+  ip6-punt-policer
+  linux-cp-punt-l3
+  ip6-punt-redirect
+  error-punt
+ip6-drop:
+  error-drop
+`
+	for _, tc := range []struct {
+		output, want string
+		err          error
+	}{
+		{features, "ok", nil},
+		{features, "unavailable", context.DeadlineExceeded},
+		{"unknown input", "unavailable", nil},
+		{features + features, "unavailable", nil},
+		{strings.ReplaceAll(features, "  ip6-punt-policer\n", ""), "invalid", nil},
+		{strings.ReplaceAll(features, "ip6-drop:", "  late\nip6-drop:"), "invalid", nil},
+		{strings.ReplaceAll(features, "linux-cp-punt-l3", "ip6-punt-acl"), "invalid", nil},
+		{strings.ReplaceAll(features, "ip6-punt-acl\n  ip6-punt-policer", "ip6-punt-policer\n  ip6-punt-acl"), "invalid", nil},
+	} {
+		client := &fakeInteractiveClient{runningText: base + outputs}
+		options := upgradePreflightOptions{VPPFeatures: func(context.Context) ([]byte, error) {
+			return []byte(tc.output), tc.err
+		}}
+		lines, err := upgradePreflightLinesWithOptions(t.Context(), client, options)
+		text := strings.Join(lines, "\n")
+		if err != nil || !strings.Contains(text, "local ip6-punt order: "+tc.want) ||
+			strings.Contains(text, "warning: IPv6 output ACL") != (tc.want != "ok") {
+			t.Fatalf("want %s, got %s, %v", tc.want, text, err)
+		}
+	}
 	for _, extra := range []string{"", outputs} {
 		client := &fakeInteractiveClient{runningText: base + extra}
-		lines, err := upgradePreflightLinesWithOptions(context.Background(), client, upgradePreflightOptions{Remote: true})
+		lines, err := upgradePreflightLinesWithOptions(context.Background(), client, upgradePreflightOptions{
+			Remote: true,
+			VPPFeatures: func(context.Context) ([]byte, error) {
+				t.Fatal("remote checks must not query local VPP")
+				return nil, nil
+			},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

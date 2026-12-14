@@ -10,6 +10,16 @@ import (
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
+func (p *VPPPlugin) RouteNetlinkSocket(ctx context.Context) (pkgvpp.RouteSocket, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	reader, ok := p.client.(pkgvpp.RouteSocketReader)
+	if !ok {
+		return pkgvpp.RouteSocket{}, fmt.Errorf("VPP route socket unavailable")
+	}
+	return reader.RouteNetlinkSocket(ctx)
+}
+
 // LookupForwarding maps live egress indexes back to configured port names.
 func (p *VPPPlugin) LookupForwarding(ctx context.Context, table uint32, dst netip.Addr) (pkgvpp.ForwardingRoute, error) {
 	p.mu.RLock()

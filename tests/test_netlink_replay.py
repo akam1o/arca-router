@@ -14,7 +14,7 @@ report = runpy.run_path(
 
 class NetlinkReplay(unittest.TestCase):
     def test_default_10k_rejects_comparison_workloads(self):
-        check = report["check_default_10k"]
+        check = report["check_10k"]
         options = {
             "routes": 10000,
             "route_steps": 1,
@@ -23,21 +23,39 @@ class NetlinkReplay(unittest.TestCase):
             "netlink_batch_size": None,
             "netlink_batch_delay_ms": None,
         }
-        check(argparse.Namespace(**options))
+        check(argparse.Namespace(**options), "default")
         for change in (
             {"routes": 1000},
             {"route_steps": 5},
             {"dynamic_arp": False},
             {"netlink_buffer": None},
             {"netlink_buffer": "4m"},
+            {"netlink_buffer": "vpp-4m"},
             {"netlink_buffer": "vpp-8m"},
             {"netlink_batch_size": 2048},
             {"netlink_batch_delay_ms": 50},
         ):
             with self.subTest(change=change), self.assertRaises(ValueError):
-                check(argparse.Namespace(**(options | change)))
+                check(argparse.Namespace(**(options | change)), "default")
         with self.assertRaisesRegex(ValueError, "requires --package-dir"):
             report["replay"](None, [], require_default_10k=True)
+
+        options["netlink_buffer"] = "vpp-4m"
+        check(argparse.Namespace(**options), "vpp-4m")
+        for mode in ("default", "4m", "vpp-8m"):
+            with self.assertRaises(ValueError):
+                check(
+                    argparse.Namespace(**(options | {"netlink_buffer": mode})), "vpp-4m"
+                )
+
+    def test_startup_10k_rejects_clean_but_capped_socket(self):
+        sample = {"inode": 34, "drops": 0, "effective_bytes": 8 << 20}
+        snapshots = [{"before": sample, "after": sample} for _ in range(2)]
+        report["check_startup_capacity"](snapshots)
+        snapshots[1]["after"] = sample | {"effective_bytes": 425984}
+        report["check_clean_netlink"](snapshots, set())
+        with self.assertRaisesRegex(ValueError, "8388608"):
+            report["check_startup_capacity"](snapshots)
 
     def test_gap_recovery_uses_first_mark_that_includes_the_reply(self):
         check = report["gap_recoveries"]

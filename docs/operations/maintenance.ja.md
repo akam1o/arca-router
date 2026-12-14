@@ -71,9 +71,11 @@ sudo python3 scripts/backup-sqlite.py --verify "$dest/manifest.json" "$dest/conf
 コアルータでは更新先の CLI から稼働中のデーモンに対して `arca check upgrade` を実行します。稼働設定に応じて手動確認項目が表示されます。`/etc/frr/daemons` で IS-IS には `isisd=yes`、LDP には `ldpd=yes` が必要です。MPLS では更新先の VPP ビルド記録で[最終ラベル撤回時の修正](../compatibility.md#mpls-prerequisite)を確認してください。`26.10` というバージョンだけではバックポートの有無を判別できません。SR-MPLS では更新先の検証機で `vppctl show plugins` に `srmpls_plugin.so` があることも確認します。CLI はリモートのファイルを検査しないため、確認後も警告は残ります。
 
 ローカルの `arca check upgrade` は `net.core.rmem_max` が 4194304 未満の場合に警告します。TCP 接続では検査しません。
-1 万経路を一括変更する環境では、上限が低い場合のみ `/etc/sysctl.d/90-arca-netlink.conf` に `net.core.rmem_max = 4194304` を設定し、`sudo sysctl -p /etc/sysctl.d/90-arca-netlink.conf` で反映します。
-`/etc/vpp/startup.conf` の `linux-nl` ブロックで `nl-rx-buffer-size 4194304` を指定し、保守時間内に VPP を再起動します。Linux は上限適用後に要求値を倍にするため、実効値の目標は 8 MiB です。`sudo ss -a -f netlink -p -m` で VPP の経路通知ソケットの `rb` が 8388608 か、再作成後も含めて確認してください。
-Debian 12 で効果を確認したのは一時的な強制設定です。この永続設定は検証の出発点であり、動的 ARP で通知欠損と転送中断の両方を再検証してください。
+v1.0 の Debian パッケージは `vpp.service.d/50-arca-netlink.conf` で VPP 起動前にホスト全体の `net.core.rmem_max` を最低 4194304 に引き上げます。より大きな値と `rmem_default` は維持します。失敗はログに残し、VPP の起動を続行します。インストール時に既存の VPP は再起動されないため、保守時間内に再起動してください。
+
+試験した VPP の標準設定で要求量は十分でした。`linux-nl` で明示する場合は `nl-rx-buffer-size` を 4194304 以上にします。Linux は上限適用後に要求値を倍にします。`sudo ss -a -f netlink -p -m` で経路通知ソケットの `rb` が 8388608 以上か、再作成後も含めて確認してください。
+
+独自の管理方針を優先する場合は `/etc/systemd/system/vpp.service.d/50-arca-netlink.conf` を `/dev/null` へのシンボリックリンクにして `systemctl daemon-reload` を実行します。無効化やパッケージ削除では稼働中の上限は下がりません。以前の値への復元はホスト側で行ってください。
 
 IPv6 出力フィルターを適用している場合は、対象の論理インターフェースが表示されます。`vppctl show features` で punt の処理順を確認してください。
 
@@ -278,6 +280,10 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 
 ### 静的経路数を増やして測る
 
+`arca show lcp` と Prometheus の `arca_router_vpp_netlink_*` は、デーモンが毎秒取得する共通の観測値です。最初に `available` と `last_sample_timestamp_seconds` を確認します。`socket_drops` は現在のソケットの累積値、`observed_drops_total` は初回観測後に検出した増加数、`replacements_total` はソケット交換の観測数です。交換前の欠損は観測できない場合があります。交換は VPP 再起動時にも発生するため、VPP ログと `arca show forwarding-path` を併せて確認してください。
+
+`--sample-netlink` と `--check-route-monitor` を併用すると、経路試験の前後に CLI と Prometheus の値を照合し、実際のソケット交換の有無と最終欠損カウンターを確認します。
+
 `--throughput --restarts` を `--routes 1000` に置き換えると、同じネクストホップを使う IPv4 ホスト経路を一括追加・撤回します。zebra、Linux、VPP の全対象プレフィックスを照合し、先頭・中間・末尾の宛先について撤回前後の疎通を確認します。`converged_ms` にはコミットとテーブル読み出しの時間を含みます。
 
 再検証時に `--require-kernel-routes` を指定すると、隔離名前空間での `ip -j -4 route show table main` の記録を追加・撤回の両方で必須とします。Linux には直結 2 経路と、撤回前だけ `ge0-0-1` の `10.42.2.2` を経由する指定の静的経路が過不足なく存在することを要求します。旧記録では `verified_kernel_routes: false` と表示し、測定時間には Linux 経路表の読み出しを含みません。3 表は順次取得するため、同一時点の記録ではありません。
@@ -379,7 +385,7 @@ Debian 12 で隣接を固定し、1 万経路の追加・撤回を各条件 6 �
 
 `--require-clean-netlink` は試験単位で判定します。再作成数は追加・撤回の合計で、1 試験で 2 回数える場合があります。256 件での中央値はわずかに短いものの、ソケットエラーのあった試験も含みます。
 
-VPP の起動設定を調べるには `--netlink-buffer vpp-64k`、`vpp-2m`、`vpp-8m` のいずれかを使います。`linux-nl { nl-rx-buffer-size N }` にバイト数を指定し、起動後のソケット設定は上書きしません。再検証では保存した `route-startup.conf` と指定モードを照合します。`below_requested_size` はコミット前の実効値が `startup_request_bytes` の 2 倍未満だったことを示します。欠損がなくても要求した容量を確保できたとは限りません。
+VPP の起動設定を調べるには `--netlink-buffer vpp-64k`、`vpp-2m`、`vpp-4m`、`vpp-8m` のいずれかを使います。`linux-nl { nl-rx-buffer-size N }` にバイト数を指定し、起動後のソケット設定は上書きしません。再検証では保存した `route-startup.conf` と指定モードを照合します。`below_requested_size` はコミット前の実効値が `startup_request_bytes` の 2 倍未満だったことを示します。欠損がなくても要求した容量を確保できたとは限りません。
 
 Debian 12（`net.core.rmem_max` は 212,992 バイト）では、起動時に 65,536 バイトを要求すると実効値は 131,072 バイトでした。2 MiB、8 MiB の要求では、どちらも標準と同じ 425,984 バイトでした。以下の実効 4 MiB の比較で使った指定は `vpp-2m` ではなく `2m` です。
 

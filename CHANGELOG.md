@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Debian packaging**: before VPP starts, the systemd drop-in raises the host `net.core.rmem_max` ceiling to 4 MiB if lower. It preserves higher limits and does not restart VPP during installation. See [sizing and opt-out](docs/vpp-setup-debian.md#netlink-buffer-sizing).
+- **Route notifications**: `arca show lcp` and [Prometheus](docs/observability.md#route-notifications) report VPP Netlink socket changes and observed drops separately. The gRPC `GetLCPReconciliation` response gains an optional `netlink` field.
+
 - **Platform support**: v1.0 targets Debian 12 and 13 (amd64) only. EL9, EL10 and Ubuntu 24.04 packages end with the v0.x line. Plan a separate Debian installation when migrating from those systems.
 
 - **Upgrade policy**: the v1.0 development line adds v0.20.x to the preflighted direct upgrade sources. SQLite remains at schema 2 and VPP at 26.10. Keep the previous packages and a matching datastore backup for rollback.
@@ -11,7 +14,7 @@
 - **SQLite rollback**: `scripts/backup-sqlite.py` saves a standalone snapshot including committed WAL changes and checks the running configuration against commit history before publication. Use `--verify` to check an offline copy against the saved JSON manifest. See the [backup procedure](docs/operations/maintenance.md#save-the-sqlite-database).
 - **Upgrade preflight**: `arca check upgrade` flags the FRR daemons, [VPP last-label fix](docs/compatibility.md#mpls-prerequisite) and SR-MPLS plugin needed by the running core configuration.
   Local checks validate package file types and binary execute bits. TCP clients skip local package checks and direct operators to the router.
-  Preflight also compares live telemetry schemas with the target CLI and lists IPv6 output filter attachments for manual VPP feature checks.
+  Preflight also compares live telemetry schemas with the target CLI and checks local VPP `ip6-punt` order for IPv6 output filters in running and latest rollback configurations. TCP clients retain manual guidance.
   Local checks warn when `net.core.rmem_max` limits [Netlink buffer sizing](docs/vpp-setup-debian.md#netlink-buffer-sizing) for large route changes.
 - **IPv4 VRRP on AF_PACKET**: register the virtual MAC in VPP and mirror ARP requests for the virtual IP to the LCP parent. Before upgrading, run the target CLI's `arca check upgrade` and review [the host settings](docs/configuration/routing.md#vrrp) on both routers. An incompatible `arp_ignore` setting prevents applying the group.
 - **NETCONF**: return a successful SSH exit status after `close-session` without disconnecting other channels. Avoid rehashing disabled passwords for unchanged key-only users on unrelated commits.

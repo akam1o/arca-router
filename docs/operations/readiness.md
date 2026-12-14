@@ -104,7 +104,24 @@ the two history entries and cleared one lock and one candidate at startup.
 
 ## Debian 12 forwarding during route changes
 
-**Open: loss during a 10,000-route update.** With `73daaf8` and the
+**Raise the receive ceiling before starting VPP.** In the 2026-12-15
+`af2e496-day1` development builds, setting `net.core.rmem_max=4194304`
+before each isolated VPP start yielded 8 MiB effective on both OSes.
+Each row covers three single-burst dynamic ARP runs with 10,000 routes.
+All 12 passed the strict checks below. No socket was forced, no sequence
+gaps occurred between replies and the unanswered probes were pending at
+shutdown. These runs tested the runtime setting, not systemd installation.
+
+| OS | VPP request | Median add / withdraw (ms) | ICMP replies / sent | Max gap (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Debian 12 | default | 14,053 / 4,445 | 3,437 / 3,439 | 86.84 |
+| Debian 12 | 4 MiB | 13,505 / 4,753 | 3,404 / 3,407 | 66.70 |
+| Debian 13 | default | 18,281 / 6,257 | 4,426 / 4,428 | 55.77 |
+| Debian 13 | 4 MiB | 20,817 / 6,967 | 4,671 / 4,674 | 47.94 |
+
+With a 212,992-byte ceiling, a 4 MiB startup request alone left the
+Debian 12 socket at 425,984 bytes. It was replaced during addition and
+two replies went missing between responses. With `73daaf8` and the
 default 425,984-byte receive buffer, all 12 continuous-traffic runs
 converged in zebra, Linux and VPP, yet all logged Netlink errors.
 Across six dynamic ARP runs, the existing CE path lost 22 ICMP replies
@@ -131,6 +148,14 @@ delay. It enables `--require-kernel-routes`, `--require-netlink-followup`,
 `--require-clean-netlink` and `--require-lossless-traffic` together.
 Check `verified_default_10k` in the final record. The gate checks the
 workload; confirm the OS and VPP build separately in `environment.json`.
+
+For a separate [startup buffer comparison](../vpp-setup-debian.md#netlink-buffer-sizing),
+repeat with `--netlink-buffer vpp-4m` and fresh evidence. Replace
+`--require-default-10k` with `--require-startup-10k` on replay. This checks
+the saved 4 MiB startup request and an effective 8 MiB before and after
+both changes, in addition to the same traffic and route checks.
+`verified_startup_10k` does not certify the default profile or persistence
+after a host reboot. The forced `4m` mode cannot satisfy either profile.
 
 With the same `73daaf8` binaries and 425,984-byte socket buffer, Debian 13
 passed 3/3 runs and Debian 12 passed 0/6. On Debian 13 the median add /
@@ -176,12 +201,15 @@ database backup. The [package rollback tests](maintenance.md#test-debian-package
 started from v0.20.0 on the three platforms above.
 
 `arca check upgrade` lists logical interfaces with IPv6 output filters
-in the running configuration. The same warning labels additional units
+in the running configuration. The same line labels additional units
 from the latest validated rollback entry as `latest rollback archive`.
 Check older entries separately if you plan to restore one. On the
 router, inspect `vppctl show features` under `ip6-punt`: ACL must precede
 policer, then redirect, with `error-punt` last in the standard profile.
-The CLI does not inspect the live VPP graph.
+For local connections the CLI runs `/usr/bin/vppctl -s /run/vpp/cli.sock show features`
+with a two-second timeout. `invalid` indicates a nonstandard order or missing
+nodes; `unavailable` means it could not read a unique, populated arc.
+Both require manual review, as do TCP connections and custom VPP sockets.
 Use the [physical NIC checklist](../physical-nic-lab.md) for IPFIX congestion and native traffic management.
 
 For an optional longer run, use one candidate build and one

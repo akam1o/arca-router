@@ -250,17 +250,27 @@ def route_traffic(directory, logged, start, end, require_lossless, actions=()):
     return result
 
 
-def check_default_10k(settings):
+def check_10k(settings, mode):
     if settings.routes != 10000 or settings.route_steps != 1:
         raise ValueError("expected 10000 routes in one commit per direction")
     if not settings.dynamic_arp:
         raise ValueError("expected dynamic ARP, got pinned neighbors")
     if (
-        settings.netlink_buffer != "default"
+        settings.netlink_buffer != mode
         or settings.netlink_batch_size is not None
         or settings.netlink_batch_delay_ms is not None
     ):
-        raise ValueError("expected default Netlink settings without lab overrides")
+        raise ValueError(f"expected {mode} Netlink settings without batch overrides")
+
+
+def check_startup_capacity(snapshots):
+    # SO_RCVBUF is capped before Linux doubles it. A clean run alone
+    # cannot tell us whether the startup request was honored.
+    target = 2 * lab["NETLINK_STARTUP_BYTES"]["vpp-4m"]
+    for snapshot in snapshots:
+        for sample in snapshot.values():
+            if sample["effective_bytes"] != target:
+                raise ValueError(f"expected effective Netlink buffer of {target} bytes")
 
 
 def replay(
@@ -279,10 +289,13 @@ def replay(
     expect_netlink_batch_delay_ms=None,
     *,
     require_default_10k=False,
+    require_startup_10k=False,
 ):
-    if require_default_10k:
+    if require_default_10k and require_startup_10k:
+        raise ValueError("select only one 10k profile")
+    if require_default_10k or require_startup_10k:
         if not package_dir:
-            raise ValueError("--require-default-10k requires --package-dir")
+            raise ValueError("10k verification requires --package-dir")
         require_kernel_routes = True
         require_netlink_followup = True
         require_clean_netlink = True
@@ -330,8 +343,8 @@ def replay(
     )
     options.add_argument("--sample-netlink", action="store_true")
     settings = options.parse_known_args(args)[0]
-    if require_default_10k:
-        check_default_10k(settings)
+    if require_default_10k or require_startup_10k:
+        check_10k(settings, "default" if require_default_10k else "vpp-4m")
     if require_lossless_traffic and not settings.route_traffic:
         raise ValueError("missing --route-traffic evidence")
     if not settings.route_traffic and (
@@ -473,12 +486,20 @@ def replay(
         check_clean_netlink(snapshots, netlink_errors, settings.route_steps)
     if require_default_10k:
         records[-1]["verified_default_10k"] = True
+    if require_startup_10k:
+        check_startup_capacity(snapshots)
+        records[-1]["verified_startup_10k"] = True
     return records
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument(
+        "--require-startup-10k",
+        action="store_true",
+        help="apply the 10k checks with vpp-4m startup and an effective 8 MiB socket",
+    )
     parser.add_argument(
         "--require-default-10k",
         action="store_true",
@@ -564,6 +585,7 @@ if __name__ == "__main__":
                         args.require_lossless_traffic,
                         args.expect_netlink_batch_delay_ms,
                         require_default_10k=args.require_default_10k,
+                        require_startup_10k=args.require_startup_10k,
                     ),
                     indent=2,
                 )

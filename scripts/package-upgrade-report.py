@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 
-def report(text, target, require_online=False):
+def report(text, target, require_online=False, require_netlink=False):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
     normalized = "\n".join(lines)
@@ -148,6 +148,19 @@ def report(text, target, require_online=False):
     if not math.isfinite(gap) or gap <= 0:
         raise ValueError("invalid reply gap")
     expect(re.escape(summary[0]))
+    buffers = []
+    startup = [line for line in lines if line.startswith("PASS VPP Netlink startup")]
+    if startup or require_netlink:
+        if rpm or len(startup) != 2:
+            raise ValueError("expected two Debian VPP startup checks")
+        for initial, limit in ((212992, 4194304), (8388608, 8388608)):
+            match = expect(
+                rf"PASS VPP Netlink startup initial={initial} limit={limit} effective=(\d+)"
+            )
+            size = int(match[1])
+            if not 8388608 <= size <= 2 * limit:
+                raise ValueError("unexpected effective VPP Netlink buffer")
+            buffers.append(size)
     expect("PASS package upgrade and rollback")
     return {
         "target": target,
@@ -155,6 +168,7 @@ def report(text, target, require_online=False):
         "old_commit": versions[0][1],
         "new_commit": versions[1][1],
         "online_snapshot_sha256": digest,
+        "netlink_startup_bytes": buffers,
         "received": count,
         "max_reply_gap_ms": gap,
     }
@@ -163,6 +177,7 @@ def report(text, target, require_online=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument("--require-netlink", action="store_true")
     parser.add_argument(
         "--require-online",
         action="store_true",
@@ -179,6 +194,7 @@ if __name__ == "__main__":
                     args.log.read_text(errors="replace"),
                     args.target,
                     args.require_online,
+                    args.require_netlink,
                 ),
                 indent=2,
             )

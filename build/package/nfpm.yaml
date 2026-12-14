@@ -84,6 +84,20 @@ contents:
       group: root
 
   # systemd unit files
+  - src: build/package/scripts/netlink-buffer-floor
+    dst: /usr/lib/arca-router/netlink-buffer-floor
+    file_info:
+      mode: 0755
+      owner: root
+      group: root
+
+  - src: build/systemd/50-arca-netlink.conf
+    dst: /usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+
   - src: build/systemd/arca-routerd.service
     dst: /usr/lib/systemd/system/arca-routerd.service
     file_info:

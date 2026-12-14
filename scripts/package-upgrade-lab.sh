@@ -210,4 +210,44 @@ awk -v start="$start" -v end="$end" -v count="$count" '/bytes from/ {
     if (bad || prev != count || first >= start || last <= end) exit 1
 }' /run/traffic.log
 grep -F "$count packets transmitted, $count received, 0% packet loss" /run/traffic.log
+
+# The scored upgrade must not restart VPP. Only after the rollback and
+# traffic window, reinstall the candidate in this throwaway guest.
+dropin=/usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf
+[[ ! -e $dropin ]]
+systemctl stop arca-routerd
+"${upgrade[@]}"
+systemctl stop arca-routerd
+[[ -f $dropin && -x /usr/lib/arca-router/netlink-buffer-floor ]]
+systemctl show vpp -p DropInPaths --value | grep -F "$dropin"
+for initial in 212992 8388608; do
+    sysctl -qw net.core.rmem_max="$initial"
+    systemctl restart vpp
+    for i in {1..50}; do
+        if vppctl show file | grep -q 'linux-cp netlink route socket'; then break; fi
+        sleep 0.2
+    done
+    python3 - "$initial" <<'PY'
+import ctypes
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+initial = int(sys.argv[1])
+limit = int(Path("/proc/sys/net/core/rmem_max").read_text())
+assert limit == max(initial, 4194304)
+pid = int(subprocess.check_output(["systemctl", "show", "vpp", "-p", "MainPID", "--value"]))
+files = subprocess.check_output(["vppctl", "show", "file"], text=True)
+row, = [line.split() for line in files.splitlines() if "linux-cp netlink route socket" in line]
+fd = ctypes.CDLL(None).pidfd_getfd(os.pidfd_open(pid), int(row[0]), 0)
+assert fd >= 0 and row[5] == f"socket:[{os.fstat(fd).st_ino}]"
+with socket.socket(fileno=fd) as sock:
+    assert (sock.family, sock.proto) == (socket.AF_NETLINK, socket.NETLINK_ROUTE)
+    size = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+    assert size >= 8388608
+print(f"PASS VPP Netlink startup initial={initial} limit={limit} effective={size}")
+PY
+done
 echo "PASS package upgrade and rollback"

@@ -1095,7 +1095,12 @@ NETLINK_BUFFER_BYTES = {
 }
 
 # Requests via VPP startup.conf use ordinary SO_RCVBUF and can be capped.
-NETLINK_STARTUP_BYTES = {"vpp-64k": 65536, "vpp-2m": 2 << 20, "vpp-8m": 8 << 20}
+NETLINK_STARTUP_BYTES = {
+    "vpp-64k": 65536,
+    "vpp-2m": 2 << 20,
+    "vpp-4m": 4 << 20,
+    "vpp-8m": 8 << 20,
+}
 NETLINK_MODES = (*NETLINK_BUFFER_BYTES, *NETLINK_STARTUP_BYTES)
 NETLINK_BATCH_SIZES = (256, 2048)
 NETLINK_BATCH_DELAYS_MS = (1, 50)
@@ -1386,6 +1391,34 @@ def route_scale(
             check_route_probe(result.stdout, addr, installed)
 
 
+def route_monitor(root, evidence, stage):
+    """Compare cached CLI and Prometheus status after a stable sampling interval."""
+    prefix = "arca_router_vpp_netlink_"
+    with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=5) as reply:
+        metrics = reply.read().decode()
+    values = {}
+    for line in metrics.splitlines():
+        if line.startswith(prefix):
+            name, value = line.split()
+            values[name.removeprefix(prefix)] = float(value)
+    output = run(root / "usr/bin/arca", "show", "lcp")
+    (evidence / f"{stage}.lcp").write_text(output + "\n")
+    (evidence / f"{stage}.metrics").write_text(metrics)
+    if values.get("available") != 1 or not (
+        0 <= time.time() - values["last_sample_timestamp_seconds"] < 4
+    ):
+        raise ValueError(f"{stage}: no fresh Netlink socket observation")
+    drops = values["observed_drops_total"]
+    changes = values["replacements_total"]
+    if (
+        f" {drops:g} observed drops, {changes:g} socket changes\n" not in output + "\n"
+        or f" {values['socket_drops']:g} drops on current socket\n" not in output + "\n"
+    ):
+        raise ValueError(f"{stage}: CLI and Prometheus disagree")
+    print(json.dumps({"route_monitor": stage, **values}))
+    return values
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("package", type=Path)
@@ -1407,6 +1440,7 @@ def main():
         help="split addition and withdrawal into this many separate commits each",
     )
     parser.add_argument("--dynamic-arp", action="store_true")
+    parser.add_argument("--check-route-monitor", action="store_true")
     parser.add_argument(
         "--sample-netlink",
         action="store_true",
@@ -1448,6 +1482,8 @@ def main():
         parser.error("--netlink-buffer requires --routes and --evidence-dir")
     if args.sample_netlink and not args.netlink_buffer:
         parser.error("--sample-netlink requires --netlink-buffer")
+    if args.check_route_monitor and not args.sample_netlink:
+        parser.error("--check-route-monitor requires --sample-netlink")
     if args.netlink_batch_size and not args.netlink_buffer:
         parser.error("--netlink-batch-size requires --netlink-buffer")
     if args.netlink_batch_delay_ms and not args.netlink_buffer:
@@ -1503,6 +1539,9 @@ def main():
         if args.throughput:
             throughput(nodes, prefix)
         if args.routes:
+            if args.check_route_monitor:
+                initial = route_monitor(root, evidence, "before")
+                initial_inode = netlink_sample(vpp)["inode"]
             monitor = (
                 interruption(nodes[0], "route-traffic", evidence)
                 if args.route_traffic
@@ -1522,6 +1561,17 @@ def main():
                     steps=args.route_steps,
                     mark=mark,
                 )
+            if args.check_route_monitor:
+                final = route_monitor(root, evidence, "after")
+                current = netlink_sample(vpp)
+                if current["drops"] != final["socket_drops"]:
+                    raise ValueError("monitor disagrees with current drop counter")
+                replaced = current["inode"] != initial_inode
+                changes = final["replacements_total"] - initial["replacements_total"]
+                if replaced != (changes > 0):
+                    raise ValueError(
+                        "monitor disagrees with VPP socket identity change"
+                    )
         if other:
             with traffic(nodes[0], 8):
                 daemon = upgrade(root, other, daemon, token)

@@ -744,7 +744,7 @@ both phases, so a run can contribute twice. The slightly lower median
 times at 256 include runs with socket errors.
 
 To test VPP startup settings instead, use `--netlink-buffer vpp-64k`,
-`vpp-2m` or `vpp-8m`. The lab writes `linux-nl { nl-rx-buffer-size N }`
+`vpp-2m`, `vpp-4m` or `vpp-8m`. The lab writes `linux-nl { nl-rx-buffer-size N }`
 in bytes and does not override the socket. Replay checks the saved
 `route-startup.conf` against the requested mode. `below_requested_size`
 means the effective size before the commit was less than twice

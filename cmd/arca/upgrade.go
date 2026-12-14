@@ -7,10 +7,12 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/akam1o/arca-router/internal/compat"
 	"github.com/akam1o/arca-router/internal/model"
@@ -25,12 +27,14 @@ type upgradePreflightOptions struct {
 	BackupPath  string
 	Remote      bool
 	RmemMaxPath string
+	VPPFeatures func(context.Context) ([]byte, error)
 }
 
 func parseUpgradePreflightOptions(flags *cliFlags, args []string) (upgradePreflightOptions, error) {
 	options := upgradePreflightOptions{
 		Remote:      flags != nil && strings.TrimSpace(flags.grpcAddress) != "",
 		RmemMaxPath: "/proc/sys/net/core/rmem_max",
+		VPPFeatures: localVPPFeatures,
 	}
 	if len(args) == 1 && args[0] == "upgrade" {
 		return options, nil
@@ -109,8 +113,21 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 		if len(archiveACLs) > 0 {
 			targets = append(targets, "latest rollback archive: "+strings.Join(archiveACLs, ", "))
 		}
-		lines, warnings = appendUpgradePreflightWarning(lines, warnings,
-			"IPv6 output ACL on "+strings.Join(targets, "; ")+": check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last")
+		label := "IPv6 output ACL on " + strings.Join(targets, "; ") + ": "
+		status := ""
+		if !options.Remote && options.VPPFeatures != nil {
+			features, err := options.VPPFeatures(ctx)
+			status = ipv6PuntStatus(features, err)
+		}
+		if status == "ok" {
+			lines = append(lines, "  "+label+"local ip6-punt order: ok")
+		} else {
+			if status != "" {
+				label += "local ip6-punt order: " + status + "; "
+			}
+			lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+				label+"check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last")
+		}
 	}
 
 	catalog, err := client.GetTelemetryCatalog(ctx)
@@ -168,6 +185,49 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 	}
 	lines = append(lines, "  next step: keep a fresh configuration backup and verify release-specific package notes")
 	return lines, nil
+}
+
+func localVPPFeatures(ctx context.Context) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "/usr/bin/vppctl", "-s", "/run/vpp/cli.sock", "show", "features").Output()
+}
+
+// Match the standard Ethernet profile in scripts/irb-lab.py. Other plugins
+// may insert nodes, but error-punt must terminate this arc.
+func ipv6PuntStatus(features []byte, err error) string {
+	if err != nil {
+		return "unavailable"
+	}
+	required := []string{"ip6-punt-acl", "ip6-punt-policer", "ip6-punt-redirect", "error-punt"}
+	var observed []string
+	var last string
+	var active, found bool
+	for line := range strings.SplitSeq(string(features), "\n") {
+		node := strings.TrimSpace(line)
+		if node == "" {
+			continue
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			active = node == "ip6-punt:"
+			if active && found {
+				return "unavailable"
+			}
+			found = found || active
+		} else if active {
+			last = node
+			if slices.Contains(required, node) {
+				observed = append(observed, node)
+			}
+		}
+	}
+	if last == "" {
+		return "unavailable"
+	}
+	if last != "error-punt" || !slices.Equal(observed, required) {
+		return "invalid"
+	}
+	return "ok"
 }
 
 func upgradeTelemetryIssues(live grpcclient.TelemetryCatalog) []string {
