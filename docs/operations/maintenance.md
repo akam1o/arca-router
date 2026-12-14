@@ -546,7 +546,9 @@ VPP neighbors before accepting the tables. `converged_ms` includes this
 warm-up. Replay checks the before/commit/final neighbor snapshots and
 reports `warmup_sent` and `warmup_lost` separately from the route probes.
 Capture stderr with stdout. A successful replay can still report
-`netlink_error_in_run: true` when VPP logged `Error polling netlink socket`.
+`netlink_error_in_run: true` when VPP logged `Error polling netlink socket`
+or `Error reading netlink socket`. `netlink_error_types_in_run` lists the
+distinct operations (`polling`, `reading`) seen in the console.
 This flag applies to the entire run, not to each action independently:
 the callback can log the same error again. Inspect the saved neighbor
 tables and warm-up losses before interpreting convergence times.
@@ -659,16 +661,25 @@ probes. Errors count runs; replacements and losses cover both actions.
 | Effective buffer | Runs with errors | Replacements | Observed Netlink drops | ICMP warm-up losses | Median add / withdraw (ms) |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | 425,984 bytes | 4/6 | 4 | ≥251 | 8 | 9,715 / 3,630 |
-| 1 MiB | 1/6 | 2 | ≥156 | 4 | 9,386 / 3,735 |
+| 1 MiB | 2/6 | 2 | ≥156 | 4 | 9,386 / 3,735 |
 | 2 MiB | 1/6 | 1 | ≥1,744 | 2 | 9,481 / 3,740 |
 | 4 MiB | 0/6 | 0 | 0 | 0 | 9,316.5 / 3,663 |
 | 8 MiB | 0/6 | 0 | 0 | 0 | 9,400 / 3,611 |
 | 16 MiB | 0/6 | 0 | 0 | 0 | 9,350.5 / 3,619 |
 
-The 1 MiB run with errors replaced the socket on both addition and
-withdrawal. All 1,744 observed drops at 2 MiB came from a single addition.
+At 1 MiB, two separate runs replaced the socket, one during addition and
+one during withdrawal. One logged only a read error. All 1,744 observed
+drops at 2 MiB came from a single addition.
 The smallest size without errors in this series was 4 MiB effective
 (`--netlink-buffer 2m`). Burst sizes varied between runs.
+
+A separate 12 pairs of runs alternated which size ran first. At 2 MiB,
+one addition logged `Error reading netlink socket` without a polling
+error. VPP replaced the socket and the effective size returned to
+425,984 bytes. The first two warm-up probes were lost. The last sample
+preceded the commit response by 4.248 seconds, so the original socket's
+final drop count is unknown. At 4 MiB, all 12 runs completed without
+socket replacement, logged Netlink errors or warm-up loss.
 
 On AlmaLinux 10.3 (`73daaf8`, 10,000 routes, dynamic ARP), all six
 sampled runs passed without Netlink errors, socket replacements, counter

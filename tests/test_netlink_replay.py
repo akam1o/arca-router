@@ -10,6 +10,17 @@ report = runpy.run_path(
 
 
 class NetlinkReplay(unittest.TestCase):
+    def test_read_error_without_poll_callback(self):
+        classify = report["netlink_error_type"]
+        self.assertEqual(
+            classify(
+                "nl/nl [error ]: Error reading netlink socket (fd 20): Out of memory (-5)"
+            ),
+            "reading",
+        )
+        self.assertEqual(classify("Error polling netlink socket 29"), "polling")
+        self.assertIsNone(classify("Error reading netlink sockets"))
+
     def setUp(self):
         before = {
             "inode": 123,

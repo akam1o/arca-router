@@ -123,6 +123,11 @@ def netlink_trace(data, replaced):
     }
 
 
+def netlink_error_type(line):
+    match = re.search(r"Error (polling|reading) netlink socket\b", line)
+    return match[1] if match else None
+
+
 def replay(
     directory,
     lines,
@@ -133,13 +138,13 @@ def replay(
 ):
     records = []
     versions = []
-    netlink_warning = False
+    netlink_errors = set()
     complete = False
     for line in lines:
         # VPP can emit both the original error and a callback message.
         # Console order alone cannot attribute the event to a specific commit.
-        if "Error polling netlink socket" in line:
-            netlink_warning = True
+        if operation := netlink_error_type(line):
+            netlink_errors.add(operation)
         if not records and line.startswith("arca "):
             versions.append(line.strip())
         elif line.startswith('{"routes":'):
@@ -173,7 +178,8 @@ def replay(
         if record["action"] != action or record["routes"] != count:
             raise ValueError("unexpected route count or action")
         record["verified_package_binaries"] = bool(package_dir)
-        record["netlink_error_in_run"] = netlink_warning
+        record["netlink_error_in_run"] = bool(netlink_errors)
+        record["netlink_error_types_in_run"] = sorted(netlink_errors)
         with gzip.open(directory / f"routes-{action}.json.gz", "rt") as stream:
             data = json.load(stream)
         if settings.netlink_buffer:
