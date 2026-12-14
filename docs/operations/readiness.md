@@ -155,7 +155,8 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   --evidence-dir "$lab/run-01" >"$lab/churn.log" 2>&1
 sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
   --evidence-dir "$lab/run-01" --package-dir "$lab/dev" --require-netconf \
-  --require-resource-windows --require-uptime --require-scrape-clock
+  --require-resource-windows --require-uptime --require-scrape-clock \
+  --require-commit-log
 ```
 
 `--require-uptime` requires `arca_routerd_uptime_seconds` in every
@@ -177,6 +178,15 @@ by exactly one, even if all management APIs agree on a skipped version.
 The first commit establishes the baseline after setup. On all three
 systems, archived 90-minute runs covered versions 2–1,081 and separate
 10-minute runs after restart checks covered 4–123 without gaps.
+
+`--require-commit-log` independently checks the `Configuration committed`
+entries in `router.log`. `verified_daemon_commits` includes the initial
+`system` commit at version 1, any setup writes and every `lab` churn
+commit. With no setup writes, expect one more entry than `cycles`.
+The lab's planned database restore can reuse a version before churn;
+missing, duplicate or unexpected writes during churn fail replay.
+For an interim check, capture `router.log` at the same cycle boundary
+as the console and Prometheus records.
 
 For comparisons between snapshots of the same run, use `hourly`. Hour 1
 covers elapsed seconds `(0, 3600]`, hour 2 covers `(3600, 7200]`, and so

@@ -57,12 +57,56 @@ def lab_arguments(env):
     options.add_argument("--seconds", type=int, required=True)
     options.add_argument("--upgrade")
     options.add_argument("--restarts", action="store_true")
+    options.add_argument("--routes", type=int, default=0)
+    options.add_argument("--route-steps", type=int, default=1)
     return options.parse_known_args(env["arguments"])[0]
 
 
 def setup_scrapes(args):
     # One initial check, then one per binary switch and per daemon restart.
     return 1 + (2 if args.upgrade else 0) + (3 if args.restarts else 0)
+
+
+def verify_commits(lines, args, report):
+    """Reconstruct the disposable database history, including planned rollback."""
+    expected = [(1, "system")]
+    version = 1
+    if args.routes:
+        if args.route_steps not in (1, 2, 5, 10):
+            raise ValueError("invalid route step count")
+        for _ in range(2 * args.route_steps):
+            version += 1
+            expected.append((version, "lab"))
+    if args.upgrade:
+        # Back up after pre-upgrade, then restore before the "restored" commit.
+        expected.extend((version + n, "lab") for n in (1, 2, 2))
+        version += 2
+    if args.restarts:
+        expected.extend([(version + 1, "lab"), (version + 2, "lab")])
+        version += 2
+    if report["first_churn_version"] != version + 1:
+        raise ValueError("first churn version differs from lab setup")
+    expected.extend(
+        (n, "lab") for n in range(version + 1, report["last_churn_version"] + 1)
+    )
+    count = 0
+    for line in lines:
+        if "Configuration committed" not in line:
+            continue
+        match = re.fullmatch(
+            r"\d{4}/\d\d/\d\d \d\d:\d\d:\d\d INFO Configuration committed version=(\d+) author=(\S+)",
+            line.rstrip("\r\n"),
+        )
+        if (
+            not match
+            or count >= len(expected)
+            or (int(match[1]), match[2]) != expected[count]
+        ):
+            raise ValueError(f"unexpected daemon commit at record {count + 1}")
+        count += 1
+    if count != len(expected):
+        raise ValueError("incomplete daemon commit log")
+    return count
 
 
 def verify_snapshots(log, directory, snapshots, cycles):
@@ -450,6 +494,11 @@ if __name__ == "__main__":
         help="require all resource medians including fresh GC data in quarters 2–4",
     )
     parser.add_argument(
+        "--require-commit-log",
+        action="store_true",
+        help="verify router.log commit versions and authors from bootstrap through churn",
+    )
+    parser.add_argument(
         "--require-scrape-clock",
         action="store_true",
         help="check archived Unix scrape timestamps against monotonic churn time",
@@ -482,6 +531,8 @@ if __name__ == "__main__":
         parser.error("--min-seconds cannot be negative")
     if args.prior_snapshot and not args.evidence_dir:
         parser.error("--prior-snapshot requires --evidence-dir")
+    if args.require_commit_log and not args.evidence_dir:
+        parser.error("--require-commit-log requires --evidence-dir")
     if args.require_resource_windows and args.partial:
         parser.error("--require-resource-windows requires a completed run")
     if args.package_dir and not args.evidence_dir:
@@ -500,6 +551,12 @@ if __name__ == "__main__":
                 args.package_dir,
                 require_scrape_clock=args.require_scrape_clock,
             )
+        if args.require_commit_log:
+            env = json.loads((args.evidence_dir / "environment.json").read_text())
+            with (args.evidence_dir / "router.log").open() as stream:
+                report["verified_daemon_commits"] = verify_commits(
+                    stream, lab_arguments(env), report
+                )
         if args.prior_snapshot:
             report["verified_snapshot_cycles"] = verify_snapshots(
                 args.log, args.evidence_dir, args.prior_snapshot, report["cycles"]

@@ -43,6 +43,42 @@ def log(ping_time, seconds=60):
 
 
 class ChurnDuration(unittest.TestCase):
+    def test_commit_history_distinguishes_rollback_from_duplicate_writes(self):
+        args = report["lab_arguments"](
+            {
+                "arguments": [
+                    "--seconds",
+                    "60",
+                    "--routes",
+                    "100",
+                    "--route-steps",
+                    "2",
+                    "--upgrade",
+                    "candidate",
+                    "--restarts",
+                ]
+            }
+        )
+        summary = {"first_churn_version": 10, "last_churn_version": 11}
+        versions = [1, 2, 3, 4, 5, 6, 7, 7, 8, 9, 10, 11]
+        lines = [
+            f"2026/12/14 11:47:15 INFO Configuration committed version={v} author={'system' if v == 1 else 'lab'}"
+            for v in versions
+        ]
+        check = report["verify_commits"]
+        self.assertEqual(check(lines, args, summary), len(versions))
+        for invalid in (
+            lines[:7] + lines[8:],
+            lines[:-1],
+            lines + lines[-1:],
+            lines[:-1] + [lines[-1].replace("lab", "other")],
+            lines[:-1] + [lines[-1].replace("version=11", "version=10")],
+        ):
+            with self.assertRaises(ValueError):
+                check(invalid, args, summary)
+        with self.assertRaisesRegex(ValueError, "first churn"):
+            check(lines, args, summary | {"first_churn_version": 9})
+
     def test_snapshot_matches_full_log_and_decompressed_scrapes(self):
         check = report["verify_snapshots"]
         with tempfile.TemporaryDirectory() as tmp:
