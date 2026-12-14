@@ -786,6 +786,17 @@ before withdrawal. Both phases passed route, Ethernet rewrite and
 post-convergence probe checks, but the run failed `--require-clean-netlink`.
 The paired pinned run passed that gate.
 
+In 12 subsequent dynamic ARP pairs, alternating which size ran first,
+both sizes passed the clean gate in every run. There were no socket
+replacements, observed drops or lost warm-up probes. Both sampled peaks
+were below the 3,545,600 bytes seen in the failed run above. This series
+does not establish a safe minimum buffer size.
+
+| Effective buffer | Clean runs | Peak receive allocation (bytes) | Median add / withdraw (ms) |
+|---|---:|---:|---:|
+| 4 MiB | 12/12 | 1,967,360 | 9,270.5 / 3,644.5 |
+| 8 MiB | 12/12 | 2,278,400 | 9,182 / 3,651 |
+
 #### Debian 12 with pinned neighbors
 
 Six more pairs alternated the order of the default and effective 4 MiB
