@@ -172,6 +172,18 @@ def verify_resources(samples, result):
     return peaks
 
 
+def resource_window(rows, heap):
+    result = {
+        "samples": len(rows),
+        "fresh_heap_samples": len(heap),
+        "heap_live_bytes_median": statistics.median(heap) if heap else None,
+    }
+    for key in ("rss_kib", "fds", "sockets", "goroutines", "sqlite_bytes"):
+        if rows and key in rows[0]:
+            result[key + "_median"] = statistics.median(row[key] for row in rows)
+    return result
+
+
 def resource_trends(quarters):
     """Compare time-based windows after warm-up, never carrying GC values forward."""
     trends = {}
@@ -275,20 +287,22 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
         raise ValueError(f"insufficient completed churn coverage for {min_seconds}s")
     if min_seconds and (ping_ms is None or ping_ms < min_seconds * 1000):
         raise ValueError(f"missing or insufficient ping duration for {min_seconds}s")
-    quarters = []
-    for i in range(4):
-        lo, hi = duration * i / 4, duration * (i + 1) / 4
-        rows = [row for row in samples if lo < row["elapsed"] <= hi]
-        heap = [size for elapsed, size in collections if lo < elapsed <= hi]
-        quarter = {
-            "samples": len(rows),
-            "fresh_heap_samples": len(heap),
-            "heap_live_bytes_median": statistics.median(heap) if heap else None,
-        }
-        for key in ("rss_kib", "fds", "sockets", "goroutines", "sqlite_bytes"):
-            if rows and key in rows[0]:
-                quarter[key + "_median"] = statistics.median(row[key] for row in rows)
-        quarters.append(quarter)
+
+    def window(lo, hi):
+        return resource_window(
+            [row for row in samples if lo < row["elapsed"] <= hi],
+            [size for elapsed, size in collections if lo < elapsed <= hi],
+        )
+
+    quarters = [window(duration * i / 4, duration * (i + 1) / 4) for i in range(4)]
+    # Keep the same boundaries across partial snapshots. Do not manufacture
+    # empty hours from a malformed duration or include the fixed-count ping tail.
+    hours = sorted({math.ceil(row["elapsed"] / 3600) for row in samples})
+    hourly = [
+        {"hour": hour, **window((hour - 1) * 3600, hour * 3600)}
+        for hour in hours
+        if hour * 3600 <= duration
+    ]
     report = {
         "complete": passed,
         "seconds": duration,
@@ -300,6 +314,7 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
         "ping_elapsed_ms": ping_ms,
         "rtt_ms": rtt,
         "quarters": quarters,
+        "hourly": hourly,
         "post_warmup": resource_trends(quarters),
     }
     if result:

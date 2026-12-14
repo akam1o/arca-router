@@ -41,6 +41,45 @@ def log(ping_time, seconds=60):
 
 
 class ChurnDuration(unittest.TestCase):
+    def test_hourly_windows_are_stable_across_partial_snapshots(self):
+        lines = []
+        for i, (elapsed, gc, heap) in enumerate(
+            [
+                (3595, 10, 100),
+                (3600, 11, 200),
+                (3605, 11, 200),
+                (7199, 11, 200),
+                (7201, 12, 300),
+            ]
+        ):
+            lines.append(
+                json.dumps(
+                    {
+                        "cycle": i + 1,
+                        "version": i + 2,
+                        "elapsed": elapsed,
+                        "gc_cycles_total": gc,
+                        "heap_live_bytes": heap,
+                    }
+                )
+            )
+        first = summarize(lines[:4], True)["hourly"]
+        self.assertEqual(
+            first,
+            [
+                {
+                    "hour": 1,
+                    "samples": 2,
+                    "fresh_heap_samples": 1,
+                    "heap_live_bytes_median": 200,
+                }
+            ],
+        )
+        later = summarize(lines, True)["hourly"]
+        self.assertEqual(later[:1], first)
+        self.assertEqual(len(later), 2)
+        self.assertIsNone(later[1]["heap_live_bytes_median"])
+
     def test_versions_start_after_setup_and_advance_once_per_commit(self):
         lines = list(log("time 65000ms"))
         for i in range(12):

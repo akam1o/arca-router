@@ -148,6 +148,14 @@ The first commit establishes the baseline after setup. On all three
 systems, archived 90-minute runs covered versions 2–1,081 and separate
 10-minute runs after restart checks covered 4–123 without gaps.
 
+For comparisons between snapshots of the same run, use `hourly`. Hour 1
+covers elapsed seconds `(0, 3600]`, hour 2 covers `(3600, 7200]`, and so
+on. Only elapsed hours with samples appear. Check the hour numbers and
+sample counts for gaps. A live heap median is `null` if no fresh GC
+reading was recorded in that hour. These fixed windows exclude the
+unfinished hour and any ping time after churn; they do not certify run
+duration. Quarter boundaries move as a partial run grows.
+
 `post_warmup` reports the fourth-quarter median minus the second-quarter
 median in each metric's original units. `increased_each_quarter` means
 the median rose from Q2 to Q3 and again from Q3 to Q4. The flag above
