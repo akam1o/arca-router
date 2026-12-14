@@ -41,6 +41,21 @@ def log(ping_time, seconds=60):
 
 
 class ChurnDuration(unittest.TestCase):
+    def test_versions_start_after_setup_and_advance_once_per_commit(self):
+        lines = list(log("time 65000ms"))
+        for i in range(12):
+            lines[i] = json.dumps(json.loads(lines[i]) | {"version": 42 + i})
+        result = summarize(lines, False)
+        self.assertEqual(result["first_churn_version"], 42)
+        self.assertEqual(result["last_churn_version"], 53)
+        for value in (40, 42, 44, 43.0, True):
+            lines[1] = json.dumps(json.loads(lines[1]) | {"version": value})
+            with (
+                self.subTest(value=value),
+                self.assertRaisesRegex(ValueError, "version at cycle 2"),
+            ):
+                summarize(lines, False)
+
     def test_daemon_clock_is_relative_to_churn_not_setup(self):
         samples = [{"cycle": i + 1, "elapsed": i * 5 + 0.1} for i in range(3)]
         check = report["uptime_summary"]

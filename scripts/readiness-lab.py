@@ -551,7 +551,7 @@ def latency_summary(values):
 
 def churn(root, token, daemon, node, seconds):
     cycles = 0
-    version = 0
+    version = None
     samples = []
     with traffic(node, seconds + 2):
         start = time.monotonic()
@@ -560,7 +560,14 @@ def churn(root, token, daemon, node, seconds):
             marker = f"cycle-{cycles}"
             current = commit(token, marker)
             committed = time.monotonic()
-            assert current > version
+            if (
+                type(current) is not int
+                or current < 1
+                or (version is not None and current != version + 1)
+            ):
+                raise ValueError(
+                    f"unexpected configuration version at {marker}: {version} -> {current}"
+                )
             version = current
             runtime = exercise(root, token, current, marker)
             checked = time.monotonic()

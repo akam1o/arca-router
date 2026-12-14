@@ -121,6 +121,13 @@ churn scrape. The daemon must stay up throughout the measured cycles.
 Planned restarts before churn are excluded. Check `daemon_uptime` for
 the number of verified cycles and the first and last readings.
 
+The isolated churn test has one writer. From `first_churn_version` to
+`last_churn_version`, each commit must advance the configuration version
+by exactly one, even if all management APIs agree on a skipped version.
+The first commit establishes the baseline after setup. On all three
+systems, archived 90-minute runs covered versions 2–1,081 and separate
+10-minute runs after restart checks covered 4–123 without gaps.
+
 `post_warmup` reports the fourth-quarter median minus the second-quarter
 median in each metric's original units. `increased_each_quarter` means
 the median rose from Q2 to Q3 and again from Q3 to Q4. The flag above

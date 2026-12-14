@@ -209,13 +209,19 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
                 raise ValueError("invalid elapsed time")
             if row["cycle"] != len(samples) + 1 or result is not None or traffic:
                 raise ValueError("missing or out-of-order cycle")
+            if type(row["version"]) is not int or row["version"] < 1:
+                raise ValueError(
+                    f"invalid configuration version at cycle {row['cycle']}"
+                )
             if samples:
                 prev = samples[-1]
-                if (
-                    row["version"] <= prev["version"]
-                    or row["elapsed"] <= prev["elapsed"]
-                ):
-                    raise ValueError("version or elapsed time did not advance")
+                if row["version"] != prev["version"] + 1:
+                    raise ValueError(
+                        f"nonconsecutive configuration version at cycle {row['cycle']}: "
+                        f"{prev['version']} -> {row['version']}"
+                    )
+                if row["elapsed"] <= prev["elapsed"]:
+                    raise ValueError("elapsed time did not advance")
                 if row["gc_cycles_total"] < prev["gc_cycles_total"]:
                     raise ValueError("GC counter reset during churn")
                 if row["gc_cycles_total"] > prev["gc_cycles_total"]:
@@ -287,6 +293,8 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
         "complete": passed,
         "seconds": duration,
         "cycles": len(samples),
+        "first_churn_version": samples[0]["version"],
+        "last_churn_version": samples[-1]["version"],
         "max_sample_gap_seconds": max_gap,
         "received": traffic[1] if traffic else None,
         "ping_elapsed_ms": ping_ms,

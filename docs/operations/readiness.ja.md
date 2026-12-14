@@ -92,6 +92,8 @@ sudo python3 scripts/churn-report.py "$lab/churn.log" --min-seconds 86400 \
 
 `--require-uptime` は負荷試験の各サイクルで `arca_routerd_uptime_seconds` を必須とし、デーモンの稼働時間が連続しているか確認します。負荷試験前の計画再起動は対象外です。`daemon_uptime` で照合したサイクル数と最初・最後の稼働時間を確認してください。
 
+隔離ラボで設定を変更するのは負荷試験の 1 プロセスだけです。準備後の最初のコミットを起点に、`first_churn_version` から `last_churn_version` まで設定バージョンが 1 ずつ増えることを要求します。全管理 API の値が一致しても欠番は不合格です。3 OS の保存記録では、90 分試験は 2〜1,081、再起動検査後の別の 10 分試験は 4〜123 で、いずれも欠番はありませんでした。
+
 `post_warmup` の `delta` は第 4 区間の中央値から第 2 区間の中央値を引いた値で、単位は各指標と同じです。第 2 → 第 3 → 第 4 区間で中央値が毎回増加すると `increased_each_quarter` が `true` になります。`--require-resource-windows` はこの 3 区間のどこかで中央値が欠けた場合に失敗します。新たな GC がない区間も対象です。SQLite にはコミット履歴の蓄積も含まれるため、プロセスのメモリーとは分けて評価します。
 
 起動直後を除き、RSS、GC 後の生存ヒープ、ファイル記述子数、ソケット数、goroutine 数の中央値を比較します。
