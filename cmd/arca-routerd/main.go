@@ -469,6 +469,9 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 
 	// Apply initial configuration through the engine and keep the legacy
 	// datastore in sync for NETCONF running/candidate operations.
+	if datastoreConfig.Backend == datastore.BackendSQLite && datastoreConfig.SQLitePath != ":memory:" {
+		vppPlugin.EnableSegmentCheckpoints(datastoreConfig.SQLitePath + ".segments.json")
+	}
 	if initialSource == "datastore" {
 		vppPlugin.SetEVPNStartupRecovery(true)
 	}

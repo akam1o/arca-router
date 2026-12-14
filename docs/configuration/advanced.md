@@ -108,6 +108,62 @@ ip -f mpls route
 sudo vppctl show mpls fib
 ```
 
+## Segment Routing
+
+In the [diamond lab](../compatibility.md#segment-routing-diamond), A normally
+reaches D through B. The two host routes below take A–C–D instead. Configure
+D first, then C, then A. The examples assume an existing dual-stack IGP and
+untagged unit 0 links. Reserve all local labels and binding SIDs exclusively
+for these policies. Keep them separate from LDP and VPN labels.
+
+Enable `srmpls_plugin.so` and meet the [MPLS prerequisite](../compatibility.md#mpls-prerequisite).
+Allow eight extra bytes for two MPLS labels and 80 bytes for two SRv6 SIDs.
+Use an underlay MTU of at least 1580 to carry 1500-byte inner packets on both paths.
+
+**D (egress)** receives the remaining label or the final SID on the link to C.
+Both perform a lookup in D's default table. Use `end.dt4` instead of `end.dt6`
+for an IPv4 payload inside SRv6.
+
+```text
+set protocols mpls interface ge-0/0/0
+set protocols segment-routing local-label 16004 lookup-inet
+set protocols segment-routing locator 2001:db8:400::/48
+set protocols segment-routing local-sid 2001:db8:400::1 behavior end.dt6
+```
+
+**C (transit)** receives from A on `ge-0/0/1` and reaches D on `ge-0/0/0`.
+`pop` removes the outer label. `end` advances to the next SID.
+
+```text
+set protocols mpls interface ge-0/0/1
+set protocols mpls interface ge-0/0/0
+set protocols segment-routing local-label 16003 interface ge-0/0/0 next-hop 10.0.34.2 out-label pop
+set protocols segment-routing locator 2001:db8:300::/48
+set protocols segment-routing local-sid 2001:db8:300::1 behavior end
+```
+
+**A (ingress)** uses its local `2001:db8:13::1` as the outer source. Route
+C's locator via `2001:db8:13::2` on A, and D's locator via `2001:db8:34::2`
+on C. A locator constrains local SID allocation; advertise or route it
+separately. List segments in forwarding order (2–16 MPLS labels or 1–4
+IPv6 SIDs). Keep the SID routes outside all steering prefixes.
+
+```text
+set protocols mpls interface ge-0/0/0
+set protocols segment-routing locator 2001:db8:100::/48
+set protocols segment-routing local-label 16003 interface ge-0/0/0 next-hop 10.0.13.2 out-label 16003
+set protocols segment-routing policy BLUE binding-sid 24001 segment-list 16003 16004
+set protocols segment-routing policy GREEN binding-sid 2001:db8:100::10 source 2001:db8:13::1 segment-list 2001:db8:300::1 2001:db8:400::1
+set protocols segment-routing steering 10.0.46.130/32 policy BLUE
+set protocols segment-routing steering 2001:db8:46::130/128 policy GREEN
+```
+
+Check `show sr mpls steering policies` and `show sr steering` in `vppctl`.
+Compare `show sr localsids` on C and D before and after sending traffic.
+The explicit path is pinned: if C fails, withdraw the steering entries to
+use the IGP. When editing a policy over NETCONF, supply the complete ordered
+segment list in one edit.
+
 ## EVPN / VXLAN
 
 For FRR-to-VPP synchronization instead of the static example

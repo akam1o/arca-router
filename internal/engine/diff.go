@@ -11,14 +11,15 @@ import (
 // Instead of re-applying the entire configuration, southbound plugins use this
 // to apply only what changed.
 type ConfigDiff struct {
-	ISISChanged     bool
-	LDPChanged      bool
-	FirewallChanged bool
-	IPFIXChanged    bool
-	NAT44Changed    bool
-	NAT64Changed    bool
-	OldConfig       *model.RouterConfig
-	NewConfig       *model.RouterConfig
+	ISISChanged           bool
+	SegmentRoutingChanged bool
+	LDPChanged            bool
+	FirewallChanged       bool
+	IPFIXChanged          bool
+	NAT44Changed          bool
+	NAT64Changed          bool
+	OldConfig             *model.RouterConfig
+	NewConfig             *model.RouterConfig
 
 	// Interface changes
 	InterfacesAdded   map[string]*model.InterfaceConfig
@@ -111,6 +112,7 @@ func (d *ConfigDiff) HasChanges() bool {
 		d.OSPFChanged ||
 		d.OSPF3Changed ||
 		d.ISISChanged ||
+		d.SegmentRoutingChanged ||
 		d.LDPChanged ||
 		d.MPLSChanged ||
 		d.VRRPChanged ||
@@ -271,6 +273,7 @@ func computeProtocolDiff(old, new *model.RouterConfig, diff *ConfigDiff) {
 		after = &model.ProtocolsConfig{}
 	}
 	diff.ISISChanged = !reflect.DeepEqual(before.ISIS, after.ISIS)
+	diff.SegmentRoutingChanged = !reflect.DeepEqual(before.SegmentRouting, after.SegmentRouting)
 	diff.LDPChanged = !reflect.DeepEqual(before.LDP, after.LDP)
 	oldBFD := getBFD(old)
 	newBFD := getBFD(new)

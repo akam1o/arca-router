@@ -78,6 +78,60 @@ ip -f mpls route
 sudo vppctl show mpls fib
 ```
 
+## Segment Routing
+
+[ダイヤモンド構成の検証](../compatibility.md#segment-routing-diamond) では、
+A から D への通常経路は B 経由です。次の例では、指定した 2 宛先だけを
+A → C → D に転送します。IPv4・IPv6 の IGP とタグなし unit 0 を設定し、
+D、C、A の順に投入します。ローカルラベルと Binding SID は専用に確保し、
+LDP や VPN のラベルと重複させないでください。
+
+`srmpls_plugin.so` を有効にし、[MPLS の前提条件](../compatibility.md#mpls-prerequisite) を満たしてください。
+ラベル 2 段で 8 バイト、SRv6 の 2 SID で 80 バイト増えます。両方で
+内側 1500 バイトを転送するには、下位回線の MTU を 1580 以上にします。
+
+**出口 D** は C 側で最後のラベルまたは SID を受け取り、既定経路表を再検索します。
+SRv6 の内側が IPv4 の場合は `end.dt6` の代わりに `end.dt4` を使います。
+
+```text
+set protocols mpls interface ge-0/0/0
+set protocols segment-routing local-label 16004 lookup-inet
+set protocols segment-routing locator 2001:db8:400::/48
+set protocols segment-routing local-sid 2001:db8:400::1 behavior end.dt6
+```
+
+**中継 C** の A 側は `ge-0/0/1`、D 側は `ge-0/0/0` です。
+`pop` は外側のラベルを外し、`end` は次の SID に進めます。
+
+```text
+set protocols mpls interface ge-0/0/1
+set protocols mpls interface ge-0/0/0
+set protocols segment-routing local-label 16003 interface ge-0/0/0 next-hop 10.0.34.2 out-label pop
+set protocols segment-routing locator 2001:db8:300::/48
+set protocols segment-routing local-sid 2001:db8:300::1 behavior end
+```
+
+**入口 A** は自身の `2001:db8:13::1` を外側の送信元にします。
+ロケータはローカル SID の割り当て範囲です。経路は別途設定し、
+A から C のロケータへは `2001:db8:13::2`、C から D のロケータへは
+`2001:db8:34::2` を次ホップにします。転送順に MPLS ラベルを 2～16 個、
+または IPv6 SID を 1～4 個指定します。SID 宛ての経路は `steering` の対象外にします。
+
+```text
+set protocols mpls interface ge-0/0/0
+set protocols segment-routing locator 2001:db8:100::/48
+set protocols segment-routing local-label 16003 interface ge-0/0/0 next-hop 10.0.13.2 out-label 16003
+set protocols segment-routing policy BLUE binding-sid 24001 segment-list 16003 16004
+set protocols segment-routing policy GREEN binding-sid 2001:db8:100::10 source 2001:db8:13::1 segment-list 2001:db8:300::1 2001:db8:400::1
+set protocols segment-routing steering 10.0.46.130/32 policy BLUE
+set protocols segment-routing steering 2001:db8:46::130/128 policy GREEN
+```
+
+A の `vppctl` で `show sr mpls steering policies` と `show sr steering` を確認します。
+C と D では疎通の前後で `show sr localsids` のカウンターを比較します。
+明示経路は固定です。C の障害時に IGP に戻すには `steering` の設定を削除します。
+NETCONF からポリシーを編集するときは、順序を含めてセグメント全体を一度に指定します。
+
 ## EVPN / VXLAN
 
 以下は静的な構成例です。FRR と VPP の同期については、[動的 L2 と Symmetric IRB の検証手順](../vxlan-lab.ja.md)を参照してください。

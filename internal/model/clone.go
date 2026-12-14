@@ -198,15 +198,16 @@ func (c *ProtocolsConfig) Clone() *ProtocolsConfig {
 		return nil
 	}
 	return &ProtocolsConfig{
-		BFD:   c.BFD.Clone(),
-		BGP:   c.BGP.Clone(),
-		EVPN:  c.EVPN.Clone(),
-		OSPF:  c.OSPF.Clone(),
-		OSPF3: c.OSPF3.Clone(),
-		MPLS:  c.MPLS.Clone(),
-		ISIS:  c.ISIS.Clone(),
-		LDP:   c.LDP.Clone(),
-		VRRP:  c.VRRP.Clone(),
+		BFD:            c.BFD.Clone(),
+		BGP:            c.BGP.Clone(),
+		EVPN:           c.EVPN.Clone(),
+		OSPF:           c.OSPF.Clone(),
+		OSPF3:          c.OSPF3.Clone(),
+		MPLS:           c.MPLS.Clone(),
+		ISIS:           c.ISIS.Clone(),
+		SegmentRouting: c.SegmentRouting.Clone(),
+		LDP:            c.LDP.Clone(),
+		VRRP:           c.VRRP.Clone(),
 	}
 }
 

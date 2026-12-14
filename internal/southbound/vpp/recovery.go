@@ -114,6 +114,7 @@ func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid 
 	next := NewVPPPlugin(p.client, p.hwConfig, nil)
 	next.log = p.log
 	next.vppPID = pid
+	next.segmentPath = p.segmentPath
 	next.updateQoSCapabilities(ctx)
 	next.evpnCommand = p.evpnCommand
 	next.replayAccess = make(map[int]*evpnAccess)

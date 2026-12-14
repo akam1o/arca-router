@@ -118,15 +118,16 @@ type AddressFamily struct {
 
 // ProtocolsConfig holds routing protocol configurations.
 type ProtocolsConfig struct {
-	ISIS  *config.ISISConfig `json:"isis,omitempty"`
-	LDP   *config.LDPConfig  `json:"ldp,omitempty"`
-	BFD   *BFDConfig         `json:"bfd,omitempty"`
-	BGP   *BGPConfig         `json:"bgp,omitempty"`
-	EVPN  *EVPNConfig        `json:"evpn,omitempty"`
-	OSPF  *OSPFConfig        `json:"ospf,omitempty"`
-	OSPF3 *OSPFConfig        `json:"ospf3,omitempty"`
-	MPLS  *MPLSConfig        `json:"mpls,omitempty"`
-	VRRP  *VRRPConfig        `json:"vrrp,omitempty"`
+	ISIS           *config.ISISConfig           `json:"isis,omitempty"`
+	SegmentRouting *config.SegmentRoutingConfig `json:"segment-routing,omitempty"`
+	LDP            *config.LDPConfig            `json:"ldp,omitempty"`
+	BFD            *BFDConfig                   `json:"bfd,omitempty"`
+	BGP            *BGPConfig                   `json:"bgp,omitempty"`
+	EVPN           *EVPNConfig                  `json:"evpn,omitempty"`
+	OSPF           *OSPFConfig                  `json:"ospf,omitempty"`
+	OSPF3          *OSPFConfig                  `json:"ospf3,omitempty"`
+	MPLS           *MPLSConfig                  `json:"mpls,omitempty"`
+	VRRP           *VRRPConfig                  `json:"vrrp,omitempty"`
 }
 
 // BFDConfig represents Bidirectional Forwarding Detection configuration.

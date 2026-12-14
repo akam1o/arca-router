@@ -1,4 +1,4 @@
-# arca-router Configuration Specification (v0.16.x)
+# arca-router Configuration Specification (v0.18.x)
 
 This document specifies the configuration syntax and semantics for arca-router.
 
@@ -34,7 +34,7 @@ arca-router uses Junos-like configuration syntax via `set` commands. Configurati
 
 Only the current command names are part of this specification: `arca-routerd` and `arca`. Obsolete command entrypoints are not maintained.
 
-> v0.16.x requires VPP 26.10. Before upgrading:
+> v0.18.x requires VPP 26.10. Before upgrading:
 >
 > 1. [Check compatibility](docs/compatibility.md)
 > 2. [Back up the configuration](docs/operations/maintenance.md)
@@ -580,6 +580,15 @@ Before applying FRR VRRP configuration, arca-routerd prepares the Linux state ex
 arca-routerd reads FRR VRRP operational state through `vtysh -c "show vrrp json"`. Post-failover convergence is exposed as read-only status, including per-group FRR VRRP state in `/api/status` and the Web UI. HA convergence is considered configured when chassis clustering is enabled and at least one VRRP group exists. It is considered converged only when the cluster has at least two nodes, etcd cluster sync is configured and aligned with the daemon datastore, etcd config synchronization is healthy, every configured FRR VRRP group is observed in an active `Master` or `Backup` state, configured FRR BFD peers are observed and up, and VPP LCP reconciliation has run without errors or inconsistencies.
 
 ### MPLS and Routing Instances
+
+Use `protocols isis` and `protocols ldp` for the IPv4 transport domain.
+Dedicated `inet-vpn` and `inet6-vpn` iBGP groups exchange tenant routes.
+See the [core and PE configuration](docs/configuration/advanced.md#mpls).
+
+`protocols segment-routing` accepts a local IPv6 locator, local SIDs,
+MPLS label actions, named policies and destination steering entries.
+Each policy supplies one ordered list of 2–16 labels or 1–4 SIDs.
+See the [Segment Routing example](docs/configuration/advanced.md#segment-routing).
 
 ```
 set protocols mpls interface ge-0/0/0
@@ -1383,6 +1392,8 @@ sudo vppctl show interface addr
 
 ## Version History
 
+- **v0.18.x**: SR-MPLS and SRv6 explicit paths and prefix steering
+- **v0.17.x**: IS-IS, LDP and dual-stack MPLS L3VPN
 - **v0.16.x**: RPKI origin validation, IPv4 FlowSpec, NAT44 and NAT64
 - **v0.15.x**: IPFIX, top talkers, output policing, DSCP marking and AF_PACKET shaping
 - **v0.14.x**: Tagged EVPN access, per-VRF routed VLANs, active/passive LACP and stateless dual-stack filters

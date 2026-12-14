@@ -103,7 +103,7 @@ if [[ "$MINIMAL_MODE" == "true" ]]; then
     echo "Generating minimal binapi (PoC mode)..."
     APIS=(vpe)
 else
-    APIS=(vpe memclnt interface ip mpls l2 af_packet dev rdma tapv2 lcp vrrp vxlan bond lacp acl ipfix_export flowprobe policer classify nat44_ed nat64)
+    APIS=(vpe memclnt interface ip mpls sr sr_mpls l2 af_packet dev rdma tapv2 lcp vrrp vxlan bond lacp acl ipfix_export flowprobe policer classify nat44_ed nat64)
 fi
 
 echo ""

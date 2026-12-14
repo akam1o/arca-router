@@ -1,6 +1,14 @@
 # Changelog
 
-## v0.17.0 - Service Provider Routing (current)
+## v0.18.0 - Segment Routing (current)
+
+- **SR-MPLS**: configure explicit label stacks, transit swap or pop and IPv4 lookup at the egress.
+- **SRv6**: configure a locator, End, End.DT4 and End.DT6 local SIDs, an encapsulation source and up to four ordered SIDs.
+- **Steering**: select destination prefixes in the default table with [Junos-style configuration](docs/configuration/advanced.md#segment-routing) or NETCONF. Changes roll back in dependency order.
+- **Upgrade**: direct upgrades from v0.17.x retain SQLite schema 2 and VPP 26.10. Enable `srmpls_plugin.so` for SR-MPLS. File-backed SQLite records SR ownership alongside the database.
+- **Validation**: the [diamond lab](docs/compatibility.md#segment-routing-diamond) captured ordinary and explicit paths before, during and after an IGP link failure. Effective MTUs were 1500, 1492 and 1420 bytes.
+
+## v0.17.0 - Service Provider Routing
 
 - **IS-IS and LDP**: configure IPv4 level-2 point-to-point and passive interfaces, an LDP transport address and MPLS uplinks. See the [core configuration guide](docs/configuration/advanced.md#mpls).
 - **MPLS L3VPN**: exchange VPNv4 and VPNv6 routes on dedicated iBGP sessions. Export configured member subnets, select VRFs by route target and forward overlapping tenant prefixes through VPP.
