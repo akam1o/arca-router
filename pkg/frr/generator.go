@@ -196,6 +196,12 @@ func GenerateFRRConfigFile(frrConfig *Config) (string, error) {
 		b.WriteString(definitions)
 	}
 
+	if frrConfig.hasEthernetSegments() {
+		if err := writeEthernetSegments(&b, frrConfig.BGP.EVPN); err != nil {
+			return "", err
+		}
+	}
+
 	// Static routes
 	if len(frrConfig.StaticRoutes) > 0 {
 		staticConfig, err := GenerateStaticRouteConfig(frrConfig.StaticRoutes)

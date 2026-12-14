@@ -98,6 +98,8 @@ func convertEVPNConfig(cfg *config.Config, ifaceMapping map[string]string) (*EVP
 			sourceInterface = mapped
 		}
 		evpnConfig.VNIs = append(evpnConfig.VNIs, EVPNVNI{
+			ESI:                arcaVNI.ESI,
+			DFPreference:       arcaVNI.DFPreference,
 			VNI:                vniID,
 			Type:               arcaVNI.Type,
 			BridgeDomain:       arcaVNI.BridgeDomain,
@@ -117,6 +119,36 @@ func convertEVPNConfig(cfg *config.Config, ifaceMapping map[string]string) (*EVP
 		return nil, err
 	}
 	return evpnConfig, nil
+}
+
+func (cfg *Config) hasEthernetSegments() bool {
+	if cfg == nil || cfg.BGP == nil || cfg.BGP.EVPN == nil {
+		return false
+	}
+	for _, v := range cfg.BGP.EVPN.VNIs {
+		if v.ESI != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func writeEthernetSegments(b *strings.Builder, evpn *EVPNConfig) error {
+	for _, v := range sortedEVPNVNIs(evpn.VNIs) {
+		if v.ESI == "" {
+			continue
+		}
+		mac, id, err := config.ParseType3ESI(v.ESI)
+		if err != nil {
+			return fmt.Errorf("EVPN VNI %d: %w", v.VNI, err)
+		}
+		if v.Type != "l2" || v.DFPreference < 1 || v.DFPreference > 65535 {
+			return fmt.Errorf("EVPN VNI %d: invalid Ethernet segment type or DF preference", v.VNI)
+		}
+		fmt.Fprintf(b, "interface ara%d\n evpn mh es-df-pref %d\n evpn mh es-id %d\n evpn mh es-sys-mac %s\nexit\n!\n",
+			v.VNI, v.DFPreference, id, net.HardwareAddr(mac[:]))
+	}
+	return nil
 }
 
 func attachEVPNConfig(cfg *config.Config, frrConfig *Config) error {
