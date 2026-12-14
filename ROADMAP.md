@@ -5,6 +5,9 @@ released features and fixes.
 
 ## Pending validation
 
+- Resolve Debian 12 VPP Netlink loss during 10,000-route changes. Verify
+  both clean notifications and uninterrupted forwarding with dynamic ARP
+  on the packaged configuration. See the [route-scale tests](docs/operations/maintenance.md#test-static-route-scale).
 - [Physical NIC backlog](docs/physical-nic-lab.md): batch the IPFIX congestion
   test and native VPP traffic management evaluation when hardware is available.
 - Verify the EL10 IPv6 output ACL fix in a packaged VPP build without

@@ -55,6 +55,12 @@ RSS 中央値の増加が最大だった Debian 13（2,304 KiB 増）では、�
 Debian 12 では追加結果と撤回結果の出力の間に VPP が Netlink ソケットエラーを記録しました。撤回のコミットは 3,686 ms、両経路表の照合完了は 5,469 ms で、両 CE の隣接情報は固定されていました。
 Debian 13 と AlmaLinux では Netlink ソケットエラーの記録はありませんでした。全 3 OS で起動時に履歴 2 件を保持し、ロックと候補設定を各 1 件消去しました。
 
+## Debian 12 の経路変更中の転送
+
+**未解決：1 万経路の変更中に欠損が発生します。** `73daaf8` と標準の受信バッファ（425,984 バイト）で連続通信を測定した全 12 回で、zebra・Linux・VPP の 3 表は収束しましたが、Netlink エラーが発生しました。動的 ARP の 6 回では既存の CE 間経路で ICMP 応答の連番が計 22 件欠損しました。固定隣接の 6 回ではソケット交換が計 9 回あっても連番欠損はありませんでした。収束後の疎通確認だけでは変更中の障害を検出できません。
+
+ソケット単位で実効 8 MiB に強制設定した追加 12 回は両判定に合格しましたが、ソケットを再作成するとこの設定は失われます。コミットの分割や通知処理の待ち時間短縮だけでは欠損を解消できませんでした。公開判断の前に、配布構成で動的 ARP と連続通信を使った[経路数試験](maintenance.ja.md#test-static-route-scale)を再実施し、`--require-kernel-routes`、`--require-netlink-followup`、`--require-clean-netlink`、`--require-lossless-traffic` のすべてに合格することを確認してください。
+
 ## `73daaf8` の Debian 12 再起動回帰試験
 
 別の隔離試験で routerd、FRR、VPP の準備完了は順に 390、85、1,358 ms でした。欠損は VPP 再起動時のみ 55 件、最大応答間隔は 1,359.83 ms でした。SQLite の起動時消去も再検証に合格しました。
@@ -80,6 +86,7 @@ Debian 13 と AlmaLinux では Netlink ソケットエラーの記録はあり�
 の更新元は上記 3 OS とも v0.20.0 です。Ubuntu 24.04 と EL9 にもパッケージを配布しますが、この表の検証対象外です。
 
 EL10 の IPv6 出力 ACL には[検証済みのプラグイン構成](../compatibility.md#ethernet-lab-v0140-candidate)を使います。
+標準構成、policer ありの限定構成、隔離した修正候補を使う policer なしの限定構成で、IPv4・IPv6 合計の応答数は各構成で適用前 18/18 件、遮断中 0/18 件、復元後 18/18 件でした。全 9 リーフで実際に読み込んだ `libvnet` が想定と一致しました。[policer なしの限定構成](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate)は配布用 VPP パッケージでの検証が残っており、引き続きサポート対象外です。
 
 `arca check upgrade` は稼働設定で IPv6 出力フィルターを使う論理インターフェースを列挙します。検証に合格した最新の復元用設定にだけ含まれる対象は、同じ警告内で `latest rollback archive` として区別します。さらに古い設定を復元する場合は別途確認してください。CLI は VPP の実際の登録順を検査しません。EL10 ルーターで `vppctl show features` を実行し、標準構成の `ip6-punt` で ACL、policer、redirect の順に並び、末尾が `error-punt` であることを確認します。
 IPFIX 輻輳とネイティブのトラフィック管理は[物理 NIC チェックリスト](../physical-nic-lab.md)を参照してください。

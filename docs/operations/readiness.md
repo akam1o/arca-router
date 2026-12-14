@@ -75,6 +75,23 @@ passed verification at 5,469 ms, with both CE neighbors still pinned.
 Debian 13 and AlmaLinux logged no Netlink socket error. All three platforms retained
 the two history entries and cleared one lock and one candidate at startup.
 
+## Debian 12 forwarding during route changes
+
+**Open: loss during a 10,000-route update.** With `73daaf8` and the
+default 425,984-byte receive buffer, all 12 continuous-traffic runs
+converged in zebra, Linux and VPP, yet all logged Netlink errors.
+Across six dynamic ARP runs, the existing CE path lost 22 ICMP replies
+between responses. Six pinned runs had no sequence gaps despite nine
+socket replacements. Post-convergence pings alone miss this failure.
+
+An effective 8 MiB per-socket override passed both checks in 12 further
+runs. This lab override is lost on socket replacement. Neither staged
+commits nor a shorter notification delay reliably prevented loss.
+Before sign-off, repeat the [route-scale tests](maintenance.md#test-static-route-scale)
+with the packaged configuration, dynamic ARP and continuous traffic.
+Require `--require-kernel-routes`, `--require-netlink-followup`,
+`--require-clean-netlink` and `--require-lossless-traffic` together.
+
 ## Debian 12 restart regression on `73daaf8`
 
 In a separate isolated run, routerd, FRR and VPP became ready in 390,
@@ -112,6 +129,11 @@ started from v0.20.0 on the three platforms above. Ubuntu 24.04 and EL9
 also receive packages but are outside this validation matrix.
 
 For EL10 IPv6 output ACLs, use the [tested plugin configuration](../compatibility.md#ethernet-lab-v0140-candidate).
+The standard profile, reduced profile with policer and private patch
+without policer each returned 18/18 dual-stack replies before filtering,
+0/18 during filtering and 18/18 after rollback. All nine leaves mapped
+the expected `libvnet`. The [reduced profile without policer](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate)
+still needs a packaged VPP build and remains unsupported.
 
 `arca check upgrade` lists logical interfaces with IPv6 output filters
 in the running configuration. The same warning labels additional units
