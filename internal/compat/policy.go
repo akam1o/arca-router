@@ -3,7 +3,7 @@
 package compat
 
 const (
-	PolicyPhase               = "v0.20.x VPP 26.10"
+	PolicyPhase               = "v1.0.x VPP 26.10"
 	CurrentSQLiteSchema       = 2
 	TelemetryEventSchema      = "arca.telemetry.v1"
 	NMSOperationalSchema      = "arca.nms.operational.v1"
@@ -38,9 +38,9 @@ type ComponentSupport struct {
 func CurrentPolicy() Policy {
 	return Policy{
 		Phase:                         PolicyPhase,
-		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x"},
-		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v0.20.x",
-		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v0.x unless a release note explicitly calls out a change",
+		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x", "v0.20.x"},
+		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v1.0.x",
+		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v1.x; check feature prerequisites before upgrading",
 		CLICompatibility:              "documented operational commands remain scriptable; automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available",
 		APIVersioning:                 "gRPC uses arca.router.v1; telemetry and NMS JSON schemas are additive within their v1 schema IDs",
 		DeprecationPolicy:             "removals require release-note documentation and at least one minor release with a deprecation warning or compatibility alias",
@@ -83,10 +83,9 @@ func ComponentMatrix() []ComponentSupport {
 	}
 }
 
-// DeferredCompatibilityGates returns the release gates intentionally left out of
-// v0.10 compatibility guarantees.
+// DeferredCompatibilityGates lists checks not covered by the current lab evidence.
 func DeferredCompatibilityGates() []string {
 	return []string{
-		"HA failover soak, FRR/VPP restart recovery, and 24-hour churn lab evidence",
+		"24-hour resource leak and configuration churn check; four-hour runs do not establish 24-hour stability",
 	}
 }

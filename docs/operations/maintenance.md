@@ -90,9 +90,14 @@ commit check
 commit comment "Restore known good configuration" and-quit
 ```
 
-## Upgrade to v0.20.x
+## Upgrade to v1.0.x
 
-1. Direct upgrades support v0.10.x through v0.19.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access. If a legacy profile uses `linux-htb` or `linux-htb-ef`, rename the map or meet the [new scheduler requirements](../configuration/advanced.md#qos) before upgrading.
+The development line retains SQLite schema 2 and VPP 26.10. Documented
+`set` syntax and NETCONF configuration XML remain compatible within v1.x.
+The package tests below start from v0.20.0; they do not exercise every
+supported source release.
+
+1. Direct upgrades support v0.10.x through v0.20.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access. If a legacy profile uses `linux-htb` or `linux-htb-ef`, rename the map or meet the [new scheduler requirements](../configuration/advanced.md#qos) before upgrading.
 2. After backup, install arca-router. If still on VPP 24.10, upgrade VPP to 26.10 in the same step.
     - Debian: follow the [package upgrade instructions](../compatibility.md) to switch from `fdio/2410` to `fdio/2610` and keep `startup.conf`.
     - EL10: prepare the [patched RPMs](../setup-rhel10.md).
@@ -382,6 +387,11 @@ times were 232, 176 and 1,307 ms and maximum gaps were 24.01, 23.93 and
 1,277.94 ms respectively. Only VPP lost probes (60). All 12 subsequent
 management cycles matched and all 3,100 probes received replies.
 
+On Debian 13 (`5bdc578`), strict replay confirmed the same cleanup,
+12 matching management cycles and 3,100/3,100 replies after recovery.
+Routerd, FRR and VPP were ready in 339, 178 and 1,181 ms. Maximum
+reply gaps were 39.92, 31.94 and 1,220.00 ms; only VPP lost probes (50).
+
 To retain evidence after namespace teardown, add `--evidence-dir "$lab/run-01"`
 and redirect stdout and stderr to a separate file. Choose a new directory
 under a persistent parent outside the isolated mount points. The lab creates
@@ -461,6 +471,12 @@ All nine route probes succeeded after convergence and none succeeded
 after withdrawal. On AlmaLinux 10.3 both entries remained present at
 commit (14,713 / 4,801 ms). These runs include initial ARP learning
 losses (one of three initial probes returned on each OS).
+
+Debian 13 (`5bdc578`) passed the 10,000-route checks in both modes:
+14,228 / 4,666 ms with pinned neighbors and 13,479 / 4,604 ms with
+dynamic ARP. One of three initial probes returned during learning.
+Both dynamic entries remained present at each commit; the first
+post-commit warm-up probe succeeded each time.
 
 ```bash
 python3 scripts/route-scale-report.py scale.log --evidence-dir "$lab/scale-01"

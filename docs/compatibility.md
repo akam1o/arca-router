@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v0.20.x VPP 26.10 policy exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v1.0.x development policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v0.20 supports direct, preflighted upgrades from:
+The v1.0 line supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
@@ -16,8 +16,9 @@ v0.20 supports direct, preflighted upgrades from:
 - v0.17.x
 - v0.18.x
 - v0.19.x
+- v0.20.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v0.20.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v1.0.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -26,7 +27,7 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v0.20 retains SQLite schema 2 and VPP 26.10. Install matching CLI and
+v1.0 retains SQLite schema 2 and VPP 26.10. Install matching CLI and
 daemon versions for `DiagnosticService.GetForwardingPath`. TWAMP Light
 runs on the CLI host. For EVPN multihoming use
 FRR 10.3 with `mgmtd`, `zebra` and `bgpd`, Linux bonding and the VPP
@@ -52,7 +53,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_0.20.0-*.deb
+  ./arca-router_1.0.*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -63,7 +64,7 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 
 ## Compatibility Guarantees
 
-- Documented `set` command syntax and NETCONF configuration XML remain backward-compatible within the v0.x line unless release notes explicitly document a change.
+- Documented `set` command syntax and NETCONF configuration XML remain backward-compatible within v1.x. Feature-specific host and plugin prerequisites still apply.
 - Documented CLI operational commands remain scriptable, but automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available.
 - gRPC remains under `arca.router.v1`; telemetry events use `arca.telemetry.v1`.
 - NMS JSON schemas remain additive within their v1 schema IDs.
@@ -608,6 +609,11 @@ ICMP loss during churn. The results cover the listed builds and topologies
 only. The 24-hour resource check is still open.
 
 ## Deferred Gates
+
+The v1.0 development line still lacks a 24-hour resource and churn run.
+The HA and restart measurements in the maintenance guide cover only the
+documented virtual links, versions and failure modes. They are not service
+availability guarantees.
 
 The following gates are intentionally outside the v0.10 compatibility guarantee
 and are tracked in `docs/v0.11-deferred-gates.md`:

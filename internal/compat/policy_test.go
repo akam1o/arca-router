@@ -5,13 +5,13 @@ import (
 	"testing"
 )
 
-func TestCurrentPolicyAdvertisesV010Compatibility(t *testing.T) {
+func TestCurrentPolicyAdvertisesV100Compatibility(t *testing.T) {
 	policy := CurrentPolicy()
 	if policy.Phase != PolicyPhase {
 		t.Fatalf("CurrentPolicy().Phase = %q, want %q", policy.Phase, PolicyPhase)
 	}
 	gotSources := strings.Join(policy.SupportedDirectUpgradeSources, ",")
-	for _, want := range []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x"} {
+	for _, want := range []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x", "v0.20.x"} {
 		if !strings.Contains(gotSources, want) {
 			t.Fatalf("supported direct upgrade sources = %q, want %s", gotSources, want)
 		}
@@ -55,7 +55,7 @@ func TestComponentMatrixIncludesDataplaneAndSchemaGuards(t *testing.T) {
 func TestDeferredCompatibilityGates(t *testing.T) {
 	gates := strings.Join(DeferredCompatibilityGates(), "\n")
 	for _, want := range []string{
-		"HA failover soak",
+		"24-hour resource leak",
 	} {
 		if !strings.Contains(gates, want) {
 			t.Fatalf("DeferredCompatibilityGates() = %q, want %q", gates, want)
