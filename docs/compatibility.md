@@ -594,7 +594,15 @@ Both passed on all three leaves, including foreign ACL preservation
 and partial-apply rollback. Across the three profiles, all 15 leaf tests
 and 90 egress ACL state checks passed.
 
-For a lab comparison, use a disposable copy of the matching VPP
+Build on a disposable builder VM with no routing services. A private
+mount namespace does not isolate memory. In the full RPM build of this
+revision, `build/external/packages/ipsec-mb.mk` invokes `make -j` without
+a job count. On an 8 GiB VM this exhausted memory and the kernel killed
+VPP. The RPM build was stopped and is not a passing test. Before retrying
+on a separate builder, bound the nested make jobs and enforce a memory
+limit on the entire build process tree.
+
+For the library-only comparison, use a disposable copy of the matching VPP
 `26.10.0-28~gfc97036` source with its build dependencies. From the VPP
 source root, with `ARCA` pointing to the arca-router checkout:
 
@@ -605,7 +613,9 @@ CC=clang CXX=clang++ cmake -S src -B obj -G Ninja -DCMAKE_BUILD_TYPE=release
 ninja -C obj -j3 vnet
 ```
 
-Use a dedicated EL10 lab host and the Ethernet integration test binary.
+Transfer the library to a dedicated EL10 lab host with the matching VPP
+build and the Ethernet integration test binary. The example assumes the
+same relative `obj/lib64` path on the lab host.
 Keep the library, script and binary outside `/tmp`, `/var/tmp` and
 `/run`, which the lab masks. In the following example `TEST` is the
 absolute path to the test binary. The mount exists only in the private

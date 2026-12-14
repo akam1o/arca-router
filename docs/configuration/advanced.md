@@ -355,6 +355,10 @@ the arca-router package. One additional run each with the standard
 TAP lab profile and the reduced list plus policer also passed. Across
 all three profiles, 15 leaf tests and 90 egress state checks passed.
 
+Build on a separate disposable VM without routing services. The full
+RPM build ran out of memory on an 8 GiB VM and the kernel killed VPP.
+Only the library-only build passed the tests above.
+
 Each isolated VPP routes between a two-member Linux bond on VLAN 20 and
 a destination namespace. The test checks IPv4 and IPv6 forwarding after
 LACP convergence with one member down, input and output discard, packet
