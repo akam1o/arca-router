@@ -66,6 +66,8 @@ import (`acl_types`, `ethernet_types`, `fib_types`, `interface_types`, `ip_types
 - `interface` - Interface management
 - `ip` - IP address and route management
 - `mpls` - MPLS
+- `sr`, `sr_types` - SRv6 local SIDs, encapsulation policies and prefix steering
+- `sr_mpls` - SR-MPLS binding labels and prefix steering (`srmpls_plugin.so`)
 - `l2` - L2 bridging
 - `bond` - Ethernet aggregation and member configuration
 - `lacp` - LACP actor and partner state
