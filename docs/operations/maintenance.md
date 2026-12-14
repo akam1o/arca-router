@@ -649,9 +649,20 @@ The larger buffer accommodated a burst exceeding the default capacity.
 This supports receive-buffer pressure as a cause of resynchronization,
 but does not establish a minimum buffer size for production.
 
-The two sampled AlmaLinux runs (one per mode) showed no replacement,
-observed drop or warm-up loss. Peak allocations were 297,600 and
-316,800 bytes respectively.
+On AlmaLinux 10.3 (`73daaf8`, 10,000 routes, dynamic ARP), all six
+sampled runs passed without Netlink errors, socket replacements, counter
+increases or warm-up losses. Each size was tested once. The peaks below
+are the larger of the sampled add and withdrawal allocations in each run;
+they do not establish a recommended buffer size.
+
+| Effective buffer | Add / withdraw (ms) | Peak sampled allocation (bytes) |
+| --- | ---: | ---: |
+| 425,984 bytes | 14,815 / 5,634 | 297,600 |
+| 1 MiB | 15,543 / 6,247 | 192,960 |
+| 2 MiB | 16,123 / 5,354 | 706,560 |
+| 4 MiB | 15,930 / 5,758 | 308,160 |
+| 8 MiB | 14,250 / 5,908 | 802,560 |
+| 16 MiB | 15,515 / 5,632 | 316,800 |
 
 #### Earlier scale and throughput results
 
