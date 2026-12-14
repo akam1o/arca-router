@@ -106,7 +106,7 @@ VPP. The arca-router package does not replace system VPP plugins.
 
 ## EVPN multihoming lab
 
-The [isolated lab](vxlan-lab.md#two-leaf-multihoming) ran on Debian 13,
+The [isolated EVPN lab](vxlan-lab.md) ran on Debian 13,
 FRR 10.3 and VPP 26.10.0-27~g69027bb09. Each cell shows seconds to
 the expected DF, tunnel count and bidirectional ping, followed by lost
 broadcasts at 50 ms intervals. These are individual runs, not upper bounds.
