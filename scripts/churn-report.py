@@ -163,6 +163,7 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
     collections = []
     result = None
     traffic = None
+    ping_ms = None
     rtt = None
     passed = False
     for line in lines:
@@ -191,6 +192,9 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
             if not match or traffic is not None:
                 raise ValueError("loss, duplicates, errors or multiple ping summaries")
             traffic = tuple(map(int, match.groups()))
+            elapsed = re.fullmatch(r"time (\d+)ms", line[match.end() :].strip())
+            if elapsed:
+                ping_ms = int(elapsed[1])
         elif traffic and (
             match := re.match(r"rtt min/avg/max/mdev = ([\d./]+) ms", line)
         ):
@@ -227,6 +231,8 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
         or traffic[0] < (min_seconds + 2) * 50
     ):
         raise ValueError(f"insufficient completed churn coverage for {min_seconds}s")
+    if min_seconds and (ping_ms is None or ping_ms < min_seconds * 1000):
+        raise ValueError(f"missing or insufficient ping duration for {min_seconds}s")
     quarters = []
     for i in range(4):
         lo, hi = duration * i / 4, duration * (i + 1) / 4
@@ -247,6 +253,7 @@ def summarize(lines, partial, evidence=None, min_seconds=0, package_dir=None):
         "cycles": len(samples),
         "max_sample_gap_seconds": max_gap,
         "received": traffic[1] if traffic else None,
+        "ping_elapsed_ms": ping_ms,
         "rtt_ms": rtt,
         "quarters": quarters,
         "post_warmup": resource_trends(quarters),

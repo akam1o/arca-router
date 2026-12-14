@@ -355,9 +355,13 @@ means the result is provisional. Check the duration and trends separately:
 completion alone does not establish 24-hour stability.
 
 For a completed four-hour run, add `--min-seconds 14400`. For a full day
-use `--min-seconds 86400`. This checks the elapsed time, a sample at or
-after the start of the last five-second interval, and at least 50 probes
-per second including the two extra seconds. It cannot be combined with
+use `--min-seconds 86400`. Both the churn duration (`seconds`) and
+the elapsed time reported by ping (`ping_elapsed_ms`) must cover the
+minimum. A longer ping cannot extend the churn duration. The report
+also requires a sample in the final five seconds and at least
+`50 × (minimum seconds + 2)` probes. This is a count, not a guarantee
+of 50 replies in each second. Older logs without a ping time can still
+be summarized without `--min-seconds`. The minimum cannot be combined with
 `--partial`. Review the resource trends separately. The report rejects
 duplicate ICMP replies and errors, extracts the ping RTT summary in ms,
 and recomputes commit and management percentiles when timings are present.
