@@ -689,6 +689,25 @@ preceded the commit response by 4.248 seconds, so the original socket's
 final drop count is unknown. At 4 MiB, all 12 runs completed without
 socket replacement, logged Netlink errors or warm-up loss.
 
+#### Debian 12 with pinned neighbors
+
+Six more pairs alternated the order of the default and effective 4 MiB
+settings, this time with pinned Linux and VPP neighbors. All 12 runs
+passed `--require-pinned-baseline`, the package hash checks and the
+post-convergence probes for 10,000 routes. The stricter
+`--require-clean-netlink` result differed:
+
+| Effective buffer | Clean runs | Socket replacements | Observed drops | Median add / withdraw (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 425,984 bytes | 3/6 | 3 | ≥2,253 | 11,903.5 / 4,645 |
+| 4 MiB | 6/6 | 0 | 0 | 11,132.5 / 4,757 |
+
+All three replacements occurred during addition. Two runs logged polling
+errors and one logged a read error. Pinning neighbors did not prevent
+Netlink loss. The 4 MiB result applies to this lab workload only.
+
+#### AlmaLinux 10.3 with dynamic ARP
+
 On AlmaLinux 10.3 (`73daaf8`, 10,000 routes, dynamic ARP), all six
 sampled runs passed without Netlink errors, socket replacements, counter
 increases or warm-up losses. Each size was tested once. The peaks below

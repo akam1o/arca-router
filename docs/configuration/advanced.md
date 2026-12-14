@@ -351,7 +351,9 @@ rejected graph is not a forwarding test result.
 With the [private EL10 `libvnet` build](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate),
 the same profile without policer passed three runs across three leaves
 (18 punt order and 54 egress state checks). This patch is not part of
-the arca-router package.
+the arca-router package. One additional run each with the standard
+TAP lab profile and the reduced list plus policer also passed. Across
+all three profiles, 15 leaf tests and 90 egress state checks passed.
 
 Each isolated VPP routes between a two-member Linux bond on VLAN 20 and
 a destination namespace. The test checks IPv4 and IPv6 forwarding after

@@ -588,6 +588,12 @@ foreign ACL. With the installed library, the guard rejected all three
 leaves before traffic. The private build has not been validated as a
 distribution package; keep the default plugin set in production.
 
+Two additional runs used the same patched library, once with the
+standard TAP lab plugins and once with the reduced list plus policer.
+Both passed on all three leaves, including foreign ACL preservation
+and partial-apply rollback. Across the three profiles, all 15 leaf tests
+and 90 egress ACL state checks passed.
+
 For a lab comparison, use a disposable copy of the matching VPP
 `26.10.0-28~gfc97036` source with its build dependencies. From the VPP
 source root, with `ARCA` pointing to the arca-router checkout:
