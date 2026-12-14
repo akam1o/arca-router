@@ -24,6 +24,8 @@ commit comment "Label lab uplink" and-quit
 
 非公開ディレクトリに新しいファイル名を用意します。バックアップには秘密情報が含まれる可能性があり、上書きは拒否されます。`check upgrade backup` は保存先の検査で、ファイルを作成するのは `backup configuration` です。
 
+`-grpc-address` を使う場合も保存先は CLI を実行するホストです。TCP 経由ではルータの稼働設定を検査し、パッケージ検査を省略した旨を警告します。ルータ上で Unix ソケット経由の `arca check upgrade` を実行し、配布ファイルの種類、バイナリの実行ビット、設定・状態ディレクトリを確認してください。
+
 ```bash
 umask 077
 mkdir -p "$HOME/arca-backups"

@@ -249,7 +249,7 @@ func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
 		}
 		return oneShotShow(ctx, client, args[1:], f)
 	case "check":
-		return oneShotCheck(ctx, client, args[1:])
+		return oneShotCheck(ctx, client, f, args[1:])
 	case "backup":
 		return oneShotBackup(ctx, client, args[1:])
 	default:
@@ -259,8 +259,8 @@ func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
 	}
 }
 
-func oneShotCheck(ctx context.Context, client showClient, args []string) int {
-	options, err := parseUpgradePreflightOptions(args)
+func oneShotCheck(ctx context.Context, client showClient, flags *cliFlags, args []string) int {
+	options, err := parseUpgradePreflightOptions(flags, args)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
 		return ExitUsageError

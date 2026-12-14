@@ -24,6 +24,12 @@ After a successful commit, `and-quit` releases the configuration lock and return
 
 Use a new file in a private directory. Backups can contain secrets and the CLI refuses overwrites. `check upgrade backup` checks the destination; `backup configuration` writes the file.
 
+With `-grpc-address`, the backup destination is on the CLI host. The CLI
+checks the router's running configuration over TCP and warns that package
+checks were skipped. Run `arca check upgrade` again on the router using
+its Unix socket to check the installed file types, binary execute bits
+and configuration and state directories.
+
 ```bash
 umask 077
 mkdir -p "$HOME/arca-backups"

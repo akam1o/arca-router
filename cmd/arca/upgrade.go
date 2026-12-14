@@ -22,14 +22,17 @@ func upgradePreflightLines(ctx context.Context, client showClient) ([]string, er
 
 type upgradePreflightOptions struct {
 	BackupPath string
+	Remote     bool
 }
 
-func parseUpgradePreflightOptions(args []string) (upgradePreflightOptions, error) {
+func parseUpgradePreflightOptions(flags *cliFlags, args []string) (upgradePreflightOptions, error) {
+	options := upgradePreflightOptions{Remote: flags != nil && strings.TrimSpace(flags.grpcAddress) != ""}
 	if len(args) == 1 && args[0] == "upgrade" {
-		return upgradePreflightOptions{}, nil
+		return options, nil
 	}
 	if len(args) == 3 && args[0] == "upgrade" && args[1] == "backup" {
-		return upgradePreflightOptions{BackupPath: args[2]}, nil
+		options.BackupPath = args[2]
+		return options, nil
 	}
 	return upgradePreflightOptions{}, errors.New(checkUpgradeUsage)
 }
@@ -118,9 +121,14 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 	if options.BackupPath != "" {
 		lines, warnings = appendUpgradeBackupPathCheck(lines, warnings, options.BackupPath)
 	}
-	packageLines, packageWarnings := upgradePackagePreflightLines()
-	lines = append(lines, packageLines...)
-	warnings += packageWarnings
+	if options.Remote {
+		lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+			"package preflight skipped over TCP; run 'arca check upgrade' via the router's local Unix socket")
+	} else {
+		packageLines, packageWarnings := upgradePackagePreflightLines()
+		lines = append(lines, packageLines...)
+		warnings += packageWarnings
+	}
 	lines = append(lines, upgradeReleaseReadinessLines()...)
 	lines = append(lines, upgradeRollbackGuidanceLines()...)
 
@@ -159,6 +167,8 @@ func coreUpgradeRequirements(cfg *model.RouterConfig) []string {
 type upgradePackageCheck struct {
 	Path        string
 	Description string
+	Directory   bool
+	Executable  bool
 }
 
 func upgradePackagePreflightLines() ([]string, int) {
@@ -167,11 +177,11 @@ func upgradePackagePreflightLines() ([]string, int) {
 
 func upgradePackagePreflightLinesWithRoot(root string) ([]string, int) {
 	checks := []upgradePackageCheck{
-		{Path: "/usr/sbin/arca-routerd", Description: "daemon binary"},
-		{Path: "/usr/bin/arca", Description: "CLI binary"},
+		{Path: "/usr/sbin/arca-routerd", Description: "daemon binary", Executable: true},
+		{Path: "/usr/bin/arca", Description: "CLI binary", Executable: true},
 		{Path: "/usr/lib/systemd/system/arca-routerd.service", Description: "systemd unit"},
-		{Path: "/etc/arca-router", Description: "configuration directory"},
-		{Path: "/var/lib/arca-router", Description: "state directory"},
+		{Path: "/etc/arca-router", Description: "configuration directory", Directory: true},
+		{Path: "/var/lib/arca-router", Description: "state directory", Directory: true},
 	}
 
 	lines := []string{"  package preflight:"}
@@ -188,8 +198,16 @@ func upgradePackagePreflightLinesWithRoot(root string) ([]string, int) {
 			continue
 		}
 		kind := "file"
-		if info.IsDir() {
+		if check.Directory {
 			kind = "directory"
+		}
+		if (check.Directory && !info.IsDir()) || (!check.Directory && !info.Mode().IsRegular()) {
+			lines, warnings = appendUpgradePreflightWarning(lines, warnings, fmt.Sprintf("%s at %s must be a %s", check.Description, check.Path, kind))
+			continue
+		}
+		if check.Executable && info.Mode().Perm()&0111 == 0 {
+			lines, warnings = appendUpgradePreflightWarning(lines, warnings, fmt.Sprintf("%s has no execute bits at %s", check.Description, check.Path))
+			continue
 		}
 		lines = append(lines, fmt.Sprintf("    %s: %s present", check.Description, kind))
 	}

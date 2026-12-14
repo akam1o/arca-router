@@ -340,7 +340,7 @@ func (sh *interactiveShell) releaseConfigurationLock(ctx context.Context) error 
 }
 
 func (sh *interactiveShell) cmdCheck(ctx context.Context, args []string) error {
-	options, err := parseUpgradePreflightOptions(args)
+	options, err := parseUpgradePreflightOptions(sh.flags, args)
 	if err != nil {
 		return err
 	}

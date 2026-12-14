@@ -1281,6 +1281,43 @@ func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	}
 }
 
+func TestRemoteUpgradePreflightSkipsLocalPackagePaths(t *testing.T) {
+	backup := filepath.Join(t.TempDir(), "before.conf")
+	options, err := parseUpgradePreflightOptions(&cliFlags{grpcAddress: "router:443"}, []string{"upgrade", "backup", backup})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, err := upgradePreflightLinesWithOptions(context.Background(), &fakeInteractiveClient{runningText: "set system host-name remote\n"}, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(lines, "\n")
+	if !strings.Contains(got, "package preflight skipped over TCP") || strings.Contains(got, "package preflight:") ||
+		!strings.Contains(got, backup) || !strings.Contains(got, "running validation: ok") {
+		t.Fatal(got)
+	}
+}
+
+func TestUpgradePackagePreflightRejectsWrongPathTypes(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"usr/sbin", "usr/bin/arca", "usr/lib/systemd/system/arca-routerd.service", "etc", "var/lib/arca-router"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"usr/sbin/arca-routerd", "etc/arca-router"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("bad"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lines, warnings := upgradePackagePreflightLinesWithRoot(root)
+	got := strings.Join(lines, "\n")
+	if warnings != 4 || !strings.Contains(got, "daemon binary has no execute bits") ||
+		strings.Count(got, "must be a file") != 2 || !strings.Contains(got, "must be a directory") {
+		t.Fatal(got)
+	}
+}
+
 func TestUpgradePackagePreflightSkipsSourceCheckout(t *testing.T) {
 	lines, warnings := upgradePackagePreflightLinesWithRoot(t.TempDir())
 	got := strings.Join(lines, "\n")
@@ -1496,7 +1533,7 @@ func TestCmdCheckUpgradeRequiresOperationalMode(t *testing.T) {
 }
 
 func TestOneShotCheckUpgradeRejectsInvalidUsage(t *testing.T) {
-	code := oneShotCheck(context.Background(), &fakeInteractiveClient{}, []string{"configuration"})
+	code := oneShotCheck(context.Background(), &fakeInteractiveClient{}, nil, []string{"configuration"})
 	if code != ExitUsageError {
 		t.Fatalf("oneShotCheck(configuration) = %d, want %d", code, ExitUsageError)
 	}
