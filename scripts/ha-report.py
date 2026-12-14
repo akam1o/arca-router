@@ -69,8 +69,15 @@ def check_metrics(record, phase, node):
         "arca_router_config_version": status["version"],
     }
     # During the outage the watch can advance between the two HTTP reads.
-    if phase == "rejoin":
+    if phase in ("rejoin", "no-quorum"):
         required["arca_router_config_sync_running_revision"] = status["revision"]
+    if phase == "no-quorum":
+        required.update(
+            arca_router_config_sync_etcd_healthy=0,
+            arca_router_config_sync_error=1,
+            arca_router_ha_converged=0,
+            arca_router_ha_convergence_issues=1,
+        )
     seen = set()
     for line in record["metrics"].splitlines():
         key, _, value = line.partition(" ")
@@ -308,8 +315,9 @@ def quorum_report(directory, package_dir):
             ]
             if not matches:
                 raise ValueError(f"{phase}: missing node {node} status evidence")
-            if phase != "no-quorum":
-                check_metrics(matches[-1], "rejoin", node)
+            check_metrics(
+                matches[-1], "no-quorum" if phase == "no-quorum" else "rejoin", node
+            )
     result["verified_package_binaries"] = True
     return result
 

@@ -253,7 +253,18 @@ def replay(evidence):
         roles = active
         if any(s["version"] != version for s in states):
             raise ValueError(f"{phase}: unexpected configuration version")
-        if phase != "no-quorum":
+        if phase == "no-quorum":
+            if any(
+                s["sync"] is not False
+                or s["ha"]["converged"] is not False
+                or s["revision"] != revision
+                or s["ha"].get("issues") != ["etcd config synchronizer is unhealthy"]
+                for s in states
+            ):
+                raise ValueError(
+                    "no-quorum: expected stalled sync at the last known revision"
+                )
+        else:
             if not all(s["sync"] and s["ha"]["converged"] for s in states):
                 raise ValueError(f"{phase}: routers not synchronized")
             current = states[0]["revision"]
