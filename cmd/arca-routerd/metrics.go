@@ -658,6 +658,7 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetricBool(&b, "arca_router_vpp_lcp_reconcile_error", metrics.VPPLCPReconcileError != "")
 	writeMetricValue(&b, "arca_router_vpp_lcp_last_reconcile_timestamp_seconds", unixTimestampSeconds(metrics.VPPLCPReconcileLastRun))
 	writeRouteSocketMetrics(&b, s.netlink.snapshot())
+	writeRouteWatchMetrics(&b, s.netlink.routes())
 
 	writeMetricHelp(&b, "arca_router_class_of_service_configured", "Whether class-of-service is configured in the running configuration.")
 	writeMetricType(&b, "arca_router_class_of_service_configured", "gauge")

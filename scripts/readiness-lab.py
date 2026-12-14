@@ -1419,6 +1419,62 @@ def route_monitor(root, evidence, stage):
     return values
 
 
+def check_route_watch(root, evidence):
+    target = "10.42.2.99"
+    label = f'destination="{target}"'
+    prefix = "arca_router_route_watch_"
+
+    def observe(stage, state, vpp):
+        deadline = time.monotonic() + 22
+        while True:
+            text = run(root / "usr/bin/arca", "show", "lcp")
+            if (
+                f"Route watch {target}: {state} (zebra=10.42.2.0/24 linux=10.42.2.0/24 vpp={vpp})"
+                in text
+            ):
+                break
+            if time.monotonic() > deadline:
+                raise ValueError(f"{stage}: unexpected CLI status: {text}")
+            time.sleep(0.25)
+        with urllib.request.urlopen(
+            "http://127.0.0.1:9090/metrics", timeout=5
+        ) as reply:
+            metrics = reply.read().decode()
+        (evidence / f"watch-{stage}.lcp").write_text(text + "\n")
+        (evidence / f"watch-{stage}.metrics").write_text(metrics)
+        values = dict(
+            line.split() for line in metrics.splitlines() if line.startswith(prefix)
+        )
+        assert values[f'{prefix}state{{{label},state="{state}"}}'] == "1"
+        return [
+            int(values[f"{prefix}{event}_timestamp_seconds{{{label}}}"])
+            for event in ("last_mismatch", "last_recovery")
+        ]
+
+    assert observe("before", "ok", "10.42.2.0/24") == [0, 0]
+    start = int(time.time())
+    route = f"{target}/32 via 10.42.2.2 host-link2"
+    cli(f"ip route add {route}")
+    try:
+        detected, recovery = observe("fault", "mismatch", f"{target}/32")
+        assert start <= detected <= time.time() and not recovery
+    finally:
+        removed = int(time.time())
+        cli(f"ip route del {route}")
+    previous, recovered = observe("after", "ok", "10.42.2.0/24")
+    assert previous == detected and removed <= recovered <= time.time()
+    print(
+        json.dumps(
+            {
+                "watch_start": start,
+                "mismatch": detected,
+                "removed": removed,
+                "recovered": recovered,
+            }
+        )
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("package", type=Path)
@@ -1441,6 +1497,7 @@ def main():
     )
     parser.add_argument("--dynamic-arp", action="store_true")
     parser.add_argument("--check-route-monitor", action="store_true")
+    parser.add_argument("--check-route-watch", action="store_true")
     parser.add_argument(
         "--sample-netlink",
         action="store_true",
@@ -1484,6 +1541,8 @@ def main():
         parser.error("--sample-netlink requires --netlink-buffer")
     if args.check_route_monitor and not args.sample_netlink:
         parser.error("--check-route-monitor requires --sample-netlink")
+    if args.check_route_watch and not args.evidence_dir:
+        parser.error("--check-route-watch requires --evidence-dir")
     if args.netlink_batch_size and not args.netlink_buffer:
         parser.error("--netlink-batch-size requires --netlink-buffer")
     if args.netlink_batch_delay_ms and not args.netlink_buffer:
@@ -1511,7 +1570,8 @@ def main():
             shutil.copyfile("vpp.conf", evidence / "route-startup.conf")
     token = prepare()
     try:
-        daemon = start_router(root)
+        extra = ["--route-watch=10.42.2.99"] if args.check_route_watch else []
+        daemon = start_router(root, *extra)
         print(run(root / "usr/bin/arca", "version"))
         print(cli("show interface address"))
         if not args.dynamic_arp:
@@ -1536,6 +1596,8 @@ def main():
             )
         )
         exercise(root, token)
+        if args.check_route_watch:
+            check_route_watch(root, evidence)
         if args.throughput:
             throughput(nodes, prefix)
         if args.routes:

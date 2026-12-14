@@ -43,22 +43,35 @@ type ForwardingPath struct {
 // LookupForwarding returns the longest matching VPP FIB entry. Report every
 // candidate; an address pair alone cannot determine a transport flow's hash.
 func (c *govppClient) LookupForwarding(ctx context.Context, table uint32, dst netip.Addr) (ForwardingRoute, error) {
-	var out ForwardingRoute
+	prefix, paths, err := c.lookupFIB(ctx, table, dst)
+	if err != nil {
+		return ForwardingRoute{}, err
+	}
+	out := ForwardingRoute{Prefix: prefix}
+	out.Paths, err = c.forwardingPaths(ctx, dst, paths)
+	return out, err
+}
+
+// LookupPrefix avoids interface and neighbor dumps for periodic comparisons.
+func (c *govppClient) LookupPrefix(ctx context.Context, dst netip.Addr) (netip.Prefix, error) {
+	prefix, _, err := c.lookupFIB(ctx, 0, dst)
+	return prefix, err
+}
+
+func (c *govppClient) lookupFIB(ctx context.Context, table uint32, dst netip.Addr) (netip.Prefix, []fib_types.FibPath, error) {
 	if c.conn == nil || !dst.IsValid() || dst.Is4In6() || dst.Zone() != "" {
-		return out, fmt.Errorf("forwarding lookup requires a VPP connection and a native IP address")
+		return netip.Prefix{}, nil, fmt.Errorf("forwarding lookup requires a VPP connection and a native IP address")
 	}
 	prefix := ip_types.Prefix{Address: ip_types.NewAddress(dst.AsSlice()), Len: uint8(dst.BitLen())}
 	reply, err := ip.NewServiceClient(c.conn).IPRouteLookup(ctx, &ip.IPRouteLookup{TableID: table, Prefix: prefix})
 	if err != nil {
-		return out, fmt.Errorf("lookup %s in table %d: %w", dst, table, err)
+		return netip.Prefix{}, nil, fmt.Errorf("lookup %s in table %d: %w", dst, table, err)
 	}
-	out.Prefix, err = netip.ParsePrefix(reply.Route.Prefix.String())
-	out.Prefix = out.Prefix.Masked()
-	if err != nil || reply.Route.TableID != table || !out.Prefix.Contains(dst) {
-		return out, fmt.Errorf("unexpected VPP route for %s in table %d", dst, table)
+	match, err := netip.ParsePrefix(reply.Route.Prefix.String())
+	if err != nil || reply.Route.TableID != table || !match.Contains(dst) {
+		return netip.Prefix{}, nil, fmt.Errorf("unexpected VPP route for %s in table %d", dst, table)
 	}
-	out.Paths, err = c.forwardingPaths(ctx, dst, reply.Route.Paths)
-	return out, err
+	return match.Masked(), reply.Route.Paths, nil
 }
 
 // LookupSegmentLabel resolves a non-bottom-of-stack SR-MPLS adjacency.

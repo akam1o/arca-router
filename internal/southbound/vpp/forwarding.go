@@ -10,6 +10,18 @@ import (
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
+func (p *VPPPlugin) LookupPrefix(ctx context.Context, dst netip.Addr) (netip.Prefix, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	reader, ok := p.client.(interface {
+		LookupPrefix(context.Context, netip.Addr) (netip.Prefix, error)
+	})
+	if !ok {
+		return netip.Prefix{}, fmt.Errorf("VPP prefix lookup unavailable")
+	}
+	return reader.LookupPrefix(ctx, dst)
+}
+
 func (p *VPPPlugin) RouteNetlinkSocket(ctx context.Context) (pkgvpp.RouteSocket, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()

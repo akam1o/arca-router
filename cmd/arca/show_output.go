@@ -385,6 +385,18 @@ func printLCPReconciliation(info *grpcclient.LCPReconciliationInfo) {
 			}
 		}
 	}
+	for _, watch := range info.RouteWatches {
+		fmt.Printf("Route watch %s: %s (zebra=%s linux=%s vpp=%s)\n",
+			watch.Destination, watch.State, watch.ZebraPrefix, watch.KernelPrefix, watch.VppPrefix)
+		for _, event := range []struct {
+			name string
+			when int64
+		}{{"Checked", watch.CheckedUnix}, {"Mismatch", watch.LastMismatchUnix}, {"Recovered", watch.LastRecoveryUnix}} {
+			if event.when > 0 {
+				fmt.Printf("  %-16s %s\n", event.name, formatOptionalTime(time.Unix(event.when, 0)))
+			}
+		}
+	}
 	if info.LastError != "" {
 		fmt.Printf("%-18s %s\n", "Last error", info.LastError)
 	}

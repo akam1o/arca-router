@@ -499,6 +499,28 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 
 The readiness checks differ: after `SIGKILL` of arca-routerd, read the previously committed setting; after restarting FRR, find the connected prefix in zebra; after restarting VPP, find the replayed egress address. The lab recreates the two tagged AF_PACKET ports for VPP, while the daemon restores the IP configuration. The test uses directly connected networks. The maximum reply gap includes probe spacing and scheduling delay; it is not a routing-protocol convergence guarantee.
 
+### Compare live route prefixes
+
+Start `arca-routerd` with `--route-watch=192.0.2.5,2001:db8::5` (replace
+these with up to eight distinct unicast destinations with expected routes).
+The optional check compares the selected zebra prefix, Linux `ip route get
+fibmatch` in the main table and VPP table 0 every five seconds. Each
+destination has a one-second budget. This does not compare next hops,
+VRFs or reachability. An absent or unreadable match is `unavailable`.
+
+`arca show lcp` reports `pending` on the first difference and `mismatch`
+on the second consecutive difference, retaining the first sample time.
+Only a successful three-way match records recovery. In Prometheus use
+`arca_router_route_watch_state{state="mismatch"} == 1` and check
+`state="unavailable"` separately. The `arca_router_route_watch_` gauges
+`checked_timestamp_seconds`, `last_mismatch_timestamp_seconds` and
+`last_recovery_timestamp_seconds` use Unix seconds (zero means never
+since daemon start). These samples are independent of Netlink counters.
+
+To exercise detection and recovery, run the isolated readiness lab with
+`--check-route-watch --evidence-dir "$lab/watch-01"`. It inserts and
+removes a more specific VPP-only route and saves CLI and metrics snapshots.
+
 ### Test static route scale
 
 Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a batch of IPv4 host routes through a single next hop. The lab compares all prefixes in zebra, Linux and VPP, then probes the first, middle and last addresses before and after withdrawal. `converged_ms` includes the commit and table reads.

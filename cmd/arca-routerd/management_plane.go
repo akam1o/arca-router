@@ -125,6 +125,9 @@ func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *da
 		monitorCtx, cancel := context.WithCancel(ctx)
 		plane.stopMonitor = cancel
 		go monitor.run(monitorCtx, runtime.vppPlugin)
+		if len(f.routeWatch) > 0 {
+			go monitor.watchRoutes(monitorCtx, f.routeWatch, runtime.vppPlugin)
+		}
 	}
 	go plane.runReconcileLoop(ctx)
 	return plane, nil

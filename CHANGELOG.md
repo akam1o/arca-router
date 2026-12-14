@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Route diagnostics**: optional `arca-routerd --route-watch` compares selected destination prefixes across zebra, Linux and VPP, with incident and recovery times in `arca show lcp`, gRPC and Prometheus.
+
 - **Multi-endpoint etcd**: check each configured endpoint with a linearizable count-only read of the running key at startup and every two seconds. When at least one succeeds, use the responsive endpoints for subsequent operations. Keep probing excluded members for recovery. This does not replay failed commits. See the [partition lab](docs/operations/maintenance.md#test-etcd-partitions-with-bidirectional-traffic).
 
 - **Debian packaging**: before VPP starts, the systemd drop-in raises the host `net.core.rmem_max` ceiling to 4 MiB if lower. It preserves higher limits and does not restart VPP during installation. See [sizing and opt-out](docs/vpp-setup-debian.md#netlink-buffer-sizing).

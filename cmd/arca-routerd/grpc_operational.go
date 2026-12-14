@@ -27,6 +27,7 @@ func (s *grpcLCPReconciliationSource) LCPReconciliationInfo() nbgrpc.LCPReconcil
 	status := s.source.LCPReconciliationStatus()
 	return nbgrpc.LCPReconciliationInfo{
 		Netlink:         s.netlink.snapshot(),
+		RouteWatches:    s.netlink.routes(),
 		LastRun:         status.LastRun,
 		PairCount:       status.PairCount,
 		Inconsistencies: append([]string(nil), status.Inconsistencies...),

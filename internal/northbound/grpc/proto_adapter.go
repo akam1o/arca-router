@@ -606,6 +606,7 @@ func (a *stateServiceAdapter) GetLCPReconciliation(ctx context.Context, _ *apiv1
 	}
 	resp := &apiv1.GetLCPReconciliationResponse{
 		Netlink:         info.Netlink,
+		RouteWatches:    info.RouteWatches,
 		PairCount:       uint32(info.PairCount),
 		Inconsistencies: append([]string(nil), info.Inconsistencies...),
 		LastError:       info.LastError,

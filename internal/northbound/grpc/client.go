@@ -560,6 +560,7 @@ func (c *Client) GetLCPReconciliation(ctx context.Context) (*LCPReconciliationIn
 	}
 	info := &LCPReconciliationInfo{
 		Netlink:         resp.GetNetlink(),
+		RouteWatches:    resp.GetRouteWatches(),
 		PairCount:       int(resp.GetPairCount()),
 		Inconsistencies: append([]string(nil), resp.GetInconsistencies()...),
 		LastError:       resp.GetLastError(),
@@ -1092,6 +1093,7 @@ type InterfaceTxQueueInfo struct {
 // LCPReconciliationInfo represents VPP LCP cache reconciliation state.
 type LCPReconciliationInfo struct {
 	Netlink         *apiv1.RouteNetlinkStatus
+	RouteWatches    []*apiv1.RouteWatchStatus
 	LastRun         time.Time
 	PairCount       int
 	Inconsistencies []string
