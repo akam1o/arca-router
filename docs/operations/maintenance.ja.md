@@ -149,8 +149,10 @@ EL10 と同じ systemd journal 経由の記録方式で再試験した結果、�
 試験ごとにコンソールを保存し、パッケージに合わせて `debian12`、`debian13` のいずれかを指定します。
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online
+python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online --require-netlink
 ```
+
+`--require-netlink` は疎通測定と復元の終了後に使い捨てゲストで行う VPP 再起動 2 回の記録を検証します。候補を再導入し、再起動ごとに LCP ペアを作成して経路ソケットの実効値を測ります。上限 212,992 バイトは 4 MiB に上がり、8 MiB の上限は維持され、どちらも実効 8 MiB 以上になることを要求します。旧記録ではこの指定を省きます。
 
 `--require-online` はスキーマ 2、保存時のコミット ID と更新前の短縮 ID の一致、更新前と復元後の SHA256 の一致を必須とします。デーモン停止中にコピーした旧記録ではこの指定を省きます。その場合 `online_snapshot_sha256: null` と表示します。
 

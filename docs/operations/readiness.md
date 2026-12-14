@@ -102,6 +102,22 @@ passed verification at 5,469 ms, with both CE neighbors still pinned.
 Debian 13 and AlmaLinux logged no Netlink socket error. All three platforms retained
 the two history entries and cleared one lock and one candidate at startup.
 
+## Debian package and VPP restart checks on `c84d7bf`
+
+Both disposable KVM guests upgraded from the published v0.20.0 packages
+(`d4392ac`) and restored them with their verified SQLite snapshots. Each
+received 1,500/1,500 replies. Maximum gaps were 722.52 ms on Debian 12
+and 37.58 ms on Debian 13. After this window, reinstalling the candidate
+and starting VPP with a new LCP pair gave the same results on both OSes:
+212,992 → 4,194,304 ceiling → 8,388,608 effective bytes, and
+8,388,608 → 8,388,608 ceiling → 16,777,216 effective bytes.
+These are service restarts, not full guest reboots.
+
+| Target | Development DEB SHA256 |
+| --- | --- |
+| Debian 12 | `95a7d5bc44d851d8938a8750ae74c008a8a6e7591994424836ecc59b877fc273` |
+| Debian 13 | `34a09f51e2a0d8e442a132565eae34b33d9950b6d88ae4f8c73ba6c8e3e28578` |
+
 ## Debian 12 forwarding during route changes
 
 **Raise the receive ceiling before starting VPP.** In the 2026-12-15

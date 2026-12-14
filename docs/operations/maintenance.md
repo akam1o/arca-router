@@ -217,8 +217,15 @@ Save the console output; the wrapper deletes the overlay on exit.
 Check one saved console log per run. Choose `debian12` or `debian13` to match the package release suffix:
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online
+python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online --require-netlink
 ```
+
+`--require-netlink` verifies two VPP restarts in the disposable guest
+after the traffic and rollback checks. The guest reinstalls the candidate,
+creates an LCP pair and checks the route socket itself. A 212,992-byte
+ceiling must rise to 4 MiB, an 8 MiB ceiling must remain unchanged, and
+the effective receive buffer must be at least 8 MiB in both cases.
+Omit this switch for historical captures.
 
 `--require-online` requires schema 2, a snapshot commit ID matching the
 short ID of the pre-upgrade commit, and matching SHA256 records before

@@ -224,6 +224,15 @@ for initial in 212992 8388608; do
     sysctl -qw net.core.rmem_max="$initial"
     systemctl restart vpp
     for i in {1..50}; do
+        if vppctl show version; then break; fi
+        sleep 0.2
+    done
+    # linux-nl subscribes when the first LCP pair appears. The original
+    # AF_PACKET interfaces and taps disappear with the previous VPP.
+    vppctl create host-interface name link1
+    vppctl set interface state host-link1 up
+    vppctl lcp create host-link1 host-if arca-lab0
+    for i in {1..50}; do
         if vppctl show file | grep -q 'linux-cp netlink route socket'; then break; fi
         sleep 0.2
     done
