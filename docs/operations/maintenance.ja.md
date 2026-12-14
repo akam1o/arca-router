@@ -89,6 +89,8 @@ Go の指標を公開するビルドでは、RSS と `arca_routerd_go_heap_live_
 
 VPP の Linux Netlink プラグインを有効にし、TCP 試験用に iperf3 を導入します。`--throughput` では単一 TCP ストリームで片方向ずつ 10 秒間測定します。`--restarts` では各サービスを個別に再起動し、連続する ICMP 応答間の最大間隔を記録します。
 
+`arca-routerd` の強制終了前に NETCONF で候補設定をロックし、ホスト名の変更を未コミットのまま保持します。SQLite に読み取り専用で接続し、ロックと変更が同じセッションに属することを確認します。再起動後はロックと候補設定の消去、`startup_cleanup` の成功監査記録、稼働設定とコミット履歴の一致、ロールバック用アーカイブの妥当性を確認します。すべての再起動後に新規コミットも実行します。
+
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/readiness-lab.py "$lab/new" --throughput --restarts

@@ -11,12 +11,13 @@ import re
 import secrets
 import shutil
 import signal
+import sqlite3
 import statistics
 import subprocess as sp
 import sys
 import time
 import urllib.request
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from itertools import pairwise
 from pathlib import Path
 
@@ -219,34 +220,39 @@ def start_router(root, *extra):
     return proc
 
 
-def netconf():
+def netconf_request(*operations):
     base = "urn:ietf:params:xml:ns:netconf:base:1.0"
     data = f'<hello xmlns="{base}"><capabilities><capability>urn:ietf:params:netconf:base:1.0</capability></capabilities></hello>]]>]]>'
-    for i, body in enumerate(
-        ("<get-config><source><running/></source></get-config>", "<close-session/>"), 1
-    ):
+    for i, body in enumerate(operations, 1):
         data += f'<rpc xmlns="{base}" message-id="{i}">{body}</rpc>]]>]]>'
+    return [
+        "ssh",
+        "-F",
+        "/dev/null",
+        "-i",
+        "client",
+        "-p",
+        "1830",
+        "-o",
+        "IdentitiesOnly=yes",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "UserKnownHostsFile=/run/lab/known_hosts",
+        "-s",
+        "lab@127.0.0.1",
+        "netconf",
+    ], data
+
+
+def netconf():
+    command, data = netconf_request(
+        "<get-config><source><running/></source></get-config>", "<close-session/>"
+    )
     result = sp.run(
-        [
-            "ssh",
-            "-F",
-            "/dev/null",
-            "-i",
-            "client",
-            "-p",
-            "1830",
-            "-o",
-            "IdentitiesOnly=yes",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "StrictHostKeyChecking=accept-new",
-            "-o",
-            "UserKnownHostsFile=/run/lab/known_hosts",
-            "-s",
-            "lab@127.0.0.1",
-            "netconf",
-        ],
+        command,
         check=False,
         input=data,
         text=True,
@@ -510,14 +516,65 @@ def interruption(node, name):
         assert gap <= 5, "VPP reply gap exceeded five seconds"
 
 
+def durable_state(db):
+    running = db.execute(
+        "SELECT commit_id, config_text FROM running_config WHERE is_current=1"
+    ).fetchall()
+    history = db.execute("SELECT * FROM commit_history ORDER BY commit_id").fetchall()
+    assert len(running) == 1 and "survive-restart" in running[0][1] and history
+    return running, history
+
+
+@contextmanager
+def pending_candidate():
+    command, data = netconf_request(
+        "<lock><target><candidate/></target></lock>",
+        "<edit-config><target><candidate/></target><config>"
+        "<system><host-name>uncommitted</host-name></system></config></edit-config>",
+    )
+    # Keep stdin open until SIGKILL so normal session cleanup cannot run.
+    with sp.Popen(command, stdin=sp.PIPE, stdout=sp.PIPE, text=True) as client:
+        try:
+            client.stdin.write(data)
+            client.stdin.flush()
+            with closing(sqlite3.connect("file:router.db?mode=ro", uri=True)) as db:
+                wait(
+                    lambda: db.execute(
+                        "SELECT 1 FROM config_locks JOIN candidate_configs USING(session_id) "
+                        "WHERE target='candidate' AND config_text LIKE '%uncommitted%'"
+                    ).fetchone(),
+                    "locked NETCONF candidate",
+                    client,
+                )
+                before = durable_state(db)
+            yield
+            client.wait(timeout=5)
+        finally:
+            if client.poll() is None:
+                client.kill()
+    with closing(sqlite3.connect("file:router.db?mode=ro", uri=True)) as db:
+        assert not db.execute("SELECT 1 FROM config_locks").fetchone()
+        assert not db.execute("SELECT 1 FROM candidate_configs").fetchone()
+        assert durable_state(db) == before
+        assert db.execute(
+            "SELECT 1 FROM audit_log WHERE action='startup_cleanup' AND result='success'"
+        ).fetchone()
+    print(
+        "PASS NETCONF candidate cleanup and unchanged running configuration and history"
+    )
+
+
 def restarts(root, token, node, daemon, frr, vpp):
     commit(token, "survive-restart")
-    with interruption(node, "routerd"):
+    with pending_candidate(), interruption(node, "routerd"):
         daemon.kill()
         daemon.wait(timeout=5)
         daemon = start_router(root)
         assert "survive-restart" in run(root / "usr/bin/arca", "show", "configuration")
     exercise(root, token)
+    assert "rollback archive validation: ok" in run(
+        root / "usr/bin/arca", "check", "upgrade"
+    )
     with interruption(node, "frr"):
         for proc in reversed(frr):
             proc.terminate()

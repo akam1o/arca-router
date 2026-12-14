@@ -105,6 +105,13 @@ interval. These are lab acceptance limits, not service-level guarantees.
 
 Enable the VPP Linux Netlink plugin and install iperf3 for the TCP test. Use `--throughput` for two sequential ten-second single-stream tests, one per direction. `--restarts` measures the longest gap between consecutive ICMP replies during each independent restart.
 
+Before killing `arca-routerd`, the lab holds a NETCONF candidate lock and
+edits the hostname without committing. A read-only SQLite connection checks
+that the lock and edit belong to the same session. After restart, the test
+requires an empty lock and candidate store, a successful `startup_cleanup`
+audit record, unchanged running configuration and commit history, and a
+valid rollback archive. It also commits a fresh change after all restarts.
+
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/readiness-lab.py "$lab/new" --throughput --restarts
