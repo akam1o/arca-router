@@ -76,16 +76,16 @@ vet: ## Run go vet
 check: fmt vet test ## Run all checks (fmt, vet, test)
 	@echo "All checks passed"
 
-release-check: package-lint script-lint netconf-client-lint ## Run local v0.10 release readiness checks
-	@echo "Running v0.10 release readiness checks..."
+release-check: package-lint script-lint netconf-client-lint ## Run local release readiness checks
+	@echo "Running release readiness checks..."
 	go test ./...
 	go vet ./...
 	git diff --check
-	@echo "v0.10 release readiness checks passed"
+	@echo "Release readiness checks passed"
 
 release-evidence-check: release-check netconf-evidence-verify netconf-standard-xpath-evidence-verify ## Verify local release evidence before sign-off
-	@echo "Local v0.10 release evidence checks passed"
-	@echo "Attach artifacts from $(NETCONF_EVIDENCE_DIR) to sign-off; v0.10 PR release does not require RC packages, and host/lab-only evidence can be recorded as accepted warnings or deferred gates."
+	@echo "Local release evidence checks passed"
+	@echo "Attach artifacts from $(NETCONF_EVIDENCE_DIR) to sign-off. After publication, run scripts/verify-release.py TAG --pr NUMBER."
 
 clean: ## Clean build artifacts
 	@echo "Cleaning..."

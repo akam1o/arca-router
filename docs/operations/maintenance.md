@@ -78,6 +78,21 @@ commit comment "Restore known good configuration" and-quit
 3. Restart VPP and arca-routerd. Compare `arca show lcp`, `arca show routes`, neighbor state and end-to-end connectivity with the baseline.
 4. If package compatibility blocks startup, restore the previous matched package set and settings. Check datastore schema compatibility before starting an older daemon. A configuration rollback alone cannot change the VPP API version.
 
+## Verify published packages
+
+From the repository checkout with Python 3.11+, Git and authenticated `gh`:
+
+```bash
+git fetch origin tag v0.20.0
+python3 scripts/verify-release.py v0.20.0 --pr 28
+```
+
+Use the stable tag and its merged PR number. The verifier checks the
+annotated tag, merge commit and publication status. It downloads the five
+packages and manifest temporarily, checks GitHub's sizes and digests and
+requires five matching SHA256 entries. Keep the output for the maintenance
+record. Verify the copy you install against the same hash.
+
 ## Test Debian package scripts and systemd
 
 Use a Linux host with KVM access, `qemu-system-x86_64`, `qemu-img` and

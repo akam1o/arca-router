@@ -64,6 +64,17 @@ commit comment "Restore known good configuration" and-quit
 3. VPP と arca-routerd を再起動し、`arca show lcp`、`arca show routes`、隣接状態、端点間の疎通を更新前と比較します。
 4. 互換性の問題で起動できない場合は、旧パッケージ一式と対応する設定に戻します。旧デーモン起動前に保存データのスキーマ互換性を確認します。設定の復元だけでは VPP API のバージョンは戻りません。
 
+## 公開済みパッケージを検証する
+
+Python 3.11 以上、Git、認証済みの `gh` を使い、リポジトリ内で実行します。
+
+```bash
+git fetch origin tag v0.20.0
+python3 scripts/verify-release.py v0.20.0 --pr 28
+```
+
+対象の正式版タグとマージ済み PR 番号を指定します。注釈付きタグ、マージコミット、正式公開状態を確認し、5 パッケージと `SHA256SUMS` を一時ディレクトリにダウンロードします。GitHub が記録したサイズ・ダイジェストと照合し、さらに全 5 件の SHA256 が一覧と一致することを確認します。出力を作業記録に保存し、実際に導入するファイルも同じハッシュと照合してください。
+
 ## Debian のパッケージスクリプトと systemd を検証する
 
 KVM を利用できる Linux ホストに `qemu-system-x86_64`、`qemu-img`、`genisoimage` を用意します。Debian 13 の **generic** クラウドイメージとパッケージを検証し、各パターンが 1 ファイルだけに一致するディレクトリを指定します。
