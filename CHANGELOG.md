@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **IPv4 VRRP on AF_PACKET**: register the virtual MAC in VPP and mirror ARP requests for the virtual IP to the LCP parent. Before upgrading, run the target CLI's `arca check upgrade` and review [the host settings](docs/configuration/routing.md#vrrp) on both routers. An incompatible `arp_ignore` setting prevents applying the group.
+- **NETCONF**: return a successful SSH exit status after `close-session` without disconnecting other channels. Avoid rehashing disabled passwords for unchanged key-only users on unrelated commits.
+- **Monitoring**: expose live Go heap bytes, completed collections and goroutine count in [Prometheus](docs/observability.md#prometheus).
+- **Validation**: added [upgrade, recovery, resource and HA tests](docs/operations/maintenance.md)
+  and [dual-stack IRB isolation and recovery checks](docs/vxlan-lab.md#overlapping-vrfs-during-a-daemon-crash).
+
 ## v0.20.0 - Path Diagnostics and Optimization (current)
 
 - **Path measurements**: `monitor twamp` measures RTT, jitter and loss from the CLI host to a provisioned TWAMP Light reflector. Compare two paths with three consecutive wins and a 30-second hold-down. Recommendations do not change forwarding.

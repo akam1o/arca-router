@@ -170,3 +170,10 @@ The bridge suppresses unknown unicast flooding towards the routers so the
 standby cannot receive flooded frames before it advertises the virtual MAC.
 Both ports accept that MAC in VPP; the test relies on switch MAC learning.
 It does not cover an etcd quorum failure, network partition or return traffic.
+
+On AlmaLinux 10.3 with FRR 10.6.1, VPP 26.10 and etcd 3.4.23, the
+`0b65851` daemon restored forwarding in 2,812 ms. With ten minutes each
+for the outage and rejoin, 24,067 probes arrived and 55 were missing.
+Both nodes reported revision 14, configuration version 3, healthy sync and
+two consistent LCP pairs after rejoin. Both removed the virtual MAC and
+ARP filters. This run predates the separate `status_ms` measurement.

@@ -578,6 +578,25 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
   requires a driver implementation. The presence of `tm_sys` API messages
   alone does not establish device support.
 
+## Development upgrade evidence
+
+The development build retains SQLite schema 2 and the VPP 26.10 API.
+The [maintenance lab](operations/maintenance.md) switched from extracted
+v0.20.0 binaries on Debian 12, Debian 13 and AlmaLinux 10 and restored the
+original binaries and database under traffic. Use a matching database
+backup for rollback. These runs do not exercise package scripts, systemd
+or an in-place downgrade of the modified database.
+
+For IPv4 VRRP on AF_PACKET, review the [host prerequisites](configuration/routing.md#vrrp)
+before switching either peer. The daemon checks the effective LCP parent
+`arp_ignore` setting when applying the group. The operator remains
+responsible for persistent sysctls and reverse-path filtering on the macvlan.
+
+The [managed IRB lab](vxlan-lab.md)
+tests a cold FRR and VPP upgrade with overlapping dual-stack tenants.
+The results cover the listed builds and topologies only. The 24-hour
+resource check is still open.
+
 ## Deferred Gates
 
 The following gates are intentionally outside the v0.10 compatibility guarantee
