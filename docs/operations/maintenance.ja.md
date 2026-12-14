@@ -188,8 +188,14 @@ Debian 12 で展開した v0.20.0 の DEB から `0b65851` のデーモンへの
 
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
-  python3 -u scripts/ha-lab.py "$lab/dev" --etcd /usr/bin/etcd --hold 600
+  python3 -u scripts/ha-lab.py "$lab/dev" --etcd /usr/bin/etcd --hold 600 \
+  --evidence-dir "$lab/ha-01"
+sudo python3 scripts/ha-report.py "$lab/ha-01"
 ```
+
+隔離マウントの外に未使用のディレクトリ名を指定し、コンソール出力は別に保存します。任意の `--evidence-dir` には etcd のバージョンとログ、`events.json`、`udp.csv.gz`（単調時計の秒数・連番・転送ノード）が残ります。各ノードのビルド情報、デーモンログ、Web 状態と対応する Prometheus の圧縮記録を保存し、再参加後は `-rejoin` 付きの別ディレクトリを使います。記録は root 専用ですが、オペレーターが読めるコピーでもオフライン集計できます。
+
+集計結果を `PASS HA` と照合します。切替時の欠損を再計算し、切替以外で 1 秒以上の通信停止がないこと、両監視区間の役割・同期・設定バージョンと Prometheus の値を確認します。状態の取得間隔が 10 秒を超えると失敗します。切替後のコミット直後は etcd の変更通知が遅れる場合がありますが、生存ノードの最終リビジョンは再参加後の両ノードと一致する必要があります。
 
 実アドレスの異なる FRR/VPP ルーター 2 台と使い捨ての etcd 1 台を隔離環境に作成します。設定同期を確認して主系の名前空間を強制終了し、残ったルーターで設定を変更してから、旧主系をローカル状態が空の状態で再参加させます。役割・共有リビジョン・LCP・ARP 再解決と、仮想 MAC および ARP フィルターの撤去を確認します。
 

@@ -1,6 +1,7 @@
 """Two isolated FRR/VPP routers sharing one disposable etcd datastore."""
 
 import argparse
+import gzip
 import json
 import os
 import runpy
@@ -30,7 +31,7 @@ set protocols vrrp group 10 priority 110
 """
 
 
-def router(root, number):
+def router(root, number, evidence):
     if os.getpid() != 1 or not __debug__:
         sys.exit("router must be PID 1")
     # Outer namespace already holds the host lock. Each node gets its own /run.
@@ -49,6 +50,8 @@ def router(root, number):
         cli(f"lcp create host-link{i} host-if ge0-0-{i - 1}")
         cli(f"set interface ip address host-link{i} 10.42.{i}.{number}/24")
     frr = lab["start_frr"]("vrrpd")
+    if evidence:
+        lab["record_environment"](evidence, [root])
     run("sysctl", "-qw", "net.ipv4.conf.ge0-0-0.arp_ignore=1")
     # The VIP macvlan receives ARP from peers routed via its LCP parent.
     # New macvlans on EL inherit strict reverse-path checks by default.
@@ -127,19 +130,22 @@ def router(root, number):
                 for line in Path("router.log").read_text().splitlines()[-4:]:
                     if "etcd" in line:
                         print(line[:350], file=sys.stderr)
-            print(
-                json.dumps(
-                    {
-                        "id": number,
-                        "role": groups[0]["state"].lower() if groups else "unknown",
-                        "ha": state["ha"],
-                        "sync": state["config_sync"]["healthy"],
-                        "revision": state["config_sync"].get("running_revision", 0),
-                        "version": state["config_version"],
-                    }
-                ),
-                flush=True,
-            )
+            status = {
+                "id": number,
+                "role": groups[0]["state"].lower() if groups else "unknown",
+                "ha": state["ha"],
+                "sync": state["config_sync"]["healthy"],
+                "revision": state["config_sync"].get("running_revision", 0),
+                "version": state["config_version"],
+            }
+            if evidence:
+                with urllib.request.urlopen(
+                    "http://127.0.0.1:9090/metrics", timeout=5
+                ) as response:
+                    lab["record_metrics"](
+                        root, response.read(), status=status, monotonic=time.monotonic()
+                    )
+            print(json.dumps(status), flush=True)
     except Exception:
         if Path("router.log").exists():
             for line in Path("router.log").read_text().splitlines()[-8:]:
@@ -161,7 +167,7 @@ def exchange(proc, cmd):
     return line.strip()
 
 
-def launch(root, number):
+def launch(root, number, evidence=None):
     proc = sp.Popen(
         [
             "unshare",
@@ -177,6 +183,7 @@ def launch(root, number):
             root,
             "--node",
             str(number),
+            *(["--evidence-dir", evidence] if evidence else []),
         ],
         stdin=sp.PIPE,
         stdout=sp.PIPE,
@@ -277,7 +284,7 @@ def receive(sock, stop, packets):
             )
 
 
-def verify(ns, root, nodes, hold):
+def verify(ns, root, nodes, hold, evidence=None):
     sender = """import socket,struct,time,itertools
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
 for i in itertools.count():
@@ -285,6 +292,7 @@ for i in itertools.count():
     time.sleep(0.05)
 """
     packets = []
+    events = {"hold_seconds": hold}
     stop = threading.Event()
     with (
         socket.socket(
@@ -319,9 +327,11 @@ for i in itertools.count():
             failed = nodes.pop(master)
             start = time.monotonic()
             failed.kill()
+            events.update(failed_node=master, failure=start)
             failed.wait(timeout=3)
             backup = converge(nodes, version)
             status_delay = time.monotonic() - start
+            events.update(survivor=backup, healthy=start + status_delay)
             print("failover", backup, packets[-1], run(*ns, "ip", "neigh"))
             wait(lambda: packets[-1][2] == backup, "UDP failover", proc)
             first = next(p for p in packets if p[0] > start and p[2] == backup)
@@ -333,7 +343,11 @@ for i in itertools.count():
             assert updated > version
             for phase in ("outage", "rejoin"):
                 if phase == "rejoin":
-                    nodes[master] = launch(root, master)
+                    nodes[master] = launch(
+                        root,
+                        master,
+                        evidence / f"node{master}-rejoin" if evidence else None,
+                    )
                 assert converge(nodes, updated) == backup
                 for node in nodes.values():
                     assert exchange(node, "inspect") == "inspected"
@@ -345,13 +359,15 @@ for i in itertools.count():
                 assert "00:00:5e:00:01:0a" in run(
                     *ns, "ip", "neigh", "show", "10.42.1.1"
                 )
-                end = time.monotonic() + hold
+                events[phase] = time.monotonic()
+                end = events[phase] + hold
                 while True:
                     assert converge(nodes, updated, stable=True) == backup
                     assert time.monotonic() - packets[-1][0] < 1
                     if time.monotonic() >= end:
                         break
                     time.sleep(max(0, min(5, end - time.monotonic())))
+                events[phase + "_end"] = time.monotonic()
             proc.kill()
             proc.wait()
             stop.set()
@@ -363,11 +379,14 @@ for i in itertools.count():
             # Exclude only the transition itself. A later outage shorter than
             # the status sampling interval must not pass unnoticed.
             for left, right in pairwise(packets):
-                if right != first:
+                if right == first:
+                    assert right[1] > left[1], (left, right)
+                else:
                     assert right[1] == left[1] + 1, (left, right)
             assert int(exchange(nodes[backup], "withdraw")) > updated
             for node in nodes.values():
                 assert exchange(node, "removed") == "removed"
+            events["withdrawn"] = time.monotonic()
             print(
                 "PASS HA",
                 len(seq),
@@ -380,6 +399,14 @@ for i in itertools.count():
             proc.wait()
             stop.set()
             thread.join(timeout=1)
+            if evidence:
+                (evidence / "events.json").write_text(
+                    json.dumps(events, indent=2) + "\n"
+                )
+                with gzip.open(evidence / "udp.csv.gz", "wt", encoding="ascii") as log:
+                    log.write("monotonic,sequence,node\n")
+                    for timestamp, sequence, number in packets:
+                        log.write(f"{timestamp},{sequence},{number}\n")
 
 
 def main():
@@ -388,15 +415,23 @@ def main():
     parser.add_argument("--node", type=int, choices=(2, 3))
     parser.add_argument("--hold", type=int, default=5)
     parser.add_argument("--etcd", type=Path, default=Path("/usr/bin/etcd"))
+    parser.add_argument(
+        "--evidence-dir", type=Path, help="new private directory outside lab mounts"
+    )
     args = parser.parse_args()
     if args.hold < 1:
         parser.error("--hold must be positive")
     root = args.package.resolve()
+    evidence = args.evidence_dir.absolute() if args.evidence_dir else None
     if args.node:
-        router(root, args.node)
+        router(root, args.node, evidence)
         return
     etcd = args.etcd.resolve()
     lock = lab["isolate"]()
+    if evidence:
+        evidence.mkdir(mode=0o700)
+        (evidence / "etcd-version.txt").write_text(run(etcd, "--version") + "\n")
+        Path("etcd.log").symlink_to(evidence / "etcd.log")
     for i in range(3):
         run("ip", "link", "add", f"br{i}", "type", "bridge", "mcast_snooping", "0")
         # Do not inherit the lowest port MAC: removing a router would
@@ -418,9 +453,11 @@ def main():
             stderr=sp.STDOUT,
         )
     wait(lambda: "2379" in run("ss", "-ltn"), "etcd", store)
-    nodes = {i: launch(root, i) for i in (2, 3)}
+    nodes = {
+        i: launch(root, i, evidence / f"node{i}" if evidence else None) for i in (2, 3)
+    }
     ce, ns = client()
-    verify(ns, root, nodes, args.hold)
+    verify(ns, root, nodes, args.hold, evidence)
     assert ce.poll() is None
     os.close(lock)
 

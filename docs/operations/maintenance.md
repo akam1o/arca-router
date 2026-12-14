@@ -299,8 +299,25 @@ ten minutes. The default of five seconds is a smoke test.
 
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
-  python3 -u scripts/ha-lab.py "$lab/dev" --etcd /usr/bin/etcd --hold 600
+  python3 -u scripts/ha-lab.py "$lab/dev" --etcd /usr/bin/etcd --hold 600 \
+  --evidence-dir "$lab/ha-01"
+sudo python3 scripts/ha-report.py "$lab/ha-01"
 ```
+
+Choose a new directory outside the private mounts and save the console
+output separately. The optional `--evidence-dir` stores the etcd version
+and log, `events.json` and `udp.csv.gz` (monotonic seconds, sequence and
+forwarding node). Each node has its own build metadata, daemon log and
+compressed Prometheus scrapes paired with Web status. The returning node
+uses a separate `-rejoin` directory. The files are private to root; the
+offline report can also run on a copy readable by the operator.
+
+Compare the report with `PASS HA`. It recalculates the takeover gap,
+rejects pauses of one second or more outside takeover and checks both
+observation windows for role, sync, configuration version and matching
+Prometheus values. Status samples more than ten seconds apart fail the
+report. The etcd watch may catch up just after the takeover commit; the
+survivor's final revision must match both nodes after rejoin.
 
 The lab creates two isolated FRR/VPP routers with separate real addresses
 and a single disposable etcd member. It verifies a replicated commit, kills

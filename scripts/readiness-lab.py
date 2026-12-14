@@ -175,7 +175,7 @@ def start_frr(*extra):
 
 def record_environment(directory, packages):
     directory.mkdir(mode=0o700)
-    print("evidence", directory)
+    print("evidence", directory, file=sys.stderr)
     metadata = {
         "started_unix": time.time(),
         "os": platform.freedesktop_os_release()["PRETTY_NAME"],
@@ -307,6 +307,20 @@ def netconf():
     return result.returncode
 
 
+def record_metrics(root, payload, **extra):
+    if not Path("metrics.jsonl.gz").is_symlink():
+        return
+    # Finish each gzip member before the next disruption.
+    record = {
+        "unix": time.time(),
+        "package": str(root),
+        "metrics": payload.decode(),
+        **extra,
+    }
+    with gzip.open("metrics.jsonl.gz", "at", encoding="utf-8") as log:
+        log.write(json.dumps(record) + "\n")
+
+
 def exercise(root, token):
     arca = root / "usr/bin/arca"
     runtime = {}
@@ -330,19 +344,7 @@ def exercise(root, token):
             if port == 8080:
                 assert json.loads(payload)
             else:
-                if Path("metrics.jsonl.gz").is_symlink():
-                    # Finish each gzip member before the next disruption.
-                    with gzip.open("metrics.jsonl.gz", "at", encoding="utf-8") as log:
-                        log.write(
-                            json.dumps(
-                                {
-                                    "unix": time.time(),
-                                    "package": str(root),
-                                    "metrics": payload.decode(),
-                                }
-                            )
-                            + "\n"
-                        )
+                record_metrics(root, payload)
                 for line in payload.decode().splitlines():
                     if line.startswith("arca_routerd_go_"):
                         name, value = line.split()
