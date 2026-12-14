@@ -12,6 +12,49 @@ report = runpy.run_path(
 
 
 class NetlinkReplay(unittest.TestCase):
+    def test_route_requires_matching_zebra_and_vpp_egress(self):
+        check = report["lab"]["routes_match"]
+        prefix = "198.18.0.1/32"
+        hop = {
+            "ip": "10.42.2.2",
+            "interfaceName": "ge0-0-1",
+            "active": True,
+            "fib": True,
+        }
+        route = {
+            "prefix": prefix,
+            "prefixLen": 32,
+            "vrfId": 0,
+            "table": 254,
+            "protocol": "static",
+            "selected": True,
+            "installed": True,
+            "nexthops": [hop],
+        }
+        fib = """10.42.2.0/24
+198.18.0.1/32
+  [@0]: dpo-load-balance: [proto:ip4 index:19 buckets:1 uRPF:22 to:[0:0]]
+    [0] [@5]: ipv4 via 10.42.2.2 host-link2: mtu:1500 next:6 flags:[] 0200000000020200000001020800"""
+        rib = {prefix: [route]}
+        self.assertTrue(check(rib, fib, {prefix}))
+        for change in (
+            {"prefix": "198.18.0.2/32"},
+            {"prefixLen": 24},
+            {"vrfId": 1},
+            {"table": 100},
+            {"nexthops": [hop | {"interfaceName": "ge0-0-0"}]},
+        ):
+            with self.subTest(change=change):
+                self.assertFalse(check({prefix: [route | change]}, fib, {prefix}))
+        for old, new in (
+            ("020000000002", "020000000001"),
+            ("020000000102", "020000000101"),
+            ("0800", "86dd"),
+            ("flags:[] ", "flags:[]\n    "),
+        ):
+            with self.subTest(new=new):
+                self.assertFalse(check(rib, fib.replace(old, new), {prefix}))
+
     def test_batch_must_match_arguments_and_saved_startup(self):
         lines = ['{"routes": 1}', '{"routes": 1}', "PASS management and forwarding "]
         with tempfile.TemporaryDirectory() as tmp:

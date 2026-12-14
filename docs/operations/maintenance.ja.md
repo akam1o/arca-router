@@ -294,6 +294,8 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 
 現在の試験では zebra が全 `/32` を選択・導入し、転送に使う有効なネクストホップが `10.42.2.2` の 1 件であることを確認します。VPP では各経路の負荷分散バケットが 1 個で、同じネクストホップを `host-link2` 経由で解決する必要があります。撤回後は直結経路 `10.42.2.0/24` が残り、試験経路がすべて消えていることを確認します。各宛先への 3 回の ping は追加後に全件応答、撤回後に応答ゼロを求めます。
 
+実行時と保存証跡の再検証時に、各 zebra 経路のプレフィックスと `/32` キーの一致、VRF 0、テーブル 254、Linux の出力先 `ge0-0-1` を確認します。VPP の隣接情報では Ethernet ヘッダーの書き換え先を照合します。宛先は CE2 の `02:00:00:00:00:02`、送信元は link2 の `02:00:00:00:01:02`、EtherType は IPv4 の `0x0800` です。これらは隔離ラボ固有の値です。
+
 再検証するには `--evidence-dir "$lab/scale-01"` を追加し、コンソール出力を `scale.log` に保存します。指定先には両テーブルの圧縮記録、単調時計の時刻、6 件の ping ログが残ります。記録の圧縮時間と疎通確認の時間は収束時間に含めません。
 
 既定では両 CE の隣接情報を VPP と Linux の LCP インターフェースに固定します。`routes-{add,withdraw}-neighbors.txt` から両 CE の IP、MAC、ポートと固定フラグを照合します。`--require-pinned-baseline` を付けると `routes-{add,withdraw}-before.txt` でも同じ対応を必須とします。旧形式は変更後の隣接表のみ保存しており、`verified_pinned_baseline: false` と表示します。

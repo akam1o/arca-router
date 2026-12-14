@@ -526,6 +526,11 @@ Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a b
 The current check requires every `/32` to be selected and installed by
 zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must
 resolve through that address on `host-link2` with one load-balancing bucket.
+For every prefix, the lab and offline replay check the zebra entry against
+its `/32` key, VRF 0, table 254 and Linux egress `ge0-0-1`. The VPP
+adjacency must rewrite the Ethernet header with CE2 destination
+`02:00:00:00:00:02`, link2 source `02:00:00:00:01:02` and IPv4 EtherType
+`0x0800`. These addresses belong to the isolated topology.
 After withdrawal the connected `10.42.2.0/24` must still be present, with
 no remaining test prefixes. The three probes per destination must all
 succeed after installation and receive no replies after withdrawal.

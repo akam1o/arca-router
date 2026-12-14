@@ -906,17 +906,22 @@ def routes_match(rib, fib, expected):
         r"^10\.42\.2\.0/24\b", fib, re.MULTILINE
     ):
         return False
-    for entries in rib.values():
+    for prefix, entries in rib.items():
         if len(entries) != 1:
             return False
         route = entries[0]
         hops = route.get("nexthops", [])
         if not (
-            route.get("protocol") == "static"
+            route.get("prefix") == prefix
+            and route.get("prefixLen") == 32
+            and route.get("vrfId") == 0
+            and route.get("table") == 254
+            and route.get("protocol") == "static"
             and route.get("selected")
             and route.get("installed")
             and len(hops) == 1
             and hops[0].get("ip") == "10.42.2.2"
+            and hops[0].get("interfaceName") == "ge0-0-1"
             and hops[0].get("active")
             and hops[0].get("fib")
         ):
@@ -931,7 +936,13 @@ def routes_match(rib, fib, expected):
         prefix, body = match.groups()
         if prefix not in expected or prefix in seen:
             return False
-        if "buckets:1 " not in body or "ipv4 via 10.42.2.2 host-link2:" not in body:
+        # The lab owns both MACs. Require CE2 destination, link2 source
+        # and IPv4 EtherType on the adjacency line itself.
+        if "buckets:1 " not in body or not re.search(
+            r"ipv4 via 10\.42\.2\.2 host-link2: [^\n]* 0200000000020200000001020800[ \t]*$",
+            body,
+            re.MULTILINE,
+        ):
             return False
         seen.add(prefix)
     return seen == expected
