@@ -550,6 +550,22 @@ burst. `converged_ms` is per step and excludes the probes between steps.
 Intermediate configurations are visible and there is no single atomic
 rollback across these commits.
 
+On Debian 12, three rotations of the following 10,000-route tests used
+pinned neighbors and the default 425,984-byte receive buffer. All 48
+intermediate and final table and probe checks passed. Times below are
+the median of each run's summed `converged_ms` per direction.
+
+| Commits per direction | Clean runs | Socket replacements | Observed drops (lower bound) | Add / withdraw (ms) |
+|---:|---:|---:|---:|---:|
+| 1 | 1/3 | 2 | 196 | 9,438 / 3,747 |
+| 2 | 2/3 | 2 | 616 | 11,149 / 5,458 |
+| 5 | 3/3 | 0 | 0 | 16,979 / 10,412 |
+
+Five steps reduced peak sampled receive allocation to 128,000 bytes
+in this series but took longer in both directions. The pauses for
+verification between commits are part of this workload. Three clean
+runs do not establish a safe production batch size.
+
 The current check requires every `/32` to be selected and installed by
 zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must
 resolve through that address on `host-link2` with one load-balancing bucket.
