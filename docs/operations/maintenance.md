@@ -611,6 +611,16 @@ With dynamic ARP, every run lost replies between the first and last response.
 | Pinned | 9 | 1,045 | 5,759 / 5,764 | 0 | 5 | 63.84 ms |
 | Dynamic | 11 | 3,296 | 5,821 / 5,847 | 22 | 4 | 92.55 ms |
 
+Six additional dynamic ARP runs with checkpoints received 5,353/5,375
+replies. Four requests were outstanding at shutdown. Each of the nine
+stages with a socket replacement had one two-packet gap. In all six adds,
+the first reply after the gap was visible by the commit response. In
+three withdrawals, it appeared after the commit response but by the
+convergence check. The other three withdrawals had neither a replacement
+nor a gap. All six runs logged polling errors and passed the three-table
+checks. Sampling captured at least 1,389 Netlink drops, but zero in three
+stages with replacements. This association does not establish causality.
+
 Repeating the six pairs with `--netlink-buffer 4m` (8 MiB effective on
 the disposable VPP socket) passed both `--require-clean-netlink` and
 `--require-lossless-traffic` in all 12 runs. No socket replacements or
