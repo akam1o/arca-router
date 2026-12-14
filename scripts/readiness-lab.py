@@ -562,9 +562,57 @@ def churn(root, token, daemon, node, seconds):
         print(json.dumps({"resources": report}))
 
 
+def restart_summary(name, output, timing):
+    replies = re.findall(
+        r"^\[(\d+)\.(\d{6})\] \d+ bytes from 10\.42\.2\.2: icmp_seq=(\d+) ",
+        output,
+        re.MULTILINE,
+    )
+    counts = re.findall(
+        r"^(\d+) packets transmitted, (\d+) received,", output, re.MULTILINE
+    )
+    if (
+        len(counts) != 1
+        or int(counts[0][1]) != len(replies)
+        or output.count("bytes from") != len(replies)
+    ):
+        raise ValueError(f"{name}: incomplete or inconsistent ping trace")
+    before, after = timing["before"], timing["at_ready"]
+    if not 10 <= before <= after <= len(replies) - 20:
+        raise ValueError(f"{name}: incomplete baseline or recovery window")
+    times = [int(s) * 1000000 + int(us) for s, us, _ in replies]
+    seq = [int(n) for _, _, n in replies]
+    if (
+        seq[0] < 1
+        or any(b <= a for a, b in pairwise(seq))
+        or seq[-1] > int(counts[0][0])
+    ):
+        raise ValueError(f"{name}: duplicate, reversed or invalid sequence")
+    if any(b < a for a, b in pairwise(times)):
+        raise ValueError(f"{name}: ping clock moved backwards")
+    # SIGINT can leave an outstanding request. Only count holes between replies.
+    loss = seq[-1] - seq[0] + 1 - len(seq)
+    gap = max(b - a for a, b in pairwise(times))
+    ready = timing["ready_ns"] - timing["start_ns"]
+    if not 0 < ready <= 5_000_000_000:
+        raise ValueError(f"{name}: invalid or late readiness")
+    if name == "vpp":
+        if gap > 5_000_000:
+            raise ValueError("VPP reply gap exceeded five seconds")
+    elif loss:
+        raise ValueError(f"{name}: missing replies")
+    return {
+        "restart": name,
+        "ready_ms": round(ready / 1_000_000),
+        "max_reply_gap_ms": round(gap / 1000, 2),
+        "lost_between_replies": loss,
+        "received": len(seq),
+    }
+
+
 @contextmanager
-def interruption(node, name):
-    path = Path(f"{name}.ping")
+def interruption(node, name, evidence):
+    path = (evidence or Path(".")) / f"{name}.ping"
     with path.open("w") as log:
         ping = sp.Popen(
             [
@@ -583,10 +631,12 @@ def interruption(node, name):
         )
         try:
             wait(lambda: path.read_text().count("bytes from") >= 10, "baseline", ping)
-            start = time.monotonic()
+            timing = {"before": path.read_text().count("bytes from")}
+            timing["start_ns"] = time.monotonic_ns()
             yield
-            ready = time.monotonic() - start
+            timing["ready_ns"] = time.monotonic_ns()
             previous = path.read_text().count("bytes from")
+            timing["at_ready"] = previous
             wait(
                 lambda: path.read_text().count("bytes from") >= previous + 20,
                 "forwarding recovery",
@@ -595,29 +645,9 @@ def interruption(node, name):
         finally:
             ping.send_signal(signal.SIGINT)
             ping.wait(timeout=3)
-    replies = re.findall(
-        r"\[([\d.]+)\] \d+ bytes from .*?icmp_seq=(\d+)", path.read_text()
-    )
-    times = [float(t) for t, _ in replies]
-    seq = {int(n) for _, n in replies}
-    loss = max(seq) - min(seq) + 1 - len(seq)
-    gap = max(b - a for a, b in pairwise(times))
-    print(
-        json.dumps(
-            {
-                "restart": name,
-                "ready_ms": round(ready * 1000),
-                "max_reply_gap_ms": round(gap * 1000, 2),
-                "lost_between_replies": loss,
-                "received": len(seq),
-            }
-        )
-    )
-    assert len(seq) == len(replies) and (name == "vpp" or loss == 0)
-    # Lab objectives include the three-second VPP reconciliation interval.
-    assert ready <= 5, f"{name} readiness exceeded five seconds"
-    if name == "vpp":
-        assert gap <= 5, "VPP reply gap exceeded five seconds"
+    if evidence:
+        (evidence / f"{name}.timing.json").write_text(json.dumps(timing) + "\n")
+    print(json.dumps(restart_summary(name, path.read_text(), timing)))
 
 
 def durable_state(db):
@@ -651,6 +681,9 @@ def pending_candidate():
                     client,
                 )
                 before = durable_state(db)
+                audit_id = db.execute(
+                    "SELECT COALESCE(MAX(id), 0) FROM audit_log"
+                ).fetchone()[0]
             yield
             client.wait(timeout=5)
         finally:
@@ -660,17 +693,21 @@ def pending_candidate():
         assert not db.execute("SELECT 1 FROM config_locks").fetchone()
         assert not db.execute("SELECT 1 FROM candidate_configs").fetchone()
         assert durable_state(db) == before
-        assert db.execute(
-            "SELECT 1 FROM audit_log WHERE action='startup_cleanup' AND result='success'"
-        ).fetchone()
+        cleanup = db.execute(
+            "SELECT result, details FROM audit_log WHERE id > ? AND action='startup_cleanup'",
+            (audit_id,),
+        ).fetchall()
+        assert cleanup == [("success", "removed 1 lock(s), 1 candidate config(s)")], (
+            cleanup
+        )
     print(
         "PASS NETCONF candidate cleanup and unchanged running configuration and history"
     )
 
 
-def restarts(root, token, node, daemon, frr, vpp):
+def restarts(root, token, node, daemon, frr, vpp, evidence):
     commit(token, "survive-restart")
-    with pending_candidate(), interruption(node, "routerd"):
+    with pending_candidate(), interruption(node, "routerd", evidence):
         daemon.kill()
         daemon.wait(timeout=5)
         daemon = start_router(root)
@@ -679,7 +716,7 @@ def restarts(root, token, node, daemon, frr, vpp):
     assert "rollback archive validation: ok" in run(
         root / "usr/bin/arca", "check", "upgrade"
     )
-    with interruption(node, "frr"):
+    with interruption(node, "frr", evidence):
         for proc in reversed(frr):
             proc.terminate()
             proc.wait(timeout=5)
@@ -699,7 +736,7 @@ def restarts(root, token, node, daemon, frr, vpp):
             "FRR connected route",
         )
     exercise(root, token)
-    with interruption(node, "vpp"):
+    with interruption(node, "vpp", evidence):
         vpp.terminate()
         vpp.wait(timeout=8)
         Path("/run/vpp/cli").unlink(missing_ok=True)
@@ -889,7 +926,9 @@ def main():
                 daemon = upgrade(other, root, daemon, token, rollback=True)
                 assert commit(token, "restored")
         if args.restarts:
-            daemon, frr, vpp = restarts(root, token, nodes[0], daemon, frr, vpp)
+            daemon, frr, vpp = restarts(
+                root, token, nodes[0], daemon, frr, vpp, evidence
+            )
         if args.seconds:
             churn(root, token, daemon, nodes[0], args.seconds)
         print(

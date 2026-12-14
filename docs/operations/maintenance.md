@@ -259,9 +259,26 @@ Enable the VPP Linux Netlink plugin and install iperf3 for the TCP test. Use `--
 Before killing `arca-routerd`, the lab holds a NETCONF candidate lock and
 edits the hostname without committing. A read-only SQLite connection checks
 that the lock and edit belong to the same session. After restart, the test
-requires an empty lock and candidate store, a successful `startup_cleanup`
-audit record, unchanged running configuration and commit history, and a
+requires an empty lock and candidate store, one new successful `startup_cleanup`
+audit record reporting removal of one lock and one candidate, unchanged
+running configuration and commit history, and a
 valid rollback archive. It also commits a fresh change after all restarts.
+
+When `--restarts` and `--evidence-dir` are combined, the lab keeps the
+timestamped `*.ping` traces and `*.timing.json` files for routerd, FRR and
+VPP. Save the console log separately. Replay the checks from the checkout:
+
+```bash
+python3 scripts/restart-report.py restart.log --evidence-dir "$lab/run-01"
+```
+
+The report compares monotonic readiness times, reply counts, missing
+sequences and maximum gaps with the console results. It requires at least
+10 replies before each restart and 20 after readiness. Duplicate or
+reversed sequences and backwards ping timestamps invalidate the trace.
+Loss counts only holes between replies because stopping ping can leave
+an outstanding request. Replay checks the cleanup success line in the log;
+the live lab checks SQLite before and after the restart.
 
 To retain evidence after namespace teardown, add `--evidence-dir "$lab/run-01"`
 and redirect stdout and stderr to a separate file. Choose a new directory
