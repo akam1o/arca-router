@@ -214,6 +214,21 @@ spans restarts. `metrics.jsonl.gz` contains one JSON record per successful
 Prometheus scrape, with Unix time, package path and full metrics text.
 Review the files for sensitive data before sharing them.
 
+After the churn run, cross-check the saved records:
+
+```bash
+python3 scripts/churn-report.py churn.log --evidence-dir "$lab/run-01"
+```
+
+After accounting for setup, upgrade and restart checks, the report requires
+one scrape per cycle. It compares the running configuration version with the
+Web commit reply and checks the GC counter, live heap and goroutine count
+against each log entry. Missing, extra or inconsistent samples fail the check.
+It also checks the requested duration and packet count for completed runs.
+`daemon_sha256` comes from `environment.json`; compare it with the binary
+extracted from the verified package. For `--partial`, use a snapshot ending
+at the same cycle in both files.
+
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/readiness-lab.py "$lab/new" --throughput --restarts

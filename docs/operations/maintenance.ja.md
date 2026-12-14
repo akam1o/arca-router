@@ -135,6 +135,14 @@ VPP の Linux Netlink プラグインを有効にし、TCP 試験用に iperf3 �
 
 名前空間の撤去後も記録を残すには `--evidence-dir "$lab/run-01"` を追加し、標準出力と標準エラーを別ファイルに保存します。隔離されるマウント先の外に、既存の親ディレクトリと未使用の名前を指定します。ラボはモード `0700` でディレクトリを作成します。`environment.json` には OS・カーネル・FRR・VPP・実行引数と各 CLI・デーモンのバージョン・SHA256 が入ります。`router.log` は再起動をまたいで記録し、`metrics.jsonl.gz` には Prometheus の取得成功ごとに UNIX 時刻・パッケージのパス・メトリクス全文を JSON で 1 行ずつ保存します。共有前に機密情報の有無を確認してください。
 
+試験後に保存した記録を照合します。
+
+```bash
+python3 scripts/churn-report.py churn.log --evidence-dir "$lab/run-01"
+```
+
+初期化・更新・再起動の確認分を除き、各サイクルに 1 件の取得記録が必要です。稼働設定のバージョンを Web コミットの応答と、GC 回数・生存ヒープ・goroutine 数を各ログ行と照合し、過不足や不一致があれば失敗します。完了した試験では指定した時間と送信件数も確認します。`daemon_sha256` は `environment.json` の記録値なので、検証済みパッケージから展開したバイナリと比較してください。`--partial` では両ファイルを同じサイクルまで切り出して使います。
+
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/readiness-lab.py "$lab/new" --throughput --restarts
