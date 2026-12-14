@@ -593,6 +593,19 @@ losses. If VPP reopens its socket, `socket_replaced` is true and
 losses. A replacement can also discard the temporary buffer setting.
 Older runs lack the `netlink` object; omit `--expect-netlink-buffer` for them.
 
+To observe the original socket during a commit, add `--sample-netlink`
+to either buffer mode and `--require-netlink-samples` to replay. The lab
+reads `/proc/net/netlink` by inode, waiting 1 ms between reads. It stops
+when the inode disappears or the commit returns. Sampling adds overhead;
+compare runs with the same sampling options.
+
+`netlink.trace.peak_rmem_bytes` is the largest sampled receive allocation.
+`observed_drops` is the increase seen on the original socket, a lower
+bound even if `drop_delta` is null. Zero observed drops cannot rule out
+loss between reads. Check `max_sample_gap_ms` and `unsampled_tail_ms`
+(last sample to commit return). These kernel counts are separate from
+lost ICMP probes during ARP recovery.
+
 On Debian 12 (`73daaf8`, FRR 8.4.4, VPP 26.10), 12 runs alternated
 between the two modes, starting with the default. Each added and withdrew
 10,000 routes with dynamic ARP. All 12 passed the post-convergence probes.

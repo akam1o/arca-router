@@ -89,12 +89,46 @@ def netlink_replay(samples, mode):
     }
 
 
+def netlink_trace(data, replaced):
+    """Report lower bounds; a socket can disappear between observations."""
+    rows = data.get("netlink_samples")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("missing Netlink observations")
+    before = data["netlink"]["before"]
+    previous = data["start"]
+    drops = before["drops"]
+    peak = gap = 0
+    for stamp, queued, count in rows:
+        if not (
+            type(stamp) in (int, float)
+            and previous < stamp <= data["committed"]
+            and type(queued) is int
+            and queued >= 0
+            and type(count) is int
+            and count >= drops
+        ):
+            raise ValueError("invalid Netlink observation")
+        peak = max(peak, queued)
+        gap = max(gap, stamp - previous)
+        previous, drops = stamp, count
+    if not replaced and drops > data["netlink"]["after"]["drops"]:
+        raise ValueError("observed drops exceed the same socket's final counter")
+    return {
+        "samples": len(rows),
+        "peak_rmem_bytes": peak,
+        "observed_drops": drops - before["drops"],
+        "max_sample_gap_ms": round(1000 * gap, 3),
+        "unsampled_tail_ms": round(1000 * (data["committed"] - previous), 3),
+    }
+
+
 def replay(
     directory,
     lines,
     require_pinned_baseline=False,
     package_dir=None,
     expect_netlink_buffer=None,
+    require_netlink_samples=False,
 ):
     records = []
     versions = []
@@ -121,7 +155,12 @@ def replay(
     options.add_argument("--routes", required=True, type=int)
     options.add_argument("--dynamic-arp", action="store_true")
     options.add_argument("--netlink-buffer", choices=("default", "8m"))
+    options.add_argument("--sample-netlink", action="store_true")
     settings = options.parse_known_args(args)[0]
+    if settings.sample_netlink and not settings.netlink_buffer:
+        raise ValueError("Netlink sampling requires a buffer mode")
+    if require_netlink_samples and not settings.sample_netlink:
+        raise ValueError("expected Netlink sampling")
     if expect_netlink_buffer and settings.netlink_buffer != expect_netlink_buffer:
         raise ValueError("missing or unexpected Netlink buffer mode")
     if require_pinned_baseline and settings.dynamic_arp:
@@ -142,6 +181,12 @@ def replay(
             )
         elif "netlink" in data or "netlink" in record:
             raise ValueError("unexpected Netlink measurements without --netlink-buffer")
+        if settings.sample_netlink:
+            record["netlink"]["trace"] = netlink_trace(
+                data, record["netlink"]["socket_replaced"]
+            )
+        elif "netlink_samples" in data:
+            raise ValueError("unexpected Netlink samples")
         start, committed, finished = data["start"], data["committed"], data["finished"]
         if not (
             previous < start <= committed <= finished
@@ -179,6 +224,11 @@ if __name__ == "__main__":
     parser.add_argument("log", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument(
+        "--require-netlink-samples",
+        action="store_true",
+        help="require observations of the original socket during each commit",
+    )
+    parser.add_argument(
         "--expect-netlink-buffer",
         choices=("default", "8m"),
         help="require socket evidence from the specified lab mode",
@@ -204,6 +254,7 @@ if __name__ == "__main__":
                         args.require_pinned_baseline,
                         args.package_dir,
                         args.expect_netlink_buffer,
+                        args.require_netlink_samples,
                     ),
                     indent=2,
                 )

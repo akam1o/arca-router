@@ -320,6 +320,10 @@ Python 3.11 以降で `--package-dir` を指定すると、最初の管理操作
 
 `netlink.before_bytes` と `after_bytes` を ARP 準備中の欠損数と照合します。VPP がソケットを開き直すと `socket_replaced` は `true` になります。新しいカウンターでは旧ソケットの欠損を測れないため `drop_delta` は `null` です。一時的なバッファ設定も失われる場合があります。旧記録には `netlink` がないため `--expect-netlink-buffer` を省略します。
 
+コミット中の元のソケットを調べるには、どちらかのバッファモードに `--sample-netlink` を追加し、再検証時に `--require-netlink-samples` を指定します。`/proc/net/netlink` で対象 inode の行を読み、次の読み取りまで 1 ms 待ちます。inode が消えるかコミットが戻ると測定を終えます。測定自体に負荷がかかるため、同じ測定条件で比較してください。
+
+`netlink.trace.peak_rmem_bytes` は観測した受信メモリー割当量の最大値です。`observed_drops` は元のソケットで観測した欠損数の増分で、`drop_delta` が `null` でも下限値として使えます。観測値がゼロでも測定間の欠損は否定できません。`max_sample_gap_ms` と `unsampled_tail_ms`（最終測定からコミット応答まで）を確認してください。カーネルの欠損数は ARP 再学習中の ICMP 欠損数とは別の指標です。
+
 Debian 12（`73daaf8`、FRR 8.4.4、VPP 26.10）で標準設定から始め、両モードを交互に計 12 回試験しました。毎回、動的 ARP で 10,000 経路を追加・撤回し、全 12 回で収束後の疎通判定に合格しました。
 
 | 受信バッファ実効値 | Netlink エラー発生試験数 | ソケット再作成数 | 準備中の欠損数 | 追加 / 撤回の中央値 (ms) |

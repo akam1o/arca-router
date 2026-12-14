@@ -1,0 +1,64 @@
+"""Verify how route replay accounts for counters across VPP socket changes."""
+
+import runpy
+import unittest
+from pathlib import Path
+
+report = runpy.run_path(
+    str(Path(__file__).resolve().parents[1] / "scripts/route-scale-report.py")
+)
+
+
+class NetlinkReplay(unittest.TestCase):
+    def setUp(self):
+        before = {
+            "inode": 123,
+            "initial_bytes": 425984,
+            "effective_bytes": 425984,
+            "drops": 5,
+        }
+        self.data = {
+            "start": 1.0,
+            "committed": 1.5,
+            "netlink": {"before": before, "after": before | {"drops": 9}},
+            "netlink_samples": [[1.01, 100, 5], [1.1, 425000, 8], [1.2, 0, 8]],
+        }
+
+    def replay(self):
+        summary = report["netlink_replay"](self.data["netlink"], "default")
+        trace = report["netlink_trace"](self.data, summary["socket_replaced"])
+        return summary["drop_delta"], trace
+
+    def test_observations_are_a_lower_bound(self):
+        delta, trace = self.replay()
+        self.assertEqual(delta, 4)
+        self.assertEqual(trace["observed_drops"], 3)
+        self.assertEqual(trace["peak_rmem_bytes"], 425000)
+        self.assertEqual(trace["unsampled_tail_ms"], 300)
+        self.data["netlink"]["after"]["drops"] = 7
+        with self.assertRaises(ValueError):
+            self.replay()
+
+    def test_replacement_keeps_observations_but_invalidates_delta(self):
+        self.data["netlink"]["after"].update(inode=456, drops=0)
+        delta, trace = self.replay()
+        self.assertIsNone(delta)
+        self.assertEqual(trace["observed_drops"], 3)
+
+    def test_reject_incomplete_or_inconsistent_samples(self):
+        for rows in (
+            [],
+            [[0.9, 0, 5]],
+            [[1.6, 0, 5]],
+            [[1.1, -1, 5]],
+            [[1.1, 0, 4]],
+            [[1.1, 0, 8], [1.2, 0, 7]],
+            [[1.2, 0, 5], [1.1, 0, 5]],
+        ):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.data["netlink_samples"] = rows
+                self.replay()
+
+
+if __name__ == "__main__":
+    unittest.main()

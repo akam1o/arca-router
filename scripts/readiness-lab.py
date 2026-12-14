@@ -20,10 +20,12 @@ import sqlite3
 import statistics
 import subprocess as sp
 import sys
+import threading
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from itertools import pairwise
 from pathlib import Path
@@ -1040,8 +1042,49 @@ def netlink_sample(vpp, enlarge=False):
     }
 
 
+@contextmanager
+def watch_netlink(before, enabled):
+    # Do not hold a duplicate descriptor: that would keep a replaced socket
+    # subscribed and count notifications after VPP had stopped reading it.
+    if not enabled:
+        yield None
+        return
+    inode = str(before["inode"])
+    stop = threading.Event()
+    samples = []
+
+    def observe():
+        while not stop.is_set():
+            rows = Path("/proc/net/netlink").read_text().splitlines()[1:]
+            for line in rows:
+                row = line.split()
+                if row[-1] == inode:
+                    samples.append((time.monotonic(), int(row[4]), int(row[8])))
+                    break
+            else:
+                break
+            stop.wait(0.001)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        watcher = pool.submit(observe)
+        try:
+            yield samples
+        finally:
+            stop.set()
+        watcher.result()
+
+
 def route_scale(
-    nodes, token, daemon, count, evidence, dynamic=False, *, vpp=None, buffer=None
+    nodes,
+    token,
+    daemon,
+    count,
+    evidence,
+    dynamic=False,
+    *,
+    vpp=None,
+    buffer=None,
+    sample=False,
 ):
     prefixes, probes = route_batch(count)
     if not dynamic:
@@ -1109,11 +1152,11 @@ def route_scale(
         check_neighbors = dynamic_neighbors if dynamic else pinned_neighbors
         if not check_neighbors(baseline):
             raise ValueError(f"{action}: invalid baseline CE neighbors")
-        if buffer:
-            netlink_before = netlink_sample(vpp, buffer == "8m")
+        netlink_before = netlink_sample(vpp, buffer == "8m") if buffer else None
         start = time.monotonic()
-        commit(token, "routes-" + action, extra)
-        committed = time.monotonic()
+        with watch_netlink(netlink_before, sample) as observations:
+            commit(token, "routes-" + action, extra)
+            committed = time.monotonic()
         expected = prefixes if extra else set()
         snapshot.clear()
         if dynamic and evidence:
@@ -1133,6 +1176,10 @@ def route_scale(
                         "before": netlink_before,
                         "after": netlink_sample(vpp),
                     }
+                    if sample:
+                        snapshot["netlink_samples"] = [
+                            s for s in observations if s[0] <= committed
+                        ]
                 snapshot.update(start=start, committed=committed, finished=finished)
                 with gzip.open(evidence / f"routes-{action}.json.gz", "wt") as stream:
                     json.dump(snapshot, stream)
@@ -1188,6 +1235,11 @@ def main():
     parser.add_argument("--routes", type=int, default=0)
     parser.add_argument("--dynamic-arp", action="store_true")
     parser.add_argument(
+        "--sample-netlink",
+        action="store_true",
+        help="sample the original socket queue and drops during each commit",
+    )
+    parser.add_argument(
         "--netlink-buffer",
         choices=("default", "8m"),
         help="measure the lab VPP route socket, optionally requesting 8 MiB before each change",
@@ -1203,6 +1255,8 @@ def main():
         parser.error("--dynamic-arp requires --routes")
     if args.netlink_buffer and not (args.routes and args.evidence_dir):
         parser.error("--netlink-buffer requires --routes and --evidence-dir")
+    if args.sample_netlink and not args.netlink_buffer:
+        parser.error("--sample-netlink requires --netlink-buffer")
     root = args.package.resolve()
     prefix = args.iperf_root.resolve() if args.iperf_root else None
     other = args.upgrade.resolve() if args.upgrade else None
@@ -1252,6 +1306,7 @@ def main():
                 args.dynamic_arp,
                 vpp=vpp,
                 buffer=args.netlink_buffer,
+                sample=args.sample_netlink,
             )
         if other:
             with traffic(nodes[0], 8):
