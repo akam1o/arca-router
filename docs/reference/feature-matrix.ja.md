@@ -2,7 +2,7 @@
 
 [English](feature-matrix.md) | 日本語
 
-v0.19.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。EVPN マルチホーミングには FRR **10.3** を使います。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。
+v0.20.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。EVPN マルチホーミングには FRR **10.3** を使います。実行時の処理欄は実装範囲です。最終列は VPP **24.10** と FRR 8.4.4 / 10.3 を使用した [v0.11 の Debian ラボ](../compatibility.md#verified-lab-v011)の記録です。ダッシュは同記録に記載がないことを示します。
 
 | 機能 | 設定 | 実行時の処理 | v0.11 検証範囲 |
 | --- | --- | --- | --- |
@@ -21,6 +21,7 @@ v0.19.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。EVPN マ�
 | Segment Routing | `protocols segment-routing` | [SR-MPLS・SRv6 の明示経路](../configuration/advanced.ja.md#segment-routing)、既定経路表での宛先別転送 | — |
 | MP-BGP | `protocols bgp group … family` | VPNv4・VPNv6 専用 iBGP、VRF のルートターゲット、VPP サービスラベル（FRR 10.3、修正済み VPP） | — |
 | EVPN/VXLAN | `protocols evpn` | 静的 VXLAN、[動的 EVPN と Symmetric IRB](../vxlan-lab.ja.md) | — |
+| 経路診断 | `monitor twamp`、`show forwarding-path` | [経路比較と転送判定](../operations/troubleshooting.ja.md) | — |
 | EVPN マルチホーミング | `esi`、`redundancy-mode`、`df-preference` | [2 リーフ LACP、DF 選出、MAC エイリアス、一括撤回](../compatibility.md#evpn-multihoming-lab) | — |
 | QoS | `class-of-service` | VPP 出力ポリシングと DSCP マーキング、`qdisc: true` の AF_PACKET で Linux HTB | — |
 | IPFIX | `forwarding-options ipfix` | IPv4・IPv6 の受信記録と `arca show top-talkers` による集計 | — |

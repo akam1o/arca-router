@@ -64,7 +64,7 @@ Choose a task below. Start with a dedicated management interface and keep it sep
 
 ## Historical release records
 
-For historical context only. Use the current installation and upgrade instructions above for v0.19.x.
+For historical context only. Use the current installation and upgrade instructions above for v0.20.x.
 
 - [v0.11 Deferred checks](v0.11-deferred-gates.md)
 - [v0.10 Runbook](v0.10-operational-runbook.md)
