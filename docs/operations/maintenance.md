@@ -586,9 +586,21 @@ Replay checks `route-traffic.ping` and `route-traffic.timing.json` against
 the console and requires the measurement to span all route changes.
 The final record's `traffic_in_run` reports the maximum reply interval
 and missing sequence numbers between replies across the whole run.
-An outstanding request at shutdown is excluded. `--require-lossless-traffic`
-rejects missing evidence or any internal sequence gap. This is independent
+`transmitted` includes requests outstanding at shutdown (`unanswered_tail`).
+`--require-lossless-traffic` rejects missing evidence, any internal sequence
+gap or more than one unanswered request at shutdown. This is independent
 of `--require-clean-netlink` and the per-stage destination checks.
+
+On Debian 12, six alternating pairs of single-burst 10,000-route runs
+with the default buffer passed all post-convergence checks. All 12 runs
+failed the clean Netlink check with polling errors. Pinned neighbors
+preserved the continuous CE reply sequence despite nine socket replacements.
+With dynamic ARP, every run lost replies between the first and last response.
+
+| Neighbors | Socket replacements | Netlink drops (lower bound) | ICMP received / sent | Internal gaps (packets) | Unanswered tail | Max reply interval |
+|---|---:|---:|---:|---:|---:|---:|
+| Pinned | 9 | 1,045 | 5,759 / 5,764 | 0 | 5 | 63.84 ms |
+| Dynamic | 11 | 3,296 | 5,821 / 5,847 | 22 | 4 | 92.55 ms |
 
 The current check requires every `/32` to be selected and installed by
 zebra with one active forwarding next hop, `10.42.2.2`. Each VPP entry must

@@ -50,7 +50,16 @@ class NetlinkReplay(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "missing continuous"):
                         check(directory, logged, 2, 10, True)
                 else:
-                    check(directory, logged, 2, 10, True)
+                    result = check(directory, logged, 2, 10, True)
+                    self.assertEqual(result["transmitted"], 33)
+                    self.assertEqual(result["unanswered_tail"], 1)
+                    (directory / "route-traffic.ping").write_text(
+                        trace.replace(
+                            "33 packets transmitted", "34 packets transmitted"
+                        )
+                    )
+                    with self.assertRaisesRegex(ValueError, "multiple unanswered"):
+                        check(directory, logged, 2, 10, True)
                 for start, end in ((0, 10), (2, 12)):
                     with self.assertRaisesRegex(ValueError, "cover all changes"):
                         check(directory, logged, start, end, False)

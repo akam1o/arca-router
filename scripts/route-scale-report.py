@@ -186,8 +186,17 @@ def route_traffic(directory, logged, start, end, require_lossless):
     if logged != [summary]:
         raise ValueError("route traffic differs from console log")
     result = summary["route_traffic"]
+    # SIGINT may race the last echo reply. Keep the unobserved tail visible
+    # and don't accept a long outage at shutdown as a lossless trace.
+    sent = int(re.search(r"^(\d+) packets transmitted,", trace, re.MULTILINE)[1])
+    result["transmitted"] = sent
+    result["unanswered_tail"] = (
+        sent - result["received"] - result["lost_between_replies"]
+    )
     if require_lossless and result["lost_between_replies"]:
         raise ValueError("missing continuous route traffic replies")
+    if require_lossless and result["unanswered_tail"] > 1:
+        raise ValueError("multiple unanswered requests at shutdown")
     return result
 
 
