@@ -37,6 +37,8 @@ test -s before.conf
 
 事前検査のエラーを解消します。設定エクスポートに含まれない `hardware.yaml`、VPP 起動設定、FRR デーモン設定、旧パッケージもルータ外に保管します。
 
+コアルータでは更新先の CLI から稼働中のデーモンに対して `arca check upgrade` を実行します。稼働設定に応じて手動確認項目が表示されます。`/etc/frr/daemons` で IS-IS には `isisd=yes`、LDP には `ldpd=yes` が必要です。MPLS では更新先の VPP ビルド記録で[最終ラベル撤回時の修正](../compatibility.md#mpls-prerequisite)を確認してください。`26.10` というバージョンだけではバックポートの有無を判別できません。SR-MPLS では更新先の検証機で `vppctl show plugins` に `srmpls_plugin.so` があることも確認します。CLI はリモートのファイルを検査しないため、確認後も警告は残ります。
+
 ## ファイルまたは履歴から復元
 
 バックアップ先で `arca` を起動します。復元すると未コミットの編集を含む候補設定全体が置き換わります。履歴を使う場合はシェルで `arca show configuration rollback 1` を確認し、以下の復元行を `restore configuration rollback 1` に置き換えます。

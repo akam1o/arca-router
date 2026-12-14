@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1154,6 +1155,47 @@ func TestFormatClassOfServicePostCommitSummarizesStatus(t *testing.T) {
 		if !strings.Contains(got, want) {
 			t.Fatalf("formatClassOfServicePostCommit() = %q, want substring %q", got, want)
 		}
+	}
+}
+
+func TestUpgradePreflightCoreRequirements(t *testing.T) {
+	const ports = `set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/30
+set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/32
+`
+	const mpls = "set protocols mpls interface ge-0/0/0\n"
+	const isis = `set protocols isis net 49.0001.0000.0000.0001.00
+set protocols isis interface ge-0/0/0
+set protocols isis interface ge-0/0/1 passive
+`
+	const ldp = `set protocols ldp transport-address 198.51.100.1
+set protocols ldp interface ge-0/0/0
+`
+	for _, tc := range []struct {
+		name, config string
+		want         []string
+	}{
+		{"plain", "", nil},
+		{"isis", isis, []string{"IS-IS: verify isisd"}},
+		{"core", mpls + isis + ldp, []string{"IS-IS: verify isisd", "LDP: verify ldpd", "FD.io 02ee58d565"}},
+		{"sr-mpls", mpls + "set protocols segment-routing local-label 16004 lookup-inet\n", []string{"FD.io 02ee58d565", "SR-MPLS: verify srmpls_plugin.so"}},
+		{"srv6", "set protocols segment-routing locator 2001:db8:400::/48\nset protocols segment-routing local-sid 2001:db8:400::1 behavior end.dt6\n", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &fakeInteractiveClient{runningText: ports + tc.config}
+			lines, err := upgradePreflightLines(context.Background(), client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := strings.Join(lines, "\n")
+			if !strings.Contains(text, "running validation: ok") {
+				t.Fatal(text)
+			}
+			for _, key := range []string{"IS-IS: verify isisd", "LDP: verify ldpd", "FD.io 02ee58d565", "SR-MPLS: verify srmpls_plugin.so"} {
+				if strings.Contains(text, key) != slices.Contains(tc.want, key) {
+					t.Fatalf("unexpected result for %q: %s", key, text)
+				}
+			}
+		})
 	}
 }
 

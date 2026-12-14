@@ -37,6 +37,15 @@ test -s before.conf
 
 Resolve preflight errors first. Also save `hardware.yaml`, VPP startup settings, FRR daemon settings and the previous packages off the router. The configuration export does not include those files.
 
+For a core router, run the target CLI's `arca check upgrade` against the
+running daemon. It lists manual checks based on the current configuration:
+verify `isisd=yes` for IS-IS and `ldpd=yes` for LDP in `/etc/frr/daemons`.
+For MPLS, check the target VPP build records for the
+[last-label withdrawal fix](../compatibility.md#mpls-prerequisite).
+The `26.10` version string cannot identify the backport. For SR-MPLS,
+check `vppctl show plugins` for `srmpls_plugin.so` on the staged router.
+The CLI does not inspect remote files or clear these warnings automatically.
+
 ## Restore a file or a revision
 
 Start `arca` in the backup directory. Restore replaces the entire candidate, including pending edits. To use history instead, inspect `arca show configuration rollback 1` from the shell and substitute `restore configuration rollback 1` for the file restore below.

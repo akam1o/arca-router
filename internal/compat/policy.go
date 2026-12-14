@@ -65,8 +65,8 @@ func ComponentMatrix() []ComponentSupport {
 		{
 			Component: "FRR",
 			Supported: "8.4+",
-			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-pythontools",
-			Notes:     "configuration is applied through frr.conf and frr-reload.py; verified with Debian 12 FRR 8.4 and Debian 13 FRR 10.3; use FRR 10.3 for MPLS L3VPN and enable isisd and ldpd for the core",
+			Required:  "bgpd, ospfd, ospf6d, zebra, staticd, vrrpd, bfdd, frr-reload.py (frr-pythontools on Debian, frr on RHEL)",
+			Notes:     "verified with Debian 12 FRR 8.4.4, Debian 13 FRR 10.3 and AlmaLinux 10.3 FRR 10.6.1; use FRR 10.3 for MPLS L3VPN and enable isisd and ldpd for the core",
 		},
 		{
 			Component: "SQLite datastore",

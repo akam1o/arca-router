@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-router/internal/compat"
+	"github.com/akam1o/arca-router/internal/model"
 )
 
 func upgradePreflightLines(ctx context.Context, client showClient) ([]string, error) {
@@ -49,6 +50,9 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 			lines, warnings = appendUpgradePreflightWarning(lines, warnings, "running configuration validation failed: "+err.Error())
 		} else {
 			lines = append(lines, "  running validation: ok")
+			for _, requirement := range coreUpgradeRequirements(cfg) {
+				lines, warnings = appendUpgradePreflightWarning(lines, warnings, requirement)
+			}
 			// The CLI can run remotely. Never infer the router's sysctls
 			// from the client host or assume which driver backs the port.
 			if cfg.Protocols != nil && cfg.Protocols.VRRP != nil {
@@ -127,6 +131,29 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 	}
 	lines = append(lines, "  next step: keep a fresh configuration backup and verify release-specific package notes")
 	return lines, nil
+}
+
+// The version string cannot identify a vendor backport. Report only the
+// prerequisites selected by the validated running configuration.
+func coreUpgradeRequirements(cfg *model.RouterConfig) []string {
+	p := cfg.Protocols
+	if p == nil {
+		return nil
+	}
+	var checks []string
+	if p.ISIS != nil {
+		checks = append(checks, "IS-IS: verify isisd is enabled on the target router")
+	}
+	if p.LDP != nil {
+		checks = append(checks, "LDP: verify ldpd is enabled on the target router")
+	}
+	if p.MPLS != nil && len(p.MPLS.Interfaces) > 0 {
+		checks = append(checks, "MPLS: verify the target VPP linux_nl plugin includes the last-label withdrawal fix (FD.io 02ee58d565); the 26.10 version alone is insufficient")
+	}
+	if sr := p.SegmentRouting; sr != nil && len(sr.Labels) > 0 {
+		checks = append(checks, "SR-MPLS: verify srmpls_plugin.so is enabled on the target router")
+	}
+	return checks
 }
 
 type upgradePackageCheck struct {
