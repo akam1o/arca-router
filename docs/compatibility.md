@@ -563,8 +563,9 @@ On the same EL10 build, `vppctl show features` listed `ip6-punt-acl`
 **after** `error-punt` in the original reduced profile. Adding only
 `policer_plugin.so` to that profile placed `ip6-punt-acl` before
 `ip6-punt-policer`, followed by `linux-cp-punt-l3`, `ip6-punt-redirect`
-and finally `error-punt`. All three leaves passed the Ethernet test with
-this ordering. The policer plugin registers ordering constraints even
+and finally `error-punt`. All three leaves passed in each of three runs:
+18 dual-stack punt arc checks and 54 egress ACL state checks in total.
+The policer plugin registers ordering constraints even
 without a configured rate limit. This is a lab workaround, not a fix for
 the original profile. Use `--ethernet --reduced-ethernet` to repeat it.
 

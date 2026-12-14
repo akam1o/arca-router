@@ -242,6 +242,8 @@ sudo python3 scripts/irb-lab.py ./vxlan.test --ethernet
 
 比較試験では 2 行目に `--reduced-ethernet` を追加します。この構成はプラグインを既定で無効にし、ping、AF_PACKET、VXLAN、TAP、Linux CP、ACL、LACP、policer を有効にします。送信前に `vppctl show features` の `ip4-punt` と `ip6-punt` で、ACL、policer、redirect の順に並び、末尾が `error-punt` であることを検査します。登録順の確認であり、帯域制限は設定しません。運用環境では標準構成を使ってください。
 
+AlmaLinux 10.3 で policer を有効にして 3 回実行し、punt の登録順 18 件（各リーフで IPv4・IPv6）と出力 ACL の状態 54 件（適用前・適用中・復元後）の検査にすべて合格しました。policer を含まない元の限定構成では `ip6-punt-acl` が `error-punt` より後に登録され、引き続きサポート対象外です。
+
 各 VPP は VLAN 20 を通す 2 本の Linux bond メンバーと、宛先用の名前空間の間をルーティングします。片系停止後の IPv4・IPv6 転送、入出力の破棄、カウンター、ロールバック、メンバー復帰、起動時の引き継ぎ、管理外 ACL との競合、撤去を検証します。切り替え中は各 family で 140 回の ping を約 50 ms 間隔で送信し、200 ms ごとにメンバー状態を確認します。停止側を使う通信では LACP 収束まで損失が発生することがあります。TCP と UDP の通信で term 順序、ポート条件、暗黙の破棄も検証します。
 
 Debian 13 で SQLite の引き継ぎとプロセス復旧を検証する場合は、新旧デーモンと新 CLI を `/tmp` 以外に配置します。旧デーモンには v0.14.0 を使用します。

@@ -336,6 +336,11 @@ The ACL must precede the policer, then redirect, with `error-punt` last.
 This checks registration order; it does not configure a rate limit.
 Keep the standard profile for deployment.
 
+On AlmaLinux 10.3, three runs with policer passed all 18 punt order
+checks (two families per leaf) and 54 egress state checks (before,
+during and after filtering). The original reduced profile without
+policer placed `ip6-punt-acl` after `error-punt` and remains unsupported.
+
 Each isolated VPP routes between a two-member Linux bond on VLAN 20 and
 a destination namespace. The test checks IPv4 and IPv6 forwarding after
 LACP convergence with one member down, input and output discard, packet
