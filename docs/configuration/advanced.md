@@ -346,10 +346,13 @@ If any probe summary is present, replay checks all phases on all three
 leaves even without the flag. Older logs without summaries cannot pass
 `--require-probes`.
 
-On EL10, the standard TAP profile with the installed library and the
-reduced profile without policer with the patched library each recorded
-18 discard hits: three probes per family on each of three leaves.
-Both runs restored forwarding and cleared the egress counters.
+On AlmaLinux 10.3, `--require-probes` passed on all nine leaves across
+three runs: standard TAP and reduced with policer using the installed
+library, then reduced without policer using the private patched library.
+Each run received 18/18 replies before applying the ACL, 0/18 while
+blocked and 18/18 after rollback. The 18 discard hits per run split
+evenly between IPv4 and IPv6. All egress counters cleared on rollback.
+The private library result does not qualify a distribution RPM.
 
 For a separate lab comparison, append `--reduced-ethernet` to the second
 command. This profile enables ping, AF_PACKET, VXLAN, TAP, Linux CP, ACL,
