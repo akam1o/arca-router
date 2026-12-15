@@ -90,7 +90,7 @@ def check_metrics(record, phase, node):
         raise ValueError(f"node {node} {phase}: missing {sorted(missing)}")
 
 
-def check_package(directory, old, new, package_dir, *, quorum=False):
+def check_package(directory, old, new, package_dir, *, quorum=False, interval=None):
     expected = {}
     for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
         with (package_dir / relative).open("rb") as binary:
@@ -106,6 +106,8 @@ def check_package(directory, old, new, package_dir, *, quorum=False):
         flags = ["--node", str(node)]
         if quorum:
             flags.append("--quorum")
+        if interval is not None:
+            flags.extend(["--interval-ms", str(interval)])
         if args[1:-1] != [*flags, "--evidence-dir"] or Path(args[-1]).name != name:
             raise ValueError(f"{name}: incorrect node or evidence directory")
         if root is None:
@@ -243,7 +245,21 @@ def report(directory, min_hold=0, package_dir=None):
     if delay > 15:
         raise ValueError("HA status recovery exceeded fifteen seconds")
     result = check_packets(directory, events)
-    package = check_package(directory, old, new, package_dir) if package_dir else None
+    interval = events.get("interval_ms")
+    if interval is not None:
+        if type(interval) is not int or not 10 <= interval <= 40950 or interval % 10:
+            raise ValueError("invalid VRRP interval")
+        for name in (f"node{old}", f"node{new}", f"node{old}-rejoin"):
+            value = (directory / name / "vrrp-interval.txt").read_text().strip()
+            if not value and interval == 1000:
+                continue
+            if value != f"vrrp 10 advertisement-interval {interval}":
+                raise ValueError(f"{name}: unexpected running VRRP interval")
+        result["interval_ms"] = interval
+    package = (
+        check_package(directory, old, new, package_dir, interval=interval)
+        if package_dir else None
+    )
     previous_version, previous_revision = check_transition(directory, events, package)
     revisions = set()
     samples = {}

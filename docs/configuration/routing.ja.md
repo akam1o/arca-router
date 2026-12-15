@@ -60,3 +60,5 @@ set protocols vrrp group 10 preempt
 ```
 
 R2 は優先度 100 にします。`arca show vrrp` で Master と Backup が 1 台ずつであることを確認します。両方が Master の場合はマルチキャストの到達性と VPP 側 VRRP プラグインの無効化を確認します。
+
+切替を早める場合は両側で `set protocols vrrp group 10 advertisement-interval-ms 200` を設定します。VRRPv3 の広告間隔は 10～40950 ミリ秒の範囲で 10 ミリ秒刻みです。省略時は FRR の既定値（通常 1000 ミリ秒）を維持します。両側で `vtysh -c 'show vrrp'` を実行し、設定値を確認してください。短い間隔では処理遅延や広告欠落により不要な切替が起きやすいため、負荷をかけて検証してください。広告間隔と転送再開までの時間は異なります。

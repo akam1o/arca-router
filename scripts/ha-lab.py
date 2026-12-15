@@ -76,6 +76,17 @@ def router(root, number, evidence, quorum=False, interval=None):
         )
         macs = "show interface secondary-mac-address host-link1"
         assert "00:00:5e:00:01:0a" in cli(macs)
+        if interval is not None:
+            running = run("vtysh", "-d", "vrrpd", "-c", "show running-config")
+            lines = [
+                line.strip() for line in running.splitlines()
+                if line.strip().startswith("vrrp 10 advertisement-interval ")
+            ]
+            # FRR may omit the default one-second interval.
+            if lines or interval != 1000:
+                assert lines == [f"vrrp 10 advertisement-interval {interval}"], lines
+            if evidence:
+                (evidence / "vrrp-interval.txt").write_text("\n".join(lines) + "\n")
         print("ready", flush=True)
         for command in sys.stdin:
             assert all(p.poll() is None for p in [vpp, daemon, *frr])
@@ -421,6 +432,8 @@ for i in itertools.count():
             stop.set()
             thread.join(timeout=1)
             if evidence:
+                if interval is not None:
+                    events["interval_ms"] = interval
                 (evidence / "events.json").write_text(
                     json.dumps(events, indent=2) + "\n"
                 )
