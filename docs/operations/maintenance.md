@@ -115,7 +115,8 @@ check `vppctl show plugins` for `srmpls_plugin.so` on the staged router.
 The CLI does not inspect remote files or clear these warnings automatically.
 
 For large route changes, review [Netlink buffer sizing](../vpp-setup-debian.md#netlink-buffer-sizing).
-Local preflight warns below `net.core.rmem_max=4194304`. It cannot verify
+Development builds warn below `net.core.rmem_max=8388608` (4194304 in
+v1.0.0). Local preflight cannot verify
 the live VPP socket and skips the kernel check over TCP.
 
 If the running configuration attaches an IPv6 output filter, preflight
@@ -237,11 +238,16 @@ namespace after the static test, also set `LAB_BGP_MAX` to `10000`,
 `20000`, `25000`, `50000` or `100000` before boot. The two largest
 profiles reserve 3.5 GiB and allow 30 minutes for the guest, including
 evidence replay. Above 10,000, each step adds 5,000
-prefixes per family. All profiles require an unmodified 8 MiB effective
+prefixes per family. Current profiles require an unmodified 16 MiB effective
 socket and live peers through withdrawal. Add `--require-bgp "$LAB_BGP_MAX"`
 to the check below to enforce that profile. `--scale-dir` replays both
 captures when BGP is present and compares the OS, build, effective buffer,
 static timings and BGP levels to the console.
+
+For the burst profile set `LAB_BGP_MAX=25000 LAB_BGP_FLAP=3`. This jumps
+directly from 10,000 to 25,000, withdraws and restores the increment three
+times and withdraws all routes. Add `--require-flap --require-bgp 25000`
+on replay. Use `--flap-cycles 3` for standalone BGP replay.
 
 ```bash
 tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
@@ -253,9 +259,10 @@ python3 scripts/package-upgrade-report.py guest.log --target debian13 \
 `--require-netlink` verifies two VPP restarts in the disposable guest
 after the traffic and rollback checks. The guest reinstalls the candidate,
 creates an LCP pair and checks the route socket itself. A 212,992-byte
-ceiling must rise to 4 MiB, an 8 MiB ceiling must remain unchanged, and
-the effective receive buffer must be at least 8 MiB in both cases.
-Omit this switch for historical captures.
+ceiling must rise to 8 MiB, a 16 MiB ceiling must remain unchanged, and
+the effective receive buffer must be at least 16 MiB in both cases.
+Add `--legacy-netlink` only for older 4 MiB floor captures. Omit
+`--require-netlink` for captures without startup checks.
 
 `--require-online` requires schema 2, a snapshot commit ID matching the
 short ID of the pre-upgrade commit, and matching SHA256 records before
