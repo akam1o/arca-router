@@ -31,6 +31,17 @@ installed binaries against the unpacked DEB.
   VPP / routerd / zebra / bgpd RSS at 10k: 474784 / 97988 / 26940 /
   31728 KiB. These measurements describe this guest, not a capacity limit.
 
+A second fresh guest passed the same checks. Upgrade and rollback:
+1,500/1,500 replies, maximum gap 56.29 ms. Static add / withdrawal:
+40,242 / 12,894 ms with both warm-ups successful, 2,869/2,870 replies,
+one outstanding at stop and no internal gaps. The eBGP run continued
+in 5k steps to **20,000 per family with the startup buffer**. Last add /
+withdrawal took 15,895 / 3,191 ms including verification. IPv4 received
+860/861 (one outstanding at stop), IPv6 858/858, maximum gaps 443.836 /
+452.072 ms. Both peers stayed Established at the checkpoints. VPP /
+routerd / zebra / bgpd RSS at 20k: 485340 / 100104 / 191464 / 45284 KiB.
+No Netlink drops were observed; the longest sample gap was 979.728 ms.
+
 ### Debian 12: isolated faults and recovery with the same build
 
 These checks used separate namespaces on the Debian VM, outside the

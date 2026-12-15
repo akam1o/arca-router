@@ -18,12 +18,12 @@ memory=2304
 evidence=()
 case ${LAB_BGP_MAX:-} in
     '') ;;
-    10000|20000)
+    10000|20000|25000)
         : "${LAB_SCALE_DIR:?LAB_BGP_MAX requires LAB_SCALE_DIR}"
         cp "$(dirname "$0")"/{bgp-scale-lab,ha_quorum}.py "$work/seed/"
         echo "$LAB_BGP_MAX" >"$work/seed/bgp-max"
         ;;
-    *) echo 'LAB_BGP_MAX must be 10000 or 20000' >&2; exit 2 ;;
+    *) echo 'LAB_BGP_MAX must be 10000, 20000 or 25000' >&2; exit 2 ;;
 esac
 for package in "$@"; do
     [[ $package == *.deb ]] || { echo "Expected DEB packages" >&2; exit 2; }

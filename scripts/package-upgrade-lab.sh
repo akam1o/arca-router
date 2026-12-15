@@ -342,6 +342,7 @@ PY
                 case $(cat /mnt/packages/bgp-max) in
                     10000) ;;
                     20000) levels+=(15000 20000) ;;
+                    25000) levels+=(15000 20000 25000) ;;
                     *) exit 2 ;;
                 esac
                 unshare -nm --propagation private -pf --kill-child --mount-proc \

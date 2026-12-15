@@ -165,7 +165,7 @@ python3 scripts/route-scale-report.py "$LAB_SCALE_DIR/scale.log" \
   --evidence-dir "$LAB_SCALE_DIR/run" --package-dir "$lab/dev" --require-default-10k
 ```
 
-起動時に `LAB_BGP_MAX=10000` または `20000` も指定すると、静的経路試験後に別の名前空間で IPv4・IPv6 の eBGP 試験を実行します。後者は各 5,000 経路ずつ 2 段階追加します。ソケットを強制変更せず実効 8 MiB で、撤回後も両セッションが維持されることを求めます。コンソール検査には `--require-bgp 10000` または `--require-bgp 20000` を追加し、展開後に `python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions --evidence-dir "$LAB_SCALE_DIR/bgp"` で再検証します。
+起動時に `LAB_BGP_MAX` に `10000`、`20000`、`25000` のいずれかを指定すると、静的経路試験後に別の名前空間で IPv4・IPv6 の eBGP 試験を実行します。各 1 万経路を超える部分は各 5,000 経路ずつ追加します。ソケットを強制変更せず実効 8 MiB で、撤回後も両セッションが維持されることを求めます。コンソール検査には `--require-bgp "$LAB_BGP_MAX"` を追加し、展開後に `python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions --evidence-dir "$LAB_SCALE_DIR/bgp"` で再検証します。
 
 `--require-netlink` は疎通測定と復元の終了後に使い捨てゲストで行う VPP 再起動 2 回の記録を検証します。候補を再導入し、再起動ごとに LCP ペアを作成して経路ソケットの実効値を測ります。上限 212,992 バイトは 4 MiB に上がり、8 MiB の上限は維持され、どちらも実効 8 MiB 以上になることを要求します。旧記録ではこの指定を省きます。
 

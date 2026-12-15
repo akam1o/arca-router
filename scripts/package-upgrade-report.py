@@ -201,7 +201,9 @@ def report(
                 )
                 scale = {"add": int(times[1]), "withdraw": int(times[2])}
                 if bgp_records:
-                    bgp = int(expect(r"PASS packaged BGP (10000|20000) per family")[1])
+                    bgp = int(
+                        expect(r"PASS packaged BGP (10000|20000|25000) per family")[1]
+                    )
                     if require_bgp and bgp != require_bgp:
                         raise ValueError("unexpected packaged BGP scale")
     expect("PASS package upgrade and rollback")
@@ -228,7 +230,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--require-bgp",
         type=int,
-        choices=(10000, 20000),
+        choices=(10000, 20000, 25000),
         help="require the guest BGP run at this scale per family; replay the archive separately",
     )
     parser.add_argument(

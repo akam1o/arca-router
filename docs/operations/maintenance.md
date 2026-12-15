@@ -233,10 +233,10 @@ packages (include them for an offline run). After systemd raises the
 ceiling, the guest starts an isolated forwarding lab under that limit
 and streams its evidence over a virtio port. Extract the archive and
 compare with the unpacked candidate. To run dual-stack eBGP in a fresh
-namespace after the static test, also set `LAB_BGP_MAX=10000` or `20000`
-before boot. The latter adds two 5,000-prefix steps per family. Both
-profiles require an unmodified 8 MiB effective socket and live peers
-through withdrawal. Add `--require-bgp 10000` or `--require-bgp 20000`
+namespace after the static test, also set `LAB_BGP_MAX` to `10000`,
+`20000` or `25000` before boot. Above 10,000, each step adds 5,000
+prefixes per family. All profiles require an unmodified 8 MiB effective
+socket and live peers through withdrawal. Add `--require-bgp "$LAB_BGP_MAX"`
 to the console check below to enforce that profile. Replay the optional capture with
 `python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions --evidence-dir "$LAB_SCALE_DIR/bgp"`
 after extraction.
