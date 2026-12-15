@@ -256,6 +256,13 @@ the main-thread affinity of VPP, zebra and the reader. Replay checks
 these masks and marks the result `split_cpu: true`. This is a separate
 profile from normal scheduling; no host CPU is reserved.
 
+Current BGP captures spool zebra JSON to a temporary file in the evidence
+directory and compress each family before collecting the next one.
+`verified_ms` now includes snapshot compression. The `dump` records in
+`bgp.log` include per-command wall times and, where `/proc/pressure` is
+available, system-wide CPU, memory and I/O stall counter deltas in
+microseconds. They do not attribute stalls to a specific process.
+
 ```bash
 tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
 python3 scripts/package-upgrade-report.py guest.log --target debian13 \

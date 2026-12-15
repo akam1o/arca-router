@@ -15,6 +15,7 @@ import socket
 import struct
 import subprocess as sp
 import sys
+import tempfile
 import time
 from contextlib import ExitStack
 from itertools import pairwise
@@ -201,18 +202,40 @@ set protocols bgp group FEED neighbor 2001:db8:2::2 peer-as 65002
     return procs
 
 
-def tables(family, count, *, complete=False):
+def pressure():
+    values = {}
+    for resource in ("memory", "cpu", "io"):
+        path = Path("/proc/pressure") / resource
+        if path.exists():
+            for line in path.read_text().splitlines():
+                kind, *fields = line.split()
+                values[f"{resource}_{kind}_us"] = int(fields[-1].split("=")[1])
+    return values
+
+
+def tables(family, count, *, complete=False, spool=None):
     af = "ip" if family == 4 else "ipv6"
     # A full 100k IPv6 JSON dump can take more than the 12 s used for
     # short lab commands in a nested guest. Keep its cost in verified_ms.
     def dump(name, *args):
+        before = pressure()
         started = time.time()
         try:
+            if spool is not None and name == "zebra":
+                # Avoid accumulating a second copy of a large JSON response
+                # in Python while zebra is still serializing its routing table.
+                with tempfile.TemporaryFile(dir=spool, mode="w+t") as output:
+                    sp.run(args, stdout=output, check=True, timeout=45)
+                    output.seek(0)
+                    return output.read()
             return sp.check_output(args, text=True, timeout=45).strip()
         finally:
+            ended = time.time()
+            after = pressure()
             print(json.dumps({
                 "dump": name, "family": family, "target": count,
-                "started": started, "ended": time.time(),
+                "started": started, "ended": ended,
+                "pressure_delta": {k: after[k] - v for k, v in before.items() if k in after},
             }))
 
     data = {
@@ -324,10 +347,9 @@ def stage(count, peers, procs, evidence, *, split_cpu=False):
         print(count, file=peer.stdin, flush=True)
     for peer in peers:
         assert peer.stdout.readline().strip() == str(count)
-    snapshots = {}
     for family in (4, 6):
         while True:
-            data = tables(family, count)
+            data = tables(family, count, spool=evidence)
             try:
                 verify(data, family, count)
                 break
@@ -335,16 +357,12 @@ def stage(count, peers, procs, evidence, *, split_cpu=False):
                 if time.monotonic() - start > 45:
                     # Retain the specific unresolved paths, not just the
                     # first few console lines of a large FIB.
-                    snapshots[family] = data
                     if "vpp" not in data:
                         # Preserve the failed observation and separately capture
                         # downstream state for diagnosis; never pass on this retry.
                         save_tables(evidence / f"pending-{count}-v{family}.json.gz", data)
-                        snapshots[family] = tables(family, count, complete=True)
-                    for af, snapshot in snapshots.items():
-                        save_tables(
-                            evidence / f"failed-{count}-v{af}.json.gz", snapshot
-                        )
+                        data = tables(family, count, complete=True, spool=evidence)
+                    save_tables(evidence / f"failed-{count}-v{family}.json.gz", data)
                     (evidence / "failure.json").write_text(
                         json.dumps(
                             {
@@ -360,8 +378,12 @@ def stage(count, peers, procs, evidence, *, split_cpu=False):
                     )
                     raise
                 print(str(exc)[:200])
+                del data
                 time.sleep(0.5)
-        snapshots[family] = data
+        # Release IPv4 before collecting IPv6. The two table snapshots
+        # together can otherwise retain over 200 MB during the next dump.
+        save_tables(evidence / f"{count}-v{family}.json.gz", data)
+        del data
     result = {
         "started": started,
         "ended": time.time(),
@@ -378,8 +400,6 @@ def stage(count, peers, procs, evidence, *, split_cpu=False):
             "vpp": sorted(os.sched_getaffinity(procs["vpp"].pid)),
         }
     print(json.dumps(result))
-    for family, data in snapshots.items():
-        save_tables(evidence / f"{count}-v{family}.json.gz", data)
     return result
 
 

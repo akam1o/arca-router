@@ -169,6 +169,15 @@ baseline but kernel forwarding was enabled again at the post-upgrade check.
 Subsequent runs use guest-only routing rules to exclude the CE transit
 flow from Linux forwarding across service reloads.
 
+The two-vCPU placement comparison also **failed**. At 90,000 per family
+during the IPv6 zebra dump, maximum IPv4 / IPv6 reply gaps reached
+4,303.939 / 4,303.941 ms. All 7,690 / 7,688 probes returned. Maximum
+RTTs were only 656.628 / 656.636 ms. The IPv4 replies bounding the longest
+gap had RTTs of 14.9 and 22.2 ms. A pause in observed replies does not
+establish a forwarding outage of that duration. The unchanged VPP service
+invocation and the 49.48 ms maximum upgrade gap were verified separately;
+the two replies bounding that gap were both during rollback.
+
 ### Debian 13: packaged 16 MiB target (`ffa3b8a`)
 
 The three 15,000-prefix withdrawal and restoration cycles passed. IPv4
