@@ -234,7 +234,9 @@ ceiling, the guest starts an isolated forwarding lab under that limit
 and streams its evidence over a virtio port. Extract the archive and
 compare with the unpacked candidate. To run dual-stack eBGP in a fresh
 namespace after the static test, also set `LAB_BGP_MAX` to `10000`,
-`20000` or `25000` before boot. Above 10,000, each step adds 5,000
+`20000`, `25000`, `50000` or `100000` before boot. The two largest
+profiles reserve 3.5 GiB and allow 30 minutes for the guest, including
+evidence replay. Above 10,000, each step adds 5,000
 prefixes per family. All profiles require an unmodified 8 MiB effective
 socket and live peers through withdrawal. Add `--require-bgp "$LAB_BGP_MAX"`
 to the check below to enforce that profile. `--scale-dir` replays both

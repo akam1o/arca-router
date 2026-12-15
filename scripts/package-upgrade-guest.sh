@@ -19,12 +19,12 @@ memory=2304
 evidence=()
 case ${LAB_BGP_MAX:-} in
     '') ;;
-    10000|20000|25000)
+    10000|20000|25000|50000|100000)
         : "${LAB_SCALE_DIR:?LAB_BGP_MAX requires LAB_SCALE_DIR}"
         cp "$(dirname "$0")"/{bgp-scale-lab,ha_quorum}.py "$work/seed/"
         echo "$LAB_BGP_MAX" >"$work/seed/bgp-max"
         ;;
-    *) echo 'LAB_BGP_MAX must be 10000, 20000 or 25000' >&2; exit 2 ;;
+    *) echo 'LAB_BGP_MAX must be 10000, 20000, 25000, 50000 or 100000' >&2; exit 2 ;;
 esac
 for package in "$@"; do
     [[ $package == *.deb ]] || { echo "Expected DEB packages" >&2; exit 2; }
@@ -58,7 +58,12 @@ boot=()
 if [[ -n ${LAB_KERNEL:-} ]]; then
     boot=(-kernel "$LAB_KERNEL" -initrd "${LAB_INITRD:?set LAB_INITRD}" -append "$cmdline")
 fi
-timeout 600 qemu-system-x86_64 -enable-kvm -cpu host -m "$memory" -smp 2 \
+limit=600
+if [[ ${LAB_BGP_MAX:-} == 50000 || ${LAB_BGP_MAX:-} == 100000 ]]; then
+    memory=3584
+    limit=1800
+fi
+timeout "$limit" qemu-system-x86_64 -enable-kvm -cpu host -m "$memory" -smp 2 \
     -smbios type=1,serial=arca-disposable-upgrade -display none -vga none -no-reboot \
     -serial stdio -monitor none -drive file=test.qcow2,if=virtio,format=qcow2 \
     -cdrom seed.iso "${network[@]}" \

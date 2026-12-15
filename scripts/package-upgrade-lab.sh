@@ -358,13 +358,15 @@ assert all(r["netlink"]["before_bytes"] == 8388608 for r in (add, withdraw))
 print("PASS packaged default 10000 routes", add["converged_ms"], withdraw["converged_ms"])
 PY
             if [[ -f /mnt/packages/bgp-max ]]; then
-                levels=(100 1000 10000)
-                case $(cat /mnt/packages/bgp-max) in
-                    10000) ;;
-                    20000) levels+=(15000 20000) ;;
-                    25000) levels+=(15000 20000 25000) ;;
+                maximum=$(cat /mnt/packages/bgp-max)
+                case "$maximum" in
+                    10000|20000|25000|50000|100000) ;;
                     *) exit 2 ;;
                 esac
+                levels=(100 1000)
+                for ((level=10000; level<=maximum; level+=5000)); do
+                    levels+=("$level")
+                done
                 unshare -nm --propagation private -pf --kill-child --mount-proc \
                     python3 -u /mnt/packages/bgp-scale-lab.py / --levels "${levels[@]}" \
                     --evidence-dir "$PWD/bgp" >bgp.log 2>&1 ||
