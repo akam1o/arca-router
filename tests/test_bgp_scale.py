@@ -1,9 +1,12 @@
 """Check that dual-stack replay rejects wrong hops and incomplete withdrawals."""
 
+import gzip
 import json
 import runpy
+import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 lab = runpy.run_path(
     str(Path(__file__).resolve().parents[1] / "scripts/bgp-scale-lab.py")
@@ -35,6 +38,25 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_unresolved_next_hop_preserves_failed_table_without_passing_replay(self):
+        data = snapshot(4)
+        data["vpp"] = data["vpp"].replace("ipv4 via", "unresolved")
+        stage = lab["stage"]
+        clock = Mock()
+        clock.monotonic.side_effect = [0, 46]
+        clock.time.side_effect = [100, 146]
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(stage.__globals__, time=clock, tables=lambda family: data),
+        ):
+            directory = Path(tmp)
+            with self.assertRaisesRegex(ValueError, "bad VPP path"):
+                stage(2, [], {}, directory)
+            with gzip.open(directory / "failed-2-v4.json.gz", "rt") as stream:
+                self.assertEqual(json.load(stream), data)
+            with self.assertRaisesRegex(ValueError, "incomplete BGP run"):
+                lab["report"](directory, directory)
+
     def test_session_loss_is_not_a_withdrawal(self):
         empty = {"zebra": "{}", "linux": "[]", "vpp": "2001:db8:2::/64\n"}
         for state, received in (("Idle", 0), ("Established", 1), ("Established", 0)):

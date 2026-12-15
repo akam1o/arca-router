@@ -243,6 +243,11 @@ def verify(data, family, count):
         raise ValueError(f"VPP v{family}: {len(seen)}/{count}")
 
 
+def save_tables(path, data):
+    with gzip.open(path, "wt", compresslevel=1) as f:
+        json.dump(data, f)
+
+
 def stage(count, peers, procs, evidence):
     started = time.time()
     start = time.monotonic()
@@ -259,12 +264,29 @@ def stage(count, peers, procs, evidence):
                 break
             except (ValueError, KeyError) as exc:
                 if time.monotonic() - start > 45:
+                    # Retain the specific unresolved paths, not just the
+                    # first few console lines of a large FIB.
+                    snapshots[family] = data
+                    for af, snapshot in snapshots.items():
+                        save_tables(
+                            evidence / f"failed-{count}-v{af}.json.gz", snapshot
+                        )
+                    (evidence / "failure.json").write_text(
+                        json.dumps(
+                            {
+                                "per_family": count,
+                                "family": family,
+                                "error": str(exc),
+                                "started": started,
+                                "failed": time.time(),
+                            },
+                            indent=2,
+                        )
+                        + "\n"
+                    )
                     raise
                 print(str(exc)[:200])
                 time.sleep(0.5)
-            finally:
-                if time.monotonic() - start > 45:
-                    print({k: v[:1500] for k, v in data.items()})
         snapshots[family] = data
     result = {
         "started": started,
@@ -277,14 +299,15 @@ def stage(count, peers, procs, evidence):
     }
     print(json.dumps(result))
     for family, data in snapshots.items():
-        with gzip.open(
-            evidence / f"{count}-v{family}.json.gz", "wt", compresslevel=1
-        ) as f:
-            json.dump(data, f)
+        save_tables(evidence / f"{count}-v{family}.json.gz", data)
     return result
 
 
 def report(evidence, root, *, require_sessions=False):
+    if (evidence / "failure.json").exists() or (
+        evidence / "partial-stages.json"
+    ).exists():
+        raise ValueError("incomplete BGP run; inspect the partial evidence")
     from ha_quorum import ping_trace
 
     env = json.loads((evidence / "environment.json").read_text())
@@ -488,6 +511,11 @@ def main():
                                 )
                                 check_probe(text, str(destination(family, n)))
             time.sleep(1)
+        except Exception:
+            (evidence / "partial-stages.json").write_text(
+                json.dumps(results, indent=2) + "\n"
+            )
+            raise
         finally:
             for ping in pings:
                 ping.send_signal(signal.SIGINT)

@@ -595,6 +595,11 @@ checkpoint, with the expected prefix count, including zero after withdrawal.
 Older captures without bgpd summaries can be replayed without this flag;
 they report `verified_sessions: false`.
 
+If the tables still disagree after 45 seconds, inspect `failure.json`
+and `failed-COUNT-vFAMILY.json.gz` for the failing stage. Completed
+stage timings in `partial-stages.json` are diagnostic only. Replay rejects
+partial runs even if the preceding stages matched.
+
 Levels are cumulative **per family**. Both sessions withdraw everything at
 the end. Replay checks the two binary hashes, selected zebra routes, Linux
 BGP routes and VPP rewrites for every test prefix, representative forwarded
