@@ -63,4 +63,4 @@ R2 は優先度 100 にします。`arca show vrrp` で Master と Backup が 1 
 
 切替を早める場合は両側で `set protocols vrrp group 10 advertisement-interval-ms 200` を設定します。VRRPv3 の広告間隔は 10～40950 ミリ秒の範囲で 10 ミリ秒刻みです。省略時は FRR の既定値（通常 1000 ミリ秒）を維持します。両側で `vtysh -c 'show vrrp'` を実行し、設定値を確認してください。短い間隔では処理遅延や広告欠落により不要な切替が起きやすいため、負荷をかけて検証してください。広告間隔と転送再開までの時間は異なります。
 
-既存グループに対して NETCONF の `merge` でグループ名と `advertisement-interval-ms` だけを送ると、インターフェース、仮想アドレス、優先度、プリエンプト設定を維持します。`<preempt>false</preempt>` を明示すると、広告間隔を維持したままプリエンプトを無効にできます。
+既存グループに対して NETCONF の `merge` でグループ名と `advertisement-interval-ms` だけを送ると、インターフェース、仮想アドレス、優先度、プリエンプト設定を維持します。`<preempt>false</preempt>` を明示すると、広告間隔を維持したまま `preempt` の明示設定を解除し、生成設定では FRR の既定動作に従います。

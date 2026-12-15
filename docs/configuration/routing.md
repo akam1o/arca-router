@@ -82,4 +82,5 @@ To test faster failover, set `set protocols vrrp group 10 advertisement-interval
 For an existing group, a NETCONF `merge` containing only the group name
 and `advertisement-interval-ms` retains the interface, virtual address,
 priority and preemption setting. An explicit `<preempt>false</preempt>`
-disables preemption without resetting the interval.
+clears the explicit `preempt` setting without resetting the interval.
+The generated configuration then leaves preemption to FRR's default.
