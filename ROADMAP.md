@@ -7,6 +7,18 @@ and reversible upgrades. The v1.1 and v1.2 milestones below reflect the
 original plan. Route diagnostics, IPv6 punt checks and the HA and BGP
 tests shipped together in v1.0.0.
 
+## Development targets after v1.0.0
+
+`1.2.0~dev` identifies test builds. See the [per-OS results and failures](docs/operations/readiness.md).
+
+| Order | Goal | Criteria and progress |
+| --- | --- | --- |
+| 1 · v1.0.1 | Bulk changes and reversible upgrades | Three runs per OS from v1.0.0, verifying restored packages, SQLite, VPP startup files and traffic. Candidate `ebaa326` passed once per OS. |
+| 2 · v1.1.0 | Shorter interruptions | Resume VRRP forwarding within one second and limit the VPP restart reply gap to 500 ms. The initial 200 ms VRRP trials passed. VPP missed the target at 664–764 ms over three trials per OS on `a3cdf49`. |
+| 3 · v1.2.0 | 100,000 BGP prefixes per family | Verify both sessions, all three tables, traffic and Netlink from staged addition through full withdrawal. Forced sizes yielded passing runs on both systems and a withdrawal failure on Debian 13 at 8 MiB. Test package defaults separately. |
+
+## Original milestones through v1.0.0
+
 **Development snapshot `0931548` (2026-12-15).** See the
 [Debian test results and package hashes](docs/operations/readiness.md)
 and [replay and recovery procedures](docs/operations/maintenance.md).
@@ -44,11 +56,11 @@ Splitting changes into five batches also failed to eliminate Netlink loss.
   packages and SQLite backup. Verify the saved commit ID and forwarding.
 - Compare the candidate with the [validation results](docs/operations/readiness.md).
   Recheck affected restart, VRRP and management tests. The nine-hour
-  Debian 13 run meets the duration target; 24 hours is optional.
+  Debian 13 run meets the duration target.
 - Publish the candidate revision, package hashes, results by OS, known
   limitations and rollback instructions before tagging.
 
-## Proposed work after v1.0
+## Work brought forward into v1.0.0
 
 | Priority | Deliverable | Completion criteria |
 | --- | --- | --- |
