@@ -7,6 +7,18 @@ and reversible upgrades. The v1.1 and v1.2 milestones below reflect the
 original plan. Route diagnostics, IPv6 punt checks and the HA and BGP
 tests shipped together in v1.0.0.
 
+## Development targets after v1.0.0
+
+`1.2.0~dev` identifies test builds. See the [per-OS results and failures](docs/operations/readiness.md).
+
+| Order | Goal | Criteria and progress |
+| --- | --- | --- |
+| 1 · v1.0.1 | Bulk changes and reversible upgrades | `fbdddd3` passed three runs per OS from v1.0.0, including static 10k, restored packages, SQLite, VPP startup files, unchanged VPP invocation and 9,000/9,000 replies in total. |
+| 2 · v1.1.0 | Shorter interruptions | VRRP resumed in 399–798 ms across all six `fbdddd3` trials on both OSes. All 24 VPP restarts missed 500 ms: 640–812 ms with the standard lab plugins and 524–860 ms with ten plugins. |
+| 3 · v1.2.0 | 100,000 BGP prefixes per family | At 16 MiB effective, `fbdddd3` passed staged growth to 100k and full withdrawal on both OSes. Maximum gaps: Debian 12 446.690 ms, Debian 13 560.044 ms. Three repeated 15k changes per OS also passed. Earlier Debian 12 gap failures remain documented. |
+
+## Original milestones through v1.0.0
+
 **Development snapshot `0931548` (2026-12-15).** See the
 [Debian test results and package hashes](docs/operations/readiness.md)
 and [replay and recovery procedures](docs/operations/maintenance.md).
@@ -44,11 +56,11 @@ Splitting changes into five batches also failed to eliminate Netlink loss.
   packages and SQLite backup. Verify the saved commit ID and forwarding.
 - Compare the candidate with the [validation results](docs/operations/readiness.md).
   Recheck affected restart, VRRP and management tests. The nine-hour
-  Debian 13 run meets the duration target; 24 hours is optional.
+  Debian 13 run meets the duration target.
 - Publish the candidate revision, package hashes, results by OS, known
   limitations and rollback instructions before tagging.
 
-## Proposed work after v1.0
+## Work brought forward into v1.0.0
 
 | Priority | Deliverable | Completion criteria |
 | --- | --- | --- |

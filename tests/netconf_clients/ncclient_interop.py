@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 import argparse
 import sys
 from pathlib import Path
@@ -7,8 +6,7 @@ import ncclient
 from lxml import etree
 from ncclient import manager
 from ncclient.operations.errors import TimeoutExpiredError
-from ncclient.operations.rpc import RPCError, RaiseMode
-
+from ncclient.operations.rpc import RaiseMode, RPCError
 
 NETCONF_NS = "urn:ietf:params:xml:ns:netconf:base:1.0"
 IETF_INTERFACES_NS = "urn:ietf:params:xml:ns:yang:ietf-interfaces"

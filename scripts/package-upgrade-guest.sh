@@ -11,19 +11,30 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/seed"
 cp -- "$@" "$work/seed/"
+printf '%s\n' "${1##*/}" "${2##*/}" >"$work/seed/upgrade-order"
 network=(-netdev 'user,id=mgmt' -device 'virtio-net-pci,netdev=mgmt,romfile=')
 cmdline='console=ttyS0 root=/dev/vda1 rw panic=5'
 disk=6G
 memory=2304
 evidence=()
+if [[ -n ${LAB_BGP_SPLIT_CPU:-} ]]; then
+    [[ $LAB_BGP_SPLIT_CPU == 1 && -n ${LAB_BGP_MAX:-} ]] ||
+        { echo 'LAB_BGP_SPLIT_CPU=1 requires LAB_BGP_MAX' >&2; exit 2; }
+    echo 1 >"$work/seed/bgp-split"
+fi
+if [[ -n ${LAB_BGP_FLAP:-} ]]; then
+    [[ $LAB_BGP_FLAP == 3 && ${LAB_BGP_MAX:-} == 25000 ]] ||
+        { echo 'LAB_BGP_FLAP=3 requires LAB_BGP_MAX=25000' >&2; exit 2; }
+    echo 3 >"$work/seed/bgp-flap"
+fi
 case ${LAB_BGP_MAX:-} in
     '') ;;
-    10000|20000|25000)
+    10000|20000|25000|50000|100000)
         : "${LAB_SCALE_DIR:?LAB_BGP_MAX requires LAB_SCALE_DIR}"
         cp "$(dirname "$0")"/{bgp-scale-lab,ha_quorum}.py "$work/seed/"
         echo "$LAB_BGP_MAX" >"$work/seed/bgp-max"
         ;;
-    *) echo 'LAB_BGP_MAX must be 10000, 20000 or 25000' >&2; exit 2 ;;
+    *) echo 'LAB_BGP_MAX must be 10000, 20000, 25000, 50000 or 100000' >&2; exit 2 ;;
 esac
 for package in "$@"; do
     [[ $package == *.deb ]] || { echo "Expected DEB packages" >&2; exit 2; }
@@ -48,8 +59,10 @@ if [[ -n ${LAB_SCALE_DIR:-} ]]; then
 fi
 cd "$work/seed"
 echo 'instance-id: arca-package' >meta-data
-sha256sum -- *.deb *.py >checksums
+sha256sum -- *.deb *.py upgrade-order >checksums
 if [[ -f bgp-max ]]; then sha256sum bgp-max >>checksums; fi
+if [[ -f bgp-flap ]]; then sha256sum bgp-flap >>checksums; fi
+if [[ -f bgp-split ]]; then sha256sum bgp-split >>checksums; fi
 genisoimage -quiet -output ../seed.iso -volid cidata -joliet -rock .
 cd ..
 qemu-img create -f qcow2 -F qcow2 -b "$base" test.qcow2 "$disk"
@@ -57,7 +70,12 @@ boot=()
 if [[ -n ${LAB_KERNEL:-} ]]; then
     boot=(-kernel "$LAB_KERNEL" -initrd "${LAB_INITRD:?set LAB_INITRD}" -append "$cmdline")
 fi
-timeout 600 qemu-system-x86_64 -enable-kvm -cpu host -m "$memory" -smp 2 \
+limit=600
+if [[ ${LAB_BGP_MAX:-} == 50000 || ${LAB_BGP_MAX:-} == 100000 ]]; then
+    memory=3584
+    limit=1800
+fi
+timeout "$limit" qemu-system-x86_64 -enable-kvm -cpu host -m "$memory" -smp 2 \
     -smbios type=1,serial=arca-disposable-upgrade -display none -vga none -no-reboot \
     -serial stdio -monitor none -drive file=test.qcow2,if=virtio,format=qcow2 \
     -cdrom seed.iso "${network[@]}" \
@@ -68,5 +86,8 @@ if [[ -n ${LAB_SCALE_DIR:-} ]]; then
     grep -q '^PASS packaged default 10000 routes' serial.log
     if [[ -n ${LAB_BGP_MAX:-} ]]; then
         grep -q "^PASS packaged BGP $LAB_BGP_MAX per family" serial.log
+        if [[ -n ${LAB_BGP_FLAP:-} ]]; then
+            grep -q '^PASS packaged BGP 25000 per family cycles=3' serial.log
+        fi
     fi
 fi

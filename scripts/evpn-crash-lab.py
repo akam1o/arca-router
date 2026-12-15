@@ -3,7 +3,6 @@
 import json
 import os
 import re
-from pathlib import Path
 import signal
 import socket
 import struct
@@ -11,6 +10,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 
 def run(*args):
@@ -112,9 +112,9 @@ set protocols evpn vni 10020 access-interface ge-0/0/1
         raise RuntimeError("forwarding lost during daemon outage")
     Path("router.conf").unlink()
     def serving():
-        with socket.socket(socket.AF_UNIX) as client:
+        with socket.socket(socket.AF_UNIX) as probe:
             try:
-                client.connect("grpc")
+                probe.connect("grpc")
                 return True
             except (ConnectionRefusedError, FileNotFoundError):
                 return False
@@ -267,16 +267,16 @@ set interfaces ge-0/0/3 unit 0 family inet address 203.0.113.1/24
                 if peer[0] != "198.51.100.1" or len(data) < 20:
                     continue
                 version, size = struct.unpack_from("!HH", data)
-                if version == 10 and size == len(data) and struct.unpack_from("!H", data, 16)[0] >= 256:
-                    if socket.inet_aton("198.51.100.2") in data[20:]:
-                        return
+                if (version == 10 and size == len(data) and struct.unpack_from("!H", data, 16)[0] >= 256
+                        and socket.inet_aton("198.51.100.2") in data[20:]):
+                    return
             raise RuntimeError("missing IPv4 IPFIX data set")
 
     def forwarding():
         before = hits() if proc.poll() is None else None
         run("ping", "-I", "192.0.2.2", "-c", "3", "-i", "0.2", "-W", "1", "192.0.2.1")
         deny = sp.run(["ping", "-I", "192.0.2.3", "-c", "1", "-W", "1", "192.0.2.1"],
-                      capture_output=True, timeout=4)
+                      capture_output=True, timeout=4, check=False)
         if deny.returncode != 1:
             raise RuntimeError("unexpected filtered ping result")
         if before is not None and hits() != before + 1:
@@ -306,7 +306,7 @@ set interfaces ge-0/0/3 unit 0 family inet address 203.0.113.1/24
     print("PASS: SQLite upgrade without source configuration", flush=True)
     def commit(lines):
         commands = f"configure\n{lines}\ncommit and-quit\nexit\n"
-        result = sp.run(args, input=commands, capture_output=True, text=True, timeout=20)
+        result = sp.run(args, input=commands, capture_output=True, text=True, timeout=20, check=True)
         if "commit complete" not in result.stdout or "Error:" in result.stderr:
             raise RuntimeError((result.stdout, result.stderr))
 
@@ -356,7 +356,7 @@ delete interfaces ge-0/0/0 ether-options""")
     traffic_management(4740, 0, 32)
     print("PASS: live IPFIX port 4740 and DSCP 0/32 before rollback", flush=True)
     result = sp.run(args, input="configure\nrollback 1\n",
-                    capture_output=True, text=True, timeout=20)
+                    capture_output=True, text=True, timeout=20, check=True)
     if "rollback complete" not in result.stdout or "Error:" in result.stderr:
         raise RuntimeError((result.stdout, result.stderr))
     last_packets = 0
@@ -425,6 +425,6 @@ if __name__ == "__main__":
         # No in-process bypass: only the child of unshare calls lab().
         sp.run(["unshare", "--mount", "--propagation", "private", "--net", "--pid",
                 "--fork", "--kill-child", "--mount-proc", sys.executable, "-c",
-                "import runpy,sys; from pathlib import Path; "
-                "runpy.run_path(sys.argv[1])['lab'](Path(sys.argv[2]),*sys.argv[3:])",
+                ("import runpy,sys; from pathlib import Path; "
+                 "runpy.run_path(sys.argv[1])['lab'](Path(sys.argv[2]),*sys.argv[3:])"),
                 str(Path(__file__).resolve()), tmp, *(str(Path(arg).resolve()) for arg in sys.argv[1:])], check=True)

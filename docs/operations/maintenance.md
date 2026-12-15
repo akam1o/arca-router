@@ -141,14 +141,14 @@ commit check
 commit comment "Restore known good configuration" and-quit
 ```
 
-## Upgrade to v1.1.x
+## Upgrade to v1.2.x
 
-The development line retains SQLite schema 2 and VPP 26.10. Documented
+v1.2 retains SQLite schema 2 and VPP 26.10. Documented
 `set` syntax and NETCONF configuration XML remain compatible within v1.x.
-The package tests below start from v0.20.0; they do not exercise every
+The package tests start from v0.20.0 or v1.0.0; they do not exercise every
 supported source release.
 
-1. Direct upgrades support v0.10.x through v0.20.x and v1.0.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access. If a legacy profile uses `linux-htb` or `linux-htb-ef`, rename the map or meet the [new scheduler requirements](../configuration/advanced.md#qos) before upgrading.
+1. Direct upgrades support v0.10.x through v0.20.x, v1.0.x and v1.1.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access. If a legacy profile uses `linux-htb` or `linux-htb-ef`, rename the map or meet the [new scheduler requirements](../configuration/advanced.md#qos) before upgrading.
 2. After backup, install arca-router. If still on VPP 24.10, upgrade VPP to 26.10 in the same step.
     - Debian: follow the [package upgrade instructions](../compatibility.md) to switch from `fdio/2410` to `fdio/2610` and keep `startup.conf`.
 3. Restart VPP and arca-routerd. Compare `arca show lcp`, `arca show routes`, neighbor state and end-to-end connectivity with the baseline.
@@ -159,8 +159,8 @@ supported source release.
 From the repository checkout with Python 3.11+, Git and authenticated `gh`:
 
 ```bash
-git fetch origin tag v0.20.0
-python3 scripts/verify-release.py v0.20.0 --pr 28
+git fetch origin tag v1.0.0
+python3 scripts/verify-release.py v1.0.0 --pr 30
 ```
 
 Use the stable tag and its merged PR number. The verifier checks the
@@ -177,7 +177,7 @@ before running. Use a fresh directory with one DEB per glob:
 
 ```bash
 bash scripts/package-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
-  "$lab"/arca-router_0.20.0-*.deb "$lab"/arca-router_1.*.deb \
+  "$lab"/arca-router_1.0.0-*.deb "$lab"/arca-router_1.2.*.deb \
   "$lab"/vpp_*.deb "$lab"/vpp-plugin-core_*.deb "$lab"/libvppinfra_*.deb
 ```
 
@@ -188,7 +188,7 @@ to the kernel and matching initramfs extracted from the same image.
 
 The wrapper boots a temporary overlay and streams the serial console.
 `scripts/package-upgrade-lab.sh` is cloud-init user-data for this guest only.
-It installs v0.20.0, starts the packaged unit, commits a hostname, exports
+It installs the first router DEB (v1.0.0 here), starts the packaged unit, commits a hostname, exports
 the configuration and snapshots SQLite while the original daemon is running.
 The guest needs Python 3.11+ with `sqlite3`. The wrapper includes
 `backup-sqlite.py` on the seed ISO and checks its digest in the guest.
@@ -234,12 +234,33 @@ ceiling, the guest starts an isolated forwarding lab under that limit
 and streams its evidence over a virtio port. Extract the archive and
 compare with the unpacked candidate. To run dual-stack eBGP in a fresh
 namespace after the static test, also set `LAB_BGP_MAX` to `10000`,
-`20000` or `25000` before boot. Above 10,000, each step adds 5,000
-prefixes per family. All profiles require an unmodified 8 MiB effective
+`20000`, `25000`, `50000` or `100000` before boot. The two largest
+profiles reserve 3.5 GiB and allow 30 minutes for the guest, including
+evidence replay. Above 10,000, each step adds 5,000
+prefixes per family. Current profiles require an unmodified 16 MiB effective
 socket and live peers through withdrawal. Add `--require-bgp "$LAB_BGP_MAX"`
 to the check below to enforce that profile. `--scale-dir` replays both
 captures when BGP is present and compares the OS, build, effective buffer,
 static timings and BGP levels to the console.
+
+For the burst profile set `LAB_BGP_MAX=25000 LAB_BGP_FLAP=3`. This jumps
+directly from 10,000 to 25,000, withdraws and restores the increment three
+times and withdraws all routes. Add `--require-flap --require-bgp 25000`
+on replay. Use `--flap-cycles 3` for standalone BGP replay.
+
+For a two-vCPU placement comparison, add `LAB_BGP_SPLIT_CPU=1` to the
+guest launch. This affects only the isolated BGP run: VPP inherits CPU 1,
+the lab reader, FRR, routerd and probes inherit CPU 0. Each stage records
+the main-thread affinity of VPP, zebra and the reader. Replay checks
+these masks and marks the result `split_cpu: true`. This is a separate
+profile from normal scheduling; no host CPU is reserved.
+
+Current BGP captures spool zebra JSON to a temporary file in the evidence
+directory and compress each family before collecting the next one.
+`verified_ms` now includes snapshot compression. The `dump` records in
+`bgp.log` include per-command wall times and, where `/proc/pressure` is
+available, system-wide CPU, memory and I/O stall counter deltas in
+microseconds. They do not attribute stalls to a specific process.
 
 ```bash
 tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
@@ -248,12 +269,19 @@ python3 scripts/package-upgrade-report.py guest.log --target debian13 \
   --scale-dir "$LAB_SCALE_DIR" --package-dir "$lab/dev"
 ```
 
+Add `--require-upgrade-trace` to the combined replay for new Debian
+captures. The guest checks that the VPP systemd invocation ID stays the
+same through rollback. Replay checks `upgrade.ping` against the console
+SHA256, reply sequence, measurement window and maximum gap. The two
+`gap_phases` identify the replies bounding that gap, not its cause.
+
 `--require-netlink` verifies two VPP restarts in the disposable guest
 after the traffic and rollback checks. The guest reinstalls the candidate,
 creates an LCP pair and checks the route socket itself. A 212,992-byte
 ceiling must rise to 8 MiB, a 16 MiB ceiling must remain unchanged, and
 the effective receive buffer must be at least 16 MiB in both cases.
-Use `--legacy-netlink` for the previous 4 MiB ceiling profile.
+Add `--legacy-netlink` only for older 4 MiB floor captures. Omit
+`--require-netlink` for captures without startup checks.
 
 `--require-online` requires schema 2, a snapshot commit ID matching the
 short ID of the pre-upgrade commit, and matching SHA256 records before
@@ -624,8 +652,18 @@ sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
 
 `--require-sessions` requires both peers to remain Established at each
 checkpoint, with the expected prefix count, including zero after withdrawal.
+Each peer must report exactly one establishment and zero drops. A reconnect
+followed by full route recovery still fails this check.
 Older captures without bgpd summaries can be replayed without this flag;
 they report `verified_sessions: false`.
+
+To repeat a burst on the same sessions, run with
+`--levels 100 1000 10000 25000 --flap-cycles 3`. After the first rise to
+25,000 per family, withdraw and restore the last 15,000 three times, then
+withdraw all prefixes. Pass `--flap-cycles 3` on replay too. Each step has
+its own `step-N/` directory. Replay requires one establishment and zero
+drops per peer, including after final withdrawal. Use a new evidence
+directory and allow time for repeated full table dumps.
 
 If the tables still disagree after 45 seconds, inspect `failure.json`
 and `failed-COUNT-vFAMILY.json.gz` for the failing stage. Completed
@@ -641,7 +679,10 @@ replies. One unanswered final request per family is allowed at shutdown.
 `verified_ms` includes UPDATE transmission, polling and reading and checking
 all three tables; it bounds convergence from above. RSS is a snapshot in
 KiB, not peak memory. The default observes the actual startup buffer.
-`--netlink-buffer 4m` or `8m` forces a request on the private socket only;
+The lab accepts up to 100,000 prefixes per family. Check withdrawals as
+well as additions: a complete final FIB can hide a socket replacement.
+`--netlink-buffer` with `4m`, `8m`, `16m`, `32m` or `64m` forces a request
+on the private socket only (Linux reports twice the requested size);
 record these comparisons separately and use a fresh directory each time.
 
 ### Test static route scale
