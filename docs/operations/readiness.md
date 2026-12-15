@@ -55,6 +55,19 @@ messages appeared after the final test output during teardown.
 | Three-member etcd partition | 306/306 outbound, 302/302 return. HTTP 504 without quorum; versions 1 → 2 → 2 → 2 → 3, final revision 14. |
 | Forced 8 MiB socket, eBGP 20k per family | Last add / withdrawal verified in 3,406 / 1,322 ms. Both sessions Established at each checkpoint; 331/331 replies per family. VPP / routerd / zebra / bgpd RSS at 20k: 486724 / 102200 / 43460 / 49168 KiB. |
 
+### Debian 13: 90 minutes of management changes after route recovery
+
+With `0931548`, both destinations stayed `ok` at all 1,080 scrapes.
+Incident times were preserved, neither drops nor replacements were
+observed, and the oldest route and Netlink readings were one second old.
+Offline replay verified both binaries, versions 2–1,081, NETCONF
+descriptions and 1,081 daemon commits. Across 5,400 s of changes, the
+maximum sample interval was 5.087 s and commit / management p99 was
+7.861 / 165.040 ms. Ping received 270,100/270,100 replies over 5,654.735 s
+(average / maximum RTT 17.899 / 25.609 ms). From quarter 2 to 4,
+median RSS rose 2,630 KiB, live heap rose 4,588 bytes and SQLite grew
+1,388,544 bytes. Median descriptors, sockets and goroutines were unchanged.
+
 ## Debian 12: candidate `0931548` in a disposable KVM guest
 
 The `1.0.0~dev-1~debian12` DEB had SHA256
