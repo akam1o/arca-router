@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 
@@ -108,6 +109,40 @@ func TestEVPNResumeRequiresPersistedStartup(t *testing.T) {
 	}
 	if err := p.Close(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAPISocketWatchReplacement(t *testing.T) {
+	t.Chdir(t.TempDir()) // sockaddr_un paths are limited on macOS.
+	const path = "api.sock"
+	watch := apiSocketWatch{path: path}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if watch.replaced() {
+		t.Fatal("regular file triggered recovery")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	first, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if !watch.replaced() || watch.replaced() {
+		t.Fatal("expected exactly one signal for a live socket")
+	}
+	next, err := net.Listen("unix", path+".new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	if !watch.replaced() || watch.replaced() {
+		t.Fatal("missed atomic socket replacement or retriggered it")
 	}
 }
 
