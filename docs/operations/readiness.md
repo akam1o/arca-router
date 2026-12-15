@@ -293,6 +293,26 @@ per family at stop. No session resets, Netlink drops or socket changes
 were observed. This is one passing 100k run with the revised collector;
 it does not establish the cause of the earlier failures.
 
+## Debian 13: packaged 16 MiB with bounded snapshot encoding (`fbdddd3`)
+
+Three fresh guests passed the same upgrade, recovery and routing checks.
+The DEB SHA256 was `6f7336d4aaf7935040082674fc0db416974eecbfed2dbb082eaf0b35eb7966e7`.
+All three upgrade traces returned 1,500/1,500 replies without a change
+of VPP invocation. The largest gap occurred after rollback in the 50k
+guest and during rollback in the other two.
+
+| Profile per family | Upgrade gap (ms) | Static add / withdraw (ms) | BGP final increase / withdrawal (ms) | BGP maximum gap IPv4 / IPv6 (ms) |
+| --- | --- | --- | --- | --- |
+| 50,000 | 28.30 | 37,926 / 14,088 | 17,851.981 / 6,069.459 | 209.280 / 206.796 |
+| 100,000 | 27.94 | 47,106 / 17,891 | 30,998.526 / 11,038.024 | 560.044 / 559.935 |
+| 10,000–25,000, three cycles | 31.58 | 34,001 / 11,958 | 8,073.370 / 2,899.616 | 123.327 / 137.331 |
+
+Every BGP probe returned: 2,161 per family at 50k, 7,413 IPv4 / 7,416
+IPv6 at 100k and 1,282 / 1,281 during repeated changes. No BGP reset,
+Netlink drop or socket change was observed. The 100k test on each OS
+used 5,000-prefix increments above 10k and a full withdrawal. It does
+not establish a 100k single-burst capacity.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
