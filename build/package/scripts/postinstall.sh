@@ -89,7 +89,7 @@ if [ -f "$VPP_STARTUP_CONF" ]; then
 fi
 
 # Check required FRR daemon enablement.
-echo "NOTE: on next VPP start, 50-arca-netlink.conf raises net.core.rmem_max to at least 4194304 for route updates."
+echo "NOTE: on next VPP start, 50-arca-netlink.conf raises net.core.rmem_max to at least 8388608 for route updates."
 echo "      Run arca check upgrade and verify the VPP route socket before large changes."
 
 for daemon in bgpd ospfd ospf6d; do

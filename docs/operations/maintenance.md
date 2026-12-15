@@ -115,7 +115,7 @@ check `vppctl show plugins` for `srmpls_plugin.so` on the staged router.
 The CLI does not inspect remote files or clear these warnings automatically.
 
 For large route changes, review [Netlink buffer sizing](../vpp-setup-debian.md#netlink-buffer-sizing).
-Local preflight warns below `net.core.rmem_max=4194304`. It cannot verify
+From v1.0.1 local preflight warns below `net.core.rmem_max=8388608`. It cannot verify
 the live VPP socket and skips the kernel check over TCP.
 
 If the running configuration attaches an IPv6 output filter, preflight
@@ -251,9 +251,9 @@ python3 scripts/package-upgrade-report.py guest.log --target debian13 \
 `--require-netlink` verifies two VPP restarts in the disposable guest
 after the traffic and rollback checks. The guest reinstalls the candidate,
 creates an LCP pair and checks the route socket itself. A 212,992-byte
-ceiling must rise to 4 MiB, an 8 MiB ceiling must remain unchanged, and
-the effective receive buffer must be at least 8 MiB in both cases.
-Omit this switch for historical captures.
+ceiling must rise to 8 MiB, a 16 MiB ceiling must remain unchanged, and
+the effective receive buffer must be at least 16 MiB in both cases.
+Use `--legacy-netlink` for the previous 4 MiB ceiling profile.
 
 `--require-online` requires schema 2, a snapshot commit ID matching the
 short ID of the pre-upgrade commit, and matching SHA256 records before

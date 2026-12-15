@@ -1,6 +1,11 @@
 # Changelog
 
-## v1.0.0 - Debian production readiness (current)
+## v1.0.1 - Bulk routing and datastore timeout fixes (current)
+
+- Raise the Debian VPP startup floor for `net.core.rmem_max` from 4 to 8 MiB to reduce Netlink loss during bulk route changes. Higher values are preserved. Installation does not restart VPP. Schedule a restart to apply the new floor and verify the [effective socket size](docs/vpp-setup-debian.md#netlink-buffer-sizing).
+- Report wrapped etcd 3.4 deadline failures as HTTP 504 instead of HTTP 500 without exposing backend errors. SQLite schema 2 and VPP 26.10 are unchanged.
+
+## v1.0.0 - Debian production readiness
 
 - **Release scope**: Debian 12 and 13 amd64, VPP 26.10, SQLite schema 2. See the [release evidence](docs/operations/readiness.md) and [日本語の検証結果](docs/operations/readiness.ja.md) for candidate hashes and per-OS results.
 - **Large commits**: allow 90 seconds to write the HTTP response after authentication and commit request parsing. Route watches account for VPP adjacency host routes on the matching connected interface.

@@ -161,23 +161,24 @@ sudo mkdir -p /var/log/vpp
 
 #### Netlink buffer sizing
 
-For bursts of 10,000 route changes, start by testing a **4 MiB request**
-with a kernel ceiling of at least **4 MiB**. Linux caps `SO_RCVBUF` at
+For bulk route changes, start by testing an **8 MiB request**
+with a kernel ceiling of at least **8 MiB**. Linux caps `SO_RCVBUF` at
 `net.core.rmem_max` before doubling it for accounting. The target effective
-size is therefore **8 MiB**. The ceiling is host-wide; raising it alone
+size is therefore **16 MiB**. The ceiling is host-wide; raising it alone
 does not resize VPP's socket.
 
-1. The v1.0 Debian package adds `50-arca-netlink.conf` to `vpp.service.d`.
-   Before each VPP start it raises `net.core.rmem_max` to 4194304 if lower.
+1. The Debian package adds `50-arca-netlink.conf` to `vpp.service.d`.
+   From v1.0.1, before each VPP start the package raises `net.core.rmem_max`
+   to 8388608 if lower (4194304 in v1.0.0).
    This affects the entire host. It preserves higher values and does not
    change `rmem_default`. Failure is logged and does not block startup.
    Check `systemctl cat vpp` and `sysctl net.core.rmem_max`. Outside systemd,
    apply the floor before VPP starts using your host's sysctl configuration.
 2. The tested VPP build requests enough space by default. If using an
-   explicit `linux-nl` block, check `nl-rx-buffer-size` is at least 4194304.
+   explicit `linux-nl` block, check `nl-rx-buffer-size` is at least 8388608.
    Installation does not restart VPP. Schedule downtime before restarting.
 3. Use `sudo ss -a -f netlink -p -m` to inspect the VPP route socket's
-   `rb` value (target 8388608). Recheck after socket replacement.
+   `rb` value (target 16777216). Recheck after socket replacement.
    Local `arca check upgrade` checks only the kernel ceiling; TCP skips it.
 
 To opt out, mask the drop-in with a symlink to `/dev/null` at

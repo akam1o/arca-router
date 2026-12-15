@@ -70,10 +70,10 @@ sudo python3 scripts/backup-sqlite.py --verify "$dest/manifest.json" "$dest/conf
 
 コアルータでは更新先の CLI から稼働中のデーモンに対して `arca check upgrade` を実行します。稼働設定に応じて手動確認項目が表示されます。`/etc/frr/daemons` で IS-IS には `isisd=yes`、LDP には `ldpd=yes` が必要です。MPLS では更新先の VPP ビルド記録で[最終ラベル撤回時の修正](../compatibility.md#mpls-prerequisite)を確認してください。`26.10` というバージョンだけではバックポートの有無を判別できません。SR-MPLS では更新先の検証機で `vppctl show plugins` に `srmpls_plugin.so` があることも確認します。CLI はリモートのファイルを検査しないため、確認後も警告は残ります。
 
-ローカルの `arca check upgrade` は `net.core.rmem_max` が 4194304 未満の場合に警告します。TCP 接続では検査しません。
-v1.0 の Debian パッケージは `vpp.service.d/50-arca-netlink.conf` で VPP 起動前にホスト全体の `net.core.rmem_max` を最低 4194304 に引き上げます。より大きな値と `rmem_default` は維持します。失敗はログに残し、VPP の起動を続行します。インストール時に既存の VPP は再起動されないため、保守時間内に再起動してください。
+v1.0.1 以降、ローカルの `arca check upgrade` は `net.core.rmem_max` が 8388608 未満の場合に警告します。TCP 接続では検査しません。
+Debian パッケージは `vpp.service.d/50-arca-netlink.conf` で VPP 起動前にホスト全体の `net.core.rmem_max` を最低 8388608 に引き上げます。より大きな値と `rmem_default` は維持します。失敗はログに残し、VPP の起動を続行します。インストール時に既存の VPP は再起動されないため、保守時間内に再起動してください。
 
-試験した VPP の標準設定で要求量は十分でした。`linux-nl` で明示する場合は `nl-rx-buffer-size` を 4194304 以上にします。Linux は上限適用後に要求値を倍にします。`sudo ss -a -f netlink -p -m` で経路通知ソケットの `rb` が 8388608 以上か、再作成後も含めて確認してください。
+試験した VPP の標準設定で要求量は十分でした。`linux-nl` で明示する場合は `nl-rx-buffer-size` を 8388608 以上にします。Linux は上限適用後に要求値を倍にします。`sudo ss -a -f netlink -p -m` で経路通知ソケットの `rb` が 16777216 以上か、再作成後も含めて確認してください。
 
 独自の管理方針を優先する場合は `/etc/systemd/system/vpp.service.d/50-arca-netlink.conf` を `/dev/null` へのシンボリックリンクにして `systemctl daemon-reload` を実行します。無効化やパッケージ削除では稼働中の上限は下がりません。以前の値への復元はホスト側で行ってください。
 
@@ -166,7 +166,7 @@ python3 scripts/package-upgrade-report.py guest.log --target debian13 \
 
 起動時に `LAB_BGP_MAX` に `10000`、`20000`、`25000` のいずれかを指定すると、静的経路試験後に別の名前空間で IPv4・IPv6 の eBGP 試験を実行します。各 1 万経路を超える部分は各 5,000 経路ずつ追加します。ソケットを強制変更せず実効 8 MiB で、撤回後も両セッションが維持されることを求めます。上記の検査に `--require-bgp "$LAB_BGP_MAX"` を追加してください。`--scale-dir` を指定すると静的経路と BGP の証跡を再検証し、OS、ビルド、実効バッファ、静的経路の所要時間、BGP の段階をコンソールと照合します。
 
-`--require-netlink` は疎通測定と復元の終了後に使い捨てゲストで行う VPP 再起動 2 回の記録を検証します。候補を再導入し、再起動ごとに LCP ペアを作成して経路ソケットの実効値を測ります。上限 212,992 バイトは 4 MiB に上がり、8 MiB の上限は維持され、どちらも実効 8 MiB 以上になることを要求します。旧記録ではこの指定を省きます。
+`--require-netlink` は疎通測定と復元の終了後に使い捨てゲストで行う VPP 再起動 2 回の記録を検証します。候補を再導入し、再起動ごとに LCP ペアを作成して経路ソケットの実効値を測ります。上限 212,992 バイトは 8 MiB に上がり、16 MiB の上限は維持され、どちらも実効 16 MiB 以上になることを要求します。旧下限 4 MiB の記録には `--legacy-netlink` を指定します。
 
 `--require-online` はスキーマ 2、保存時のコミット ID と更新前の短縮 ID の一致、更新前と復元後の SHA256 の一致を必須とします。デーモン停止中にコピーした旧記録ではこの指定を省きます。その場合 `online_snapshot_sha256: null` と表示します。
 
