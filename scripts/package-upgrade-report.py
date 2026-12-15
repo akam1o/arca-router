@@ -19,6 +19,7 @@ def report(
     require_scale=False,
     require_bgp=None,
     require_flap=False,
+    legacy_netlink=False,
 ):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
@@ -190,12 +191,13 @@ def report(
     if startup or require_netlink or scale_records:
         if rpm or len(startup) != 2:
             raise ValueError("expected two Debian VPP startup checks")
-        for initial, limit in ((212992, 4194304), (8388608, 8388608)):
+        floor = (4 if legacy_netlink else 8) << 20
+        for initial, limit in ((212992, floor), (2 * floor, 2 * floor)):
             match = expect(
                 rf"PASS VPP Netlink startup initial={initial} limit={limit} effective=(\d+)"
             )
             size = int(match[1])
-            if not 8388608 <= size <= 2 * limit:
+            if not 2 * floor <= size <= 2 * limit:
                 raise ValueError("unexpected effective VPP Netlink buffer")
             buffers.append(size)
             if initial == 212992 and scale_records:
@@ -285,6 +287,7 @@ if __name__ == "__main__":
         "--package-dir", type=Path, help="unpacked candidate for --scale-dir"
     )
     parser.add_argument("--require-netlink", action="store_true")
+    parser.add_argument("--legacy-netlink", action="store_true", help="replay the previous 4 MiB ceiling profile")
     parser.add_argument("--require-diagnostics", action="store_true")
     parser.add_argument("--require-flap", action="store_true", help="require three 10k/25k BGP cycles")
     parser.add_argument(
@@ -319,6 +322,7 @@ if __name__ == "__main__":
             require_scale=args.require_scale or bool(args.scale_dir),
             require_bgp=args.require_bgp,
             require_flap=args.require_flap,
+            legacy_netlink=args.legacy_netlink,
         )
         if args.scale_dir:
             result["replay"] = replay_scale(result, args.scale_dir, args.package_dir)

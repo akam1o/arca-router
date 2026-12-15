@@ -293,7 +293,7 @@ assert "arca_router_vpp_netlink_available 1" in metrics
 print("PASS packaged route watch IPv4 IPv6 Netlink")
 PY
 systemctl stop arca-routerd
-for initial in 212992 8388608; do
+for initial in 212992 16777216; do
     sysctl -qw net.core.rmem_max="$initial"
     systemctl restart vpp
     for i in {1..50}; do
@@ -319,7 +319,7 @@ from pathlib import Path
 
 initial = int(sys.argv[1])
 limit = int(Path("/proc/sys/net/core/rmem_max").read_text())
-assert limit == max(initial, 4194304), (initial, limit)
+assert limit == max(initial, 8388608), (initial, limit)
 pid = int(subprocess.check_output(["systemctl", "show", "vpp", "-p", "MainPID", "--value"]))
 files = subprocess.check_output(["vppctl", "show", "file"], text=True)
 row, = [line.split() for line in files.splitlines() if "linux-cp netlink route socket" in line]
@@ -328,7 +328,7 @@ assert fd >= 0 and row[5] == f"socket:[{os.fstat(fd).st_ino}]"
 with socket.socket(fileno=fd) as sock:
     assert (sock.family, sock.proto) == (socket.AF_NETLINK, socket.NETLINK_ROUTE)
     size = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
-    assert size >= 8388608
+    assert 16777216 <= size <= 2 * limit
 print(f"PASS VPP Netlink startup initial={initial} limit={limit} effective={size}")
 PY
     if [[ $initial == 212992 && -f readiness-lab.py ]]; then
@@ -354,7 +354,7 @@ from pathlib import Path
 
 add, withdraw = json.loads(Path("report.json").read_text())
 assert withdraw["verified_default_10k"]
-assert all(r["netlink"]["before_bytes"] == 8388608 for r in (add, withdraw))
+assert all(r["netlink"]["before_bytes"] == 16777216 for r in (add, withdraw))
 print("PASS packaged default 10000 routes", add["converged_ms"], withdraw["converged_ms"])
 PY
             if [[ -f /mnt/packages/bgp-max ]]; then
@@ -385,7 +385,7 @@ import sys
 from pathlib import Path
 
 report = json.loads(Path("bgp.json").read_text())
-assert report["buffer_mode"] == "default" and report["netlink"]["effective_bytes"] == 8388608
+assert report["buffer_mode"] == "default" and report["netlink"]["effective_bytes"] == 16777216
 cycles = int(sys.argv[1])
 levels = list(map(int, sys.argv[2:]))
 assert [s["per_family"] for s in report["stages"]] == levels + levels[-2:] * cycles + [0]
