@@ -6,6 +6,17 @@ English | [日本語](readiness.ja.md)
 
 Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements below are historical.
 
+## Debian 12: packaged diagnostics and a slow commit
+
+In a disposable guest, `d4944a2` restored the v0.20.0 SQLite snapshot
+and passed the packaged IPv6 output ACL punt-order check. The CLI and
+Prometheus agreed on both connected routes and Netlink availability.
+VPP started with an effective 8 MiB route socket. The subsequent 10,000
+route run **failed**: FRR took about 31 seconds, the daemon recorded
+version 2, but the HTTP write deadline expired before acknowledgement.
+This run does not establish route convergence or lossless forwarding.
+`0931548` extends the write deadline for authorized commits to 90 seconds.
+
 ## Development candidate `43c882a`
 
 Compared with the nine-hour baseline `73daaf8`, this candidate changes
