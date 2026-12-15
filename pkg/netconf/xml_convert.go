@@ -1358,9 +1358,8 @@ func writeVRRPXML(buf *bytes.Buffer, vrrp *config.VRRPConfig) error {
 		if group.AdvertisementIntervalMS != 0 {
 			fmt.Fprintf(buf, "        <advertisement-interval-ms>%d</advertisement-interval-ms>\n", group.AdvertisementIntervalMS)
 		}
-		if group.Preempt {
-			buf.WriteString(`        <preempt>true</preempt>`)
-			buf.WriteString("\n")
+		if group.Preempt || group.PreemptSet {
+			fmt.Fprintf(buf, "        <preempt>%t</preempt>\n", group.Preempt)
 		}
 		buf.WriteString(`      </group>`)
 		buf.WriteString("\n")
@@ -1906,7 +1905,7 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 					VirtualAddress          string `xml:"virtual-address"`
 					Priority                int    `xml:"priority"`
 					AdvertisementIntervalMS *int   `xml:"advertisement-interval-ms"`
-					Preempt                 bool   `xml:"preempt"`
+					Preempt                 *bool  `xml:"preempt"`
 				} `xml:"group"`
 			} `xml:"vrrp"`
 		} `xml:"protocols"`
@@ -2208,7 +2207,8 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 					Interface:               group.Interface,
 					VirtualAddress:          group.VirtualAddress,
 					Priority:                group.Priority,
-					Preempt:                 group.Preempt,
+					Preempt:                 group.Preempt != nil && *group.Preempt,
+					PreemptSet:              group.Preempt != nil,
 				}
 			}
 		}
@@ -2958,9 +2958,14 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 	merged.IPFIX = existing.IPFIX.Clone()
 	merged.NAT44 = existing.NAT44.Clone()
 	merged.NAT64 = existing.NAT64.Clone()
-	if existing.Protocols != nil && edit.Protocols != nil && edit.Protocols.BGP != nil {
+	if existing.Protocols != nil && edit.Protocols != nil && (edit.Protocols.BGP != nil || edit.Protocols.VRRP != nil) {
 		protocols := *existing.Protocols
-		if protocols.BGP != nil {
+		if protocols.VRRP != nil && edit.Protocols.VRRP != nil {
+			vrrp := *protocols.VRRP
+			vrrp.Groups = maps.Clone(vrrp.Groups)
+			protocols.VRRP = &vrrp
+		}
+		if protocols.BGP != nil && edit.Protocols.BGP != nil {
 			bgp := *protocols.BGP
 			bgp.Groups = maps.Clone(bgp.Groups)
 			protocols.BGP = &bgp
@@ -3317,7 +3322,28 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 				existing.Protocols.VRRP.Groups = make(map[string]*config.VRRPGroup)
 			}
 			for name, group := range edit.Protocols.VRRP.Groups {
-				existing.Protocols.VRRP.Groups[name] = group
+				if group == nil {
+					continue
+				}
+				next := *group
+				if old := existing.Protocols.VRRP.Groups[name]; old != nil {
+					if next.Interface == "" {
+						next.Interface = old.Interface
+					}
+					if next.VirtualAddress == "" {
+						next.VirtualAddress = old.VirtualAddress
+					}
+					if next.Priority == 0 {
+						next.Priority = old.Priority
+					}
+					if next.AdvertisementIntervalMS == 0 {
+						next.AdvertisementIntervalMS = old.AdvertisementIntervalMS
+					}
+					if !next.PreemptSet && !next.Preempt {
+						next.Preempt = old.Preempt
+					}
+				}
+				existing.Protocols.VRRP.Groups[name] = &next
 			}
 		}
 	}
@@ -3997,7 +4023,7 @@ func countConfigElements(cfg *config.Config) int {
 				if group.AdvertisementIntervalMS != 0 {
 					count++
 				}
-				if group.Preempt {
+				if group.Preempt || group.PreemptSet {
 					count++
 				}
 			}

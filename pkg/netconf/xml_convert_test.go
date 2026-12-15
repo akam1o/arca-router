@@ -9,6 +9,43 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 )
 
+func TestVRRPIntervalMergePreservesGateway(t *testing.T) {
+	parse := func(leaves string) *config.Config {
+		t.Helper()
+		cfg, err := XMLToConfig([]byte(`<config><protocols><vrrp><group><name>10</name>`+
+			leaves+`</group></vrrp></protocols></config>`), DefaultOpMerge)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg
+	}
+	base := parse(`<interface>ge-0/0/0</interface><virtual-address>192.0.2.254</virtual-address>
+		<priority>120</priority><preempt>true</preempt>`)
+	edit := parse(`<advertisement-interval-ms>200</advertisement-interval-ms>`)
+	merged, err := ApplyConfigEdit(base, edit, DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := merged.Protocols.VRRP.Groups["10"]
+	if g.Interface != "ge-0/0/0" || g.VirtualAddress != "192.0.2.254" || g.Priority != 120 || !g.Preempt || g.AdvertisementIntervalMS != 200 {
+		t.Fatalf("interval-only merge lost gateway settings: %+v", g)
+	}
+	if base.Protocols.VRRP.Groups["10"].AdvertisementIntervalMS != 0 || edit.Protocols.VRRP.Groups["10"].Interface != "" {
+		t.Fatal("merge mutated its input")
+	}
+	updated, err := ApplyConfigEdit(merged, parse(`<preempt>false</preempt>`), DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := updated.Protocols.VRRP.Groups["10"]; got.Preempt || got.AdvertisementIntervalMS != 200 || !g.Preempt {
+		t.Fatalf("explicit false or interval lost: %+v", got)
+	}
+	out, err := ConfigToXML(updated, nil)
+	if err != nil || !bytes.Contains(out, []byte("<preempt>false</preempt>")) {
+		t.Fatalf("explicit false lost in XML: %s, %v", out, err)
+	}
+}
+
 func TestVRRPAdvertisementInterval(t *testing.T) {
 	for _, value := range []string{"0", "9", "201", "40960", "200"} {
 		data := `<config><protocols><vrrp><group><name>10</name><advertisement-interval-ms>` + value + `</advertisement-interval-ms></group></vrrp></protocols></config>`

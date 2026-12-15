@@ -335,6 +335,7 @@ type VRRPGroup struct {
 	Priority                int    `json:"priority,omitempty"`
 	AdvertisementIntervalMS int    `json:"advertisement_interval_ms,omitempty"`
 	Preempt                 bool   `json:"preempt,omitempty"`
+	PreemptSet              bool   `json:"-"` // Distinguish an explicit false in a partial NETCONF edit.
 }
 
 // ValidVRRPInterval checks the VRRPv3 12-bit centisecond field in CLI units.
