@@ -3,6 +3,8 @@
 import gzip
 import json
 import runpy
+import socket
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,16 +40,94 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_snapshot_preserves_escapes_across_chunks(self):
+        data = {"vpp": "x" * 65535 + '\\\"\n経路🚦\t' * 20000, "zebra": "{}", "linux": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tables.json.gz"
+            lab["save_tables"](path, data)
+            with gzip.open(path, "rt") as stream:
+                self.assertEqual(json.load(stream), data)
+
+    def test_pending_zebra_skips_fib_but_never_passes(self):
+        data = snapshot(4)
+        rib = json.loads(data["zebra"])
+        next(iter(rib.values()))[0].pop("installed")
+        session = json.dumps({"ipv4Unicast": {"peers": {
+            "10.42.2.2": {"state": "Established", "pfxRcd": 2}
+        }}})
+        tables = lab["tables"]
+        with (
+            patch.dict(tables.__globals__, run=Mock(return_value=session)),
+            patch("subprocess.check_output", side_effect=[
+                json.dumps(rib), data["zebra"], data["linux"], data["vpp"]
+            ]) as dump,
+            patch("builtins.print"),
+        ):
+            pending = tables(4, 2)
+            self.assertEqual(dump.call_count, 1)
+            with self.assertRaisesRegex(KeyError, "installed"):
+                lab["verify"](pending, 4, 2)
+            lab["verify"](tables(4, 2), 4, 2)
+            self.assertEqual(dump.call_count, 4)
+
+    def test_loss_across_replacements_counts_each_counter_once(self):
+        trace = {
+            "before": {"inode": 11, "drops": 2},
+            "samples": [[1, 0, 3, 11], [2, 0, 3, 11], [3, 0, 7, 12]],
+            "after": {"inode": 13, "drops": 1},
+        }
+        detail = lab["netlink_loss_summary"](trace)
+        self.assertIn("peak sampled drops=7", detail)
+        self.assertIn("observed socket changes=2", detail)
+        self.assertIn("minimum new drops=9", detail)
+
+    def test_flap_requires_original_session_even_after_routes_return(self):
+        data = snapshot(4)
+        peer = {"state": "Established", "pfxRcd": 2}
+        for established, dropped in ((1, 0), (2, 0), (2, 1), (1, None)):
+            peer.update(connectionsEstablished=established, connectionsDropped=dropped)
+            data["session"] = json.dumps({"ipv4Unicast": {"peers": {"10.42.2.2": peer}}})
+            if (established, dropped) == (1, 0):
+                lab["verify"](data, 4, 2, uninterrupted=True)
+            else:
+                with self.assertRaisesRegex(ValueError, "unexpected BGP session"):
+                    lab["verify"](data, 4, 2, uninterrupted=True)
+
+    def test_peer_drains_frames_and_reports_notification(self):
+        def frame(kind, payload):
+            return b"\xff" * 16 + struct.pack("!HB", 19 + len(payload), kind) + payload
+
+        reader, writer = socket.socketpair()
+        with reader, writer:
+            writer.sendall(frame(2, b"\0" * 4) + frame(4, b"") + frame(3, b"\x06\x00"))
+            writer.shutdown(socket.SHUT_WR)
+            for _ in range(2):
+                lab["receive_message"](reader, (2, 4))
+            with self.assertRaisesRegex(ValueError, "message 3: 0600"):
+                lab["receive_message"](reader, (2, 4))
+            with self.assertRaises(ConnectionError):
+                lab["receive_message"](reader, (2, 4))
+
+    def test_dual_stack_updates_cross_16_bit_boundary(self):
+        for family, final in ((4, "198.19.134.160"), (6, "2001:db8:100::1:86a0")):
+            last = lab["destination"](family, 99_999)
+            self.assertEqual(str(last), final)
+            for old, new in ((65_534, 100_000), (100_000, 65_534)):
+                messages = list(lab["updates"](family, old, new))
+                self.assertTrue(all(len(msg) + 19 <= 4096 for msg in messages))
+                tail = last.packed + (b"\0\0" if family == 4 and new < old else b"")
+                self.assertEqual(sum(msg.endswith(tail) for msg in messages), 1)
+
     def test_unresolved_next_hop_preserves_failed_table_without_passing_replay(self):
         data = snapshot(4)
         data["vpp"] = data["vpp"].replace("ipv4 via", "unresolved")
         stage = lab["stage"]
         clock = Mock()
         clock.monotonic.side_effect = [0, 46]
-        clock.time.side_effect = [100, 146]
+        clock.time.return_value = 100
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.dict(stage.__globals__, time=clock, tables=lambda family: data),
+            patch.dict(stage.__globals__, time=clock, tables=lambda family, count, **kw: data),
         ):
             directory = Path(tmp)
             with self.assertRaisesRegex(ValueError, "bad VPP path"):

@@ -9,18 +9,22 @@ import json
 import os
 import re
 import runpy
+import select
 import signal
 import socket
 import struct
 import subprocess as sp
 import sys
+import tempfile
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from itertools import pairwise
 from pathlib import Path
 
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 run, cli = lab["run"], lab["cli"]
+MAX_PREFIXES = 100_000  # IPv4 destinations stay inside 198.18.0.0/15.
+BUFFER_MODES = ("default", "4m", "8m", "16m", "32m", "64m")
 
 
 def edge(family, index):
@@ -68,6 +72,25 @@ def updates(family, old, new):
             )
 
 
+def receive_message(sock, expected):
+    def read_exact(size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("BGP peer closed the session")
+            data.extend(chunk)
+        return data
+
+    header = read_exact(19)
+    length, kind = struct.unpack("!HB", header[16:])
+    if header[:16] != b"\xff" * 16 or not 19 <= length <= 4096:
+        raise ValueError(f"invalid BGP header: {header!r}")
+    payload = read_exact(length - 19)
+    if kind not in expected or (kind == 4 and payload):
+        raise ValueError(f"unexpected BGP message {kind}: {payload[:32].hex()}")
+
+
 def speaker(family):
     with socket.socket(socket.AF_INET if family == 4 else socket.AF_INET6) as sock:
         sock.settimeout(15)
@@ -77,24 +100,28 @@ def speaker(family):
         def send(kind, data=b""):
             sock.sendall(b"\xff" * 16 + struct.pack("!HB", len(data) + 19, kind) + data)
 
-        def receive(kind):
-            header = sock.recv(19, socket.MSG_WAITALL)
-            if len(header) != 19 or header[-1] != kind:
-                raise ValueError(f"expected BGP message {kind}, got {header!r}")
-            sock.recv(int.from_bytes(header[16:18], "big") - 19, socket.MSG_WAITALL)
-
         cap = bytes.fromhex("0206010400020001") if family == 6 else b""
         send(
             1,
             struct.pack("!BHH4sB", 4, 65002, 0, socket.inet_aton("10.42.2.2"), len(cap))
             + cap,
         )
-        receive(1)
+        receive_message(sock, (1,))
         send(4)
-        receive(4)
+        receive_message(sock, (4,))
         print("ready", flush=True)
         old = 0
-        for line in sys.stdin:
+        # The parent submits one level at a time. While it verifies the FIBs,
+        # drain FRR's advertisements so TCP backpressure cannot stall bgpd.
+        while True:
+            ready, _, _ = select.select([sock, sys.stdin], [], [])
+            if sock in ready:
+                receive_message(sock, (2, 4))
+            if sys.stdin not in ready:
+                continue
+            line = sys.stdin.readline()
+            if not line:
+                return
             new = int(line)
             for payload in updates(family, old, new):
                 send(2, payload)
@@ -102,7 +129,7 @@ def speaker(family):
             print(new, flush=True)
 
 
-def setup(nodes, root, evidence):
+def setup(nodes, root, evidence, *, split_cpu=False):
     for i, node in enumerate(nodes, 1):
         ns = ["nsenter", "-t", str(node.pid), "-n"]
         run(*ns, "sysctl", "-qw", "net.ipv6.conf.edge.disable_ipv6=0")
@@ -124,7 +151,15 @@ def setup(nodes, root, evidence):
     run(*ns, "ip", "addr", "add", "2001:db8:2::3/64", "dev", "edge", "nodad")
     run(*ns, "ip", "link", "set", "lo", "up")
     run("sysctl", "-qw", "net.ipv6.conf.default.disable_ipv6=0")
+    if split_cpu:
+        if os.sched_getaffinity(0) != {0, 1}:
+            raise RuntimeError("split CPU comparison requires CPUs 0 and 1 only")
+        os.sched_setaffinity(0, {1})
     vpp = lab["start_vpp"]()
+    if split_cpu:
+        # The FRR children and each table reader inherit CPU 0. This
+        # changes only the private lab processes, not the host scheduler.
+        os.sched_setaffinity(0, {0})
     frr = lab["start_frr"]()
     lab["record_environment"](evidence, [root])
     lab["prepare"]()
@@ -167,21 +202,84 @@ set protocols bgp group FEED neighbor 2001:db8:2::2 peer-as 65002
     return procs
 
 
-def tables(family):
+def pressure():
+    values = {}
+    for resource in ("memory", "cpu", "io"):
+        path = Path("/proc/pressure") / resource
+        if path.exists():
+            for line in path.read_text().splitlines():
+                kind, *fields = line.split()
+                values[f"{resource}_{kind}_us"] = int(fields[-1].split("=")[1])
+    return values
+
+
+@contextmanager
+def measure(name, family, count):
+    before = pressure()
+    started = time.time()
+    try:
+        yield
+    finally:
+        ended = time.time()
+        after = pressure()
+        print(json.dumps({
+            "dump": name, "family": family, "target": count,
+            "started": started, "ended": ended,
+            "pressure_delta": {k: after[k] - v for k, v in before.items() if k in after},
+        }))
+
+
+def tables(family, count, *, complete=False, spool=None):
     af = "ip" if family == 4 else "ipv6"
-    return {
+    # A full 100k IPv6 JSON dump can take more than the 12 s used for
+    # short lab commands in a nested guest. Keep its cost in verified_ms.
+    def dump(name, *args):
+        with measure(name, family, count):
+            if spool is not None and name == "zebra":
+                # Avoid accumulating a second copy of a large JSON response
+                # in Python while zebra is still serializing its routing table.
+                with tempfile.TemporaryFile(dir=spool, mode="w+t") as output:
+                    sp.run(args, stdout=output, check=True, timeout=45)
+                    output.seek(0)
+                    return output.read()
+            return sp.check_output(args, text=True, timeout=45).strip()
+
+    data = {
         "session": run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"),
-        "zebra": run("vtysh", "-d", "zebra", "-c", f"show {af} route bgp json"),
-        "linux": run("ip", "-j", f"-{family}", "route", "show", "proto", "186"),
-        "vpp": cli("show ip fib" if family == 4 else "show ip6 fib"),
+        "zebra": dump("zebra", "vtysh", "-d", "zebra", "-c", f"show {af} route bgp json"),
     }
+    # Avoid running a full FIB dump on the forwarding thread when the
+    # upstream table already proves that this sample cannot pass.
+    rib = json.loads(data["zebra"])
+    if not complete and (
+        len(rib) != count or any(
+            not any(route.get("installed") for route in routes) for routes in rib.values()
+        )
+    ):
+        return data
+    del rib
+    data["linux"] = dump("linux", "ip", "-j", f"-{family}", "route", "show", "proto", "186")
+    data["vpp"] = dump(
+        "vpp", "vppctl", "-s", "/run/vpp/cli",
+        "show ip fib" if family == 4 else "show ip6 fib",
+    )
+    return data
 
 
-def verify(data, family, count):
+def verify(data, family, count, *, uninterrupted=False):
+    if uninterrupted and "session" not in data:
+        raise ValueError("missing BGP session evidence")
     if "session" in data:
         summary = json.loads(data["session"])
         peer = summary[f"ipv{family}Unicast"]["peers"][edge(family, 2)]
-        if peer.get("state") != "Established" or peer.get("pfxRcd") != count:
+        if (
+            peer.get("state") != "Established"
+            or peer.get("pfxRcd") != count
+            or peer.get("connectionsDropped", 0) != 0
+            or (uninterrupted and (
+                peer.get("connectionsEstablished") != 1 or peer.get("connectionsDropped") != 0
+            ))
+        ):
             raise ValueError(f"unexpected BGP session v{family}: {peer}")
     bits = 32 if family == 4 else 128
     expected = {
@@ -204,6 +302,7 @@ def verify(data, family, count):
             and hop["interfaceName"] == "ge0-0-1"
         ):
             raise ValueError(f"bad zebra path: {route}")
+    del rib
     linux = json.loads(data["linux"])
     if len(linux) != count:
         raise ValueError(f"linux v{family}: {len(linux)}/{count}")
@@ -219,6 +318,7 @@ def verify(data, family, count):
         ):
             raise ValueError(f"bad kernel path: {row}")
         seen.add(key)
+    del linux
     seen.clear()
     pattern = r"^(198\.1[89]\.[\d.]+/\d+|2001:db8:100:[a-f0-9:]+/\d+)[^\n]*((?:\n[ \t]+[^\n]*)*)"
     if family == 4 and not re.search(r"^10\.42\.2\.0/24\b", data["vpp"], re.MULTILINE):
@@ -226,7 +326,8 @@ def verify(data, family, count):
     if family == 6 and not re.search(r"^2001:db8:2::/64\b", data["vpp"], re.MULTILINE):
         raise ValueError("missing connected IPv6 route")
     rewrite = "020000000002020000000102" + ("0800" if family == 4 else "86dd")
-    for key, body in re.findall(pattern, data["vpp"], re.MULTILINE):
+    for match in re.finditer(pattern, data["vpp"], re.MULTILINE):
+        key, body = match.groups()
         if (
             key not in expected
             or key in seen
@@ -244,33 +345,44 @@ def verify(data, family, count):
 
 
 def save_tables(path, data):
+    # Each value is raw command output. Escape it incrementally to avoid
+    # allocating an entire additional JSON string and UTF-8 buffer per table.
     with gzip.open(path, "wt", compresslevel=1) as f:
-        json.dump(data, f)
+        f.write("{")
+        for index, (name, text) in enumerate(data.items()):
+            if index:
+                f.write(",")
+            f.write(json.dumps(name) + ':"')
+            for offset in range(0, len(text), 65536):
+                f.write(json.dumps(text[offset:offset + 65536])[1:-1])
+            f.write('"')
+        f.write("}")
 
 
-def stage(count, peers, procs, evidence):
+def stage(count, peers, procs, evidence, *, split_cpu=False):
     started = time.time()
     start = time.monotonic()
     for peer in peers:
         print(count, file=peer.stdin, flush=True)
     for peer in peers:
         assert peer.stdout.readline().strip() == str(count)
-    snapshots = {}
     for family in (4, 6):
         while True:
-            data = tables(family)
+            data = tables(family, count, spool=evidence)
             try:
-                verify(data, family, count)
+                with measure("verify", family, count):
+                    verify(data, family, count)
                 break
             except (ValueError, KeyError) as exc:
                 if time.monotonic() - start > 45:
                     # Retain the specific unresolved paths, not just the
                     # first few console lines of a large FIB.
-                    snapshots[family] = data
-                    for af, snapshot in snapshots.items():
-                        save_tables(
-                            evidence / f"failed-{count}-v{af}.json.gz", snapshot
-                        )
+                    if "vpp" not in data:
+                        # Preserve the failed observation and separately capture
+                        # downstream state for diagnosis; never pass on this retry.
+                        save_tables(evidence / f"pending-{count}-v{family}.json.gz", data)
+                        data = tables(family, count, complete=True, spool=evidence)
+                    save_tables(evidence / f"failed-{count}-v{family}.json.gz", data)
                     (evidence / "failure.json").write_text(
                         json.dumps(
                             {
@@ -286,8 +398,13 @@ def stage(count, peers, procs, evidence):
                     )
                     raise
                 print(str(exc)[:200])
+                del data
                 time.sleep(0.5)
-        snapshots[family] = data
+        # Release IPv4 before collecting IPv6. The two table snapshots
+        # together can otherwise retain over 200 MB during the next dump.
+        with measure("compress", family, count):
+            save_tables(evidence / f"{count}-v{family}.json.gz", data)
+        del data
     result = {
         "started": started,
         "ended": time.time(),
@@ -297,13 +414,50 @@ def stage(count, peers, procs, evidence):
             name: lab["resources"](proc)["rss_kib"] for name, proc in procs.items()
         },
     }
+    if split_cpu:
+        result["cpu_affinity"] = {
+            "reader": sorted(os.sched_getaffinity(0)),
+            "zebra": sorted(os.sched_getaffinity(procs["zebra"].pid)),
+            "vpp": sorted(os.sched_getaffinity(procs["vpp"].pid)),
+        }
     print(json.dumps(result))
-    for family, data in snapshots.items():
-        save_tables(evidence / f"{count}-v{family}.json.gz", data)
     return result
 
 
-def report(evidence, root, *, require_sessions=False):
+def stage_plan(levels, cycles):
+    if (
+        not levels
+        or any(type(n) is not int or not 2 <= n <= MAX_PREFIXES for n in levels)
+        or levels != sorted(set(levels))
+        or type(cycles) is not int
+        or not 0 <= cycles <= 20
+        or (cycles and len(levels) < 2)
+    ):
+        raise ValueError("expected increasing levels and 0-20 cycles over the last two levels")
+    return levels + levels[-2:] * cycles + [0]
+
+
+def netlink_loss_summary(trace):
+    # Each socket has a cumulative counter. Samples may miss its last
+    # updates before replacement, so the sum of maxima is a lower bound.
+    before, after = trace["before"], trace["after"]
+    current = before["inode"]
+    peaks = {current: before["drops"]}
+    changes = 0
+    for _, _, drops, inode in trace["samples"]:
+        changes += inode != current
+        current = inode
+        peaks[inode] = max(peaks.get(inode, 0), drops)
+    changes += after["inode"] != current
+    peaks[after["inode"]] = max(peaks.get(after["inode"], 0), after["drops"])
+    return (
+        f"peak sampled drops={max(peaks.values())}, "
+        f"observed socket changes={changes}, "
+        f"minimum new drops={sum(peaks.values()) - before['drops']}"
+    )
+
+
+def report(evidence, root, *, require_sessions=False, flap_cycles=0):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -322,18 +476,27 @@ def report(evidence, root, *, require_sessions=False):
         if matches != [digest]:
             raise ValueError(f"package mismatch: {relative}")
     stages = json.loads((evidence / "stages.json").read_text())
+    split_cpu = "--split-cpu" in env.get("arguments", [])
+    expected_affinity = {"vpp": [1], "zebra": [0], "reader": [0]} if split_cpu else None
+    if any(stage.get("cpu_affinity") != expected_affinity for stage in stages):
+        raise ValueError("BGP CPU affinity differs from the recorded profile")
     counts = [stage["per_family"] for stage in stages]
-    if (
-        len(counts) < 2
-        or any(type(count) is not int for count in counts)
-        or counts[-1] != 0
-        or counts[:-1] != sorted(set(counts[:-1]))
-        or not 2 <= counts[0] <= counts[-2] <= 50000
-    ):
+    plan_path = evidence / "flap-plan.json"
+    if plan_path.exists():
+        plan = json.loads(plan_path.read_text())
+        if not flap_cycles or plan["cycles"] != flap_cycles:
+            raise ValueError("specify the recorded --flap-cycles for replay")
+        expected_counts = stage_plan(plan["levels"], plan["cycles"])
+    elif flap_cycles:
+        raise ValueError("missing BGP flap plan")
+    else:
+        expected_counts = stage_plan(counts[:-1], 0)
+    if counts != expected_counts or any(type(count) is not int for count in counts):
         raise ValueError("invalid levels or missing withdrawal")
     last = 0
     sessions = []
-    for stage in stages:
+    for index, stage in enumerate(stages):
+        directory = evidence / f"step-{index}" if flap_cycles else evidence
         count = stage["per_family"]
         elapsed = 1000 * (stage["ended"] - stage["started"])
         if not (
@@ -347,13 +510,13 @@ def report(evidence, root, *, require_sessions=False):
             if not stage["rss_kib"][name] > 0:
                 raise ValueError(f"invalid RSS: {name}")
         for family in (4, 6):
-            with gzip.open(evidence / f"{count}-v{family}.json.gz", "rt") as f:
+            with gzip.open(directory / f"{count}-v{family}.json.gz", "rt") as f:
                 data = json.load(f)
                 sessions.append("session" in data)
-                verify(data, family, count)
+                verify(data, family, count, uninterrupted=require_sessions or bool(flap_cycles))
             if count:
                 for n in sorted({0, 1, count - 1}):
-                    path = evidence / f"{count}-v{family}-{n}.probe"
+                    path = directory / f"{count}-v{family}-{n}.probe"
                     check_probe(path.read_text(), str(destination(family, n)))
     if (require_sessions or any(sessions)) and not all(sessions):
         raise ValueError("missing BGP session evidence")
@@ -367,7 +530,10 @@ def report(evidence, root, *, require_sessions=False):
         trace = json.load(f)
     before, after = trace["before"], trace["after"]
     mode = trace.get("mode", "default")
-    expected = {"default": before["initial_bytes"], "4m": 8 << 20, "8m": 16 << 20}
+    expected = {
+        key: 2 * lab["NETLINK_BUFFER_BYTES"][key] for key in BUFFER_MODES if key != "default"
+    }
+    expected["default"] = before["initial_bytes"]
     if (
         mode not in expected
         or before["effective_bytes"] != expected[mode]
@@ -378,7 +544,11 @@ def report(evidence, root, *, require_sessions=False):
         or not trace["samples"]
         or any(s[2] or s[3] != before["inode"] for s in trace["samples"])
     ):
-        raise ValueError("Netlink loss or socket change")
+        raise ValueError(
+            f"Netlink loss or socket change: {netlink_loss_summary(trace)}, "
+            f"inode={before['inode']}->{after['inode']}, "
+            f"bytes={before['effective_bytes']}->{after['effective_bytes']}"
+        )
     samples = trace["samples"]
     gaps = [b[0] - a[0] for a, b in pairwise(samples)]
     duration = last - stages[0]["started"]
@@ -393,6 +563,7 @@ def report(evidence, root, *, require_sessions=False):
         "max_netlink_sample_gap_ms": round(max(gaps) * 1000, 3),
         "verified_sessions": all(sessions),
         "buffer_mode": mode,
+        **({"split_cpu": True} if split_cpu else {}),
     }
 
 
@@ -411,35 +582,47 @@ def main():
     parser.add_argument("package", type=Path)
     parser.add_argument("--evidence-dir", required=True, type=Path)
     parser.add_argument("--levels", nargs="+", type=int, default=[100, 1000, 10000])
+    parser.add_argument(
+        "--flap-cycles", type=int, default=0,
+        help="withdraw and restore the last increment N times; repeat this option on replay",
+    )
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument(
+        "--split-cpu", action="store_true",
+        help="compare VPP on CPU 1 with FRR and the table reader on CPU 0",
+    )
     parser.add_argument(
         "--require-sessions",
         action="store_true",
-        help="reject historical snapshots without bgpd peer state",
+        help="require original bgpd sessions with one establishment and no drops",
     )
     parser.add_argument(
         "--netlink-buffer",
-        choices=("default", "4m", "8m"),
+        choices=BUFFER_MODES,
         default="default",
-        help="default observes startup; 4m/8m force only the disposable socket",
+        help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
-    if (
-        not 2 <= min(args.levels) <= max(args.levels) <= 50000
-        or sorted(set(args.levels)) != args.levels
-    ):
-        parser.error("levels must increase from 2 to at most 50000")
+    try:
+        counts = stage_plan(args.levels, args.flap_cycles)
+    except ValueError as exc:
+        parser.error(str(exc))
     root, evidence = args.package.resolve(), args.evidence_dir.resolve()
     if args.replay:
         print(
             json.dumps(
-                report(evidence, root, require_sessions=args.require_sessions), indent=2
+                report(evidence, root, require_sessions=args.require_sessions,
+                       flap_cycles=args.flap_cycles), indent=2
             )
         )
         return
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
-    procs = setup(nodes, root, evidence)
+    procs = setup(nodes, root, evidence, split_cpu=args.split_cpu)
+    if args.flap_cycles:
+        (evidence / "flap-plan.json").write_text(
+            json.dumps({"cycles": args.flap_cycles, "levels": args.levels}) + "\n"
+        )
     ce = ["nsenter", "-t", str(nodes[1].pid), "-n"]
     client = ["nsenter", "-t", str(nodes[0].pid), "-n"]
     peers, pings, results = [], [], []
@@ -489,8 +672,12 @@ def main():
         try:
             time.sleep(1)
             with lab["watch_netlink"](procs["vpp"], before, True) as samples:
-                for count in [*args.levels, 0]:
-                    results.append(stage(count, peers, procs, evidence))
+                for index, count in enumerate(counts):
+                    directory = evidence
+                    if args.flap_cycles:
+                        directory = evidence / f"step-{index}"
+                        directory.mkdir()
+                    results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu))
                     if count:
                         for family in (4, 6):
                             for n in sorted({0, 1, count - 1}):
@@ -506,7 +693,7 @@ def main():
                                     str(destination(family, n)),
                                     env={**os.environ, "LC_ALL": "C"},
                                 )
-                                (evidence / f"{count}-v{family}-{n}.probe").write_text(
+                                (directory / f"{count}-v{family}-{n}.probe").write_text(
                                     text + "\n"
                                 )
                                 check_probe(text, str(destination(family, n)))
@@ -532,7 +719,8 @@ def main():
                 )
         assert all(peer.poll() is None for peer in peers)
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
-    print(json.dumps(report(evidence, root, require_sessions=True)["traffic"]))
+    result = report(evidence, root, require_sessions=True, flap_cycles=args.flap_cycles)
+    print(json.dumps(result["traffic"]))
     os.close(lock)
 
 

@@ -1,20 +1,448 @@
-# v1.1 and v1.0 validation results
+# v1.0–v1.2 validation results
 
 English | [日本語](readiness.ja.md)
-
-## v1.1 HA and recovery
-
-Integrated candidate `fbdddd3` on Debian 12 and 13 with virtual AF_PACKET
-links passed six VRRP failovers with 100 or 200 ms advertisements
-(399–798 ms to forwarding). All 24 VPP restarts exceeded the 500 ms
-target: 640–812 ms with the normal lab plugins, 524–860 ms with ten
-plugins. These are separate failure modes. Physical NICs were not tested.
-
-## v1.0 baseline
 
 **The nine-hour run showed no operational issues.** Based on those results, we consider nine hours of continuous testing sufficient for v1.0. For longer deployments, please report suspected growth with uptime, workload and time series for live heap after GC, RSS and SQLite history size.
 
 Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements below are historical.
+
+## Post-release BGP trials: 100,000 prefixes per family
+
+On 2026-12-15 we extracted the official v1.0.0 DEBs into isolated labs.
+These are **forced socket sizes**, not package defaults or capacity guarantees.
+The 8 MiB jump test (100 → 1,000 → 10,000 → 25,000 → 0) passed once on
+each OS with 316/316 replies per family on Debian 12 and 274/274 on Debian 13.
+
+The larger trial started at 1,000, then 10,000 and increments of 5,000 to
+100,000 each for IPv4 and IPv6. Both sessions withdrew everything at once.
+Times include reading and checking the three tables. RSS is the snapshot
+at 100,000, in KiB, ordered VPP / routerd / zebra / bgpd.
+
+| Debian | Effective buffer | Last increment / withdrawal (ms) | RSS (KiB) | Result |
+| --- | --- | --- | --- | --- |
+| 12 | 8 MiB | 11,695 / 6,562 | 570352 / 38512 / 678760 / 152176 | Pass: IPv4 4811/4811, IPv6 4810/4810 |
+| 13 | 8 MiB | 19,460 / 6,547 | 570432 / 37704 / 150396 / 172200 | **Fail**: 10,326 sampled drops and socket replacement during withdrawal |
+| 13 | 16 MiB | 16,928 / 4,848 | 583468 / 39344 / 149628 / 172052 | Pass: 3920/3920 in each family |
+
+The failed run reconverged, but the replacement socket had only 425,984
+bytes. One successful retry at 16 MiB does not establish a safe minimum.
+
+### Packaged defaults on `a3cdf49`
+
+Both initial disposable guest runs at 8 MiB failed. On Debian 12 the IPv6
+output queue reached 356 at 95,000 prefixes per family and the session
+dropped on the next increase. Debian 13 reached 384 queued messages at
+100,000 and the connection reset on withdrawal. The test speaker did not
+read FRR advertisements after establishment. `262ffc1` adds receive
+handling. These failures do not establish a router capacity limit.
+
+After fixing the speaker, Debian 13 passed addition and withdrawal at
+100,000 per family with the same package and defaults. The last increment
+took 28,248 ms and full withdrawal 10,869 ms. No Netlink drops or socket
+replacement occurred. IPv4 received 6,969/6,970 replies and IPv6
+6,972/6,973, each with one outstanding request at shutdown. On Debian 12
+the IPv6 output queue was empty at 90,000 but retrieving the IPv6 zebra
+table at 95,000 hit the 12-second command timeout. `8b27091` allows 45
+seconds for full dumps and still includes collection time in the results.
+
+### Debian 12: packaged defaults on `8b27091`
+
+Upgrading v1.0.0 to `1.2.0~dev-1~debian12` and restoring v1.0.0 with
+SQLite yielded 1,500/1,500 replies and a maximum gap of 48.32 ms.
+Adding and withdrawing 10,000 static routes took 25,573 / 9,162 ms.
+Candidate DEB SHA256: `bd797e1a063ecbca7712ff9486d9369f0dbe457d90962cc115e2cccf651424c6`.
+
+With the default 8 MiB effective buffer, both sessions stayed established
+through staged additions to 100,000 per family and full withdrawal.
+Verification of the last increment and withdrawal took 43,046 / 9,153 ms.
+RSS at 100,000 was 570860 / 36000 / 524632 / 150528 KiB for VPP / routerd /
+zebra / bgpd.
+
+IPv4 received 8,914/8,914 replies, IPv6 8,914/8,915 (one outstanding
+at shutdown). There were no sequence gaps between replies, but maximum
+reply gaps were 985.411 / 985.338 ms. No Netlink drops or socket changes
+were observed. Samples were up to 4,551.784 ms apart, so these results
+cannot exclude brief queue spikes or guarantee low latency.
+
+Across all three Debian 12 guests (25,000 / 50,000 / 100,000 BGP prefixes
+per family), upgrade and rollback delivered 1,500/1,500 replies each.
+Maximum gaps were 54.84 / 53.43 / 48.32 ms. All three static runs passed.
+
+In a separate isolated run with an 8 MiB forced socket, the same build
+went from 10,000 to 25,000 per family, then withdrew and restored the
+last 15,000 three times. Verification took 3,788 / 3,498 / 3,755 ms for
+partial withdrawal and 6,365 / 6,258 / 6,519 ms for restoration.
+Both sessions survived full withdrawal. IPv4 received 1,064/1,064 and
+IPv6 1,063/1,063 replies. Netlink recorded no loss or socket change.
+
+### Debian 12: HA regression on `8b27091`
+
+At 200 ms advertisements and 60 seconds per hold window, the three
+VRRP trials resumed forwarding after 688 / 693 / 748 ms with 13 / 13 / 14
+missing UDP packets. HA status followed at 3,014 / 3,014 / 3,019 ms.
+During the separate three-member etcd partition, the write without
+quorum failed with HTTP 500: etcd returned gRPC `Unknown` with the
+message `context deadline exceeded` on the legacy lock check. The
+configuration stayed at version 2 until recovery and finished at version
+3, revision 14. The forward probe received 245/246 replies (one outstanding
+at shutdown) and the reverse probe received 241/241.
+
+### Debian 13: packaged defaults and HA on `8b27091`
+
+Candidate `1.2.0~dev-1~debian13` DEB SHA256:
+`9b510652972c7d600d8ccc57b49e8326d2b95d4b21221c7b55764e4652005571`.
+All three guests (25,000 / 50,000 / 100,000 BGP prefixes per family)
+delivered 1,500/1,500 replies during upgrade from v1.0.0 and restoration
+of the previous package and SQLite. Maximum gaps were 33.31 / 28.03 /
+35.77 ms. Adding and removing 10,000 static routes took 33,686 / 10,948,
+33,917 / 12,558 and 53,286 / 17,769 ms respectively.
+
+With the default 8 MiB effective socket, verification of the last increment
+to 100,000 per family and full withdrawal took 29,663 / 13,121 ms. Both
+sessions stayed up. IPv4 delivered 8,717/8,717 and IPv6 8,714/8,714 replies,
+with maximum gaps of 620.924 / 621.198 ms. No Netlink drops or socket
+changes were observed; the longest sampling gap was 1,483.549 ms.
+RSS at 100,000 was 577352 / 38388 / 152548 / 170280 KiB for VPP / routerd /
+zebra / bgpd.
+
+At 200 ms advertisements and 60 seconds per hold window, VRRP forwarding
+resumed after 739 / 746 / 607 ms, missing 14 / 14 / 11 UDP packets. HA
+status followed at 3,022 / 3,522 / 3,523 ms. Loss of etcd quorum returned
+HTTP 504; recovery ended at version 3, revision 14 with 306/306 forward
+and 302/302 reverse replies.
+
+### Repeated updates and quorum loss
+
+On `8b27091`, Debian 13 failed the same three 15,000-prefix cycles at
+forced 8 MiB. Netlink drops peaked at 6,035 and the replacement socket
+had 425,984 bytes. At forced 16 MiB both systems passed all three cycles,
+including session continuity and full withdrawal. Debian 12 received
+803/803 replies per family. Debian 13 received 688/689 IPv4 (one outstanding
+at stop) and 689/689 IPv6. These socket overrides bypass the package floor.
+
+The same burst on `681f797` with the **packaged 8 MiB effective buffer**
+passed on Debian 12 (1,309/1,310 replies per family, one outstanding at
+stop). Debian 13 failed despite matching final tables. Three socket
+changes were observed; the per-socket drop counters peaked at 453, 502,
+646 and 0. This accounts for at least 1,601 lost notifications, even
+though the last socket still had 8 MiB and reported zero drops. The
+forced 8 MiB run above had six changes and at least 10,684 drops.
+These lower bounds sum each socket's highest sampled counter, subtracting
+the initial count. Drops between the last sample and close can be missed.
+
+On `681f797`, all three quorum-loss trials per OS returned HTTP 504 for
+the failed write and reached revision 14 after recovery. Forward/reverse
+replies totaled 678/666 on Debian 12 and 914/902 on Debian 13, with no
+missing replies. The fix maps the exact datastore RPC deadline to a
+timeout without exposing internal details.
+
+### Debian 12: packaged 16 MiB target (`ffa3b8a`)
+
+The service raised a 212,992-byte ceiling to 8 MiB and preserved a
+16 MiB ceiling. The corresponding live sockets measured 16 and 32 MiB.
+With the lower starting ceiling, three 15,000-prefix withdrawal and
+restoration cycles passed (1,503/1,503 replies per family). Upgrade and
+rollback delivered 1,500/1,500 replies, maximum gap 44.16 ms.
+
+The first staged 100,000 run **failed**. At 75,000 per family both reply
+streams paused for 1,120.089 ms, exceeding the one-second limit. IPv4
+received 9,874/9,875 (one outstanding at stop), IPv6 9,872/9,872.
+No Netlink drop or socket change was observed. The last increase and
+withdrawal took 39,038 / 12,375 ms including verification. The trace
+does not identify the cause of the pause. `c597277` timestamps each
+table dump and skips downstream reads for already incomplete zebra
+samples. Passing checkpoints still require all three tables.
+
+The instrumented retry also failed. At 90,000 prefixes per family, the
+longest IPv4 / IPv6 gaps were 2,497.912 / 2,460.260 ms. All gaps above
+one second fell within IPv6 zebra JSON collection at 60,000 or 90,000.
+This is a timing correlation, not proof of the cause. All 9,014 IPv4
+and 9,009 IPv6 requests received replies. There were no observed Netlink
+drops or socket changes.
+
+Two separate 50,000-profile guests stopped during the v1.0.0 baseline:
+three requests returned three replies plus two duplicates. No candidate
+upgrade or BGP measurement took place. Disabling kernel IPv4 forwarding
+and ARP on the underlying veth ports did not prevent the second failure.
+After aligning CE transmit offload settings, another guest passed the
+baseline but kernel forwarding was enabled again at the post-upgrade check.
+Subsequent runs use guest-only routing rules to exclude the CE transit
+flow from Linux forwarding across service reloads.
+
+The two-vCPU placement comparison also **failed**. At 90,000 per family
+during the IPv6 zebra dump, maximum IPv4 / IPv6 reply gaps reached
+4,303.939 / 4,303.941 ms. All 7,690 / 7,688 probes returned. Maximum
+RTTs were only 656.628 / 656.636 ms. The IPv4 replies bounding the longest
+gap had RTTs of 14.9 and 22.2 ms. A pause in observed replies does not
+establish a forwarding outage of that duration. The unchanged VPP service
+invocation and the 49.48 ms maximum upgrade gap were verified separately;
+the two replies bounding that gap were both during rollback.
+
+### Debian 13: packaged 16 MiB target (`ffa3b8a`)
+
+The three 15,000-prefix withdrawal and restoration cycles passed. IPv4
+received 1,277/1,278 and IPv6 1,274/1,275 replies, each with one request
+outstanding at shutdown. Neither this run nor the separate staged
+100,000 run showed Netlink drops, socket replacement or a session reset.
+The two upgrade and rollback windows each delivered 1,500/1,500 replies
+(maximum gaps 31.98 and 50.85 ms).
+
+The last increment to 100,000 per family and full withdrawal took
+29,699 / 12,030 ms including verification. IPv4 received 8,767/8,767
+and IPv6 8,765/8,765 replies; maximum gaps were 755.353 / 839.743 ms.
+Netlink sampling gaps reached 1,821.185 ms. This run predates the table
+collection change in `c597277`.
+
+The third guest (50,000 per family) passed with maximum IPv4 / IPv6
+reply gaps of 247.986 / 240.059 ms during BGP. The earlier upgrade and
+rollback window recorded 1,500/1,500 replies but a **1,136.42 ms gap**
+(maximum RTT 1,132.605 ms). This window checks sequence continuity;
+the BGP one-second check applies separately. The console did not identify
+the upgrade phase in which that delay occurred.
+
+| `ffa3b8a` candidate DEB | SHA256 |
+| --- | --- |
+| Debian 12 | `7a08e5747e7d0a53b86223e524378b9adf4381c9a9d4a21cbb36eda365612b22` |
+| Debian 13 | `cfa5d74c1c1c4c216b5eddfeb7243ac04059c37ee1fee50d5572a62f275874d6` |
+
+## Debian 12: faster VRRP status refresh (`8729d56`)
+
+All seven runs passed the one-second forwarding check and matched offline
+replay. Times are in milliseconds, in trial order. Each hold applies both
+during the outage and after rejoin.
+
+| Advertisement (ms) | Hold (s) | Forwarding | Healthy master status | Missing UDP packets |
+| --- | --- | --- | --- | --- |
+| 200 | 60 | 606 / 793 / 802 | 1,009 / 1,010 / 1,012 | 12 / 15 / 15 |
+| 100 | 60 | 442 / 371 / 356 | 1,008 / 1,017 / 508 | 8 / 7 / 7 |
+| 200 | 600 | 747 | 1,512 | 14 |
+
+The long run received 24,043 packets. All runs advanced from version 2,
+revision 10 to version 3, revision 14. The one-second limit applies to
+forwarding, not to observing a healthy master.
+
+The same DEB (`a1af6ce50b9f0f114de57ef885428db20a39baeded1afb43748418eeee12be76`)
+passed upgrade and rollback with 1,500/1,500 replies and an unchanged VPP
+invocation. The maximum gap was 41.38 ms during rollback. Three 15k BGP
+withdrawal and re-addition cycles at 16 MiB effective passed with no
+Netlink drops. Each family received 1,602/1,603 replies with one pending
+at shutdown. Maximum IPv4 / IPv6 gaps were 446.703 / 432.484 ms.
+
+The separate Debian 12 100k run **failed** the one-second reply gap
+check. At 90k per family, gaps reached 1,504.036 / 1,408.036 ms, both
+after table collection for a family and outside the timed dump commands.
+IPv4 received 8,848/8,848 and IPv6 8,865/8,866 with one pending at stop.
+There were no internal sequence gaps, Netlink drops or socket changes.
+The last increment and withdrawal took 42,931.529 / 10,033.956 ms including
+compression. Later measurements time verification and compression separately
+and escape raw output in 64 KiB chunks before gzip compression.
+
+## Debian 13: faster VRRP status refresh (`8729d56`)
+
+All seven runs passed the forwarding target and matched offline replay.
+With 100 ms advertisements, healthy master status was observed in 1,015 ms
+in all three trials, down from 3,028–3,530 ms on `ffa3b8a`. Forwarding
+resumed earlier in both builds.
+
+| Advertisement (ms) | Hold (s) | Forwarding (ms) | Healthy master status (ms) | Missing UDP packets |
+| --- | --- | --- | --- | --- |
+| 200 | 60 | 701 / 672 / 797 | 1,515 / 1,021 / 1,513 | 13 / 13 / 15 |
+| 100 | 60 | 453 / 408 / 338 | 1,015 / 1,015 / 1,015 | 8 / 7 / 6 |
+| 200 | 600 | 750 | 1,010 | 14 |
+
+The long run received 24,038 packets. All seven ended at version 3,
+revision 14. The same DEB (`835fb3560e6fdc01f7ec7c8f95c32aae4b689fa83302e0a631e5f3af0c9c8b9c`)
+kept the VPP invocation through upgrade and rollback. All 1,500 probes
+returned; the longest gap was 39.89 ms during rollback. Three 15k BGP
+withdrawal and re-addition cycles at 16 MiB effective passed without
+Netlink drops. All 1,351 IPv4 and 1,350 IPv6 probes returned, with
+maximum gaps of 128.769 and 129.532 ms respectively.
+
+Two more fresh Debian 13 guests passed staged BGP growth and full
+withdrawal at 16 MiB effective. Neither showed Netlink loss, a socket
+change or a BGP reconnect. Times include snapshot compression.
+
+| Prefixes per family | Last increment / withdrawal (ms) | IPv4 / IPv6 maximum gap (ms) | Replies / sent (IPv4; IPv6) |
+| --- | --- | --- | --- |
+| 50,000 | 16,132.349 / 5,519.880 | 251.977 / 275.665 | 2,063/2,063; 2,062/2,063 |
+| 100,000 | 33,920.443 / 13,509.410 | 852.222 / 855.561 | 7,537/7,538; 7,546/7,547 |
+
+Each shortfall was one outstanding request at shutdown. Both upgrade
+traces had 1,500/1,500 responses and unchanged VPP invocation IDs.
+The maximum gaps were 28.14 ms during upgrade in the 50k guest and
+36.40 ms during rollback in the 100k guest.
+
+## Debian 12: packaged 16 MiB with bounded snapshot encoding (`fbdddd3`)
+
+Three fresh guests passed upgrade from v1.0.0, online SQLite backup,
+rollback, static 10k changes and BGP replay. The DEB SHA256 was
+`b4203bb2d6916f59f001b03c2eea9719351ae8845c71688b5bdeb1fb8135c2fc`.
+Each upgrade trace had 1,500/1,500 replies and an unchanged VPP invocation.
+All three longest upgrade-window gaps occurred during upgrade.
+
+| Profile per family | Upgrade gap (ms) | Static add / withdraw (ms) | BGP final increase / withdrawal (ms) | BGP maximum gap IPv4 / IPv6 (ms) |
+| --- | --- | --- | --- | --- |
+| 50,000 | 45.62 | 22,120 / 8,425 | 16,981.128 / 4,743.952 | 301.621 / 301.619 |
+| 100,000 | 57.36 | 23,349 / 9,111 | 41,292.020 / 9,819.413 | 446.620 / 446.690 |
+| 10,000–25,000, three cycles | 64.49 | 21,570 / 8,529 | 10,653.634 / 3,087.065 | 393.773 / 358.665 |
+
+Both scale runs returned every probe: 2,199 per family at 50k and
+8,069 IPv4 / 8,067 IPv6 at 100k. The repeated changes returned
+1,533/1,534 and 1,532/1,533 respectively, with one outstanding request
+per family at stop. No session resets, Netlink drops or socket changes
+were observed. This is one passing 100k run with the revised collector;
+it does not establish the cause of the earlier failures.
+
+## Debian 13: packaged 16 MiB with bounded snapshot encoding (`fbdddd3`)
+
+Three fresh guests passed the same upgrade, recovery and routing checks.
+The DEB SHA256 was `6f7336d4aaf7935040082674fc0db416974eecbfed2dbb082eaf0b35eb7966e7`.
+All three upgrade traces returned 1,500/1,500 replies without a change
+of VPP invocation. The largest gap occurred after rollback in the 50k
+guest and during rollback in the other two.
+
+| Profile per family | Upgrade gap (ms) | Static add / withdraw (ms) | BGP final increase / withdrawal (ms) | BGP maximum gap IPv4 / IPv6 (ms) |
+| --- | --- | --- | --- | --- |
+| 50,000 | 28.30 | 37,926 / 14,088 | 17,851.981 / 6,069.459 | 209.280 / 206.796 |
+| 100,000 | 27.94 | 47,106 / 17,891 | 30,998.526 / 11,038.024 | 560.044 / 559.935 |
+| 10,000–25,000, three cycles | 31.58 | 34,001 / 11,958 | 8,073.370 / 2,899.616 | 123.327 / 137.331 |
+
+Every BGP probe returned: 2,161 per family at 50k, 7,413 IPv4 / 7,416
+IPv6 at 100k and 1,282 / 1,281 during repeated changes. No BGP reset,
+Netlink drop or socket change was observed. The 100k test on each OS
+used 5,000-prefix increments above 10k and a full withdrawal. It does
+not establish a 100k single-burst capacity.
+
+## Post-release VPP restart trials
+
+`a3cdf49` checks the VPP process ID on API socket replacement without
+waiting for the regular three-second reconciliation. Six isolated runs
+per OS had no missing replies between successful probes when restarting
+routerd or FRR. VPP results:
+
+| OS | Maximum gap per trial (ms, rounded) | Missing replies |
+| --- | --- | --- |
+| Debian 12 | 744 / 688 / 684 / 852 / 720 / 680 | 30 / 28 / 28 / 35 / 29 / 27 |
+| Debian 13 | 764 / 664 / 712 / 760 / 744 / 716 | 31 / 27 / 29 / 31 / 30 / 29 |
+
+All missed the 500 ms target. The last three runs per OS measured
+214–264 ms to observe shutdown, 201–301 ms from launch to CLI socket
+detection, 172–206 ms to recreate the lab ports and 102–107 ms until
+address restoration was observed. These measurements include polling time.
+
+The normal `8b27091` run measured 696.04 ms (28 missing) on Debian 12
+and 791.95 ms (32 missing) on Debian 13, with no gaps in reply sequences
+for routerd or FRR. A separate `--restarts --batch-restart-links` trial
+combined six lab commands into one `exec` and polled startup every 10 ms.
+Maximum reply gaps were 720 / 668 / 764 ms on Debian 12 (`a3cdf49`) and
+812 / 884 / 716 ms on Debian 13 (`8b27091`). All missed the target.
+
+On Debian 12 `ffa3b8a`, routerd created both AF_PACKET ports from an
+isolated PCI name fixture mapped to veth devices. The three graceful
+restarts measured 836 / 764 / 840 ms. Abrupt process loss (SIGKILL)
+measured 780 / 760 / 760 ms. All six failed the 500 ms check. Even
+after SIGKILL, observed process exit took 214 ms, followed by 214–266 ms
+to detect the CLI and 228–244 ms to observe the restored ports and addresses.
+
+With the same fixture on Debian 13 `ffa3b8a`, the maximum gaps were
+788 / 788 / 744 ms for graceful restarts and 760 / 716 / 816 ms for
+abrupt exits. All six exceeded 500 ms. Routerd and FRR restarts had no
+missing replies between successful probes.
+
+With Linux pidfd exit notification on Debian 12 `8729d56`, graceful
+restarts measured 784 / 748 / 748 ms; abrupt exits measured 708 / 796 /
+736 ms. All six still failed. Stop took 185–222 ms, CLI detection another
+203–212 ms and observing both restored addresses another 242–327 ms.
+
+On Debian 13 `8729d56` with pidfd, graceful restarts measured 628 / 664 /
+672 ms and abrupt exits 740 / 692 / 680 ms. Stop took 208–229 ms, CLI
+detection 152–163 ms and observing the restored addresses 194–303 ms.
+All 12 pidfd runs across both OSes missed 500 ms on offline replay.
+
+On Debian 12 `fbdddd3` with the isolated ten-plugin allowlist,
+CLI detection took 71–82 ms. End-to-end maximum reply gaps were still
+628 / 568 / 572 ms for graceful restarts and 568 / 860 / 616 ms for
+abrupt exits. The second abrupt exit took 558 ms from CLI detection to
+observing the restored addresses. All six failed the 500 ms criterion.
+These are lab-specific startup settings, not the packaged defaults.
+
+With the standard lab plugin set on the same Debian 12 `fbdddd3` build,
+the gaps were 788 / 784 / 724 ms for graceful restarts and 744 / 812 /
+716 ms for abrupt exits. None met 500 ms. The fastest observed address
+recovery (639 ms from stop) was already outside the forwarding budget.
+
+On Debian 13 `fbdddd3`, the standard lab profile measured 748 / 640 /
+720 ms for graceful restarts and 796 / 672 / 688 ms for abrupt exits.
+The ten-plugin profile measured 524 / 544 / 596 ms and 604 / 596 /
+636 ms respectively. In the best case, addresses were observed after
+463 ms but the maximum reply gap was 523.989 ms. Across the two OSes
+and both profiles, **0 of 24** trials met the 500 ms forwarding target.
+
+## Debian 13: VRRP confirmation on `fbdddd3`
+
+With 60-second holds at 100 / 200 ms advertisement intervals, forwarding
+resumed in 399 / 647 ms, healthy master status appeared in 1,012 / 1,015 ms
+and 7 / 12 UDP packets were missing. At 200 ms with two 600-second holds,
+forwarding resumed in 735 ms and status recovered in 1,015 ms. The long
+run received 24,042 packets and missed 14 at takeover. All three passed
+the forwarding criterion and finished at revision 14.
+
+In three separate three-member etcd tests on Debian 13 `fbdddd3`, all
+commits without a majority returned HTTP 504. Version 2 survived the
+partition; the next successful commit reached version 3, revision 14.
+All 918 outbound and 906 return probes received replies, with maximum
+gaps of 116.047 and 116.020 ms respectively.
+
+Separate injections recorded a route mismatch, removal and recovery at
+4, 9 and 14 seconds from watch start. The deliberately undersized Netlink
+socket showed 1,864 drops; its replacement was observed 4 seconds later.
+These whole-second monitoring timestamps do not measure forwarding gaps.
+
+## Debian 12: VRRP confirmation on `fbdddd3`
+
+With 60-second holds at 100 / 200 ms advertisement intervals, forwarding
+resumed in 399 / 798 ms, healthy master status appeared in 1,009 / 1,008 ms,
+and 7 / 15 UDP packets were missing. With 200 ms advertisements and two
+600-second holds, forwarding resumed in 703 ms and status recovered in
+1,510 ms. The long run received 24,045 packets and missed 14 at takeover.
+All three passed the forwarding criterion and finished at revision 14.
+
+In three separate three-member etcd tests on Debian 12 `fbdddd3`, every
+commit without a majority returned HTTP 504. The configuration stayed at
+version 2 through the partition and advanced to version 3, revision 14,
+after healing and a new commit. Outbound and return probes received
+684/685 and 672/673 replies, with maximum gaps of 116.076 / 116.690 ms.
+Only run two had one outstanding probe per direction at shutdown.
+
+In separate fault injections, the route watcher recorded a mismatch
+5 seconds after starting, removal at 10 seconds and recovery at 15 seconds.
+With an intentionally undersized Netlink socket, the observed drop count
+was 1,830 and the replacement was observed 4 seconds later. These are
+differences between recorded whole-second timestamps, not forwarding gaps.
+
+## Debian 13 VRRP baseline before the faster status refresh
+
+On `ffa3b8a`, 100 ms advertisements and 60-second observation windows
+yielded forwarding recovery in 391 / 343 / 343 ms, with 7 / 6 / 6 missing
+UDP packets. Healthy master status took 3,530 / 3,524 / 3,028 ms.
+With 200 ms advertisements and 600 seconds each during outage and after
+rejoin, forwarding resumed in 652 ms and status recovered in 3,529 ms.
+The long run received 24,101 packets and missed 12 at takeover only.
+All four runs ended at configuration version 3, revision 14.
+
+## VRRPv3 with a 200 ms advertisement interval
+
+Candidate `ebaa326` used the same 200 ms setting on both routers.
+`ha-lab.py --interval-ms 200 --hold 15` and `ha-report.py` checked
+the running FRR configuration on both peers and on rejoin, package
+hashes, UDP sequence numbers and configuration convergence (version 2
+to 3, revision 10 to 14). These are single trials with 15 seconds each
+after takeover and rejoin, not a bound on failover time.
+
+| Debian | Forwarding resumed | UDP received / missing | Healthy HA status |
+| --- | --- | --- | --- |
+| 12 | 702 ms | 838 / 14 | 5,039 ms |
+| 13 | 640 ms | 788 / 12 | 3,523 ms |
 
 ## Debian 13: candidate `0931548` in disposable KVM guests
 

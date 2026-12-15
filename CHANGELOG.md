@@ -1,6 +1,12 @@
 # Changelog
 
-## v1.1.0 - VRRP timing and VPP restart recovery (current)
+## v1.2.0 - Dual-stack BGP scale validation (current)
+
+- Extend the BGP lab and replay checks to 100,000 prefixes per address family. Verify both sessions, all zebra, Linux and VPP paths, continuous probes, Netlink counters and full withdrawal. Capture upgrade probe timing and VPP service continuity.
+- Integrated candidate `fbdddd3` passed staged growth on Debian 12 and 13 with a 16 MiB effective socket. Above 10,000, each step added 5,000 prefixes per family. This is not a single-burst or physical NIC guarantee. See [results and limitations](docs/operations/readiness.md) and [日本語の検証結果](docs/operations/readiness.ja.md).
+- Include v1.1.x in the upgrade preflight policy. Keep SQLite schema 2 and VPP 26.10. The VPP restart target of 500 ms remains unmet.
+
+## v1.1.0 - VRRP timing and VPP restart recovery
 
 - Configure `advertisement-interval-ms` on both VRRPv3 peers via CLI or NETCONF. Subsecond settings enable 500 ms role refresh. Restore the previous configuration and database when reverting to v1.0.x.
 - Detect VPP API socket replacement and check the process ID before replaying the running configuration. This shortens recovery but does not provide hitless restart.

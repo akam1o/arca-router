@@ -1,8 +1,6 @@
-#!/usr/bin/env python3
 import argparse
 import sys
 from pathlib import Path
-
 
 CAP_BASE_10 = "urn:ietf:params:netconf:base:1.0"
 CAP_BASE_11 = "urn:ietf:params:netconf:base:1.1"

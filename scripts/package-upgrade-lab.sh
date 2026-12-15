@@ -16,24 +16,32 @@ sha256sum -c checksums
 # The package otherwise reserves up to 2 GiB in hugepages during install.
 # This small guest uses 4 KiB buffers and only starts VPP after configuration.
 systemctl mask --runtime vpp.service
-old=$(dpkg-deb -f ./arca-router_0.20.0-*.deb Version)
-new=$(dpkg-deb -f ./arca-router_1.*.deb Version)
+mapfile -t order <upgrade-order
+[[ ${#order[@]} == 2 ]]
+for name in "${order[@]}"; do
+    [[ $name == arca-router_*.deb && $name != */* ]]
+    [[ $(dpkg-deb -f "./$name" Package) == arca-router ]]
+done
+old_deb="./${order[0]}"
+new_deb="./${order[1]}"
+old=$(dpkg-deb -f "$old_deb" Version)
+new=$(dpkg-deb -f "$new_deb" Version)
 dpkg --compare-versions "$new" gt "$old"
 export VPP_INSTALL_SKIP_SYSCTL=1
 installed() { dpkg-query -W -f='${Version}' arca-router; }
-upgrade=(dpkg -i ./arca-router_1.*.deb)
-rollback=(dpkg -i ./arca-router_0.20.0-*.deb)
+upgrade=(dpkg -i "$new_deb")
+rollback=(dpkg -i "$old_deb")
 count=1500
 if [[ -e offline ]]; then
     packages=()
     for file in ./*.deb; do
-        [[ $file == ./arca-router_1.* ]] || packages+=("$file")
+        [[ $file == "$new_deb" ]] || packages+=("$file")
     done
     apt-get -y --no-install-recommends install "${packages[@]}"
 else
     apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
     apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
-        ./arca-router_0.20.0-*.deb iputils-ping
+        "$old_deb" iputils-ping
     if [[ -f readiness-lab.py ]]; then
         apt-get -y --no-install-recommends install ethtool openssh-client
     fi
@@ -52,20 +60,36 @@ linux-cp { lcp-sync }
 EOF
 sed -i -E 's/^(bgpd|ospfd|ospf6d|vrrpd|bfdd)=no$/\1=yes/' /etc/frr/daemons
 systemctl unmask --runtime vpp.service
+dropin=/usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf
+helper=/usr/lib/arca-router/netlink-buffer-floor
+if dpkg --compare-versions "$old" ge 1.0.0; then
+    [[ -f $dropin && -x $helper ]]
+    sha256sum "$dropin" "$helper" >/run/original-netlink.sha256
+else
+    [[ ! -e $dropin && ! -e $helper ]]
+fi
 systemctl restart vpp frr
 for i in {1..50}; do
     if vppctl show version; then break; fi
     sleep 0.2
 done
 vtysh -c 'show version' | sed -n '1p'
+# FRR can re-enable kernel forwarding on reload. Exclude only the CE
+# transit flow from Linux routing in this disposable guest.
+ip -4 rule add pref 100 from 10.42.1.2 to 10.42.2.2 blackhole
+ip -4 rule add pref 101 from 10.42.2.2 to 10.42.1.2 blackhole
 cd /etc/arca-router
 echo 'interfaces:' >hardware.yaml
 echo 'set system host-name package-lab' >arca-router.conf
 for i in 1 2; do
     ip netns add "ce$i"
     ip link add "link$i" type veth peer name edge netns "ce$i"
-    ip link set "link$i" up
+    ip link set "link$i" arp off up
     ip -n "ce$i" link set edge up
+    if [[ -f /mnt/packages/readiness-lab.py ]]; then
+        # Match the CE offload settings used by the subsequent scale tests.
+        ip netns exec "ce$i" ethtool -K edge tx off
+    fi
     ip -n "ce$i" addr add "10.42.$i.2/24" dev edge
     ip -n "ce$i" route add default via "10.42.$i.1"
     vppctl create host-interface name "link$i"
@@ -89,6 +113,8 @@ probe_ce() {
 }
 
 verify() {
+    ip -4 rule show pref 100 | grep -F 'from 10.42.1.2 to 10.42.2.2 blackhole'
+    ip -4 rule show pref 101 | grep -F 'from 10.42.2.2 to 10.42.1.2 blackhole'
     for i in {1..50}; do
         if arca show configuration >/run/config.out; then break; fi
         sleep 0.2
@@ -112,7 +138,16 @@ verify() {
     fi
     probe_ce /run/verify.log -c 3 -W 1 -i 0.2
     cat /run/verify.log
-    grep -q '3 received, 0% packet loss' /run/verify.log
+    if ! grep -q '3 received, 0% packet loss' /run/verify.log; then
+        for ce in ce1 ce2; do
+            ip -n "$ce" -s link show edge
+            ip -n "$ce" neigh show
+        done
+        ip -br address
+        vppctl show interface
+        vppctl show ip neighbors
+        return 1
+    fi
 }
 
 change_hostname() {
@@ -156,6 +191,8 @@ verify package-lab "$old"
 change_hostname before-upgrade
 export_config /root/before.conf before-upgrade
 cd /mnt/packages
+vpp_invocation=$(systemctl show vpp --property=InvocationID --value)
+[[ $vpp_invocation =~ ^[0-9a-f]{32}$ ]]
 probe_ce /run/traffic.log -D -i 0.02 -c "$count" -W 1 &
 probe=$!
 sleep 1
@@ -171,6 +208,7 @@ digest=$(python3 -c 'import json; print(json.load(open("/run/online.json"))["sha
 echo "PASS online SQLite snapshot $digest"
 systemctl stop arca-routerd
 test ! -s "$db-wal"
+upgrade_start=$EPOCHREALTIME
 "${upgrade[@]}"
 systemctl start arca-routerd
 verify before-upgrade "$new"
@@ -178,6 +216,7 @@ change_hostname after-upgrade
 verify_backup_restore
 # Make the new database distinguishable from the saved one on rollback.
 change_hostname before-rollback
+rollback_start=$EPOCHREALTIME
 systemctl stop arca-routerd
 test ! -s "$db-wal"
 "${rollback[@]}"
@@ -196,6 +235,8 @@ end=$EPOCHREALTIME
 # Let the final in-flight request finish. SIGINT can count it as a loss.
 kill -0 "$probe"
 wait "$probe"
+[[ $(systemctl show vpp --property=InvocationID --value) == "$vpp_invocation" ]]
+echo "PASS upgrade trace $vpp_invocation $start $upgrade_start $rollback_start $end $(sha256sum /run/traffic.log | cut -d' ' -f1)"
 tail -4 /run/traffic.log
 awk -v start="$start" -v end="$end" -v count="$count" '/bytes from/ {
     split($6, seq, "=")
@@ -216,8 +257,12 @@ grep -F "$count packets transmitted, $count received, 0% packet loss" /run/traff
 
 # The scored upgrade must not restart VPP. Only after the rollback and
 # traffic window, reinstall the candidate in this throwaway guest.
-dropin=/usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf
-[[ ! -e $dropin ]]
+if [[ -f /run/original-netlink.sha256 ]]; then
+    sha256sum -c /run/original-netlink.sha256
+    [[ -x $helper ]]
+else
+    [[ ! -e $dropin && ! -e $helper ]]
+fi
 systemctl stop arca-routerd
 "${upgrade[@]}"
 systemctl stop arca-routerd
@@ -321,6 +366,7 @@ PY
         (
             cd /root/scale
             trap 'tar czf - . >"$port"' EXIT
+            cp /run/traffic.log upgrade.ping
             unshare -nm --propagation private -pf --kill-child --mount-proc \
                 python3 -u /mnt/packages/readiness-lab.py / --routes 10000 \
                 --dynamic-arp --route-traffic --sample-netlink --netlink-buffer default \
@@ -338,28 +384,45 @@ assert all(r["netlink"]["before_bytes"] == 16777216 for r in (add, withdraw))
 print("PASS packaged default 10000 routes", add["converged_ms"], withdraw["converged_ms"])
 PY
             if [[ -f /mnt/packages/bgp-max ]]; then
-                levels=(100 1000 10000)
-                case $(cat /mnt/packages/bgp-max) in
-                    10000) ;;
-                    20000) levels+=(15000 20000) ;;
-                    25000) levels+=(15000 20000 25000) ;;
+                maximum=$(cat /mnt/packages/bgp-max)
+                case "$maximum" in
+                    10000|20000|25000|50000|100000) ;;
                     *) exit 2 ;;
                 esac
+                levels=(100 1000)
+                for ((level=10000; level<=maximum; level+=5000)); do
+                    levels+=("$level")
+                done
+                cycles=0
+                placement=()
+                if [[ -f /mnt/packages/bgp-split ]]; then
+                    placement=(--split-cpu)
+                fi
+                if [[ -f /mnt/packages/bgp-flap ]]; then
+                    [[ $maximum == 25000 && $(cat /mnt/packages/bgp-flap) == 3 ]]
+                    cycles=3
+                    levels=(100 1000 10000 25000)
+                fi
                 unshare -nm --propagation private -pf --kill-child --mount-proc \
                     python3 -u /mnt/packages/bgp-scale-lab.py / --levels "${levels[@]}" \
-                    --evidence-dir "$PWD/bgp" >bgp.log 2>&1 ||
+                    --flap-cycles "$cycles" "${placement[@]}" --evidence-dir "$PWD/bgp" >bgp.log 2>&1 ||
                     { tail -12 bgp.log; exit 1; }
                 python3 /mnt/packages/bgp-scale-lab.py / --replay --require-sessions \
-                    --evidence-dir bgp >bgp.json
-                python3 - "${levels[@]}" <<'PY'
+                    --flap-cycles "$cycles" --evidence-dir bgp >bgp.json
+                python3 - "$cycles" "${levels[@]}" <<'PY'
 import json
 import sys
 from pathlib import Path
 
 report = json.loads(Path("bgp.json").read_text())
+assert report.get("split_cpu", False) == Path("/mnt/packages/bgp-split").exists()
+if report.get("split_cpu"):
+    print("PASS split CPU VPP=1 zebra=0 reader=0")
 assert report["buffer_mode"] == "default" and report["netlink"]["effective_bytes"] == 16777216
-assert [s["per_family"] for s in report["stages"]] == [*map(int, sys.argv[1:]), 0]
-print("PASS packaged BGP", sys.argv[-1], "per family")
+cycles = int(sys.argv[1])
+levels = list(map(int, sys.argv[2:]))
+assert [s["per_family"] for s in report["stages"]] == levels + levels[-2:] * cycles + [0]
+print("PASS packaged BGP", sys.argv[-1], "per family" + (f" cycles={cycles}" if cycles else ""))
 PY
             fi
         )

@@ -2,10 +2,12 @@
 """Cross-check a single package-upgrade-guest serial console capture."""
 
 import argparse
+import hashlib
 import json
 import math
 import re
 import runpy
+from itertools import pairwise
 from pathlib import Path
 
 
@@ -18,7 +20,9 @@ def report(
     *,
     require_scale=False,
     require_bgp=None,
+    require_flap=False,
     legacy_netlink=False,
+    require_upgrade_trace=False,
 ):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
@@ -49,11 +53,12 @@ def report(
     if (
         len(versions) != 3
         or versions[0] != versions[2]
-        or versions[0][0] != "0.20.0"
+        or versions[0][0] not in (("0.20.0",) if rpm else ("0.20.0", "1.0.0", "1.0.1", "1.1.0"))
+        or versions[0][0] == versions[1][0]
         or not versions[1][0].startswith("1.")
     ):
         raise ValueError(
-            "expected v0.20.0, development or release build, then original build"
+            "expected v0.20.0 or Debian v1.0.0/v1.0.1/v1.1.0, a distinct v1 build, then original build"
         )
     for version, _ in versions[:2]:
         prefix = ("arca-router-" if rpm else "arca-router_") + version + "-1"
@@ -144,6 +149,18 @@ def report(
         expect(f"PASS restored SQLite snapshot {digest}")
     stage("before-upgrade", 2)
     committed(4, "restored")
+    trace = {}
+    markers = [line for line in lines if line.startswith("PASS upgrade trace")]
+    if markers or require_upgrade_trace:
+        if rpm or len(markers) != 1:
+            raise ValueError("expected one Debian upgrade trace")
+        match = expect(r"PASS upgrade trace ([a-f0-9]{32})" + r" (\d+\.\d{6})" * 4 + r" ([a-f0-9]{64})")
+        times = [float(t) for t in match.groups()[1:5]]
+        if not 0 < times[0] < times[1] < times[2] < times[3]:
+            raise ValueError("invalid upgrade phase order")
+        trace["upgrade_trace"] = {
+            "vpp_invocation": match[1], "boundaries": times, "sha256": match[6],
+        }
     count = 4500 if rpm else 1500
     if (
         sum(line.startswith("max_reply_gap_ms ") for line in lines) != 1
@@ -180,7 +197,12 @@ def report(
         line for line in lines if line.startswith("PASS packaged default ")
     ]
     bgp_records = [line for line in lines if line.startswith("PASS packaged BGP ")]
-    if len(bgp_records) > 1 or (require_bgp and not bgp_records):
+    split_cpu = "bgp-split: OK" in lines
+    if lines.count("PASS split CPU VPP=1 zebra=0 reader=0") != int(split_cpu) or (
+        split_cpu and not bgp_records
+    ):
+        raise ValueError("missing or unexpected split CPU evidence")
+    if len(bgp_records) > 1 or ((require_bgp or require_flap) and not bgp_records):
         raise ValueError("expected exactly one packaged BGP result")
     bgp = None
     if len(scale_records) > 1 or ((require_scale or bgp_records) and not scale_records):
@@ -204,9 +226,10 @@ def report(
                 )
                 scale = {"add": int(times[1]), "withdraw": int(times[2])}
                 if bgp_records:
-                    bgp = int(
-                        expect(r"PASS packaged BGP (10000|20000|25000) per family")[1]
-                    )
+                    match = expect(r"PASS packaged BGP (10000|20000|25000|50000|100000) per family( cycles=3)?")
+                    bgp = int(match[1])
+                    if bool(match[2]) != require_flap or (require_flap and bgp != 25000):
+                        raise ValueError("unexpected packaged BGP flap profile")
                     if require_bgp and bgp != require_bgp:
                         raise ValueError("unexpected packaged BGP scale")
     expect("PASS package upgrade and rollback")
@@ -220,8 +243,37 @@ def report(
         "packaged_diagnostics": diagnostics,
         "default_10k_ms": scale,
         "default_bgp_per_family": bgp,
+        **({"split_cpu": True} if split_cpu else {}),
+        **({"flap_cycles": 3} if require_flap else {}),
         "received": count,
         "max_reply_gap_ms": gap,
+        **trace,
+    }
+
+
+def replay_upgrade_ping(result, path):
+    trace = result["upgrade_trace"]
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != trace["sha256"]:
+        raise ValueError("upgrade ping digest differs from console")
+    replies = re.findall(
+        rb"^\[(\d+\.\d{6})\] \d+ bytes from 10\.42\.2\.2: icmp_seq=(\d+) ttl=63 ",
+        raw, re.MULTILINE,
+    )
+    if [int(seq) for _, seq in replies] != list(range(1, result["received"] + 1)):
+        raise ValueError("incomplete or reordered upgrade traffic")
+    stamps = [float(t) for t, _ in replies]
+    boundaries = trace["boundaries"]
+    gaps = [b - a for a, b in pairwise(stamps)]
+    if not (stamps[0] < boundaries[0] and boundaries[-1] < stamps[-1]) or min(gaps) < 0:
+        raise ValueError("upgrade traffic does not span the operation")
+    if abs(max(gaps) * 1000 - result["max_reply_gap_ms"]) > 0.0051:
+        raise ValueError("upgrade reply gap differs from console")
+    index = gaps.index(max(gaps))
+    phases = ("baseline", "snapshot and stop", "upgrade", "rollback", "after rollback")
+    return {
+        "gap_ending_sequence": index + 2,
+        "gap_phases": [phases[sum(t >= b for b in boundaries)] for t in stamps[index:index + 2]],
     }
 
 
@@ -247,6 +299,10 @@ def replay_scale(result, directory, package):
     ] or any(r["netlink"]["before_bytes"] != size for r in records):
         raise ValueError("static scale capture differs from the console")
     summary = {"static_traffic": records[-1]["traffic_in_run"]}
+    if "upgrade_trace" in result:
+        summary["upgrade_traffic"] = replay_upgrade_ping(result, directory / "upgrade.ping")
+    elif (directory / "upgrade.ping").exists():
+        raise ValueError("upgrade trace missing from console")
     maximum = result["default_bgp_per_family"]
     if bool(maximum) != (directory / "bgp").is_dir():
         raise ValueError("BGP capture and console disagree")
@@ -256,10 +312,14 @@ def replay_scale(result, directory, package):
             if env[key] != bgp_env[key]:
                 raise ValueError(f"BGP and static environments differ: {key}")
         bgp = runpy.run_path(str(Path(__file__).with_name("bgp-scale-lab.py")))
-        data = bgp["report"](directory / "bgp", package, require_sessions=True)
+        cycles = result.get("flap_cycles", 0)
+        data = bgp["report"](directory / "bgp", package, require_sessions=True, flap_cycles=cycles)
         levels = [100, 1000, *range(10000, maximum + 1, 5000), 0]
+        if cycles:
+            levels = [100, 1000] + [10000, 25000] * 4 + [0]
         if (
             data["buffer_mode"] != "default"
+            or data.get("split_cpu") != result.get("split_cpu")
             or data["netlink"]["effective_bytes"] != size
             or [s["per_family"] for s in data["stages"]] != levels
         ):
@@ -280,12 +340,14 @@ if __name__ == "__main__":
         "--package-dir", type=Path, help="unpacked candidate for --scale-dir"
     )
     parser.add_argument("--require-netlink", action="store_true")
+    parser.add_argument("--require-upgrade-trace", action="store_true", help="require VPP continuity and upgrade ping evidence")
     parser.add_argument("--legacy-netlink", action="store_true", help="replay the previous 4 MiB ceiling profile")
     parser.add_argument("--require-diagnostics", action="store_true")
+    parser.add_argument("--require-flap", action="store_true", help="require three 10k/25k BGP cycles")
     parser.add_argument(
         "--require-bgp",
         type=int,
-        choices=(10000, 20000, 25000),
+        choices=(10000, 20000, 25000, 50000, 100000),
         help="require the guest BGP run at this scale per family; replay the archive separately",
     )
     parser.add_argument(
@@ -304,6 +366,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if bool(args.scale_dir) != bool(args.package_dir):
         parser.error("specify --scale-dir and --package-dir together")
+    if args.require_upgrade_trace and not args.scale_dir:
+        parser.error("--require-upgrade-trace needs --scale-dir and --package-dir")
     try:
         result = report(
             args.log.read_text(errors="replace"),
@@ -313,7 +377,9 @@ if __name__ == "__main__":
             args.require_diagnostics,
             require_scale=args.require_scale or bool(args.scale_dir),
             require_bgp=args.require_bgp,
+            require_flap=args.require_flap,
             legacy_netlink=args.legacy_netlink,
+            require_upgrade_trace=args.require_upgrade_trace,
         )
         if args.scale_dir:
             result["replay"] = replay_scale(result, args.scale_dir, args.package_dir)

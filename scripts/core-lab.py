@@ -4,11 +4,11 @@ import fcntl
 import grp
 import json
 import os
-from pathlib import Path
 import re
 import subprocess as sp
 import sys
 import time
+from pathlib import Path
 
 if not __debug__:
     sys.exit("TestCoreLab requires Python assertions; remove -O and unset PYTHONOPTIMIZE")
@@ -83,7 +83,7 @@ def router():
     for name in services:
         daemons.append(sp.Popen(["/usr/lib/frr/" + name, "-P", "0", "-f", "/dev/null"],
                                 stdin=sp.DEVNULL, stdout=sys.stderr))
-        wait_for(lambda: Path(f"/run/frr/{name}.vty").exists(), name, 5)
+        wait_for(Path(f"/run/frr/{name}.vty").exists, name, 5)
     run("vtysh", "-f", "/etc/frr/frr.conf")
     def start_sync():
         return sp.Popen([sys.argv[1], "-test.run", "^TestCoreLab$"],
@@ -112,7 +112,7 @@ if os.getpid() != 1:
     sys.exit("use TestCoreLab")
 # The routers have private network and mount namespaces, but share host RAM.
 # Acquire the lock before replacing /run with the lab's private tmpfs.
-lab_lock = open("/run/arca-core-lab.lock", "a")
+lab_lock = os.open("/run/arca-core-lab.lock", os.O_CREAT | os.O_WRONLY, 0o600)
 try:
     fcntl.flock(lab_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 except BlockingIOError:
@@ -205,14 +205,15 @@ def verify_vpn():
     for i in (0, 2):
         for vrf in ("BLUE", "RED"):
             for family, prefix in (("ip", f"10.100.{3-i}.0/24"), ("ipv6", f"2001:db8:{3-i}::/64")):
-                wait_for(lambda: prefix in show(i, f"{family} route vrf {vrf} bgp"), f"{vrf} {prefix}", 75)
+                wait_for(lambda prefix=prefix, i=i, cmd=f"{family} route vrf {vrf} bgp": prefix in show(i, cmd),
+                         f"{vrf} {prefix}", 75)
         if vpp_pe:
-            wait_for(lambda: vpn_imports(i) == (2, 2), "VPP dual-stack VPN import")
+            wait_for(lambda i=i: vpn_imports(i) == (2, 2), "VPP dual-stack VPN import")
             table = json.loads(show(i, "mpls table json"))
             services = {int(k) for k, row in table.items() if any(
                 nh["type"] == "BGP" and nh.get("interface") in ("BLUE", "RED") for nh in row["nexthops"])}
             assert len(services) == 4, table
-            wait_for(lambda: services <= transit_counts(i).keys(), "VPP service labels")
+            wait_for(lambda services=services, i=i: services <= transit_counts(i).keys(), "VPP service labels")
             counts = transit_counts(i)
             before[i] = {label: counts[label] for label in services}
             for tenant in (0, 1):
@@ -263,7 +264,7 @@ def check_forwarding():
         before = transit_counts()
         print("Label convergence in seconds", round(time.monotonic() - start, 2))
     else:
-        wait_for(lambda: all(re.search(rf"^{label} via inet ", ns(1, "ip", "-f", "mpls", "route"), re.M)
+        wait_for(lambda: all(re.search(rf"^{label} via inet ", ns(1, "ip", "-f", "mpls", "route"), re.MULTILINE)
                              for label in stack), "Linux MPLS FIB convergence")
     for src, dst in ((0, 2), (2, 0)):
         target = f"192.0.2.{dst+1}"

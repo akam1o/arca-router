@@ -10,13 +10,13 @@ import json
 import os
 import re
 import shutil
-from pathlib import Path
 import socket
 import struct
 import subprocess as sp
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 if not __debug__:
     sys.exit("TestRPKILab requires Python assertions; remove -O and unset PYTHONOPTIMIZE")
@@ -202,7 +202,7 @@ def routed_hosts(stack, peer):
         sp.run(["ip", "link", "set", dev, "netns", str(proc.pid)], check=True)
         ns = ["nsenter", "-t", str(proc.pid), "-n"]
 
-        def ip(*args):
+        def ip(*args, ns=ns):
             sp.run(ns + ["ip", *args], check=True)
 
         ip("link", "set", dev, "up")
@@ -220,7 +220,7 @@ def exercise(cache, daemon, peer, cli, probe):
     started = time.monotonic()
 
     def configure(commands, expected):
-        result = sp.run(cli, input="configure\n" + commands + "\nexit\n", text=True,
+        result = sp.run(cli, input="configure\n" + commands + "\nexit\n", text=True, check=False,
                         capture_output=True, timeout=25)
         if result.returncode or expected not in result.stdout or "Error:" in result.stderr:
             raise RuntimeError((result.stdout, result.stderr))
@@ -248,7 +248,7 @@ def exercise(cache, daemon, peer, cli, probe):
                     raise RuntimeError((prefix, fib))
                 time.sleep(0.2)
         for _ in range(1 if rejected else 4):
-            ping = sp.run(probe + ["ping", "-c1", "-W1", target], capture_output=True, text=True)
+            ping = sp.run(probe + ["ping", "-c1", "-W1", target], capture_output=True, text=True, check=False)
             if ping.returncode == 0:
                 break
         if rejected and not routed:
@@ -432,7 +432,7 @@ set protocols bgp flowspec neighbor 192.0.2.2 input-interface ge-0/0/0
 commit and-quit
 exit
 """
-    result = sp.run(cli, input=commands, text=True, capture_output=True, timeout=25)
+    result = sp.run(cli, input=commands, text=True, capture_output=True, timeout=25, check=True)
     if "commit complete" not in result.stdout:
         raise RuntimeError((result.stdout, result.stderr))
     ns = ["nsenter", "-t", str(peer.pid), "-n"]
@@ -448,7 +448,7 @@ exit
         peer.stdin.flush()
 
     def ping(n):
-        rc = sp.run(ns + ["ping", "-I", f"198.51.100.{n}", "-c1", "-W1", "198.51.100.1"],
+        rc = sp.run(ns + ["ping", "-I", f"198.51.100.{n}", "-c1", "-W1", "198.51.100.1"], check=False,
                     capture_output=True, timeout=3).returncode
         assert rc in (0, 1), rc
         return rc == 0
@@ -468,17 +468,17 @@ exit
 
     send(b"start")
     assert peer.stdout.readline() == b"established\n"
-    denied = 0
-    for change, allowed in [(None, True), (b"0", False), (b"8000", True), (b"daemon", True), (b"32000", True),
+    changes = [(None, True), (b"0", False), (b"8000", True), (b"daemon", True), (b"32000", True),
                             (b"vpp", True),
                             (b"withdraw", True), (b"0", False), (b"withdraw", True),
-                            (b"8000", True), (b"disable", True)]:
+                            (b"8000", True), (b"disable", True)]
+    for denied, (change, allowed) in enumerate(changes, 1):
         if change in (b"daemon", b"vpp"):
             restart(change.decode())
             if change == b"vpp":
                 attach()
         elif change == b"disable":
-            result = sp.run(cli, input="configure\ndelete protocols bgp flowspec\ncommit and-quit\nexit\n",
+            result = sp.run(cli, input="configure\ndelete protocols bgp flowspec\ncommit and-quit\nexit\n", check=True,
                             text=True, capture_output=True, timeout=25)
             if "commit complete" not in result.stdout:
                 raise RuntimeError((result.stdout, result.stderr))
@@ -499,22 +499,21 @@ exit
         deadline = time.monotonic() + 12
         while ping(2) != allowed:
             if time.monotonic() > deadline:
-                sp.run(["vtysh", "-c", "show bgp ipv4 flowspec json detail"])
-                sp.run(["vppctl", "-s", cli[-1].parent / "cli", "show", "acl"])
+                sp.run(["vtysh", "-c", "show bgp ipv4 flowspec json detail"], check=False)
+                sp.run(["vppctl", "-s", cli[-1].parent / "cli", "show", "acl"], check=False)
                 raise RuntimeError(f"unexpected FlowSpec forwarding after {change}")
             time.sleep(0.2)
         # First echo to a new source can be lost to VPP neighbor resolution.
         static = ping(3), ping(4) or ping(4)
         if static != (False, True):
-            sp.run(cli + ["show", "interfaces", "ge-0/0/0"])
+            sp.run(cli + ["show", "interfaces", "ge-0/0/0"], check=False)
             raise RuntimeError(f"unexpected static deny/permit: {static}")
         state = sp.check_output(cli + ["show", "interfaces", "ge-0/0/0"], text=True)
-        denied += 1
         assert f"input/inet/EDGE/deny: {denied} packets" in state, state
         if allowed:
             assert "@flowspec/" not in state, state
             if wanted == 64 and change == b"8000" and denied == 3:
-                result = sp.run(cli, input="configure\nset class-of-service traffic-control-profile WAN policing-rate 12000000\ncommit and-quit\nexit\n",
+                result = sp.run(cli, input="configure\nset class-of-service traffic-control-profile WAN policing-rate 12000000\ncommit and-quit\nexit\n", check=True,
                                 text=True, capture_output=True, timeout=25)
                 if "commit complete" not in result.stdout:
                     raise RuntimeError((result.stdout, result.stderr))
@@ -541,7 +540,7 @@ exit
 
 def exercise_nat(stack, cli, restart):
     def commit(commands):
-        result = sp.run(cli, input=f"configure\n{commands}\ncommit and-quit\nexit\n",
+        result = sp.run(cli, input=f"configure\n{commands}\ncommit and-quit\nexit\n", check=True,
                         capture_output=True, text=True, timeout=25)
         if "commit complete" not in result.stdout or "Error:" in result.stderr:
             raise RuntimeError((result.stdout, result.stderr))
@@ -672,7 +671,7 @@ assert probe("10.0.0.2",8000)
         commit("set forwarding-options nat44 session-limit 64\n"
                "set forwarding-options nat44 udp-timeout 30")
     depth = 3 if "--exhaust" in sys.argv else 1
-    result = sp.run(cli, input=f"configure\nrollback {depth}\nexit\nexit\n", text=True,
+    result = sp.run(cli, input=f"configure\nrollback {depth}\nexit\nexit\n", text=True, check=True,
                     capture_output=True, timeout=25)
     assert "rollback complete" in result.stdout, result
     assert "timeout 8s" in show("pool")
@@ -737,7 +736,7 @@ assert echo(8000)
         detail = sp.check_output(cli + ["show", "nat64", "sessions"], text=True)
         assert detail.count("[2001:db8:64::2]") == 256 and "Showing first 256" in detail
         print("PASS NAT64 port exhaustion and existing translation")
-    result = sp.run(cli, input="configure\nrollback 1\nexit\nexit\n", text=True,
+    result = sp.run(cli, input="configure\nrollback 1\nexit\nexit\n", text=True, check=True,
                     capture_output=True, timeout=25)
     assert "rollback complete" in result.stdout, result
     assert "timeout 8s" in show("pool")
@@ -798,9 +797,10 @@ if os.getpid() != 1:
     sys.exit("Run via TestRPKILab only")
 if long_test not in ("", "timer", "expiry"):
     sys.exit("ARCA_RPKI_LONG must be timer or expiry")
-if long_test or routed:
-    if flow or nat44 or nat64 or not all(os.getenv(k) for k in ("ARCA_RPKI_DAEMON", "ARCA_RPKI_CLI")):
-        sys.exit("Routed and long RPKI tests require TestRPKILab with both daemon and CLI")
+if (long_test or routed) and (
+    flow or nat44 or nat64 or not all(os.getenv(k) for k in ("ARCA_RPKI_DAEMON", "ARCA_RPKI_CLI"))
+):
+    sys.exit("Routed and long RPKI tests require TestRPKILab with both daemon and CLI")
 
 with socket.socket() as listener, contextlib.ExitStack() as stack:
     for directory in ("/run/frr", "/etc/frr", "/var/log/frr", "/var/tmp/frr"):
