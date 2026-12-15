@@ -151,19 +151,28 @@ def map_lab_ports(nodes):
     run("mount", "--bind", directory, "/sys/bus/pci/devices")
 
 
+RESTART_PLUGINS = (
+    "af_packet", "tap", "linux_cp", "linux_nl", "ping", "acl",
+    "policer", "flowprobe", "lacp", "vxlan",
+)
+
+
 def start_vpp(
     node_id=1, *, nl_rx_bytes=None, nl_batch_size=None, nl_delay_ms=None,
-    phases=None, batch_links=False, router_links=False,
+    phases=None, batch_links=False, router_links=False, lean_plugins=False,
 ):
-    Path(
-        "vpp.conf"
-    ).write_text("""unix { nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }
-api-segment { prefix readiness }
-socksvr { socket-name /run/vpp/api.sock }
-statseg { socket-name /run/vpp/stats.sock }
-buffers { buffers-per-numa 4096 page-size 4K }
-plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } plugin vrrp_plugin.so { disable } }
-linux-cp { lcp-sync }
+    plugins = "plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } plugin vrrp_plugin.so { disable }"
+    if lean_plugins:
+        plugins = "plugin default { disable } " + " ".join(
+            f"plugin {name}_plugin.so {{ enable }}" for name in RESTART_PLUGINS
+        )
+    Path("vpp.conf").write_text(f"""unix {{ nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }}
+api-segment {{ prefix readiness }}
+socksvr {{ socket-name /run/vpp/api.sock }}
+statseg {{ socket-name /run/vpp/stats.sock }}
+buffers {{ buffers-per-numa 4096 page-size 4K }}
+plugins {{ {plugins} }}
+linux-cp {{ lcp-sync }}
 """)
     if any(v is not None for v in (nl_rx_bytes, nl_batch_size, nl_delay_ms)):
         with Path("vpp.conf").open("a") as conf:
@@ -722,6 +731,10 @@ def interruption_summary(name, output, timing, *, require_vpp_500ms=False):
             labels = ("exited", "cli_seen", "links_ready")
             durations = ("stop", "start_to_cli", "lab_links", "observe_address")
             if timing.get("router_links"):
+                if "lean_plugins" in timing:
+                    if timing["lean_plugins"] != list(RESTART_PLUGINS):
+                        raise ValueError("unexpected VPP restart plugin profile")
+                    extra["lean_plugins"] = timing["lean_plugins"]
                 if timing.get("batch_links"):
                     raise ValueError("conflicting VPP link setup modes")
                 extra["router_links"] = True
@@ -785,6 +798,8 @@ def interruption(node, name, evidence, *, vpp_phases=None, batch_links=False, ro
             timing["ready_ns"] = time.monotonic_ns()
             if vpp_phases is not None:
                 vpp_phases = vpp_phases.copy()
+                if "lean_plugins" in vpp_phases:
+                    timing["lean_plugins"] = vpp_phases.pop("lean_plugins")
                 if "exit_code" in vpp_phases:
                     timing["vpp_exit_code"] = vpp_phases.pop("exit_code")
                 timing["vpp_phases_ns"] = vpp_phases
@@ -928,7 +943,7 @@ def stop_lab_vpp(proc, crash):
 
 def restarts(
     root, token, node, daemon, frr, vpp, evidence, *,
-    batch_links=False, crash_vpp=False, router_links=False,
+    batch_links=False, crash_vpp=False, router_links=False, lean_plugins=False,
 ):
     commit(token, "survive-restart")
     with pending_candidate(evidence), interruption(node, "routerd", evidence):
@@ -970,7 +985,12 @@ def restarts(
             phases["exit_code"] = exit_code
         phases["exited"] = time.monotonic_ns()
         Path("/run/vpp/cli").unlink(missing_ok=True)
-        vpp = start_vpp(phases=phases, batch_links=batch_links, router_links=router_links)
+        vpp = start_vpp(
+            phases=phases, batch_links=batch_links, router_links=router_links,
+            lean_plugins=lean_plugins,
+        )
+        if lean_plugins:
+            phases["lean_plugins"] = list(RESTART_PLUGINS)
 
         def addresses_restored():
             addresses = cli("show interface address")
@@ -982,6 +1002,8 @@ def restarts(
             daemon,
             interval=0.01 if batch_links or router_links else 0.1,
         )
+    if lean_plugins:
+        shutil.copyfile("vpp.conf", evidence / "restart-after.conf")
     exercise(root, token)
     assert all(proc.poll() is None for proc in [daemon, vpp, *frr])
     assert commit(token, "after-restarts")
@@ -1682,6 +1704,10 @@ def main():
         help="let routerd create both AF_PACKET links using an isolated PCI name fixture",
     )
     parser.add_argument(
+        "--lean-plugins", action="store_true",
+        help="compare an explicit VPP plugin allowlist for router-managed restart tests",
+    )
+    parser.add_argument(
         "--crash-vpp", action="store_true",
         help="simulate abrupt loss of the lab VPP child instead of a graceful restart",
     )
@@ -1756,6 +1782,8 @@ def main():
         parser.error("--batch-restart-links requires --restarts")
     if args.crash_vpp and not (args.restarts and args.evidence_dir):
         parser.error("--crash-vpp requires --restarts and --evidence-dir")
+    if args.lean_plugins and not args.router_links:
+        parser.error("--lean-plugins requires --router-links")
     if args.router_links and (
         not args.restarts or not args.evidence_dir or args.batch_restart_links or args.routes
     ):
@@ -1791,10 +1819,13 @@ def main():
         nl_batch_size=args.netlink_batch_size,
         nl_delay_ms=args.netlink_batch_delay_ms,
         router_links=args.router_links,
+        lean_plugins=args.lean_plugins,
     )
     frr = start_frr()
     if evidence:
         record_environment(evidence, [root, other] if other else [root])
+        if args.lean_plugins:
+            shutil.copyfile("vpp.conf", evidence / "restart-before.conf")
         if (
             nl_rx_bytes is not None
             or args.netlink_batch_size
@@ -1881,6 +1912,7 @@ def main():
                 batch_links=args.batch_restart_links,
                 crash_vpp=args.crash_vpp,
                 router_links=args.router_links,
+                lean_plugins=args.lean_plugins,
             )
         if args.seconds:
             churn(root, token, daemon, nodes[0], args.seconds)

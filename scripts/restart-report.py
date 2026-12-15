@@ -47,10 +47,19 @@ def replay(directory, lines, require_cleanup=False, *, require_vpp_500ms=False):
         for flag, field in (
             ("--crash-vpp", "vpp_exit_code"),
             ("--router-links", "router_links"),
+            ("--lean-plugins", "lean_plugins"),
             ("--batch-restart-links", "batch_links"),
         ):
             if (flag in args) != (field in vpp):
                 raise ValueError(f"restart evidence disagrees with {flag}")
+        if "lean_plugins" in vpp:
+            before = (directory / "restart-before.conf").read_text()
+            after = (directory / "restart-after.conf").read_text()
+            plugins = "plugin default { disable } " + " ".join(
+                f"plugin {name}_plugin.so {{ enable }}" for name in vpp["lean_plugins"]
+            )
+            if before != after or f"plugins {{ {plugins} }}" not in before.splitlines():
+                raise ValueError("VPP restart plugin configurations differ from profile")
     return records
 
 

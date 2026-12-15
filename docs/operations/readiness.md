@@ -313,6 +313,11 @@ restarts measured 784 / 748 / 748 ms; abrupt exits measured 708 / 796 /
 736 ms. All six still failed. Stop took 185–222 ms, CLI detection another
 203–212 ms and observing both restored addresses another 242–327 ms.
 
+On Debian 13 `8729d56` with pidfd, graceful restarts measured 628 / 664 /
+672 ms and abrupt exits 740 / 692 / 680 ms. Stop took 208–229 ms, CLI
+detection 152–163 ms and observing the restored addresses 194–303 ms.
+All 12 pidfd runs across both OSes missed 500 ms on offline replay.
+
 ## Debian 13 VRRP baseline before the faster status refresh
 
 On `ffa3b8a`, 100 ms advertisements and 60-second observation windows
