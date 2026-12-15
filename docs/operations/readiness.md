@@ -111,6 +111,21 @@ status followed at 3,022 / 3,522 / 3,523 ms. Loss of etcd quorum returned
 HTTP 504; recovery ended at version 3, revision 14 with 306/306 forward
 and 302/302 reverse replies.
 
+### Repeated updates and quorum loss
+
+On `8b27091`, Debian 13 failed the same three 15,000-prefix cycles at
+forced 8 MiB. Netlink drops peaked at 6,035 and the replacement socket
+had 425,984 bytes. At forced 16 MiB both systems passed all three cycles,
+including session continuity and full withdrawal. Debian 12 received
+803/803 replies per family. Debian 13 received 688/689 IPv4 (one outstanding
+at stop) and 689/689 IPv6. These socket overrides bypass the package floor.
+
+On `681f797`, all three quorum-loss trials per OS returned HTTP 504 for
+the failed write and reached revision 14 after recovery. Forward/reverse
+replies totaled 678/666 on Debian 12 and 914/902 on Debian 13, with no
+missing replies. The fix maps the exact datastore RPC deadline to a
+timeout without exposing internal details.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
