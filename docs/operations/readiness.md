@@ -258,6 +258,20 @@ withdrawal and re-addition cycles at 16 MiB effective passed without
 Netlink drops. All 1,351 IPv4 and 1,350 IPv6 probes returned, with
 maximum gaps of 128.769 and 129.532 ms respectively.
 
+Two more fresh Debian 13 guests passed staged BGP growth and full
+withdrawal at 16 MiB effective. Neither showed Netlink loss, a socket
+change or a BGP reconnect. Times include snapshot compression.
+
+| Prefixes per family | Last increment / withdrawal (ms) | IPv4 / IPv6 maximum gap (ms) | Replies / sent (IPv4; IPv6) |
+| --- | --- | --- | --- |
+| 50,000 | 16,132.349 / 5,519.880 | 251.977 / 275.665 | 2,063/2,063; 2,062/2,063 |
+| 100,000 | 33,920.443 / 13,509.410 | 852.222 / 855.561 | 7,537/7,538; 7,546/7,547 |
+
+Each shortfall was one outstanding request at shutdown. Both upgrade
+traces had 1,500/1,500 responses and unchanged VPP invocation IDs.
+The maximum gaps were 28.14 ms during upgrade in the 50k guest and
+36.40 ms during rollback in the 100k guest.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
