@@ -149,8 +149,23 @@ EL10 と同じ systemd journal 経由の記録方式で再試験した結果、�
 試験ごとにコンソールを保存し、パッケージに合わせて `debian12`、`debian13` のいずれかを指定します。
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online --require-netlink
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics
 ```
+
+`--require-diagnostics` は復元後に再導入した候補で、配布サービスに経路監視を設定し、IPv4・IPv6 の `arca show lcp` と Prometheus の状態、および IPv6 出力 ACL 適用時のローカル `ip6-punt` 順序を確認した記録を求めます。旧記録では省きます。
+
+`package-upgrade-guest.sh` の起動時に `LAB_SCALE_DIR` に**未作成**のディレクトリを指定すると、追加で経路数試験を実行します。ゲスト用メモリ 3 GiB、virtio コンソール、ゲスト側の `ethtool` と `openssh-client` が必要です（オフライン時は依存 DEB に含めます）。systemd が引き上げた上限でゲスト内の隔離転送ラボを起動し、virtio ポートから証跡を取り出します。展開済みの候補と次のように照合します。
+
+```bash
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics --require-scale
+tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
+python3 scripts/route-scale-report.py "$LAB_SCALE_DIR/scale.log" \
+  --evidence-dir "$LAB_SCALE_DIR/run" --package-dir "$lab/dev" --require-default-10k
+```
+
+起動時に `LAB_BGP_MAX=10000` または `20000` も指定すると、静的経路試験後に別の名前空間で IPv4・IPv6 の eBGP 試験を実行します。後者は各 5,000 経路ずつ 2 段階追加します。ソケットを強制変更せず実効 8 MiB で、撤回後も両セッションが維持されることを求めます。コンソール検査には `--require-bgp 10000` または `--require-bgp 20000` を追加し、展開後に `python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions --evidence-dir "$LAB_SCALE_DIR/bgp"` で再検証します。
 
 `--require-netlink` は疎通測定と復元の終了後に使い捨てゲストで行う VPP 再起動 2 回の記録を検証します。候補を再導入し、再起動ごとに LCP ペアを作成して経路ソケットの実効値を測ります。上限 212,992 バイトは 4 MiB に上がり、8 MiB の上限は維持され、どちらも実効 8 MiB 以上になることを要求します。旧記録ではこの指定を省きます。
 
@@ -284,9 +299,20 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 
 `arca show lcp` は最初の不一致で `pending`、2 回連続で `mismatch` と表示し、最初の検出時刻を保持します。3 表の一致を確認した時だけ復旧を記録します。Prometheus では `arca_router_route_watch_state{state="mismatch"} == 1` と `state="unavailable"` を別々に確認します。`arca_router_route_watch_` に続く `checked_timestamp_seconds`、`last_mismatch_timestamp_seconds`、`last_recovery_timestamp_seconds` は Unix 秒で、0 は起動後に該当記録がないことを示します。Netlink のカウンターとは独立した観測です。
 
+隣接解決によって VPP にホスト経路が自動生成される場合があります。zebra と Linux が一致し、VPP のホスト経路の生成元が `adjacency`、一致するプレフィックスの生成元が `interface` で、両方とも同じインターフェースへの単一路であることを確認できた場合だけ、直結プレフィックスで比較します。CLI・API で明示したホスト経路は区別します。
+
 隔離した readiness ラボで `--check-route-watch --evidence-dir "$lab/watch-01"` を指定すると、VPP だけにより長いプレフィックスを追加して撤去し、各段階の CLI とメトリクスを保存します。
 
 別の試行で `--check-netlink-loss --evidence-dir "$lab/loss-01"` を指定すると、使い捨ての VPP だけを一時停止し、テーブル 4242 の更新で小さな受信キューをあふれさせます。ソケット交換後にカーネルの欠損数と CLI・Prometheus を照合し、転送復旧を確認します。デーモンは VPP に現在のソケットを問い合わせる前に、前回の inode のカウンターを読み取ります。1 秒の観測間隔内で欠損と交換が続くと見逃す場合があるため、独立した交換回数も確認します。
+
+各試行のコンソールを別々に保存します。再検証ではパッケージ内の両バイナリ、CLI・Prometheus の障害時刻と試験記録を照合します。経路不一致試験には、影響を受けなかった隣接宛先の監視記録も必要です。
+
+```bash
+sudo python3 scripts/route-monitor-report.py "$lab/watch-01.log" \
+  --evidence-dir "$lab/watch-01" --package-dir "$lab/dev"
+sudo python3 scripts/route-monitor-report.py "$lab/loss-01.log" \
+  --evidence-dir "$lab/loss-01" --package-dir "$lab/dev"
+```
 
 ### IPv4・IPv6 BGP の経路数試験
 
@@ -296,14 +322,19 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 sudo timeout 300 unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100 1000 10000 \
   --evidence-dir "$lab/bgp-01" >"$lab/bgp-01.log" 2>&1
-sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --evidence-dir "$lab/bgp-01"
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
+  --evidence-dir "$lab/bgp-01"
 ```
+
+`--require-sessions` は全段階で両ピアが Established であり、受信経路数が期待値と一致することを求めます。全撤回後も接続を維持して 0 件になることを確認します。bgpd の記録がない旧試行ではこの指定を省き、`verified_sessions: false` として扱います。
 
 指定値は **IPv4・IPv6 それぞれの累計経路数** です。最後に全経路を撤回します。再検証では両バイナリのハッシュ、全試験経路の zebra 選択状態・Linux BGP 経路・VPP の転送先 MAC、代表宛先への疎通、Netlink 欠損とソケット交換を確認します。既存の CE アドレスへの連続 ping は全変更をまたぎ、応答間の連番欠損がなく、終了時の未応答は各系統 1 件までとします。`verified_ms` は UPDATE 送信、ポーリング、3 表の取得・照合を含む収束時間の上限です。RSS は各段階の値（KiB）で、最大値ではありません。標準では起動時の実効バッファを観測します。`--netlink-buffer 4m` または `8m` は隔離ソケットへの強制要求です。毎回新しいディレクトリを使い、標準設定と分けて記録します。
 
 <a id="test-static-route-scale"></a>
 
 ### 静的経路数を増やして測る
+
+大量更新時は HTTP クライアントと中継プロキシの待ち時間を 90 秒より長く設定してください。`POST /api/config/commit` は認可済みの設定を適用する直前に応答の書き込み期限を 90 秒に設定します。期限を過ぎても自動的にはロールバックされません。応答がないまま切断された場合は、再送前に `/api/config/history` と `/api/config` を確認してください。`expected_base_version` を指定すると、古い設定版を基にした更新を拒否できます。
 
 `arca show lcp` と Prometheus の `arca_router_vpp_netlink_*` は、デーモンが毎秒取得する共通の観測値です。最初に `available` と `last_sample_timestamp_seconds` を確認します。`socket_drops` は現在のソケットの累積値、`observed_drops_total` は初回観測後に検出した増加数、`replacements_total` はソケット交換の観測数です。交換前の欠損は観測できない場合があります。交換は VPP 再起動時にも発生するため、VPP ログと `arca show forwarding-path` を併せて確認してください。
 

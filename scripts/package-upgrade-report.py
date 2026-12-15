@@ -8,7 +8,16 @@ import re
 from pathlib import Path
 
 
-def report(text, target, require_online=False, require_netlink=False):
+def report(
+    text,
+    target,
+    require_online=False,
+    require_netlink=False,
+    require_diagnostics=False,
+    *,
+    require_scale=False,
+    require_bgp=None,
+):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
     normalized = "\n".join(lines)
@@ -148,9 +157,34 @@ def report(text, target, require_online=False, require_netlink=False):
     if not math.isfinite(gap) or gap <= 0:
         raise ValueError("invalid reply gap")
     expect(re.escape(summary[0]))
+    diagnostics = "PASS packaged route watch IPv4 IPv6 Netlink" in lines
+    if require_diagnostics or diagnostics:
+        if rpm:
+            raise ValueError("expected Debian diagnostics")
+        expect(r"\s*IPv6 output ACL on .+: local ip6-punt order: ok")
+        for addr, prefix in (
+            ("10.42.2.2", "10.42.2.0/24"),
+            ("2001:db8:2::2", "2001:db8:2::/64"),
+        ):
+            expect(
+                re.escape(
+                    f"Route watch {addr}: ok (zebra={prefix} linux={prefix} vpp={prefix})"
+                )
+            )
+        expect("PASS packaged route watch IPv4 IPv6 Netlink")
     buffers = []
+    scale = None
+    scale_records = [
+        line for line in lines if line.startswith("PASS packaged default ")
+    ]
+    bgp_records = [line for line in lines if line.startswith("PASS packaged BGP ")]
+    if len(bgp_records) > 1 or (require_bgp and not bgp_records):
+        raise ValueError("expected exactly one packaged BGP result")
+    bgp = None
+    if len(scale_records) > 1 or ((require_scale or bgp_records) and not scale_records):
+        raise ValueError("expected exactly one packaged route-scale result")
     startup = [line for line in lines if line.startswith("PASS VPP Netlink startup")]
-    if startup or require_netlink:
+    if startup or require_netlink or scale_records:
         if rpm or len(startup) != 2:
             raise ValueError("expected two Debian VPP startup checks")
         for initial, limit in ((212992, 4194304), (8388608, 8388608)):
@@ -161,6 +195,15 @@ def report(text, target, require_online=False, require_netlink=False):
             if not 8388608 <= size <= 2 * limit:
                 raise ValueError("unexpected effective VPP Netlink buffer")
             buffers.append(size)
+            if initial == 212992 and scale_records:
+                times = expect(
+                    r"PASS packaged default 10000 routes ([1-9]\d*) ([1-9]\d*)"
+                )
+                scale = {"add": int(times[1]), "withdraw": int(times[2])}
+                if bgp_records:
+                    bgp = int(expect(r"PASS packaged BGP (10000|20000) per family")[1])
+                    if require_bgp and bgp != require_bgp:
+                        raise ValueError("unexpected packaged BGP scale")
     expect("PASS package upgrade and rollback")
     return {
         "target": target,
@@ -169,6 +212,9 @@ def report(text, target, require_online=False, require_netlink=False):
         "new_commit": versions[1][1],
         "online_snapshot_sha256": digest,
         "netlink_startup_bytes": buffers,
+        "packaged_diagnostics": diagnostics,
+        "default_10k_ms": scale,
+        "default_bgp_per_family": bgp,
         "received": count,
         "max_reply_gap_ms": gap,
     }
@@ -178,6 +224,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--require-netlink", action="store_true")
+    parser.add_argument("--require-diagnostics", action="store_true")
+    parser.add_argument(
+        "--require-bgp",
+        type=int,
+        choices=(10000, 20000),
+        help="require the guest BGP run at this scale per family; replay the archive separately",
+    )
+    parser.add_argument(
+        "--require-scale",
+        action="store_true",
+        help="require the guest-side default 10k result; replay its archive separately",
+    )
     parser.add_argument(
         "--require-online",
         action="store_true",
@@ -195,6 +253,9 @@ if __name__ == "__main__":
                     args.target,
                     args.require_online,
                     args.require_netlink,
+                    args.require_diagnostics,
+                    require_scale=args.require_scale,
+                    require_bgp=args.require_bgp,
                 ),
                 indent=2,
             )

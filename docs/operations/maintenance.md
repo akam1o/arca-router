@@ -217,7 +217,36 @@ Save the console output; the wrapper deletes the overlay on exit.
 Check one saved console log per run. Choose `debian12` or `debian13` to match the package release suffix:
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online --require-netlink
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics
+```
+
+`--require-diagnostics` checks the reinstalled candidate after rollback.
+The guest enables route watches on the packaged service, verifies both IP
+families in `arca show lcp` and Prometheus and checks local `ip6-punt`
+ordering with an IPv6 output ACL. Omit it for older captures.
+
+For an additional scale run, set `LAB_SCALE_DIR` to a **new** directory
+when invoking `package-upgrade-guest.sh`. This requires 3 GiB of guest
+RAM, virtio console support and guest `ethtool` and `openssh-client`
+packages (include them for an offline run). After systemd raises the
+ceiling, the guest starts an isolated forwarding lab under that limit
+and streams its evidence over a virtio port. Extract the archive and
+compare with the unpacked candidate. To run dual-stack eBGP in a fresh
+namespace after the static test, also set `LAB_BGP_MAX=10000` or `20000`
+before boot. The latter adds two 5,000-prefix steps per family. Both
+profiles require an unmodified 8 MiB effective socket and live peers
+through withdrawal. Add `--require-bgp 10000` or `--require-bgp 20000`
+to the console check below to enforce that profile. Replay the optional capture with
+`python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions --evidence-dir "$LAB_SCALE_DIR/bgp"`
+after extraction.
+
+```bash
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics --require-scale
+tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
+python3 scripts/route-scale-report.py "$LAB_SCALE_DIR/scale.log" \
+  --evidence-dir "$LAB_SCALE_DIR/run" --package-dir "$lab/dev" --require-default-10k
 ```
 
 `--require-netlink` verifies two VPP restarts in the disposable guest
@@ -508,6 +537,12 @@ fibmatch` in the main table and VPP table 0 every five seconds. Each
 destination has a one-second budget. This does not compare next hops,
 VRFs or reachability. An absent or unreadable match is `unavailable`.
 
+VPP can install a host entry after neighbor discovery. When zebra and
+Linux agree, the watch reports the connected prefix only if VPP confirms
+an `adjacency` host entry and an `interface` route for that exact prefix,
+both with one path on the same interface. Explicit CLI and API host
+routes remain visible as more-specific routes.
+
 `arca show lcp` reports `pending` on the first difference and `mismatch`
 on the second consecutive difference, retaining the first sample time.
 Only a successful three-way match records recovery. In Prometheus use
@@ -529,6 +564,17 @@ after recovery. The daemon reads the previous inode before asking VPP for
 the current one. A drop followed by replacement between one-second samples
 can still be missed; inspect the independent replacement count too.
 
+Save the two console logs separately. Replay compares both package
+binaries, CLI and Prometheus incident times, and the fault evidence.
+The watch check requires a second, unaffected neighbor in the capture.
+
+```bash
+sudo python3 scripts/route-monitor-report.py "$lab/watch-01.log" \
+  --evidence-dir "$lab/watch-01" --package-dir "$lab/dev"
+sudo python3 scripts/route-monitor-report.py "$lab/loss-01.log" \
+  --evidence-dir "$lab/loss-01" --package-dir "$lab/dev"
+```
+
 ### Test dual-stack BGP route scale
 
 Use the same isolated Debian host, extracted package and prerequisites
@@ -540,8 +586,14 @@ host routes between two next-hop addresses on that CE (one MAC, no ECMP).
 sudo timeout 300 unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100 1000 10000 \
   --evidence-dir "$lab/bgp-01" >"$lab/bgp-01.log" 2>&1
-sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --evidence-dir "$lab/bgp-01"
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
+  --evidence-dir "$lab/bgp-01"
 ```
+
+`--require-sessions` requires both peers to remain Established at each
+checkpoint, with the expected prefix count, including zero after withdrawal.
+Older captures without bgpd summaries can be replayed without this flag;
+they report `verified_sessions: false`.
 
 Levels are cumulative **per family**. Both sessions withdraw everything at
 the end. Replay checks the two binary hashes, selected zebra routes, Linux
@@ -556,6 +608,13 @@ KiB, not peak memory. The default observes the actual startup buffer.
 record these comparisons separately and use a fresh directory each time.
 
 ### Test static route scale
+
+For large updates, allow more than 90 seconds for the HTTP client and
+any intermediate proxy. `POST /api/config/commit` sets a 90-second write
+deadline immediately before applying an authorized edit. This is a
+response deadline, not a rollback timer. If the connection closes without
+a response, check `/api/config/history` and `/api/config` before submitting
+another change. Use `expected_base_version` to reject stale edits.
 
 Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a batch of IPv4 host routes through a single next hop. The lab compares all prefixes in zebra, Linux and VPP, then probes the first, middle and last addresses before and after withdrawal. `converged_ms` includes the commit and table reads.
 

@@ -15,6 +15,16 @@ network=(-netdev 'user,id=mgmt' -device 'virtio-net-pci,netdev=mgmt,romfile=')
 cmdline='console=ttyS0 root=/dev/vda1 rw panic=5'
 disk=6G
 memory=2304
+evidence=()
+case ${LAB_BGP_MAX:-} in
+    '') ;;
+    10000|20000)
+        : "${LAB_SCALE_DIR:?LAB_BGP_MAX requires LAB_SCALE_DIR}"
+        cp "$(dirname "$0")"/{bgp-scale-lab,ha_quorum}.py "$work/seed/"
+        echo "$LAB_BGP_MAX" >"$work/seed/bgp-max"
+        ;;
+    *) echo 'LAB_BGP_MAX must be 10000 or 20000' >&2; exit 2 ;;
+esac
 for package in "$@"; do
     [[ $package == *.deb ]] || { echo "Expected DEB packages" >&2; exit 2; }
 done
@@ -25,9 +35,21 @@ if (( $# > 5 )); then
 fi
 cp "$(dirname "$0")/package-upgrade-lab.sh" "$work/seed/user-data"
 cp "$(dirname "$0")/backup-sqlite.py" "$work/seed/"
+if [[ -n ${LAB_SCALE_DIR:-} ]]; then
+    # The guest can only stream bytes to a new file, not mount a host path.
+    mkdir -m 700 -- "$LAB_SCALE_DIR"
+    destination=$(realpath "$LAB_SCALE_DIR")
+    [[ $destination != *,* ]] || { echo "Unsupported comma in evidence path" >&2; exit 2; }
+    evidence=(-device virtio-serial-pci
+              -chardev "file,id=scale,path=$destination/scale.tar.gz"
+              -device virtserialport,chardev=scale,name=org.arca.scale)
+    cp "$(dirname "$0")"/{readiness-lab,route-scale-report}.py "$work/seed/"
+    memory=3072
+fi
 cd "$work/seed"
 echo 'instance-id: arca-package' >meta-data
-sha256sum -- *.deb backup-sqlite.py >checksums
+sha256sum -- *.deb *.py >checksums
+if [[ -f bgp-max ]]; then sha256sum bgp-max >>checksums; fi
 genisoimage -quiet -output ../seed.iso -volid cidata -joliet -rock .
 cd ..
 qemu-img create -f qcow2 -F qcow2 -b "$base" test.qcow2 "$disk"
@@ -39,5 +61,12 @@ timeout 600 qemu-system-x86_64 -enable-kvm -cpu host -m "$memory" -smp 2 \
     -smbios type=1,serial=arca-disposable-upgrade -display none -vga none -no-reboot \
     -serial stdio -monitor none -drive file=test.qcow2,if=virtio,format=qcow2 \
     -cdrom seed.iso "${network[@]}" \
-    "${boot[@]}" | tee serial.log
+    "${boot[@]}" "${evidence[@]}" </dev/null | tee serial.log
 grep -q '^PASS package upgrade and rollback' serial.log
+if [[ -n ${LAB_SCALE_DIR:-} ]]; then
+    gzip -t "$destination/scale.tar.gz"
+    grep -q '^PASS packaged default 10000 routes' serial.log
+    if [[ -n ${LAB_BGP_MAX:-} ]]; then
+        grep -q "^PASS packaged BGP $LAB_BGP_MAX per family" serial.log
+    fi
+fi

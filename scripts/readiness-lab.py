@@ -435,7 +435,8 @@ def commit(token, description, extra=""):
             "Authorization": "Bearer " + token,
         },
     )
-    with urllib.request.urlopen(request, timeout=90) as reply:
+    # Leave time for the daemon's 90-second commit response budget.
+    with urllib.request.urlopen(request, timeout=105) as reply:
         result = json.load(reply)
         assert result["commit_id"]
         return result["version"]

@@ -6,6 +6,31 @@ English | [日本語](readiness.ja.md)
 
 Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements below are historical.
 
+## Debian 12: candidate `0931548` in a disposable KVM guest
+
+The `1.0.0~dev-1~debian12` DEB had SHA256
+`201556b566155603e18e770fad4d11b9840e7d361e61faafcf4437c046149e3b`.
+The v0.20.0 upgrade and SQLite rollback received 1,500/1,500 replies
+(maximum gap 56.38 ms). Reinstalling the candidate passed the local
+IPv6 punt, dual-stack route watch and Netlink checks. Restarting VPP
+raised the 212,992-byte ceiling to 4 MiB and preserved an existing
+8 MiB ceiling (effective sockets 8 and 16 MiB respectively).
+
+Separate isolated runs inside the guest used the 4 MiB ceiling set by
+the packaged service, with **no socket override**. Replay checked the
+installed binaries against the unpacked DEB.
+
+* Static 10,000-route burst: commit acknowledged after 34,548 ms;
+  add / withdrawal verified after 37,398 / 13,151 ms. Both dynamic ARP
+  warm-ups succeeded. All three tables matched, no Netlink loss or
+  socket change, 2,760/2,760 replies with a maximum gap of 125.67 ms.
+* eBGP 100 → 1,000 → 10,000 per family → 0: last add / withdrawal
+  verified in 7,355 / 2,087 ms. Both peers were Established at all
+  checkpoints, including withdrawal. Each family received 298/299
+  replies, one outstanding at stop and no internal sequence gaps.
+  VPP / routerd / zebra / bgpd RSS at 10k: 474784 / 97988 / 26940 /
+  31728 KiB. These measurements describe this guest, not a capacity limit.
+
 ## Debian 12: packaged diagnostics and a slow commit
 
 In a disposable guest, `d4944a2` restored the v0.20.0 SQLite snapshot

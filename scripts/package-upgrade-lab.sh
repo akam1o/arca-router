@@ -34,6 +34,9 @@ else
     apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
     apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
         ./arca-router_0.20.0-*.deb iputils-ping
+    if [[ -f readiness-lab.py ]]; then
+        apt-get -y --no-install-recommends install ethtool openssh-client
+    fi
 fi
 cat >/etc/vpp/startup.conf <<'EOF'
 unix { nodaemon cli-listen /run/vpp/cli.sock gid vpp }
@@ -220,6 +223,56 @@ systemctl stop arca-routerd
 systemctl stop arca-routerd
 [[ -f $dropin && -x /usr/lib/arca-router/netlink-buffer-floor ]]
 systemctl show vpp -p DropInPaths --value | grep -F "$dropin"
+# Check the actual packaged service account and VPP CLI socket. Keep
+# diagnostics outside the measured upgrade window and rollback history.
+mkdir -p /run/systemd/system/arca-routerd.service.d
+cat >/run/systemd/system/arca-routerd.service.d/lab.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/arca-routerd -config /etc/arca-router/arca-router.conf -hardware /etc/arca-router/hardware.yaml -datastore /var/lib/arca-router/config.db -route-watch 10.42.2.2,2001:db8:2::2 -metrics-listen 127.0.0.1:9090
+EOF
+systemctl daemon-reload
+systemctl start arca-routerd
+for i in {1..50}; do
+    if arca show configuration >/run/lab-current.conf; then break; fi
+    sleep 0.2
+done
+grep -q 'set system host-name restored' /run/lab-current.conf
+[[ $(ps -o user:32= -p "$(systemctl show --property MainPID --value arca-routerd)" | xargs) == arca-router ]]
+arca >/run/lab-filter.log <<'EOF'
+configure
+set interfaces ge-0/0/1 unit 0 family inet6 address 2001:db8:2::1/64
+set firewall family inet6 filter EDGE term default then accept
+set interfaces ge-0/0/1 unit 0 family inet6 filter output EDGE
+commit and-quit
+exit
+EOF
+grep -q 'commit complete' /run/lab-filter.log
+arca check upgrade | grep -F 'local ip6-punt order: ok'
+for i in {1..40}; do
+    arca show lcp >/run/watch.out
+    # An earlier sample may still show agreement on the default route.
+    if grep -Fxq 'Route watch 10.42.2.2: ok (zebra=10.42.2.0/24 linux=10.42.2.0/24 vpp=10.42.2.0/24)' /run/watch.out &&
+       grep -Fxq 'Route watch 2001:db8:2::2: ok (zebra=2001:db8:2::/64 linux=2001:db8:2::/64 vpp=2001:db8:2::/64)' /run/watch.out; then
+        break
+    fi
+    sleep 0.5
+done
+cat /run/watch.out
+python3 - <<'PY'
+from pathlib import Path
+import urllib.request
+
+lines = Path("/run/watch.out").read_text().splitlines()
+with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=5) as response:
+    metrics = response.read().decode().splitlines()
+for addr, prefix in (("10.42.2.2", "10.42.2.0/24"), ("2001:db8:2::2", "2001:db8:2::/64")):
+    assert f"Route watch {addr}: ok (zebra={prefix} linux={prefix} vpp={prefix})" in lines
+    assert f'arca_router_route_watch_state{{destination="{addr}",state="ok"}} 1' in metrics
+assert "arca_router_vpp_netlink_available 1" in metrics
+print("PASS packaged route watch IPv4 IPv6 Netlink")
+PY
+systemctl stop arca-routerd
 for initial in 212992 8388608; do
     sysctl -qw net.core.rmem_max="$initial"
     systemctl restart vpp
@@ -258,5 +311,57 @@ with socket.socket(fileno=fd) as sock:
     assert size >= 8388608
 print(f"PASS VPP Netlink startup initial={initial} limit={limit} effective={size}")
 PY
+    if [[ $initial == 212992 && -f readiness-lab.py ]]; then
+        # Use a fresh network/PID/mount namespace in the guest with the
+        # ceiling just applied by the installed VPP service drop-in.
+        modprobe virtio_console
+        port=/dev/virtio-ports/org.arca.scale
+        [[ -c $port ]]
+        mkdir -m 700 /root/scale
+        (
+            cd /root/scale
+            trap 'tar czf - . >"$port"' EXIT
+            unshare -nm --propagation private -pf --kill-child --mount-proc \
+                python3 -u /mnt/packages/readiness-lab.py / --routes 10000 \
+                --dynamic-arp --route-traffic --sample-netlink --netlink-buffer default \
+                --check-route-monitor --evidence-dir "$PWD/run" >scale.log 2>&1 ||
+                { tail -12 scale.log; exit 1; }
+            python3 /mnt/packages/route-scale-report.py scale.log \
+                --evidence-dir run --package-dir / --require-default-10k >report.json
+            python3 - <<'PY'
+import json
+from pathlib import Path
+
+add, withdraw = json.loads(Path("report.json").read_text())
+assert withdraw["verified_default_10k"]
+assert all(r["netlink"]["before_bytes"] == 8388608 for r in (add, withdraw))
+print("PASS packaged default 10000 routes", add["converged_ms"], withdraw["converged_ms"])
+PY
+            if [[ -f /mnt/packages/bgp-max ]]; then
+                levels=(100 1000 10000)
+                case $(cat /mnt/packages/bgp-max) in
+                    10000) ;;
+                    20000) levels+=(15000 20000) ;;
+                    *) exit 2 ;;
+                esac
+                unshare -nm --propagation private -pf --kill-child --mount-proc \
+                    python3 -u /mnt/packages/bgp-scale-lab.py / --levels "${levels[@]}" \
+                    --evidence-dir "$PWD/bgp" >bgp.log 2>&1 ||
+                    { tail -12 bgp.log; exit 1; }
+                python3 /mnt/packages/bgp-scale-lab.py / --replay --require-sessions \
+                    --evidence-dir bgp >bgp.json
+                python3 - "${levels[@]}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+report = json.loads(Path("bgp.json").read_text())
+assert report["buffer_mode"] == "default" and report["netlink"]["effective_bytes"] == 8388608
+assert [s["per_family"] for s in report["stages"]] == [*map(int, sys.argv[1:]), 0]
+print("PASS packaged BGP", sys.argv[-1], "per family")
+PY
+            fi
+        )
+    fi
 done
 echo "PASS package upgrade and rollback"

@@ -45,12 +45,12 @@ def verify_build(directory, env, package_dir, versions):
     with gzip.open(directory / "metrics.jsonl.gz", "rt") as stream:
         root = json.loads(stream.readline())["package"]
     binaries = env["binaries"]
-    if not root or versions != [binaries[f"{root}/usr/bin/arca"]["version"]]:
+    if not root or versions != [binaries[str(Path(root) / "usr/bin/arca")]["version"]]:
         raise ValueError("route lab CLI version differs from console")
     for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
         with (package_dir / relative).open("rb") as binary:
             digest = hashlib.file_digest(binary, "sha256").hexdigest()
-        if binaries[f"{root}/{relative}"]["sha256"] != digest:
+        if binaries[str(Path(root) / relative)]["sha256"] != digest:
             raise ValueError(f"{relative} does not match the supplied package")
 
 
