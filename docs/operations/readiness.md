@@ -36,6 +36,15 @@ dropped on the next increase. Debian 13 reached 384 queued messages at
 read FRR advertisements after establishment. `262ffc1` adds receive
 handling. These failures do not establish a router capacity limit.
 
+After fixing the speaker, Debian 13 passed addition and withdrawal at
+100,000 per family with the same package and defaults. The last increment
+took 28,248 ms and full withdrawal 10,869 ms. No Netlink drops or socket
+replacement occurred. IPv4 received 6,969/6,970 replies and IPv6
+6,972/6,973, each with one outstanding request at shutdown. On Debian 12
+the IPv6 output queue was empty at 90,000 but retrieving the IPv6 zebra
+table at 95,000 hit the 12-second command timeout. `8b27091` allows 45
+seconds for full dumps and still includes collection time in the results.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
