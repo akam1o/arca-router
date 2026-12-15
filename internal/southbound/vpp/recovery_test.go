@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
@@ -160,6 +162,61 @@ func (c *restartClient) ProcessID(ctx context.Context) (uint32, error) {
 	return c.pid, ctx.Err()
 }
 
+type staleProbeClient struct {
+	*restartClient
+	stale    bool
+	qosReads int
+}
+
+func (c *staleProbeClient) ProcessID(ctx context.Context) (uint32, error) {
+	if c.stale {
+		c.stale = false
+		probe, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		<-probe.Done()
+		return 0, probe.Err()
+	}
+	return c.restartClient.ProcessID(ctx)
+}
+
+func (c *staleProbeClient) GetQoSCapabilities(ctx context.Context) (pkgvpp.QoSCapabilities, error) {
+	c.qosReads++
+	return c.MockClient.GetQoSCapabilities(ctx)
+}
+
+func TestSocketReplacementBoundsOnlyStaleProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		client := &staleProbeClient{restartClient: &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}}
+		p := NewVPPPlugin(client, nil, testLogger())
+		if err := p.Init(ctx); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = p.Close() })
+		eng := engine.NewEngine([]engine.Plugin{p}, testLogger())
+		if err := eng.ApplyInitial(ctx, model.NewRouterConfig(), 17); err != nil {
+			t.Fatal(err)
+		}
+		for _, pid := range []uint32{101, 102} {
+			client.pid, client.stale, client.qosReads = pid, true, 0
+			start := time.Now()
+			if err := p.reconcileProcess(ctx, eng, true); err != nil {
+				t.Fatal(err)
+			}
+			if elapsed := time.Since(start); elapsed != 50*time.Millisecond {
+				t.Fatalf("stale API wait: %v", elapsed)
+			}
+			wantReads := 0
+			if pid == 102 {
+				wantReads = 1
+			}
+			if p.vppPID != pid || client.qosReads != wantReads {
+				t.Fatalf("pid=%d, QoS reads=%d", p.vppPID, client.qosReads)
+			}
+		}
+	})
+}
+
 func TestStaticToDynamicVXLAN(t *testing.T) {
 	ctx := t.Context()
 	client := &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}
@@ -234,9 +291,16 @@ func TestEVPNRecoveryRetriesIncompleteReplay(t *testing.T) {
 	if err := p.ensureProcess(ctx, eng); err == nil || p.evpnSync[10020] != previous || p.HealthCheck(ctx) == nil {
 		t.Fatalf("published incomplete replay: %v", err)
 	}
+	start := p.recoveryStarted
+	if start.IsZero() || p.recoveryPID != client.pid {
+		t.Fatal("missing first observation of replacement PID")
+	}
 	client.AddBridgeDomainError = nil
 	if err := p.ensureProcess(ctx, eng); err != nil {
 		t.Fatal(err)
+	}
+	if p.recoveryStarted != start || p.recoveryPID != 0 {
+		t.Fatal("recovery timing lost retry interval or remained active")
 	}
 	p.syncEVPN(ctx, read)
 	if _, ok := client.EVPNMAC(10020, mac); !ok || p.evpnSync[10020] == previous {

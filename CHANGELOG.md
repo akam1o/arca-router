@@ -1,8 +1,9 @@
 # Changelog
 
-## v1.2.1 - Separate HA failover and VPP restart targets (current)
+## v1.2.1 - VPP recovery after socket replacement (current)
 
-- Documentation only: the [roadmap](ROADMAP.md) and [日本語版](ROADMAP.ja.md) now target 500 ms for HA failover and a one-second maximum reply gap for single-instance VPP restarts. Runtime behavior, test thresholds and historical results are unchanged.
+- Limit the old connection probe to 50 ms on API socket replacement. Recheck the PID after reconnecting and log time from first observing the new PID through successful configuration replay, including retries.
+- The [roadmap](ROADMAP.md) and [日本語版](ROADMAP.ja.md) target 500 ms each for HA failover and configuration recovery after API availability, and a one-second maximum reply gap for single-instance VPP restarts. These are targets, not measured improvements.
 
 ## v1.2.0 - Dual-stack BGP scale validation
 
