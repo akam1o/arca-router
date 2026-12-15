@@ -6,6 +6,27 @@ English | [日本語](readiness.ja.md)
 
 Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements below are historical.
 
+## Development candidate `43c882a`
+
+Compared with the nine-hour baseline `73daaf8`, this candidate changes
+the Debian VPP startup policy, local upgrade checks, the VPP API client,
+route monitoring and multi-endpoint etcd selection. The baseline is not a
+soak test of these changes. The following rechecks used the Debian 12
+build `1.0.0~dev-1~debian12`, SHA256
+`78ef4babaf8f700f2ff42de1105de2970dc8a77517535b2ab49606bc05871f3f`.
+
+| Debian 12 check | Result |
+| --- | --- |
+| v0.20.0 → candidate → v0.20.0 in KVM | 1,500/1,500 replies, maximum gap 56.29 ms. The online SQLite snapshot matched the original commit and restored digest. |
+| routerd / FRR restart | Ready in 458 / 84 ms, no sequence gaps. |
+| VPP restart | Ready in 992 ms, 39 missing replies, maximum gap 964.03 ms. |
+| Three-member etcd partition | 225 / 220 replies across both directions, HTTP 504 without quorum, version 2 on rejoin and 3 after the next commit. |
+
+The package test keeps VPP running during the upgrade. Schedule a
+forwarding interruption for a separate VPP restart. For rollback, follow
+the [SQLite restore procedure](maintenance.md) with the old package and
+its matching snapshot.
+
 ## Debian 13: nine hours of continuous configuration changes
 
 The isolated `73daaf8` run completed on 2026-12-15 at 06:09 JST.
