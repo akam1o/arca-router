@@ -51,6 +51,7 @@ messages appeared after the final test output during teardown.
 | VPP-only `/32` | First differing sample 4 s after injection, recovery 5 s after removal. The learned neighbor stayed `ok`. |
 | Netlink overflow | 1,864 drops, one socket replacement 4 s after detection. New socket: zero drops; 3/3 recovery probes. |
 | routerd / FRR / VPP restart | Ready after 353 / 226 / 1,045 ms. Missing replies: 0 / 0 / 44. Maximum gap during VPP restart: 1,083.98 ms. |
+| VRRP takeover and rejoin, single etcd member | One-way UDP resumed in 2,799 ms, HA status in 3,541 ms. 24,074 packets received, 55 missing at takeover only. Both 600 s holds passed with 121 status samples per active node per hold. |
 | Three-member etcd partition | 306/306 outbound, 302/302 return. HTTP 504 without quorum; versions 1 → 2 → 2 → 2 → 3, final revision 14. |
 | Forced 8 MiB socket, eBGP 20k per family | Last add / withdrawal verified in 3,406 / 1,322 ms. Both sessions Established at each checkpoint; 331/331 replies per family. VPP / routerd / zebra / bgpd RSS at 20k: 486724 / 102200 / 43460 / 49168 KiB. |
 
