@@ -95,7 +95,7 @@ commit comment "Restore known good configuration" and-quit
 
 ## v1.0.x への更新
 
-開発版は SQLite スキーマ 2 と VPP 26.10 を維持します。v1.x 内では文書化された `set` 構文と NETCONF 設定 XML の後方互換性を維持します。以下の実パッケージ試験の更新元は v0.20.0 で、対応する旧版すべてを個別に試験したわけではありません。
+開発版は SQLite スキーマ 2 と VPP 26.10 を維持します。v1.x 内では文書化された `set` 構文と NETCONF 設定 XML の後方互換性を維持します。実パッケージ試験の更新元は v0.20.0 または v1.0.0 です。v1.0.0 は新しい VRRP 設定 `advertisement-interval-ms` を解釈できないため、旧版へ戻す際は更新前のスナップショットを復元してください。
 
 1. v0.10.x～v0.20.x から直接更新できます。それ以前はまず v0.11.x に更新します。通信断を見込んで作業時間とコンソール接続を確保します。既存のマップ名が `linux-htb` または `linux-htb-ef` の場合は、更新前に別名に変更するか、[スケジューラーの要件](../configuration/advanced.ja.md#qos)を満たしてください。
 2. バックアップ後、arca-router を更新します。VPP 24.10 を使用中の場合は、同時に VPP 26.10 に更新します。
@@ -108,8 +108,8 @@ commit comment "Restore known good configuration" and-quit
 Python 3.11 以上、Git、認証済みの `gh` を使い、リポジトリ内で実行します。
 
 ```bash
-git fetch origin tag v0.20.0
-python3 scripts/verify-release.py v0.20.0 --pr 28
+git fetch origin tag v1.0.0
+python3 scripts/verify-release.py v1.0.0 --pr 30
 ```
 
 対象の正式版タグとマージ済み PR 番号を指定します。注釈付きタグ、マージコミット、正式公開状態を確認し、対象パッケージ（v1.0 は 2 件、v0.20.0 は 5 件）と `SHA256SUMS` を一時ディレクトリにダウンロードします。GitHub が記録したサイズ・ダイジェストと照合し、さらに全件の SHA256 が一覧と一致することを確認します。出力を作業記録に保存し、実際に導入するファイルも同じハッシュと照合してください。
@@ -122,13 +122,13 @@ KVM を利用できる Linux ホストに `qemu-system-x86_64`、`qemu-img`、`g
 
 ```bash
 bash scripts/package-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
-  "$lab"/arca-router_0.20.0-*.deb "$lab"/arca-router_1.*.deb \
+  "$lab"/arca-router_1.0.0-*.deb "$lab"/arca-router_1.2.*.deb \
   "$lab"/vpp_*.deb "$lab"/vpp-plugin-core_*.deb "$lab"/libvppinfra_*.deb
 ```
 
 ゲストは APT 用にユーザーモードネットワークを使います。FRR、`frr-pythontools` など追加の依存 DEB をすべて引数の末尾に指定すると NIC なしで実行します。カーネルを直接起動する場合は、同じイメージから取り出したカーネルと対応する initramfs の絶対パスを `LAB_KERNEL` と `LAB_INITRD` に設定します。
 
-一時的な差分ディスクから起動し、シリアルコンソールに出力します。`scripts/package-upgrade-lab.sh` はこのゲスト専用の cloud-init ユーザーデータです。v0.20.0 をインストールして配布ユニットを起動し、ホスト名のコミットと設定の書き出し後にデーモンの稼働中に SQLite をバックアップします。更新・復元中は 2 つの端末用名前空間の間で VPP 経由の ICMP を流します。終了時に差分ディスクを削除するため、コンソール出力を保存してください。
+一時的な差分ディスクから起動し、シリアルコンソールに出力します。`scripts/package-upgrade-lab.sh` はこのゲスト専用の cloud-init ユーザーデータです。最初の DEB（例では v1.0.0）をインストールして配布ユニットを起動し、ホスト名のコミットと設定の書き出し後にデーモンの稼働中に SQLite をバックアップします。更新・復元中は 2 つの端末用名前空間の間で VPP 経由の ICMP を流します。終了時に差分ディスクを削除するため、コンソール出力を保存してください。
 
 ゲストには `sqlite3` を含む Python 3.11 以降が必要です。起動用 ISO に `backup-sqlite.py` を収録し、ゲスト内でハッシュを確認します。停止前にデーモンの PID が不変であること、保存ファイルのモードが `0600` で SHA256 が出力と一致することを確認します。復旧時は更新後のデータベースと付随ファイルを退避し、保存したファイルの所有者をサービス実行ユーザーに設定します。旧デーモン起動前に再度 SHA256 を照合します。
 

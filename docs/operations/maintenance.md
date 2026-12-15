@@ -145,7 +145,7 @@ commit comment "Restore known good configuration" and-quit
 
 The development line retains SQLite schema 2 and VPP 26.10. Documented
 `set` syntax and NETCONF configuration XML remain compatible within v1.x.
-The package tests below start from v0.20.0; they do not exercise every
+The package tests start from v0.20.0 or v1.0.0; they do not exercise every
 supported source release.
 
 1. Direct upgrades support v0.10.x through v0.20.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access. If a legacy profile uses `linux-htb` or `linux-htb-ef`, rename the map or meet the [new scheduler requirements](../configuration/advanced.md#qos) before upgrading.
@@ -159,8 +159,8 @@ supported source release.
 From the repository checkout with Python 3.11+, Git and authenticated `gh`:
 
 ```bash
-git fetch origin tag v0.20.0
-python3 scripts/verify-release.py v0.20.0 --pr 28
+git fetch origin tag v1.0.0
+python3 scripts/verify-release.py v1.0.0 --pr 30
 ```
 
 Use the stable tag and its merged PR number. The verifier checks the
@@ -177,7 +177,7 @@ before running. Use a fresh directory with one DEB per glob:
 
 ```bash
 bash scripts/package-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
-  "$lab"/arca-router_0.20.0-*.deb "$lab"/arca-router_1.*.deb \
+  "$lab"/arca-router_1.0.0-*.deb "$lab"/arca-router_1.2.*.deb \
   "$lab"/vpp_*.deb "$lab"/vpp-plugin-core_*.deb "$lab"/libvppinfra_*.deb
 ```
 
@@ -188,7 +188,7 @@ to the kernel and matching initramfs extracted from the same image.
 
 The wrapper boots a temporary overlay and streams the serial console.
 `scripts/package-upgrade-lab.sh` is cloud-init user-data for this guest only.
-It installs v0.20.0, starts the packaged unit, commits a hostname, exports
+It installs the first router DEB (v1.0.0 here), starts the packaged unit, commits a hostname, exports
 the configuration and snapshots SQLite while the original daemon is running.
 The guest needs Python 3.11+ with `sqlite3`. The wrapper includes
 `backup-sqlite.py` on the seed ISO and checks its digest in the guest.
