@@ -595,6 +595,8 @@ sudo python3 scripts/ha-report.py "$lab/quorum-01" --quorum --package-dir "$lab/
 
 開発版、`vrrpd`、`tc`、`bridge` と、隔離対象のマウント先以外に置いた etcd 実行ファイルを使います。次の例では障害中と再参加後を**各 10 分**監視します。既定値の 5 秒は簡易試験用です。
 
+転送再開 1 秒以内の目標を検証するには `ha-lab.py` に `--interval-ms 200`、`ha-report.py` に `--require-one-second` を追加します。両側と再参加ノードの広告間隔を実行設定で確認します。`8729d56` 以降、1 グループでも 1 秒未満の広告間隔を明示した場合、routerd は FRR の VRRP 状態を 5 秒周期から 500 ms 周期に切り替えて取得します。役割の表示を早める変更で、VRRP の選出処理は変わりません。`status_ms` には試験側の 500 ms 周期の確認待ちも含まれます。
+
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/ha-lab.py "$lab/dev" --etcd /usr/bin/etcd --hold 600 \

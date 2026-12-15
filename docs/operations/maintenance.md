@@ -1194,6 +1194,14 @@ Use the development build, `vrrpd`, `tc`, `bridge` and an etcd executable
 outside the isolated mount points. The example observes **each** phase for
 ten minutes. The default of five seconds is a smoke test.
 
+For the one-second forwarding target, add `--interval-ms 200` to
+`ha-lab.py` and `--require-one-second` to `ha-report.py`. Check the
+running advertisement interval on both routers and the rejoined node.
+From `8729d56`, when any group explicitly advertises at less than one
+second, routerd reads FRR VRRP status every 500 ms rather than every
+five seconds. This changes how soon a role is displayed, not the VRRP
+election. `status_ms` also includes the lab's 500 ms polling interval.
+
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
   python3 -u scripts/ha-lab.py "$lab/dev" --etcd /usr/bin/etcd --hold 600 \

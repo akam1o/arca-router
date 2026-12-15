@@ -160,10 +160,14 @@ This is a timing correlation, not proof of the cause. All 9,014 IPv4
 and 9,009 IPv6 requests received replies. There were no observed Netlink
 drops or socket changes.
 
-A separate 50,000-profile guest stopped during the v1.0.0 baseline:
+Two separate 50,000-profile guests stopped during the v1.0.0 baseline:
 three requests returned three replies plus two duplicates. No candidate
-upgrade or BGP measurement took place. Subsequent guests disable kernel
-IPv4 forwarding and ARP on the underlying veth ports to isolate VPP.
+upgrade or BGP measurement took place. Disabling kernel IPv4 forwarding
+and ARP on the underlying veth ports did not prevent the second failure.
+After aligning CE transmit offload settings, another guest passed the
+baseline but kernel forwarding was enabled again at the post-upgrade check.
+Subsequent runs use guest-only routing rules to exclude the CE transit
+flow from Linux forwarding across service reloads.
 
 ### Debian 13: packaged 16 MiB target (`ffa3b8a`)
 
