@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -713,6 +714,10 @@ def interruption_summary(name, output, timing, *, require_vpp_500ms=False):
         if require_vpp_500ms and gap > 500_000:
             raise ValueError(f"VPP reply gap exceeded 500 ms: {gap} us")
         if "vpp_phases_ns" in timing:
+            if "exit_wait" in timing:
+                if timing["exit_wait"] != "pidfd":
+                    raise ValueError("unknown VPP exit wait method")
+                extra["exit_wait"] = timing["exit_wait"]
             phases = timing["vpp_phases_ns"]
             labels = ("exited", "cli_seen", "links_ready")
             durations = ("stop", "start_to_cli", "lab_links", "observe_address")
@@ -783,6 +788,7 @@ def interruption(node, name, evidence, *, vpp_phases=None, batch_links=False, ro
                 if "exit_code" in vpp_phases:
                     timing["vpp_exit_code"] = vpp_phases.pop("exit_code")
                 timing["vpp_phases_ns"] = vpp_phases
+                timing["exit_wait"] = "pidfd"
                 timing["batch_links"] = batch_links
                 timing["router_links"] = router_links
             previous = path.read_text().count("bytes from")
@@ -905,6 +911,21 @@ def pending_candidate(evidence=None):
     )
 
 
+def stop_lab_vpp(proc, crash):
+    # Timed Popen.wait() on Python 3.11 can sleep for up to 50 ms after
+    # exit. Wait on the child pidfd so the replacement can start promptly.
+    fd = os.pidfd_open(proc.pid)
+    try:
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        proc.send_signal(signal.SIGKILL if crash else signal.SIGTERM)
+        if not poller.poll(8000):
+            raise sp.TimeoutExpired(proc.args, 8)
+        return proc.wait()
+    finally:
+        os.close(fd)
+
+
 def restarts(
     root, token, node, daemon, frr, vpp, evidence, *,
     batch_links=False, crash_vpp=False, router_links=False,
@@ -944,13 +965,9 @@ def restarts(
         node, "vpp", evidence, vpp_phases=phases,
         batch_links=batch_links, router_links=router_links,
     ):
+        exit_code = stop_lab_vpp(vpp, crash_vpp)
         if crash_vpp:
-            # Simulate an abrupt exit only on this lab's child process.
-            vpp.kill()
-            phases["exit_code"] = vpp.wait(timeout=8)
-        else:
-            vpp.terminate()
-            vpp.wait(timeout=8)
+            phases["exit_code"] = exit_code
         phases["exited"] = time.monotonic_ns()
         Path("/run/vpp/cli").unlink(missing_ok=True)
         vpp = start_vpp(phases=phases, batch_links=batch_links, router_links=router_links)

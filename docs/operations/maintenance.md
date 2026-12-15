@@ -496,6 +496,9 @@ by `vppctl`. The private mount namespace maps two synthetic PCI names to
 veth devices. No physical NIC is tested. `--crash-vpp` simulates abrupt
 process loss (SIGKILL) instead of the normal graceful stop. Report these
 profiles separately; both include startup and address replay in the gap.
+Runs marked `exit_wait: pidfd` use Linux child-exit notification instead
+of Python's timed wait loop. The measured gap still includes the entire
+stop. This change affects the lab supervisor, not routerd.
 
 The report compares monotonic readiness times, reply counts, missing
 sequences and maximum gaps with the console results. It requires at least
