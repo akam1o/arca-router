@@ -40,6 +40,17 @@ def replay(directory, lines, require_cleanup=False, *, require_vpp_500ms=False):
         )
         if summary != record:
             raise ValueError(f"{name}: replay differs from console log")
+    env_path = directory / "environment.json"
+    vpp = records[-1]
+    if env_path.exists() or vpp.get("router_links") or "vpp_exit_code" in vpp:
+        args = json.loads(env_path.read_text())["arguments"]
+        for flag, field in (
+            ("--crash-vpp", "vpp_exit_code"),
+            ("--router-links", "router_links"),
+            ("--batch-restart-links", "batch_links"),
+        ):
+            if (flag in args) != (field in vpp):
+                raise ValueError(f"restart evidence disagrees with {flag}")
     return records
 
 

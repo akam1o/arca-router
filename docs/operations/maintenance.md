@@ -470,6 +470,13 @@ largest gap between replies; VRRP measures failure to the first packet
 via the surviving router. A five-second recovery check alone does not
 establish either target. The VRRP option does not apply to `--quorum`.
 
+Use `--restarts --router-links --evidence-dir DIR` for a separate test of
+routerd creating the AF_PACKET ports, rather than adopting ports created
+by `vppctl`. The private mount namespace maps two synthetic PCI names to
+veth devices. No physical NIC is tested. `--crash-vpp` simulates abrupt
+process loss (SIGKILL) instead of the normal graceful stop. Report these
+profiles separately; both include startup and address replay in the gap.
+
 The report compares monotonic readiness times, reply counts, missing
 sequences and maximum gaps with the console results. It requires at least
 10 replies before each restart and 20 after readiness. Duplicate or
