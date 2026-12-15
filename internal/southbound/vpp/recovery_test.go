@@ -129,7 +129,12 @@ func TestAPISocketWatchReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer first.Close()
+	closeListener := func(l net.Listener) {
+		if err := l.Close(); err != nil {
+			t.Errorf("close test listener: %v", err)
+		}
+	}
+	defer closeListener(first)
 	if !watch.replaced() || watch.replaced() {
 		t.Fatal("expected exactly one signal for a live socket")
 	}
@@ -137,7 +142,7 @@ func TestAPISocketWatchReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer next.Close()
+	defer closeListener(next)
 	if err := os.Rename(path+".new", path); err != nil {
 		t.Fatal(err)
 	}
