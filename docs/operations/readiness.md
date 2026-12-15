@@ -153,6 +153,26 @@ does not identify the cause of the pause. `c597277` timestamps each
 table dump and skips downstream reads for already incomplete zebra
 samples. Passing checkpoints still require all three tables.
 
+### Debian 13: packaged 16 MiB target (`ffa3b8a`)
+
+The three 15,000-prefix withdrawal and restoration cycles passed. IPv4
+received 1,277/1,278 and IPv6 1,274/1,275 replies, each with one request
+outstanding at shutdown. Neither this run nor the separate staged
+100,000 run showed Netlink drops, socket replacement or a session reset.
+The two upgrade and rollback windows each delivered 1,500/1,500 replies
+(maximum gaps 31.98 and 50.85 ms).
+
+The last increment to 100,000 per family and full withdrawal took
+29,699 / 12,030 ms including verification. IPv4 received 8,767/8,767
+and IPv6 8,765/8,765 replies; maximum gaps were 755.353 / 839.743 ms.
+Netlink sampling gaps reached 1,821.185 ms. This run predates the table
+collection change in `c597277`.
+
+| `ffa3b8a` candidate DEB | SHA256 |
+| --- | --- |
+| Debian 12 | `7a08e5747e7d0a53b86223e524378b9adf4381c9a9d4a21cbb36eda365612b22` |
+| Debian 13 | `cfa5d74c1c1c4c216b5eddfeb7243ac04059c37ee1fee50d5572a62f275874d6` |
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
