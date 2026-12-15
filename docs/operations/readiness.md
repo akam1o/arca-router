@@ -87,6 +87,30 @@ configuration stayed at version 2 until recovery and finished at version
 3, revision 14. The forward probe received 245/246 replies (one outstanding
 at shutdown) and the reverse probe received 241/241.
 
+### Debian 13: packaged defaults and HA on `8b27091`
+
+Candidate `1.2.0~dev-1~debian13` DEB SHA256:
+`9b510652972c7d600d8ccc57b49e8326d2b95d4b21221c7b55764e4652005571`.
+All three guests (25,000 / 50,000 / 100,000 BGP prefixes per family)
+delivered 1,500/1,500 replies during upgrade from v1.0.0 and restoration
+of the previous package and SQLite. Maximum gaps were 33.31 / 28.03 /
+35.77 ms. Adding and removing 10,000 static routes took 33,686 / 10,948,
+33,917 / 12,558 and 53,286 / 17,769 ms respectively.
+
+With the default 8 MiB effective socket, verification of the last increment
+to 100,000 per family and full withdrawal took 29,663 / 13,121 ms. Both
+sessions stayed up. IPv4 delivered 8,717/8,717 and IPv6 8,714/8,714 replies,
+with maximum gaps of 620.924 / 621.198 ms. No Netlink drops or socket
+changes were observed; the longest sampling gap was 1,483.549 ms.
+RSS at 100,000 was 577352 / 38388 / 152548 / 170280 KiB for VPP / routerd /
+zebra / bgpd.
+
+At 200 ms advertisements and 60 seconds per hold window, VRRP forwarding
+resumed after 739 / 746 / 607 ms, missing 14 / 14 / 11 UDP packets. HA
+status followed at 3,022 / 3,522 / 3,523 ms. Loss of etcd quorum returned
+HTTP 504; recovery ended at version 3, revision 14 with 306/306 forward
+and 302/302 reverse replies.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
@@ -103,6 +127,13 @@ All missed the 500 ms target. The last three runs per OS measured
 214–264 ms to observe shutdown, 201–301 ms from launch to CLI socket
 detection, 172–206 ms to recreate the lab ports and 102–107 ms until
 address restoration was observed. These measurements include polling time.
+
+The normal `8b27091` run measured 696.04 ms (28 missing) on Debian 12
+and 791.95 ms (32 missing) on Debian 13, with no gaps in reply sequences
+for routerd or FRR. A separate `--restarts --batch-restart-links` trial
+combined six lab commands into one `exec` and polled startup every 10 ms.
+Maximum reply gaps were 720 / 668 / 764 ms on Debian 12 (`a3cdf49`) and
+812 / 884 / 716 ms on Debian 13 (`8b27091`). All missed the target.
 
 ## VRRPv3 with a 200 ms advertisement interval
 
