@@ -9,6 +9,26 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 )
 
+func TestVRRPAdvertisementInterval(t *testing.T) {
+	for _, value := range []string{"0", "9", "201", "40960", "200"} {
+		data := `<config><protocols><vrrp><group><name>10</name><advertisement-interval-ms>` + value + `</advertisement-interval-ms></group></vrrp></protocols></config>`
+		cfg, err := XMLToConfig([]byte(data), DefaultOpMerge)
+		if value != "200" {
+			if err == nil {
+				t.Errorf("accepted invalid VRRP interval %s", value)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := ConfigToXML(cfg, nil)
+		if err != nil || !strings.Contains(string(out), "<advertisement-interval-ms>200</advertisement-interval-ms>") {
+			t.Fatalf("interval not preserved: %s, %v", out, err)
+		}
+	}
+}
+
 func TestVPNGroupRoundTrip(t *testing.T) {
 	cfg, err := XMLToConfig([]byte(`<config><protocols><bgp><group>
 		<name>CORE</name><type>internal</type><inet-vpn>true</inet-vpn><inet6-vpn>true</inet6-vpn>

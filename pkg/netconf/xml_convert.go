@@ -1355,6 +1355,9 @@ func writeVRRPXML(buf *bytes.Buffer, vrrp *config.VRRPConfig) error {
 		if group.Priority != 0 {
 			fmt.Fprintf(buf, "        <priority>%d</priority>\n", group.Priority)
 		}
+		if group.AdvertisementIntervalMS != 0 {
+			fmt.Fprintf(buf, "        <advertisement-interval-ms>%d</advertisement-interval-ms>\n", group.AdvertisementIntervalMS)
+		}
 		if group.Preempt {
 			buf.WriteString(`        <preempt>true</preempt>`)
 			buf.WriteString("\n")
@@ -1898,11 +1901,12 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 			} `xml:"mpls"`
 			VRRP *struct {
 				Groups []struct {
-					Name           string `xml:"name"`
-					Interface      string `xml:"interface"`
-					VirtualAddress string `xml:"virtual-address"`
-					Priority       int    `xml:"priority"`
-					Preempt        bool   `xml:"preempt"`
+					Name                    string `xml:"name"`
+					Interface               string `xml:"interface"`
+					VirtualAddress          string `xml:"virtual-address"`
+					Priority                int    `xml:"priority"`
+					AdvertisementIntervalMS *int   `xml:"advertisement-interval-ms"`
+					Preempt                 bool   `xml:"preempt"`
 				} `xml:"group"`
 			} `xml:"vrrp"`
 		} `xml:"protocols"`
@@ -2191,12 +2195,20 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 				Groups: make(map[string]*config.VRRPGroup),
 			}
 			for _, group := range root.Protocols.VRRP.Groups {
+				var interval int
+				if group.AdvertisementIntervalMS != nil {
+					interval = *group.AdvertisementIntervalMS
+					if !config.ValidVRRPInterval(interval) {
+						return nil, fmt.Errorf("VRRP group %s: advertisement-interval-ms must be 10-40950 in steps of 10", group.Name)
+					}
+				}
 				cfg.Protocols.VRRP.Groups[group.Name] = &config.VRRPGroup{
-					Name:           group.Name,
-					Interface:      group.Interface,
-					VirtualAddress: group.VirtualAddress,
-					Priority:       group.Priority,
-					Preempt:        group.Preempt,
+					AdvertisementIntervalMS: interval,
+					Name:                    group.Name,
+					Interface:               group.Interface,
+					VirtualAddress:          group.VirtualAddress,
+					Priority:                group.Priority,
+					Preempt:                 group.Preempt,
 				}
 			}
 		}
@@ -2483,22 +2495,23 @@ var allowedConfigElementPaths = map[string]struct{}{
 	"config/protocols/segment-routing/steering/prefix":       {},
 	"config/protocols/segment-routing/steering/policy":       {},
 
-	"config/protocols/isis":                       {},
-	"config/protocols/isis/net":                   {},
-	"config/protocols/isis/interface":             {},
-	"config/protocols/isis/passive-interface":     {},
-	"config/protocols/ldp":                        {},
-	"config/protocols/ldp/transport-address":      {},
-	"config/protocols/ldp/interface":              {},
-	"config/protocols/mpls":                       {},
-	"config/protocols/mpls/interface":             {},
-	"config/protocols/vrrp":                       {},
-	"config/protocols/vrrp/group":                 {},
-	"config/protocols/vrrp/group/name":            {},
-	"config/protocols/vrrp/group/interface":       {},
-	"config/protocols/vrrp/group/virtual-address": {},
-	"config/protocols/vrrp/group/priority":        {},
-	"config/protocols/vrrp/group/preempt":         {},
+	"config/protocols/isis":                                 {},
+	"config/protocols/isis/net":                             {},
+	"config/protocols/isis/interface":                       {},
+	"config/protocols/isis/passive-interface":               {},
+	"config/protocols/ldp":                                  {},
+	"config/protocols/ldp/transport-address":                {},
+	"config/protocols/ldp/interface":                        {},
+	"config/protocols/mpls":                                 {},
+	"config/protocols/mpls/interface":                       {},
+	"config/protocols/vrrp":                                 {},
+	"config/protocols/vrrp/group":                           {},
+	"config/protocols/vrrp/group/name":                      {},
+	"config/protocols/vrrp/group/interface":                 {},
+	"config/protocols/vrrp/group/virtual-address":           {},
+	"config/protocols/vrrp/group/priority":                  {},
+	"config/protocols/vrrp/group/preempt":                   {},
+	"config/protocols/vrrp/group/advertisement-interval-ms": {},
 
 	"config/class-of-service":                                                                {},
 	"config/class-of-service/forwarding-classes":                                             {},
@@ -2692,17 +2705,18 @@ var configTextContentPaths = map[string]struct{}{
 	"config/protocols/segment-routing/steering/prefix":       {},
 	"config/protocols/segment-routing/steering/policy":       {},
 
-	"config/protocols/isis/net":                   {},
-	"config/protocols/isis/interface":             {},
-	"config/protocols/isis/passive-interface":     {},
-	"config/protocols/ldp/transport-address":      {},
-	"config/protocols/ldp/interface":              {},
-	"config/protocols/mpls/interface":             {},
-	"config/protocols/vrrp/group/name":            {},
-	"config/protocols/vrrp/group/interface":       {},
-	"config/protocols/vrrp/group/virtual-address": {},
-	"config/protocols/vrrp/group/priority":        {},
-	"config/protocols/vrrp/group/preempt":         {},
+	"config/protocols/isis/net":                             {},
+	"config/protocols/isis/interface":                       {},
+	"config/protocols/isis/passive-interface":               {},
+	"config/protocols/ldp/transport-address":                {},
+	"config/protocols/ldp/interface":                        {},
+	"config/protocols/mpls/interface":                       {},
+	"config/protocols/vrrp/group/name":                      {},
+	"config/protocols/vrrp/group/interface":                 {},
+	"config/protocols/vrrp/group/virtual-address":           {},
+	"config/protocols/vrrp/group/priority":                  {},
+	"config/protocols/vrrp/group/preempt":                   {},
+	"config/protocols/vrrp/group/advertisement-interval-ms": {},
 
 	"config/class-of-service/forwarding-classes/forwarding-class/name":                       {},
 	"config/class-of-service/forwarding-classes/forwarding-class/queue":                      {},
@@ -3978,6 +3992,9 @@ func countConfigElements(cfg *config.Config) int {
 					count++
 				}
 				if group.Priority != 0 {
+					count++
+				}
+				if group.AdvertisementIntervalMS != 0 {
 					count++
 				}
 				if group.Preempt {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	pkgauth "github.com/akam1o/arca-router/pkg/auth"
+	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/security"
 )
 
@@ -352,6 +353,9 @@ func (c *RouterConfig) validateProtocols() error {
 			}
 			if group.VirtualAddress != "" && net.ParseIP(group.VirtualAddress) == nil {
 				return fmt.Errorf("vrrp group %s: invalid virtual-address %q", name, group.VirtualAddress)
+			}
+			if ms := group.AdvertisementIntervalMS; ms != 0 && !config.ValidVRRPInterval(ms) {
+				return fmt.Errorf("vrrp group %s: advertisement-interval-ms must be 10-40950 in steps of 10", name)
 			}
 			if group.Priority < 0 || group.Priority > 254 {
 				return fmt.Errorf("vrrp group %s: priority must be 1-254 when configured, got %d", name, group.Priority)

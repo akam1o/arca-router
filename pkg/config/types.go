@@ -329,11 +329,17 @@ type VRRPConfig struct {
 
 // VRRPGroup represents one VRRP group.
 type VRRPGroup struct {
-	Name           string `json:"name"`
-	Interface      string `json:"interface,omitempty"`
-	VirtualAddress string `json:"virtual-address,omitempty"`
-	Priority       int    `json:"priority,omitempty"`
-	Preempt        bool   `json:"preempt,omitempty"`
+	Name                    string `json:"name"`
+	Interface               string `json:"interface,omitempty"`
+	VirtualAddress          string `json:"virtual-address,omitempty"`
+	Priority                int    `json:"priority,omitempty"`
+	AdvertisementIntervalMS int    `json:"advertisement_interval_ms,omitempty"`
+	Preempt                 bool   `json:"preempt,omitempty"`
+}
+
+// ValidVRRPInterval checks the VRRPv3 12-bit centisecond field in CLI units.
+func ValidVRRPInterval(ms int) bool {
+	return ms >= 10 && ms <= 40950 && ms%10 == 0
 }
 
 // BGPConfig represents BGP protocol configuration

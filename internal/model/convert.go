@@ -175,10 +175,11 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 					continue
 				}
 				c.Protocols.VRRP.Groups[name] = &VRRPGroup{
-					Interface:      group.Interface,
-					VirtualAddress: group.VirtualAddress,
-					Priority:       group.Priority,
-					Preempt:        group.Preempt,
+					Interface:               group.Interface,
+					VirtualAddress:          group.VirtualAddress,
+					Priority:                group.Priority,
+					Preempt:                 group.Preempt,
+					AdvertisementIntervalMS: group.AdvertisementIntervalMS,
 				}
 			}
 		}
@@ -591,11 +592,12 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 					continue
 				}
 				old.Protocols.VRRP.Groups[name] = &config.VRRPGroup{
-					Name:           name,
-					Interface:      group.Interface,
-					VirtualAddress: group.VirtualAddress,
-					Priority:       group.Priority,
-					Preempt:        group.Preempt,
+					Name:                    name,
+					Interface:               group.Interface,
+					VirtualAddress:          group.VirtualAddress,
+					Priority:                group.Priority,
+					Preempt:                 group.Preempt,
+					AdvertisementIntervalMS: group.AdvertisementIntervalMS,
 				}
 			}
 		}

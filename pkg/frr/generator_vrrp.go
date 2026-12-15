@@ -5,6 +5,8 @@ import (
 	"net"
 	"sort"
 	"strings"
+
+	"github.com/akam1o/arca-router/pkg/config"
 )
 
 // GenerateVRRPConfig generates FRR VRRP interface configuration.
@@ -38,6 +40,9 @@ func GenerateVRRPConfig(cfg *VRRPConfig) (string, error) {
 			if group.Priority != 0 {
 				fmt.Fprintf(&b, " vrrp %d priority %d\n", group.ID, group.Priority)
 			}
+			if group.AdvertisementIntervalMS != 0 {
+				fmt.Fprintf(&b, " vrrp %d advertisement-interval %d\n", group.ID, group.AdvertisementIntervalMS)
+			}
 			if group.Preempt {
 				fmt.Fprintf(&b, " vrrp %d preempt\n", group.ID)
 			}
@@ -66,6 +71,9 @@ func validateVRRPConfig(cfg *VRRPConfig) error {
 		}
 		if group.VirtualAddress == "" || net.ParseIP(group.VirtualAddress) == nil {
 			return NewInvalidConfigError(fmt.Sprintf("VRRP group %d has invalid virtual address %q", group.ID, group.VirtualAddress))
+		}
+		if ms := group.AdvertisementIntervalMS; ms != 0 && !config.ValidVRRPInterval(ms) {
+			return NewInvalidConfigError(fmt.Sprintf("VRRP group %d advertisement interval must be 10-40950 ms in steps of 10", group.ID))
 		}
 		if group.Priority < 0 || group.Priority > 254 {
 			return NewInvalidConfigError(fmt.Sprintf("VRRP group %d priority must be 1-254 when configured, got %d", group.ID, group.Priority))

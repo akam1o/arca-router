@@ -237,11 +237,12 @@ type VRRPConfig struct {
 
 // VRRPGroup represents one VRRP virtual router in FRR format.
 type VRRPGroup struct {
-	ID             int
-	Interface      string
-	VirtualAddress string
-	Priority       int
-	Preempt        bool
+	ID                      int
+	Interface               string
+	VirtualAddress          string
+	Priority                int
+	AdvertisementIntervalMS int
+	Preempt                 bool
 }
 
 // VRFConfig represents FRR VRF/L3VPN route leaking configuration.

@@ -1801,7 +1801,7 @@ func replacementPrefixes(path []string) []string {
 		case "vrrp":
 			if len(path) >= 5 && path[2] == "group" {
 				switch path[4] {
-				case "interface", "virtual-address", "priority", "preempt":
+				case "interface", "virtual-address", "priority", "advertisement-interval-ms", "preempt":
 					return prefix(5)
 				}
 			}

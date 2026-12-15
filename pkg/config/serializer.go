@@ -578,6 +578,9 @@ func writeVRRP(b *strings.Builder, vrrp *VRRPConfig) {
 		if group.Priority != 0 {
 			writeLine(b, "set protocols vrrp group %s priority %d", groupName, group.Priority)
 		}
+		if group.AdvertisementIntervalMS != 0 {
+			writeLine(b, "set protocols vrrp group %s advertisement-interval-ms %d", groupName, group.AdvertisementIntervalMS)
+		}
 		if group.Preempt {
 			writeLine(b, "set protocols vrrp group %s preempt", groupName)
 		}
