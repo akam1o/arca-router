@@ -195,11 +195,16 @@ set protocols bgp group FEED neighbor 2001:db8:2::2 peer-as 65002
 
 def tables(family):
     af = "ip" if family == 4 else "ipv6"
+    # A full 100k IPv6 JSON dump can take more than the 12 s used for
+    # short lab commands in a nested guest. Keep its cost in verified_ms.
+    def dump(*args):
+        return sp.check_output(args, text=True, timeout=45).strip()
+
     return {
         "session": run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"),
-        "zebra": run("vtysh", "-d", "zebra", "-c", f"show {af} route bgp json"),
-        "linux": run("ip", "-j", f"-{family}", "route", "show", "proto", "186"),
-        "vpp": cli("show ip fib" if family == 4 else "show ip6 fib"),
+        "zebra": dump("vtysh", "-d", "zebra", "-c", f"show {af} route bgp json"),
+        "linux": dump("ip", "-j", f"-{family}", "route", "show", "proto", "186"),
+        "vpp": dump("vppctl", "-s", "/run/vpp/cli", "show ip fib" if family == 4 else "show ip6 fib"),
     }
 
 

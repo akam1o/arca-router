@@ -167,7 +167,9 @@ linux-cp { lcp-sync }
         # Same AF_PACKET topology, one vppctl connection instead of six.
         Path("links.cli").write_text("\n".join(commands) + "\n")
         output = cli("exec /run/lab/links.cli")
-        if output.split() != ["host-link1", "host-link2"]:
+        # VPP exec may send command output to the server log instead.
+        # Verify the two PCI-mapped links by their replayed addresses below.
+        if output and output.split() != ["host-link1", "host-link2"]:
             raise RuntimeError(f"unexpected VPP link setup response: {output!r}")
     else:
         for command in commands:
@@ -907,8 +909,12 @@ def restarts(root, token, node, daemon, frr, vpp, evidence, *, batch_links=False
         phases["exited"] = time.monotonic_ns()
         Path("/run/vpp/cli").unlink(missing_ok=True)
         vpp = start_vpp(phases=phases, batch_links=batch_links)
+        def addresses_restored():
+            addresses = cli("show interface address")
+            return all(f"10.42.{i}.1/24" in addresses for i in (1, 2))
+
         wait(
-            lambda: "10.42.2.1/24" in cli("show interface address"),
+            addresses_restored,
             "address replay",
             daemon,
             interval=0.01 if batch_links else 0.1,
