@@ -2,6 +2,7 @@
 """Replay independent route-watch and Netlink fault captures."""
 
 import argparse
+import gzip
 import hashlib
 import json
 from datetime import UTC, datetime
@@ -12,16 +13,87 @@ def stamp(value):
     return datetime.fromtimestamp(value, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def snapshot(directory, name):
-    lines = (directory / f"{name}.lcp").read_text().splitlines()
+def parse_metrics(text, name):
     metrics = {}
-    for line in (directory / f"{name}.metrics").read_text().splitlines():
+    for line in text.splitlines():
         if line.startswith(("arca_router_vpp_netlink_", "arca_router_route_watch_")):
             key, value = line.split()
             if key in metrics:
                 raise ValueError(f"{name}: duplicate metric {key}")
             metrics[key] = int(value)
-    return lines, metrics
+    return metrics
+
+
+def snapshot(directory, name):
+    lines = (directory / f"{name}.lcp").read_text().splitlines()
+    return lines, parse_metrics((directory / f"{name}.metrics").read_text(), name)
+
+
+def check_watch_cycles(records, event, cycles):
+    """Prove the monitor continued sampling after the route fault cleared."""
+    count = 0
+    ages = {"watch": 0, "netlink": 0}
+    previous = {}
+
+    def fresh(metrics, now, key, kind, limit):
+        checked = metrics[key]
+        age = now - checked
+        if (
+            checked < previous.get(key, event["recovered"] - limit)
+            or not 0 <= age <= limit
+        ):
+            raise ValueError(f"cycle {count}: stale or reordered {key}")
+        previous[key] = checked
+        ages[kind] = max(ages[kind], age)
+
+    for record in records:
+        if record.get("netconf_marker") is None:
+            continue
+        if record["netconf_marker"] != f"cycle-{count}":
+            raise ValueError("missing or reordered watch cycle")
+        count += 1
+        metrics = parse_metrics(record["metrics"], f"cycle {count}")
+        now = int(record["unix"])
+
+        netlink = "arca_router_vpp_netlink_"
+        fresh(metrics, now, netlink + "last_sample_timestamp_seconds", "netlink", 4)
+        for key in (
+            "available",
+            "observed_drops_total",
+            "replacements_total",
+            "socket_drops",
+        ):
+            if metrics[netlink + key] != int(key == "available"):
+                raise ValueError(f"cycle {count}: unexpected Netlink {key}")
+        prefix = "arca_router_route_watch_"
+        for address in ("10.42.2.99", "10.42.2.2"):
+            label = f'destination="{address}"'
+            fresh(
+                metrics,
+                now,
+                f"{prefix}checked_timestamp_seconds{{{label}}}",
+                "watch",
+                10,
+            )
+            for state in ("ok", "pending", "mismatch", "unavailable"):
+                if metrics[f'{prefix}state{{{label},state="{state}"}}'] != int(
+                    state == "ok"
+                ):
+                    raise ValueError(
+                        f"cycle {count}: unexpected route state for {address}"
+                    )
+            for key, field in (
+                ("last_mismatch", "mismatch"),
+                ("last_recovery", "recovered"),
+            ):
+                expected = event[field] if address == "10.42.2.99" else 0
+                if metrics[f"{prefix}{key}_timestamp_seconds{{{label}}}"] != expected:
+                    raise ValueError(
+                        f"cycle {count}: changed incident history for {address}"
+                    )
+    if not count or count != cycles:
+        raise ValueError("incomplete route watch cycle evidence")
+    return {"cycles": count, "max_age_seconds": ages}
 
 
 def check_watch(directory, event):
@@ -158,6 +230,12 @@ def replay(log, directory, package):
             )
     if len(result) == 1:
         raise ValueError("no diagnostic fault selected")
+    if "route_watch" in result and any(line.startswith('{"cycle":') for line in lines):
+        cycles = sum(line.startswith('{"cycle":') for line in lines)
+        with gzip.open(directory / "metrics.jsonl.gz", "rt") as stream:
+            result["monitoring"] = check_watch_cycles(
+                map(json.loads, stream), result["route_watch"], cycles
+            )
     return result
 
 

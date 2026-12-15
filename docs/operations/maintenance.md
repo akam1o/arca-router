@@ -567,6 +567,15 @@ Save the two console logs separately. Replay compares both package
 binaries, CLI and Prometheus incident times, and the fault evidence.
 The watch check requires a second, unaffected neighbor in the capture.
 
+For a management soak after recovery, combine `--check-route-watch`
+with `--seconds 5400` in a fresh run without restarts or upgrades.
+Run both `churn-report.py` and `route-monitor-report.py` against the
+same log and evidence. The latter verifies each cycle's Prometheus
+sample: both watches must stay `ok`, the incident times must persist,
+and no socket changes or drops may occur. `monitoring.max_age_seconds`
+reports the oldest observed samples (limits: 10 s for routes, 4 s for
+Netlink). This tests freshness at scrape time, not between scrapes.
+
 ```bash
 sudo python3 scripts/route-monitor-report.py "$lab/watch-01.log" \
   --evidence-dir "$lab/watch-01" --package-dir "$lab/dev"

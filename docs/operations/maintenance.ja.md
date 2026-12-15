@@ -306,6 +306,8 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 
 各試行のコンソールを別々に保存します。再検証ではパッケージ内の両バイナリ、CLI・Prometheus の障害時刻と試験記録を照合します。経路不一致試験には、影響を受けなかった隣接宛先の監視記録も必要です。
 
+復旧後の管理操作を連続試験するには、新規試行で `--check-route-watch` と `--seconds 5400` を併用し、更新や再起動は組み合わせません。同じログと証跡に対して `churn-report.py` と `route-monitor-report.py` を実行します。後者は各サイクルの Prometheus 記録で、両宛先の `ok`、障害・復旧時刻の維持、ソケット交換・欠損がないことを確認します。`monitoring.max_age_seconds` は収集時点での観測値の最大経過秒数です（経路 10 秒、Netlink 4 秒が上限）。収集の合間の状態までは保証しません。
+
 ```bash
 sudo python3 scripts/route-monitor-report.py "$lab/watch-01.log" \
   --evidence-dir "$lab/watch-01" --package-dir "$lab/dev"
