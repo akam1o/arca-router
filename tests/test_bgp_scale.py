@@ -38,6 +38,16 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_dual_stack_updates_cross_16_bit_boundary(self):
+        for family, final in ((4, "198.19.134.160"), (6, "2001:db8:100::1:86a0")):
+            last = lab["destination"](family, 99_999)
+            self.assertEqual(str(last), final)
+            for old, new in ((65_534, 100_000), (100_000, 65_534)):
+                messages = list(lab["updates"](family, old, new))
+                self.assertTrue(all(len(msg) + 19 <= 4096 for msg in messages))
+                tail = last.packed + (b"\0\0" if family == 4 and new < old else b"")
+                self.assertEqual(sum(msg.endswith(tail) for msg in messages), 1)
+
     def test_unresolved_next_hop_preserves_failed_table_without_passing_replay(self):
         data = snapshot(4)
         data["vpp"] = data["vpp"].replace("ipv4 via", "unresolved")

@@ -21,6 +21,7 @@ from pathlib import Path
 
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 run, cli = lab["run"], lab["cli"]
+MAX_PREFIXES = 100_000  # IPv4 destinations stay inside 198.18.0.0/15.
 
 
 def edge(family, index):
@@ -328,7 +329,7 @@ def report(evidence, root, *, require_sessions=False):
         or any(type(count) is not int for count in counts)
         or counts[-1] != 0
         or counts[:-1] != sorted(set(counts[:-1]))
-        or not 2 <= counts[0] <= counts[-2] <= 50000
+        or not 2 <= counts[0] <= counts[-2] <= MAX_PREFIXES
     ):
         raise ValueError("invalid levels or missing withdrawal")
     last = 0
@@ -425,10 +426,10 @@ def main():
     )
     args = parser.parse_args()
     if (
-        not 2 <= min(args.levels) <= max(args.levels) <= 50000
+        not 2 <= min(args.levels) <= max(args.levels) <= MAX_PREFIXES
         or sorted(set(args.levels)) != args.levels
     ):
-        parser.error("levels must increase from 2 to at most 50000")
+        parser.error(f"levels must increase from 2 to at most {MAX_PREFIXES}")
     root, evidence = args.package.resolve(), args.evidence_dir.resolve()
     if args.replay:
         print(
