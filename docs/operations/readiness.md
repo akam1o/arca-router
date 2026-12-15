@@ -366,6 +366,20 @@ abrupt exits. The second abrupt exit took 558 ms from CLI detection to
 observing the restored addresses. All six failed the 500 ms criterion.
 These are lab-specific startup settings, not the packaged defaults.
 
+With the standard lab plugin set on the same Debian 12 `fbdddd3` build,
+the gaps were 788 / 784 / 724 ms for graceful restarts and 744 / 812 /
+716 ms for abrupt exits. None met 500 ms. The fastest observed address
+recovery (639 ms from stop) was already outside the forwarding budget.
+
+## Debian 12: VRRP confirmation on `fbdddd3`
+
+With 60-second holds at 100 / 200 ms advertisement intervals, forwarding
+resumed in 399 / 798 ms, healthy master status appeared in 1,009 / 1,008 ms,
+and 7 / 15 UDP packets were missing. With 200 ms advertisements and two
+600-second holds, forwarding resumed in 703 ms and status recovered in
+1,510 ms. The long run received 24,045 packets and missed 14 at takeover.
+All three passed the forwarding criterion and finished at revision 14.
+
 ## Debian 13 VRRP baseline before the faster status refresh
 
 On `ffa3b8a`, 100 ms advertisements and 60-second observation windows
