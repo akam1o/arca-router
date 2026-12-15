@@ -22,6 +22,7 @@ build `1.0.0~dev-1~debian12`, SHA256
 | VPP restart | Ready in 992 ms, 39 missing replies, maximum gap 964.03 ms. |
 | VRRP master failure and rejoin | First UDP packet via the survivor after 3,124 ms; HA status recovered after 3,519 ms. 24,006 packets received, 62 missing at takeover only. |
 | Three-member etcd partition | 225 / 220 replies across both directions, HTTP 504 without quorum, version 2 on rejoin and 3 after the next commit. |
+| eBGP, forced 8 MiB socket, 20,000 routes per family | Both sessions stayed Established at every checkpoint. Last add / withdrawal verified in 3,451 / 1,672 ms. 348/348 replies per family; VPP / routerd / zebra / bgpd RSS 484420 / 103504 / 37180 / 45000 KiB at 20k. |
 
 The VRRP run used a single etcd member and one-way UDP. The survivor
 remained master during both 600-second windows. Replay checked 121 status
