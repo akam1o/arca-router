@@ -272,6 +272,27 @@ traces had 1,500/1,500 responses and unchanged VPP invocation IDs.
 The maximum gaps were 28.14 ms during upgrade in the 50k guest and
 36.40 ms during rollback in the 100k guest.
 
+## Debian 12: packaged 16 MiB with bounded snapshot encoding (`fbdddd3`)
+
+Three fresh guests passed upgrade from v1.0.0, online SQLite backup,
+rollback, static 10k changes and BGP replay. The DEB SHA256 was
+`b4203bb2d6916f59f001b03c2eea9719351ae8845c71688b5bdeb1fb8135c2fc`.
+Each upgrade trace had 1,500/1,500 replies and an unchanged VPP invocation.
+All three longest upgrade-window gaps occurred during upgrade.
+
+| Profile per family | Upgrade gap (ms) | Static add / withdraw (ms) | BGP final increase / withdrawal (ms) | BGP maximum gap IPv4 / IPv6 (ms) |
+| --- | --- | --- | --- | --- |
+| 50,000 | 45.62 | 22,120 / 8,425 | 16,981.128 / 4,743.952 | 301.621 / 301.619 |
+| 100,000 | 57.36 | 23,349 / 9,111 | 41,292.020 / 9,819.413 | 446.620 / 446.690 |
+| 10,000–25,000, three cycles | 64.49 | 21,570 / 8,529 | 10,653.634 / 3,087.065 | 393.773 / 358.665 |
+
+Both scale runs returned every probe: 2,199 per family at 50k and
+8,069 IPv4 / 8,067 IPv6 at 100k. The repeated changes returned
+1,533/1,534 and 1,532/1,533 respectively, with one outstanding request
+per family at stop. No session resets, Netlink drops or socket changes
+were observed. This is one passing 100k run with the revised collector;
+it does not establish the cause of the earlier failures.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
