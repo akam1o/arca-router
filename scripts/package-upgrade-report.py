@@ -18,6 +18,7 @@ def report(
     *,
     require_scale=False,
     require_bgp=None,
+    require_flap=False,
 ):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
@@ -180,7 +181,7 @@ def report(
         line for line in lines if line.startswith("PASS packaged default ")
     ]
     bgp_records = [line for line in lines if line.startswith("PASS packaged BGP ")]
-    if len(bgp_records) > 1 or (require_bgp and not bgp_records):
+    if len(bgp_records) > 1 or ((require_bgp or require_flap) and not bgp_records):
         raise ValueError("expected exactly one packaged BGP result")
     bgp = None
     if len(scale_records) > 1 or ((require_scale or bgp_records) and not scale_records):
@@ -203,9 +204,10 @@ def report(
                 )
                 scale = {"add": int(times[1]), "withdraw": int(times[2])}
                 if bgp_records:
-                    bgp = int(
-                        expect(r"PASS packaged BGP (10000|20000|25000|50000|100000) per family")[1]
-                    )
+                    match = expect(r"PASS packaged BGP (10000|20000|25000|50000|100000) per family( cycles=3)?")
+                    bgp = int(match[1])
+                    if bool(match[2]) != require_flap or (require_flap and bgp != 25000):
+                        raise ValueError("unexpected packaged BGP flap profile")
                     if require_bgp and bgp != require_bgp:
                         raise ValueError("unexpected packaged BGP scale")
     expect("PASS package upgrade and rollback")
@@ -219,6 +221,7 @@ def report(
         "packaged_diagnostics": diagnostics,
         "default_10k_ms": scale,
         "default_bgp_per_family": bgp,
+        **({"flap_cycles": 3} if require_flap else {}),
         "received": count,
         "max_reply_gap_ms": gap,
     }
@@ -255,8 +258,11 @@ def replay_scale(result, directory, package):
             if env[key] != bgp_env[key]:
                 raise ValueError(f"BGP and static environments differ: {key}")
         bgp = runpy.run_path(str(Path(__file__).with_name("bgp-scale-lab.py")))
-        data = bgp["report"](directory / "bgp", package, require_sessions=True)
+        cycles = result.get("flap_cycles", 0)
+        data = bgp["report"](directory / "bgp", package, require_sessions=True, flap_cycles=cycles)
         levels = [100, 1000, *range(10000, maximum + 1, 5000), 0]
+        if cycles:
+            levels = [100, 1000] + [10000, 25000] * 4 + [0]
         if (
             data["buffer_mode"] != "default"
             or data["netlink"]["effective_bytes"] != size
@@ -280,6 +286,7 @@ if __name__ == "__main__":
     )
     parser.add_argument("--require-netlink", action="store_true")
     parser.add_argument("--require-diagnostics", action="store_true")
+    parser.add_argument("--require-flap", action="store_true", help="require three 10k/25k BGP cycles")
     parser.add_argument(
         "--require-bgp",
         type=int,
@@ -311,6 +318,7 @@ if __name__ == "__main__":
             args.require_diagnostics,
             require_scale=args.require_scale or bool(args.scale_dir),
             require_bgp=args.require_bgp,
+            require_flap=args.require_flap,
         )
         if args.scale_dir:
             result["replay"] = replay_scale(result, args.scale_dir, args.package_dir)

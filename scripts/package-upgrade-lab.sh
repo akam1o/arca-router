@@ -367,21 +367,29 @@ PY
                 for ((level=10000; level<=maximum; level+=5000)); do
                     levels+=("$level")
                 done
+                cycles=0
+                if [[ -f /mnt/packages/bgp-flap ]]; then
+                    [[ $maximum == 25000 && $(cat /mnt/packages/bgp-flap) == 3 ]]
+                    cycles=3
+                    levels=(100 1000 10000 25000)
+                fi
                 unshare -nm --propagation private -pf --kill-child --mount-proc \
                     python3 -u /mnt/packages/bgp-scale-lab.py / --levels "${levels[@]}" \
-                    --evidence-dir "$PWD/bgp" >bgp.log 2>&1 ||
+                    --flap-cycles "$cycles" --evidence-dir "$PWD/bgp" >bgp.log 2>&1 ||
                     { tail -12 bgp.log; exit 1; }
                 python3 /mnt/packages/bgp-scale-lab.py / --replay --require-sessions \
-                    --evidence-dir bgp >bgp.json
-                python3 - "${levels[@]}" <<'PY'
+                    --flap-cycles "$cycles" --evidence-dir bgp >bgp.json
+                python3 - "$cycles" "${levels[@]}" <<'PY'
 import json
 import sys
 from pathlib import Path
 
 report = json.loads(Path("bgp.json").read_text())
 assert report["buffer_mode"] == "default" and report["netlink"]["effective_bytes"] == 8388608
-assert [s["per_family"] for s in report["stages"]] == [*map(int, sys.argv[1:]), 0]
-print("PASS packaged BGP", sys.argv[-1], "per family")
+cycles = int(sys.argv[1])
+levels = list(map(int, sys.argv[2:]))
+assert [s["per_family"] for s in report["stages"]] == levels + levels[-2:] * cycles + [0]
+print("PASS packaged BGP", sys.argv[-1], "per family" + (f" cycles={cycles}" if cycles else ""))
 PY
             fi
         )

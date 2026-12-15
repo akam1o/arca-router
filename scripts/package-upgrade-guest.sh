@@ -17,6 +17,11 @@ cmdline='console=ttyS0 root=/dev/vda1 rw panic=5'
 disk=6G
 memory=2304
 evidence=()
+if [[ -n ${LAB_BGP_FLAP:-} ]]; then
+    [[ $LAB_BGP_FLAP == 3 && ${LAB_BGP_MAX:-} == 25000 ]] ||
+        { echo 'LAB_BGP_FLAP=3 requires LAB_BGP_MAX=25000' >&2; exit 2; }
+    echo 3 >"$work/seed/bgp-flap"
+fi
 case ${LAB_BGP_MAX:-} in
     '') ;;
     10000|20000|25000|50000|100000)
@@ -51,6 +56,7 @@ cd "$work/seed"
 echo 'instance-id: arca-package' >meta-data
 sha256sum -- *.deb *.py upgrade-order >checksums
 if [[ -f bgp-max ]]; then sha256sum bgp-max >>checksums; fi
+if [[ -f bgp-flap ]]; then sha256sum bgp-flap >>checksums; fi
 genisoimage -quiet -output ../seed.iso -volid cidata -joliet -rock .
 cd ..
 qemu-img create -f qcow2 -F qcow2 -b "$base" test.qcow2 "$disk"
@@ -74,5 +80,8 @@ if [[ -n ${LAB_SCALE_DIR:-} ]]; then
     grep -q '^PASS packaged default 10000 routes' serial.log
     if [[ -n ${LAB_BGP_MAX:-} ]]; then
         grep -q "^PASS packaged BGP $LAB_BGP_MAX per family" serial.log
+        if [[ -n ${LAB_BGP_FLAP:-} ]]; then
+            grep -q '^PASS packaged BGP 25000 per family cycles=3' serial.log
+        fi
     fi
 fi
