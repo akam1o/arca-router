@@ -35,14 +35,14 @@ def run(*args, **kw):
     return sp.check_output(args, text=True, timeout=12, **kw).strip()
 
 
-def wait(check, what, proc=None):
+def wait(check, what, proc=None, *, interval=0.1):
     end = time.monotonic() + 20
     while not check():
         if proc and proc.poll() is not None:
             raise RuntimeError(f"{what} exited: {proc.returncode}")
         if time.monotonic() >= end:
             raise TimeoutError(what)
-        time.sleep(0.1)
+        time.sleep(interval)
 
 
 def isolate(lock_name="arca-core-lab.lock"):
@@ -135,7 +135,10 @@ def fabric(count=2):
     return nodes
 
 
-def start_vpp(node_id=1, *, nl_rx_bytes=None, nl_batch_size=None, nl_delay_ms=None, phases=None):
+def start_vpp(
+    node_id=1, *, nl_rx_bytes=None, nl_batch_size=None, nl_delay_ms=None,
+    phases=None, batch_links=False,
+):
     Path(
         "vpp.conf"
     ).write_text("""unix { nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }
@@ -150,15 +153,25 @@ linux-cp { lcp-sync }
         with Path("vpp.conf").open("a") as conf:
             conf.write(netlink_config(nl_rx_bytes, nl_batch_size, nl_delay_ms) + "\n")
     proc = sp.Popen(["vpp", "-c", "/run/lab/vpp.conf"], stdout=sys.stderr)
-    wait(Path("/run/vpp/cli").exists, "VPP", proc)
+    wait(Path("/run/vpp/cli").exists, "VPP", proc, interval=0.01 if batch_links else 0.1)
     if phases is not None:
         phases["cli_seen"] = time.monotonic_ns()
+    commands = []
     for i in (1, 2):
-        cli(
-            f"create host-interface name link{i} hw-addr 02:00:00:00:{node_id:02x}:0{i}"
-        )
-        cli(f"set interface tag host-link{i} pci=0000:0{i}:00.0")
-        cli(f"set interface mtu packet 1500 host-link{i}")
+        commands.extend([
+            f"create host-interface name link{i} hw-addr 02:00:00:00:{node_id:02x}:0{i}",
+            f"set interface tag host-link{i} pci=0000:0{i}:00.0",
+            f"set interface mtu packet 1500 host-link{i}",
+        ])
+    if batch_links:
+        # Same AF_PACKET topology, one vppctl connection instead of six.
+        Path("links.cli").write_text("\n".join(commands) + "\n")
+        output = cli("exec /run/lab/links.cli")
+        if output.split() != ["host-link1", "host-link2"]:
+            raise RuntimeError(f"unexpected VPP link setup response: {output!r}")
+    else:
+        for command in commands:
+            cli(command)
     if phases is not None:
         phases["links_ready"] = time.monotonic_ns()
     return proc
@@ -670,6 +683,8 @@ def interruption_summary(name, output, timing):
         raise ValueError(f"{name}: invalid or late readiness")
     extra = {}
     if name == "vpp":
+        if timing.get("batch_links"):
+            extra["batch_links"] = True
         if gap > 5_000_000:
             raise ValueError("VPP reply gap exceeded five seconds")
         if "vpp_phases_ns" in timing:
@@ -701,7 +716,7 @@ def interruption_summary(name, output, timing):
 
 
 @contextmanager
-def interruption(node, name, evidence, *, vpp_phases=None):
+def interruption(node, name, evidence, *, vpp_phases=None, batch_links=False):
     path = (evidence or Path(".")) / f"{name}.ping"
     with path.open("w") as log:
         ping = sp.Popen(
@@ -733,6 +748,7 @@ def interruption(node, name, evidence, *, vpp_phases=None):
             timing["ready_ns"] = time.monotonic_ns()
             if vpp_phases is not None:
                 timing["vpp_phases_ns"] = vpp_phases
+                timing["batch_links"] = batch_links
             previous = path.read_text().count("bytes from")
             timing["at_ready"] = previous
             wait(
@@ -853,7 +869,7 @@ def pending_candidate(evidence=None):
     )
 
 
-def restarts(root, token, node, daemon, frr, vpp, evidence):
+def restarts(root, token, node, daemon, frr, vpp, evidence, *, batch_links=False):
     commit(token, "survive-restart")
     with pending_candidate(evidence), interruption(node, "routerd", evidence):
         daemon.kill()
@@ -885,16 +901,17 @@ def restarts(root, token, node, daemon, frr, vpp, evidence):
         )
     exercise(root, token)
     phases = {}
-    with interruption(node, "vpp", evidence, vpp_phases=phases):
+    with interruption(node, "vpp", evidence, vpp_phases=phases, batch_links=batch_links):
         vpp.terminate()
         vpp.wait(timeout=8)
         phases["exited"] = time.monotonic_ns()
         Path("/run/vpp/cli").unlink(missing_ok=True)
-        vpp = start_vpp(phases=phases)
+        vpp = start_vpp(phases=phases, batch_links=batch_links)
         wait(
             lambda: "10.42.2.1/24" in cli("show interface address"),
             "address replay",
             daemon,
+            interval=0.01 if batch_links else 0.1,
         )
     exercise(root, token)
     assert all(proc.poll() is None for proc in [daemon, vpp, *frr])
@@ -1591,6 +1608,10 @@ def main():
     parser.add_argument("--seconds", type=int, default=0)
     parser.add_argument("--upgrade", type=Path)
     parser.add_argument("--restarts", action="store_true")
+    parser.add_argument(
+        "--batch-restart-links", action="store_true",
+        help="compare single-exec AF_PACKET setup and 10 ms polling on VPP restart",
+    )
     parser.add_argument("--throughput", action="store_true")
     parser.add_argument("--routes", type=int, default=0)
     parser.add_argument(
@@ -1654,6 +1675,8 @@ def main():
         parser.error("--check-route-monitor requires --sample-netlink")
     if args.check_route_watch and not args.evidence_dir:
         parser.error("--check-route-watch requires --evidence-dir")
+    if args.batch_restart_links and not args.restarts:
+        parser.error("--batch-restart-links requires --restarts")
     if args.check_route_watch and args.seconds and (args.restarts or args.upgrade):
         parser.error("a watch soak requires the same daemon throughout")
     if args.check_netlink_loss and (
@@ -1768,7 +1791,8 @@ def main():
                 assert commit(token, "restored")
         if args.restarts:
             daemon, frr, vpp = restarts(
-                root, token, nodes[0], daemon, frr, vpp, evidence
+                root, token, nodes[0], daemon, frr, vpp, evidence,
+                batch_links=args.batch_restart_links,
             )
         if args.seconds:
             churn(root, token, daemon, nodes[0], args.seconds)
