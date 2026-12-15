@@ -111,6 +111,23 @@ forwarding interruption for a separate VPP restart. For rollback, follow
 the [SQLite restore procedure](maintenance.md) with the old package and
 its matching snapshot.
 
+### Debian 13 comparison on `43c882a`
+
+The Debian 13 DEB had SHA256
+`3dd13a4075c6f0714378fa16b6bacc0acd07045d700e142dd5612a7fb16b0a86`.
+Offline replay confirmed 1,864 injected Netlink drops and a replacement
+four seconds later. Routerd / FRR / VPP were ready in 438 / 206 / 1,294 ms
+with 0 / 0 / 55 missing replies. During the three-member partition,
+307/307 outbound and 302/302 return probes succeeded. Losing quorum
+returned HTTP 504; the final revision was 14.
+
+With the socket forced to 8 MiB, eBGP reached 20k per family. The last
+add / full withdrawal took 3,481 / 1,578 ms including verification.
+IPv4 received 342/343 (one outstanding at stop), IPv6 342/342.
+VPP / routerd / zebra / bgpd RSS at 20k was 485348 / 100700 / 44584 /
+49172 KiB. AF_PACKET `Network is down` messages followed the last
+measurements during teardown.
+
 ## Debian 13: 90-minute management regression on `77058cc`
 
 All 1,080 cycles matched versions 2–1,081 across management APIs,
