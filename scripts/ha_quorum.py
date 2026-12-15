@@ -152,7 +152,10 @@ def ping_trace(path, target):
         raise ValueError(f"missing or reordered traffic: {path.name}")
     gaps = [b - a for a, b in pairwise(stamps)]
     if min(gaps) <= 0 or max(gaps) > 1:
-        raise ValueError(f"invalid reply timing: {path.name}")
+        raise ValueError(
+            f"invalid reply timing: {path.name}, min={min(gaps)*1000:.3f} ms, "
+            f"max={max(gaps)*1000:.3f} ms ending at seq={seq[gaps.index(max(gaps))+1]}"
+        )
     return {
         "transmitted": int(summary[0][0]),
         "received": len(seq),

@@ -193,19 +193,40 @@ set protocols bgp group FEED neighbor 2001:db8:2::2 peer-as 65002
     return procs
 
 
-def tables(family):
+def tables(family, count, *, complete=False):
     af = "ip" if family == 4 else "ipv6"
     # A full 100k IPv6 JSON dump can take more than the 12 s used for
     # short lab commands in a nested guest. Keep its cost in verified_ms.
-    def dump(*args):
-        return sp.check_output(args, text=True, timeout=45).strip()
+    def dump(name, *args):
+        started = time.time()
+        try:
+            return sp.check_output(args, text=True, timeout=45).strip()
+        finally:
+            print(json.dumps({
+                "dump": name, "family": family, "target": count,
+                "started": started, "ended": time.time(),
+            }))
 
-    return {
+    data = {
         "session": run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"),
-        "zebra": dump("vtysh", "-d", "zebra", "-c", f"show {af} route bgp json"),
-        "linux": dump("ip", "-j", f"-{family}", "route", "show", "proto", "186"),
-        "vpp": dump("vppctl", "-s", "/run/vpp/cli", "show ip fib" if family == 4 else "show ip6 fib"),
+        "zebra": dump("zebra", "vtysh", "-d", "zebra", "-c", f"show {af} route bgp json"),
     }
+    # Avoid running a full FIB dump on the forwarding thread when the
+    # upstream table already proves that this sample cannot pass.
+    rib = json.loads(data["zebra"])
+    if not complete and (
+        len(rib) != count or any(
+            not any(route.get("installed") for route in routes) for routes in rib.values()
+        )
+    ):
+        return data
+    del rib
+    data["linux"] = dump("linux", "ip", "-j", f"-{family}", "route", "show", "proto", "186")
+    data["vpp"] = dump(
+        "vpp", "vppctl", "-s", "/run/vpp/cli",
+        "show ip fib" if family == 4 else "show ip6 fib",
+    )
+    return data
 
 
 def verify(data, family, count, *, uninterrupted=False):
@@ -298,7 +319,7 @@ def stage(count, peers, procs, evidence):
     snapshots = {}
     for family in (4, 6):
         while True:
-            data = tables(family)
+            data = tables(family, count)
             try:
                 verify(data, family, count)
                 break
@@ -307,6 +328,11 @@ def stage(count, peers, procs, evidence):
                     # Retain the specific unresolved paths, not just the
                     # first few console lines of a large FIB.
                     snapshots[family] = data
+                    if "vpp" not in data:
+                        # Preserve the failed observation and separately capture
+                        # downstream state for diagnosis; never pass on this retry.
+                        save_tables(evidence / f"pending-{count}-v{family}.json.gz", data)
+                        snapshots[family] = tables(family, count, complete=True)
                     for af, snapshot in snapshots.items():
                         save_tables(
                             evidence / f"failed-{count}-v{af}.json.gz", snapshot

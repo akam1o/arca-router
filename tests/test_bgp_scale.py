@@ -97,7 +97,7 @@ class BGPScale(unittest.TestCase):
         clock.time.side_effect = [100, 146]
         with (
             tempfile.TemporaryDirectory() as tmp,
-            patch.dict(stage.__globals__, time=clock, tables=lambda family: data),
+            patch.dict(stage.__globals__, time=clock, tables=lambda family, count: data),
         ):
             directory = Path(tmp)
             with self.assertRaisesRegex(ValueError, "bad VPP path"):
