@@ -16,24 +16,32 @@ sha256sum -c checksums
 # The package otherwise reserves up to 2 GiB in hugepages during install.
 # This small guest uses 4 KiB buffers and only starts VPP after configuration.
 systemctl mask --runtime vpp.service
-old=$(dpkg-deb -f ./arca-router_0.20.0-*.deb Version)
-new=$(dpkg-deb -f ./arca-router_1.*.deb Version)
+mapfile -t order <upgrade-order
+[[ ${#order[@]} == 2 ]]
+for name in "${order[@]}"; do
+    [[ $name == arca-router_*.deb && $name != */* ]]
+    [[ $(dpkg-deb -f "./$name" Package) == arca-router ]]
+done
+old_deb="./${order[0]}"
+new_deb="./${order[1]}"
+old=$(dpkg-deb -f "$old_deb" Version)
+new=$(dpkg-deb -f "$new_deb" Version)
 dpkg --compare-versions "$new" gt "$old"
 export VPP_INSTALL_SKIP_SYSCTL=1
 installed() { dpkg-query -W -f='${Version}' arca-router; }
-upgrade=(dpkg -i ./arca-router_1.*.deb)
-rollback=(dpkg -i ./arca-router_0.20.0-*.deb)
+upgrade=(dpkg -i "$new_deb")
+rollback=(dpkg -i "$old_deb")
 count=1500
 if [[ -e offline ]]; then
     packages=()
     for file in ./*.deb; do
-        [[ $file == ./arca-router_1.* ]] || packages+=("$file")
+        [[ $file == "$new_deb" ]] || packages+=("$file")
     done
     apt-get -y --no-install-recommends install "${packages[@]}"
 else
     apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
     apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
-        ./arca-router_0.20.0-*.deb iputils-ping
+        "$old_deb" iputils-ping
     if [[ -f readiness-lab.py ]]; then
         apt-get -y --no-install-recommends install ethtool openssh-client
     fi

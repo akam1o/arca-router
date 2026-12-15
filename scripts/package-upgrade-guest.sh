@@ -11,6 +11,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/seed"
 cp -- "$@" "$work/seed/"
+printf '%s\n' "${1##*/}" "${2##*/}" >"$work/seed/upgrade-order"
 network=(-netdev 'user,id=mgmt' -device 'virtio-net-pci,netdev=mgmt,romfile=')
 cmdline='console=ttyS0 root=/dev/vda1 rw panic=5'
 disk=6G
@@ -48,7 +49,7 @@ if [[ -n ${LAB_SCALE_DIR:-} ]]; then
 fi
 cd "$work/seed"
 echo 'instance-id: arca-package' >meta-data
-sha256sum -- *.deb *.py >checksums
+sha256sum -- *.deb *.py upgrade-order >checksums
 if [[ -f bgp-max ]]; then sha256sum bgp-max >>checksums; fi
 genisoimage -quiet -output ../seed.iso -volid cidata -joliet -rock .
 cd ..
