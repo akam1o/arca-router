@@ -27,6 +27,32 @@ at 100,000, in KiB, ordered VPP / routerd / zebra / bgpd.
 The failed run reconverged, but the replacement socket had only 425,984
 bytes. One successful retry at 16 MiB does not establish a safe minimum.
 
+### Packaged defaults on `a3cdf49`
+
+Both initial disposable guest runs at 8 MiB failed. On Debian 12 the IPv6
+output queue reached 356 at 95,000 prefixes per family and the session
+dropped on the next increase. Debian 13 reached 384 queued messages at
+100,000 and the connection reset on withdrawal. The test speaker did not
+read FRR advertisements after establishment. `262ffc1` adds receive
+handling. These failures do not establish a router capacity limit.
+
+## Post-release VPP restart trials
+
+`a3cdf49` checks the VPP process ID on API socket replacement without
+waiting for the regular three-second reconciliation. Six isolated runs
+per OS had no missing replies between successful probes when restarting
+routerd or FRR. VPP results:
+
+| OS | Maximum gap per trial (ms, rounded) | Missing replies |
+| --- | --- | --- |
+| Debian 12 | 744 / 688 / 684 / 852 / 720 / 680 | 30 / 28 / 28 / 35 / 29 / 27 |
+| Debian 13 | 764 / 664 / 712 / 760 / 744 / 716 | 31 / 27 / 29 / 31 / 30 / 29 |
+
+All missed the 500 ms target. The last three runs per OS measured
+214–264 ms to observe shutdown, 201–301 ms from launch to CLI socket
+detection, 172–206 ms to recreate the lab ports and 102–107 ms until
+address restoration was observed. These measurements include polling time.
+
 ## VRRPv3 with a 200 ms advertisement interval
 
 Candidate `ebaa326` used the same 200 ms setting on both routers.
