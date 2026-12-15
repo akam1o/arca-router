@@ -236,6 +236,21 @@ measured 780 / 760 / 760 ms. All six failed the 500 ms check. Even
 after SIGKILL, observed process exit took 214 ms, followed by 214–266 ms
 to detect the CLI and 228–244 ms to observe the restored ports and addresses.
 
+With the same fixture on Debian 13 `ffa3b8a`, the maximum gaps were
+788 / 788 / 744 ms for graceful restarts and 760 / 716 / 816 ms for
+abrupt exits. All six exceeded 500 ms. Routerd and FRR restarts had no
+missing replies between successful probes.
+
+## Debian 13 VRRP baseline before the faster status refresh
+
+On `ffa3b8a`, 100 ms advertisements and 60-second observation windows
+yielded forwarding recovery in 391 / 343 / 343 ms, with 7 / 6 / 6 missing
+UDP packets. Healthy master status took 3,530 / 3,524 / 3,028 ms.
+With 200 ms advertisements and 600 seconds each during outage and after
+rejoin, forwarding resumed in 652 ms and status recovered in 3,529 ms.
+The long run received 24,101 packets and missed 12 at takeover only.
+All four runs ended at configuration version 3, revision 14.
+
 ## VRRPv3 with a 200 ms advertisement interval
 
 Candidate `ebaa326` used the same 200 ms setting on both routers.
