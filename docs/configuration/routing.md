@@ -76,3 +76,11 @@ set protocols vrrp group 10 preempt
 ```
 
 Use priority 100 on R2. Check `arca show vrrp` for one master and one backup. If both become master, check multicast connectivity and whether VPP’s own VRRP plugin is disabled.
+
+To test faster failover, set `set protocols vrrp group 10 advertisement-interval-ms 200` on both peers. VRRPv3 uses centiseconds, so specify 10–40950 ms in multiples of 10. Omitting the setting leaves FRR's default unchanged (normally 1000 ms). Verify the running interval on both peers with `vtysh -c 'show vrrp'`. Shorter intervals make scheduling delays and lost advertisements more likely to trigger an unnecessary takeover. Test under load before deployment. The advertisement interval is not the time to restore forwarding.
+
+For an existing group, a NETCONF `merge` containing only the group name
+and `advertisement-interval-ms` retains the interface, virtual address,
+priority and preemption setting. An explicit `<preempt>false</preempt>`
+clears the explicit `preempt` setting without resetting the interval.
+The generated configuration then leaves preemption to FRR's default.

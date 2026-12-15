@@ -17,7 +17,7 @@ arca-router は、高速パケット転送を担う VPP（Vector Packet Processi
 - [既存のルータをアップグレードする](docs/operations/maintenance.ja.md)
 - [マニュアル一覧](docs/README.ja.md)
 
-> **v1.0.1** — Debian 12・13（amd64）、VPP **26.10 系** が対象です。更新前に[検証結果と制約](docs/operations/readiness.ja.md)および[更新・復旧手順](docs/operations/maintenance.ja.md)を確認してください。
+> **v1.1.0** — Debian 12・13（amd64）、VPP **26.10 系** が対象です。更新前に[検証結果と制約](docs/operations/readiness.ja.md)および[更新・復旧手順](docs/operations/maintenance.ja.md)を確認してください。
 
 経路起点の検証と受信制御には [RPKI と IPv4 FlowSpec](docs/configuration/bgp.ja.md) を使用できます。
 アドレス変換は [NAT44 と NAT64](docs/configuration/advanced.ja.md) を参照してください。

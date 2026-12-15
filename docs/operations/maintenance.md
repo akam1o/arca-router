@@ -141,14 +141,14 @@ commit check
 commit comment "Restore known good configuration" and-quit
 ```
 
-## Upgrade to v1.0.x
+## Upgrade to v1.1.x
 
 The development line retains SQLite schema 2 and VPP 26.10. Documented
 `set` syntax and NETCONF configuration XML remain compatible within v1.x.
 The package tests below start from v0.20.0; they do not exercise every
 supported source release.
 
-1. Direct upgrades support v0.10.x through v0.20.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access. If a legacy profile uses `linux-htb` or `linux-htb-ef`, rename the map or meet the [new scheduler requirements](../configuration/advanced.md#qos) before upgrading.
+1. Direct upgrades support v0.10.x through v0.20.x and v1.0.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access. If a legacy profile uses `linux-htb` or `linux-htb-ef`, rename the map or meet the [new scheduler requirements](../configuration/advanced.md#qos) before upgrading.
 2. After backup, install arca-router. If still on VPP 24.10, upgrade VPP to 26.10 in the same step.
     - Debian: follow the [package upgrade instructions](../compatibility.md) to switch from `fdio/2410` to `fdio/2610` and keep `startup.conf`.
 3. Restart VPP and arca-routerd. Compare `arca show lcp`, `arca show routes`, neighbor state and end-to-end connectivity with the baseline.
@@ -453,6 +453,30 @@ VPP. Save the console log separately. Replay the checks from the checkout:
 ```bash
 python3 scripts/restart-report.py restart.log --evidence-dir "$lab/run-01"
 ```
+
+For the v1.1 targets add `--require-vpp-500ms --require-cleanup` to the
+restart replay and `--require-one-second` to the VRRP `ha-report.py`
+replay. These compare raw timestamps before rounding. VPP measures the
+largest gap between replies; VRRP measures failure to the first packet
+via the surviving router. A five-second recovery check alone does not
+establish either target. The VRRP option does not apply to `--quorum`.
+
+Use `--restarts --router-links --evidence-dir DIR` for a separate test of
+routerd creating the AF_PACKET ports, rather than adopting ports created
+by `vppctl`. The private mount namespace maps two synthetic PCI names to
+veth devices. No physical NIC is tested. `--crash-vpp` simulates abrupt
+process loss (SIGKILL) instead of the normal graceful stop. Report these
+profiles separately; both include startup and address replay in the gap.
+Runs marked `exit_wait: pidfd` use Linux child-exit notification instead
+of Python's timed wait loop. The measured gap still includes the entire
+stop. This change affects the lab supervisor, not routerd.
+
+To compare an isolated startup profile, add `--lean-plugins` to
+`--restarts --router-links`. Both starts use the same explicit plugin
+list. Replay checks the saved startup files and reports `lean_plugins`.
+Keep these results separate from the default lab profile. On Python 3.11+
+add `--package-dir "$lab/dev"` to `restart-report.py` to verify the CLI
+and routerd SHA256 hashes against the extracted candidate.
 
 The report compares monotonic readiness times, reply counts, missing
 sequences and maximum gaps with the console results. It requires at least
@@ -1146,6 +1170,14 @@ router failure.
 Use the development build, `vrrpd`, `tc`, `bridge` and an etcd executable
 outside the isolated mount points. The example observes **each** phase for
 ten minutes. The default of five seconds is a smoke test.
+
+For the one-second forwarding target, add `--interval-ms 200` to
+`ha-lab.py` and `--require-one-second` to `ha-report.py`. Check the
+running advertisement interval on both routers and the rejoined node.
+From `8729d56`, when any group explicitly advertises at less than one
+second, routerd reads FRR VRRP status every 500 ms rather than every
+five seconds. This changes how soon a role is displayed, not the VRRP
+election. `status_ms` also includes the lab's 500 ms polling interval.
 
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \

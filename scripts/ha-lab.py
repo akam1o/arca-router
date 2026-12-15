@@ -33,7 +33,7 @@ set protocols vrrp group 10 priority 110
 """
 
 
-def router(root, number, evidence, quorum=False):
+def router(root, number, evidence, quorum=False, interval=None):
     if os.getpid() != 1 or not __debug__:
         sys.exit("router must be PID 1")
     # Outer namespace already holds the host lock. Each node gets its own /run.
@@ -64,6 +64,8 @@ def router(root, number, evidence, quorum=False):
         f"set chassis cluster sync etcd endpoint {endpoint}",
         "\n".join(f"set chassis cluster sync etcd endpoint {url}" for url in endpoints),
     )
+    if interval is not None:
+        text += f"\nset protocols vrrp group 10 advertisement-interval-ms {interval}\n"
     Path("router.conf").write_text(text)
     try:
         daemon = lab["start_router"](
@@ -74,6 +76,17 @@ def router(root, number, evidence, quorum=False):
         )
         macs = "show interface secondary-mac-address host-link1"
         assert "00:00:5e:00:01:0a" in cli(macs)
+        if interval is not None:
+            running = run("vtysh", "-d", "vrrpd", "-c", "show running-config")
+            lines = [
+                line.strip() for line in running.splitlines()
+                if line.strip().startswith("vrrp 10 advertisement-interval ")
+            ]
+            # FRR may omit the default one-second interval.
+            if lines or interval != 1000:
+                assert lines == [f"vrrp 10 advertisement-interval {interval}"], lines
+            if evidence:
+                (evidence / "vrrp-interval.txt").write_text("\n".join(lines) + "\n")
         print("ready", flush=True)
         for command in sys.stdin:
             assert all(p.poll() is None for p in [vpp, daemon, *frr])
@@ -183,7 +196,7 @@ def exchange(proc, cmd):
     return line.strip()
 
 
-def launch(root, number, evidence=None, *, quorum=False):
+def launch(root, number, evidence=None, *, quorum=False, interval=None):
     proc = sp.Popen(
         [
             "unshare",
@@ -200,6 +213,7 @@ def launch(root, number, evidence=None, *, quorum=False):
             "--node",
             str(number),
             *(["--quorum"] if quorum else []),
+            *(["--interval-ms", str(interval)] if interval is not None else []),
             *(["--evidence-dir", evidence] if evidence else []),
         ],
         stdin=sp.PIPE,
@@ -301,7 +315,7 @@ def receive(sock, stop, packets):
             )
 
 
-def verify(ns, root, nodes, hold, evidence=None):
+def verify(ns, root, nodes, hold, evidence=None, interval=None):
     sender = """import socket,struct,time,itertools
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
 for i in itertools.count():
@@ -364,6 +378,7 @@ for i in itertools.count():
                         root,
                         master,
                         evidence / f"node{master}-rejoin" if evidence else None,
+                        interval=interval,
                     )
                 assert converge(nodes, updated) == backup
                 for node in nodes.values():
@@ -417,6 +432,8 @@ for i in itertools.count():
             stop.set()
             thread.join(timeout=1)
             if evidence:
+                if interval is not None:
+                    events["interval_ms"] = interval
                 (evidence / "events.json").write_text(
                     json.dumps(events, indent=2) + "\n"
                 )
@@ -432,17 +449,22 @@ def main():
     parser.add_argument("--node", type=int, choices=(2, 3))
     parser.add_argument("--quorum", action="store_true")
     parser.add_argument("--hold", type=int, default=5)
+    parser.add_argument("--interval-ms", type=int, help="VRRPv3 advertisement interval")
     parser.add_argument("--etcd", type=Path, default=Path("/usr/bin/etcd"))
     parser.add_argument(
         "--evidence-dir", type=Path, help="new private directory outside lab mounts"
     )
     args = parser.parse_args()
+    if args.interval_ms is not None and (
+        args.quorum or not 10 <= args.interval_ms <= 40950 or args.interval_ms % 10
+    ):
+        parser.error("--interval-ms requires failover mode and 10-40950 in steps of 10")
     if args.hold < 1:
         parser.error("--hold must be positive")
     root = args.package.resolve()
     evidence = args.evidence_dir.absolute() if args.evidence_dir else None
     if args.node:
-        router(root, args.node, evidence, args.quorum)
+        router(root, args.node, evidence, args.quorum, args.interval_ms)
         return
     etcd = args.etcd.resolve()
     lock = lab["isolate"]()
@@ -482,10 +504,11 @@ def main():
         )
     wait(lambda: "2379" in run("ss", "-ltn"), "etcd", store)
     nodes = {
-        i: launch(root, i, evidence / f"node{i}" if evidence else None) for i in (2, 3)
+        i: launch(root, i, evidence / f"node{i}" if evidence else None, interval=args.interval_ms)
+        for i in (2, 3)
     }
     ce, ns = client()
-    verify(ns, root, nodes, args.hold, evidence)
+    verify(ns, root, nodes, args.hold, evidence, args.interval_ms)
     assert ce.poll() is None
     os.close(lock)
 

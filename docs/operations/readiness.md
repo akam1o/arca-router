@@ -1,6 +1,16 @@
-# v1.0 validation results
+# v1.1 and v1.0 validation results
 
 English | [日本語](readiness.ja.md)
+
+## v1.1 HA and recovery
+
+Integrated candidate `fbdddd3` on Debian 12 and 13 with virtual AF_PACKET
+links passed six VRRP failovers with 100 or 200 ms advertisements
+(399–798 ms to forwarding). All 24 VPP restarts exceeded the 500 ms
+target: 640–812 ms with the normal lab plugins, 524–860 ms with ten
+plugins. These are separate failure modes. Physical NICs were not tested.
+
+## v1.0 baseline
 
 **The nine-hour run showed no operational issues.** Based on those results, we consider nine hours of continuous testing sufficient for v1.0. For longer deployments, please report suspected growth with uptime, workload and time series for live heap after GC, RSS and SQLite history size.
 

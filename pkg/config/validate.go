@@ -1224,6 +1224,9 @@ func (v *VRRPConfig) Validate() error {
 		if group.VirtualAddress != "" && net.ParseIP(group.VirtualAddress) == nil {
 			return errors.New(errors.ErrCodeConfigValidation, fmt.Sprintf("Invalid VRRP virtual address for %s: %s", name, group.VirtualAddress), "VRRP virtual-address must be a valid IP address", "Use a valid IPv4 or IPv6 address")
 		}
+		if ms := group.AdvertisementIntervalMS; ms != 0 && !ValidVRRPInterval(ms) {
+			return errors.New(errors.ErrCodeConfigValidation, fmt.Sprintf("Invalid VRRP advertisement-interval-ms for %s: %d", name, ms), "VRRPv3 uses centiseconds", "Use 10-40950 ms in steps of 10")
+		}
 		if group.Priority < 0 || group.Priority > 254 {
 			return errors.New(errors.ErrCodeConfigValidation, fmt.Sprintf("Invalid VRRP priority for %s: %d", name, group.Priority), "VRRP priority must be between 1 and 254 when configured", "Use a valid priority")
 		}

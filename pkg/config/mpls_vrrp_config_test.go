@@ -12,6 +12,7 @@ func TestMPLSAndVRRPConfigRoundTrip(t *testing.T) {
 		"set protocols vrrp group 10 interface ge-0/0/0",
 		"set protocols vrrp group 10 virtual-address 192.0.2.254",
 		"set protocols vrrp group 10 priority 110",
+		"set protocols vrrp group 10 advertisement-interval-ms 200",
 		"set protocols vrrp group 10 preempt",
 	)
 	if err := cfg.Validate(); err != nil {
@@ -22,7 +23,7 @@ func TestMPLSAndVRRPConfigRoundTrip(t *testing.T) {
 		t.Fatalf("MPLS interfaces = %#v, want [ge-0/0/0]", got)
 	}
 	group := cfg.Protocols.VRRP.Groups["10"]
-	if group == nil || group.Interface != "ge-0/0/0" || group.VirtualAddress != "192.0.2.254" || group.Priority != 110 || !group.Preempt {
+	if group == nil || group.Interface != "ge-0/0/0" || group.VirtualAddress != "192.0.2.254" || group.Priority != 110 || group.AdvertisementIntervalMS != 200 || !group.Preempt {
 		t.Fatalf("VRRP group = %#v, want configured group", group)
 	}
 	assertSetCommandRoundTrip(t, cfg)

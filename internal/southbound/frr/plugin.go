@@ -115,8 +115,12 @@ func (p *FRRPlugin) HealthCheck(ctx context.Context) error {
 	vrrpStatus := p.checkVRRPOperationalStatus(ctx, cfg)
 	bfdStatus := p.checkBFDOperationalStatus(ctx, cfg)
 	p.mu.Lock()
-	p.vrrpStatus = vrrpStatus
-	p.bfdStatus = bfdStatus
+	if cfg == p.currentFRRConfig {
+		if !vrrpStatus.LastRun.Before(p.vrrpStatus.LastRun) {
+			p.vrrpStatus = vrrpStatus
+		}
+		p.bfdStatus = bfdStatus
+	}
 	p.mu.Unlock()
 
 	if err := frrHealthStatusError("VRRP", vrrpStatus.LastError, vrrpStatus.Issues); err != nil {

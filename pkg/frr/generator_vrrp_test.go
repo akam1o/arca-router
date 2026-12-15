@@ -10,7 +10,7 @@ import (
 func TestGenerateVRRPConfig(t *testing.T) {
 	got, err := GenerateVRRPConfig(&VRRPConfig{
 		Groups: []VRRPGroup{
-			{ID: 10, Interface: "ge0-0-0", VirtualAddress: "192.0.2.254", Priority: 110, Preempt: true},
+			{ID: 10, Interface: "ge0-0-0", VirtualAddress: "192.0.2.254", Priority: 110, Preempt: true, AdvertisementIntervalMS: 200},
 			{ID: 20, Interface: "ge0-0-0", VirtualAddress: "2001:db8::1"},
 		},
 	})
@@ -21,6 +21,7 @@ func TestGenerateVRRPConfig(t *testing.T) {
 		"interface ge0-0-0",
 		" vrrp 10 version 3",
 		" vrrp 10 priority 110",
+		" vrrp 10 advertisement-interval 200",
 		" vrrp 10 preempt",
 		" vrrp 10 ip 192.0.2.254",
 		" vrrp 20 ipv6 2001:db8::1",

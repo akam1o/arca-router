@@ -777,6 +777,12 @@ module arca-router {
         leaf priority {
           type uint8;
         }
+        leaf advertisement-interval-ms {
+          type uint16 { range "10..40950"; }
+          units "milliseconds";
+          must ". mod 10 = 0";
+          description "VRRPv3 advertisement interval. Match on all peers.";
+        }
         leaf preempt {
           type boolean;
           default false;

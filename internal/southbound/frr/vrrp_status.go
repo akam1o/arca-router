@@ -12,6 +12,7 @@ import (
 
 const (
 	defaultVRRPStatusInterval     = 5 * time.Second
+	fastVRRPStatusInterval        = 500 * time.Millisecond
 	frrVRRPStatusReadErrorMessage = "read FRR VRRP status failed"
 )
 
@@ -37,27 +38,51 @@ type VRRPGroupOperationalStatus struct {
 }
 
 func (p *FRRPlugin) runVRRPStatusLoop(ctx context.Context) {
-	ticker := time.NewTicker(defaultVRRPStatusInterval)
+	ticker := time.NewTicker(fastVRRPStatusInterval)
 	defer ticker.Stop()
+	const regularTicks = int(defaultVRRPStatusInterval / fastVRRPStatusInterval)
+	ticks := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			p.refreshVRRPStatus(ctx)
+			ticks = (ticks + 1) % regularTicks
+			p.refreshVRRPStatus(ctx, ticks == 0)
 		}
 	}
 }
 
-func (p *FRRPlugin) refreshVRRPStatus(ctx context.Context) {
+func fastVRRPStatus(cfg *pkgfrr.Config) bool {
+	if cfg != nil && cfg.VRRP != nil {
+		for _, group := range cfg.VRRP.Groups {
+			if ms := group.AdvertisementIntervalMS; ms > 0 && ms < 1000 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *FRRPlugin) refreshVRRPStatus(ctx context.Context, regular bool) {
 	p.mu.Lock()
 	cfg := p.currentFRRConfig
 	p.mu.Unlock()
+	if !regular && !fastVRRPStatus(cfg) {
+		return
+	}
 	status := p.checkVRRPOperationalStatus(ctx, cfg)
 	p.mu.Lock()
+	// A commit, rollback or health check can finish during the vtysh read.
+	if cfg != p.currentFRRConfig || status.LastRun.Before(p.vrrpStatus.LastRun) {
+		p.mu.Unlock()
+		return
+	}
 	p.vrrpStatus = status
 	p.mu.Unlock()
-	p.logVRRPStatus(status)
+	if regular {
+		p.logVRRPStatus(status)
+	}
 }
 
 func (p *FRRPlugin) checkVRRPOperationalStatus(ctx context.Context, cfg *pkgfrr.Config) VRRPOperationalStatus {
