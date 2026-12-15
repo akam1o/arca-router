@@ -1,6 +1,10 @@
 # Changelog
 
-## v1.2.0 - Dual-stack BGP scale validation (current)
+## v1.2.1 - Separate HA failover and VPP restart targets (current)
+
+- Documentation only: the [roadmap](ROADMAP.md) and [日本語版](ROADMAP.ja.md) now target 500 ms for HA failover and a one-second maximum reply gap for single-instance VPP restarts. Runtime behavior, test thresholds and historical results are unchanged.
+
+## v1.2.0 - Dual-stack BGP scale validation
 
 - Extend the BGP lab and replay checks to 100,000 prefixes per address family. Verify both sessions, all zebra, Linux and VPP paths, continuous probes, Netlink counters and full withdrawal. Capture upgrade probe timing and VPP service continuity.
 - Integrated candidate `fbdddd3` passed staged growth on Debian 12 and 13 with a 16 MiB effective socket. Above 10,000, each step added 5,000 prefixes per family. This is not a single-burst or physical NIC guarantee. See [results and limitations](docs/operations/readiness.md) and [日本語の検証結果](docs/operations/readiness.ja.md).

@@ -7,7 +7,21 @@ and reversible upgrades. The v1.1 and v1.2 milestones below reflect the
 original plan. Route diagnostics, IPv6 punt checks and the HA and BGP
 tests shipped together in v1.0.0.
 
-## Development targets after v1.0.0
+## v1.2.1 — Revised recovery targets
+
+The maximum reply gap during a single-instance restart includes both VPP shutdown and startup and recovery by arca-router. The old 500 ms restart target is no longer a P0 criterion for arca-router. Instead, prioritize failover to a standby through BFD and VRRP integration.
+
+| Scenario | Measurement | Future target |
+| --- | --- | --- |
+| P0 · HA failover | Failure to forwarding on the standby. Measure primary status reporting separately | Within 500 ms (previously one second) |
+| P1 · Single-instance VPP restart | Maximum reply gap during planned restarts and abrupt stops | Within one second (previously 500 ms) |
+| VPP failure detection | Failure to detection by arca-routerd | Within 100 ms |
+| Configuration recovery | New VPP API availability to completion of configuration replay | Within 300 ms |
+| Individual arca-routerd and FRR restarts, etcd quorum loss | Continuous probes during each failure | Maintain zero reply sequence gaps |
+
+Measure shutdown, startup, link recreation and configuration recovery separately. Investigate startup improvements with upstream VPP. This documentation-only release preserves existing test thresholds and historical results under their original criteria.
+
+## Original targets and results for v1.0.1–v1.2.0
 
 `1.2.0~dev` identifies test builds. See the [per-OS results and failures](docs/operations/readiness.md).
 
