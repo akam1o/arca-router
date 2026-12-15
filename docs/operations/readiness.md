@@ -120,6 +120,19 @@ to 8 MiB. The VM's `rmem_max` was 212,992 bytes after the runs.
 | Three-member etcd partition | 211/211 outbound, 207/207 return. HTTP 504 without quorum; versions 1 → 2 → 2 → 2 → 3, final revision 14. |
 | Forced socket, eBGP 20k per family | Last add / withdrawal verified in 3,839 / 1,679 ms. Both sessions Established at each checkpoint; 343/343 replies per family. VPP / routerd / zebra / bgpd RSS at 20k: 484536 / 100652 / 37900 / 44988 KiB. |
 
+### Debian 12: 90 minutes of management changes after route recovery
+
+With `0931548`, all 1,080 cycles retained the original incident times
+and showed both destinations `ok`, no Netlink drops and no replacements.
+Both monitors' samples were at most one second old at scrape time.
+Offline replay verified versions 2–1,081, NETCONF descriptions, 1,081
+daemon commits and both binaries. The 5,400 s workload had a 5.095 s
+maximum sample interval and commit / management p99 of 9.718 / 194.617 ms.
+Ping received 270,100/270,100 replies over 5,572.473 s (average / maximum
+RTT 16.845 / 25.026 ms). Between quarters 2 and 4, median RSS rose
+1,030 KiB, live heap rose 3,284 bytes and SQLite grew 1,400,904 bytes.
+Median descriptors, sockets and goroutines were unchanged.
+
 ## Debian 12: packaged diagnostics and a slow commit
 
 In a disposable guest, `d4944a2` restored the v0.20.0 SQLite snapshot
