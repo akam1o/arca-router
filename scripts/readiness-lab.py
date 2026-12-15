@@ -135,7 +135,7 @@ def fabric(count=2):
     return nodes
 
 
-def start_vpp(node_id=1, *, nl_rx_bytes=None, nl_batch_size=None, nl_delay_ms=None):
+def start_vpp(node_id=1, *, nl_rx_bytes=None, nl_batch_size=None, nl_delay_ms=None, phases=None):
     Path(
         "vpp.conf"
     ).write_text("""unix { nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }
@@ -151,12 +151,16 @@ linux-cp { lcp-sync }
             conf.write(netlink_config(nl_rx_bytes, nl_batch_size, nl_delay_ms) + "\n")
     proc = sp.Popen(["vpp", "-c", "/run/lab/vpp.conf"], stdout=sys.stderr)
     wait(Path("/run/vpp/cli").exists, "VPP", proc)
+    if phases is not None:
+        phases["cli_seen"] = time.monotonic_ns()
     for i in (1, 2):
         cli(
             f"create host-interface name link{i} hw-addr 02:00:00:00:{node_id:02x}:0{i}"
         )
         cli(f"set interface tag host-link{i} pci=0000:0{i}:00.0")
         cli(f"set interface mtu packet 1500 host-link{i}")
+    if phases is not None:
+        phases["links_ready"] = time.monotonic_ns()
     return proc
 
 
@@ -664,9 +668,26 @@ def interruption_summary(name, output, timing):
         }
     if not 0 < ready <= 5_000_000_000:
         raise ValueError(f"{name}: invalid or late readiness")
+    extra = {}
     if name == "vpp":
         if gap > 5_000_000:
             raise ValueError("VPP reply gap exceeded five seconds")
+        if "vpp_phases_ns" in timing:
+            phases = timing["vpp_phases_ns"]
+            labels = ("exited", "cli_seen", "links_ready")
+            if set(phases) != set(labels):
+                raise ValueError("incomplete VPP restart phases")
+            stamps = [timing["start_ns"], *(phases[k] for k in labels), timing["ready_ns"]]
+            if any(type(t) is not int for t in stamps) or any(b < a for a, b in pairwise(stamps)):
+                raise ValueError("invalid VPP restart phase order")
+            extra["phase_ms"] = {
+                label: round((end - start) / 1_000_000, 2)
+                for label, (start, end) in zip(
+                    ("stop", "start_to_cli", "lab_links", "observe_address"),
+                    pairwise(stamps),
+                    strict=True,
+                )
+            }
     elif loss:
         raise ValueError(f"{name}: missing replies")
     return {
@@ -675,11 +696,12 @@ def interruption_summary(name, output, timing):
         "max_reply_gap_ms": round(gap / 1000, 2),
         "lost_between_replies": loss,
         "received": len(seq),
+        **extra,
     }
 
 
 @contextmanager
-def interruption(node, name, evidence):
+def interruption(node, name, evidence, *, vpp_phases=None):
     path = (evidence or Path(".")) / f"{name}.ping"
     with path.open("w") as log:
         ping = sp.Popen(
@@ -709,6 +731,8 @@ def interruption(node, name, evidence):
             timing["start_ns"] = time.monotonic_ns()
             yield mark
             timing["ready_ns"] = time.monotonic_ns()
+            if vpp_phases is not None:
+                timing["vpp_phases_ns"] = vpp_phases
             previous = path.read_text().count("bytes from")
             timing["at_ready"] = previous
             wait(
@@ -860,11 +884,13 @@ def restarts(root, token, node, daemon, frr, vpp, evidence):
             "FRR connected route",
         )
     exercise(root, token)
-    with interruption(node, "vpp", evidence):
+    phases = {}
+    with interruption(node, "vpp", evidence, vpp_phases=phases):
         vpp.terminate()
         vpp.wait(timeout=8)
+        phases["exited"] = time.monotonic_ns()
         Path("/run/vpp/cli").unlink(missing_ok=True)
-        vpp = start_vpp()
+        vpp = start_vpp(phases=phases)
         wait(
             lambda: "10.42.2.1/24" in cli("show interface address"),
             "address replay",
