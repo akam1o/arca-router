@@ -22,6 +22,7 @@ from pathlib import Path
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 run, cli = lab["run"], lab["cli"]
 MAX_PREFIXES = 100_000  # IPv4 destinations stay inside 198.18.0.0/15.
+BUFFER_MODES = ("default", "4m", "8m", "16m", "32m", "64m")
 
 
 def edge(family, index):
@@ -368,7 +369,10 @@ def report(evidence, root, *, require_sessions=False):
         trace = json.load(f)
     before, after = trace["before"], trace["after"]
     mode = trace.get("mode", "default")
-    expected = {"default": before["initial_bytes"], "4m": 8 << 20, "8m": 16 << 20}
+    expected = {
+        key: 2 * lab["NETLINK_BUFFER_BYTES"][key] for key in BUFFER_MODES if key != "default"
+    }
+    expected["default"] = before["initial_bytes"]
     if (
         mode not in expected
         or before["effective_bytes"] != expected[mode]
@@ -379,7 +383,12 @@ def report(evidence, root, *, require_sessions=False):
         or not trace["samples"]
         or any(s[2] or s[3] != before["inode"] for s in trace["samples"])
     ):
-        raise ValueError("Netlink loss or socket change")
+        peak = max((s[2] for s in trace["samples"]), default=0)
+        raise ValueError(
+            f"Netlink loss or socket change: peak sampled drops={peak}, "
+            f"inode={before['inode']}->{after['inode']}, "
+            f"bytes={before['effective_bytes']}->{after['effective_bytes']}"
+        )
     samples = trace["samples"]
     gaps = [b[0] - a[0] for a, b in pairwise(samples)]
     duration = last - stages[0]["started"]
@@ -420,9 +429,9 @@ def main():
     )
     parser.add_argument(
         "--netlink-buffer",
-        choices=("default", "4m", "8m"),
+        choices=BUFFER_MODES,
         default="default",
-        help="default observes startup; 4m/8m force only the disposable socket",
+        help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
     if (

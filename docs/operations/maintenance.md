@@ -617,7 +617,10 @@ replies. One unanswered final request per family is allowed at shutdown.
 `verified_ms` includes UPDATE transmission, polling and reading and checking
 all three tables; it bounds convergence from above. RSS is a snapshot in
 KiB, not peak memory. The default observes the actual startup buffer.
-`--netlink-buffer 4m` or `8m` forces a request on the private socket only;
+The lab accepts up to 100,000 prefixes per family. Check withdrawals as
+well as additions: a complete final FIB can hide a socket replacement.
+`--netlink-buffer` with `4m`, `8m`, `16m`, `32m` or `64m` forces a request
+on the private socket only (Linux reports twice the requested size);
 record these comparisons separately and use a fresh directory each time.
 
 ### Test static route scale

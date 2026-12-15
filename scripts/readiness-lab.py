@@ -1093,6 +1093,9 @@ NETLINK_BUFFER_BYTES = {
     "2m": 2 << 20,
     "4m": 4 << 20,
     "8m": 8 << 20,
+    "16m": 16 << 20,
+    "32m": 32 << 20,
+    "64m": 64 << 20,
 }
 
 # Requests via VPP startup.conf use ordinary SO_RCVBUF and can be capped.
