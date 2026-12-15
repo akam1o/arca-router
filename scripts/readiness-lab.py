@@ -639,7 +639,7 @@ def ping_replies(output):
     )
 
 
-def interruption_summary(name, output, timing):
+def interruption_summary(name, output, timing, *, require_vpp_500ms=False):
     replies = ping_replies(output)
     counts = re.findall(
         r"^(\d+) packets transmitted, (\d+) received,", output, re.MULTILINE
@@ -689,6 +689,8 @@ def interruption_summary(name, output, timing):
             extra["batch_links"] = True
         if gap > 5_000_000:
             raise ValueError("VPP reply gap exceeded five seconds")
+        if require_vpp_500ms and gap > 500_000:
+            raise ValueError(f"VPP reply gap exceeded 500 ms: {gap} us")
         if "vpp_phases_ns" in timing:
             phases = timing["vpp_phases_ns"]
             labels = ("exited", "cli_seen", "links_ready")

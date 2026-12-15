@@ -463,6 +463,13 @@ VPP. Save the console log separately. Replay the checks from the checkout:
 python3 scripts/restart-report.py restart.log --evidence-dir "$lab/run-01"
 ```
 
+For the v1.1 targets add `--require-vpp-500ms --require-cleanup` to the
+restart replay and `--require-one-second` to the VRRP `ha-report.py`
+replay. These compare raw timestamps before rounding. VPP measures the
+largest gap between replies; VRRP measures failure to the first packet
+via the surviving router. A five-second recovery check alone does not
+establish either target. The VRRP option does not apply to `--quorum`.
+
 The report compares monotonic readiness times, reply counts, missing
 sequences and maximum gaps with the console results. It requires at least
 10 replies before each restart and 20 after readiness. Duplicate or

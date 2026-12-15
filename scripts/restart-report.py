@@ -11,7 +11,7 @@ lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 restart_summary = lab["interruption_summary"]
 
 
-def replay(directory, lines, require_cleanup=False):
+def replay(directory, lines, require_cleanup=False, *, require_vpp_500ms=False):
     records = []
     digests = []
     cleaned = complete = False
@@ -35,7 +35,8 @@ def replay(directory, lines, require_cleanup=False):
     for name, record in zip(("routerd", "frr", "vpp"), records):
         timing = json.loads((directory / f"{name}.timing.json").read_text())
         summary = restart_summary(
-            name, (directory / f"{name}.ping").read_text(), timing
+            name, (directory / f"{name}.ping").read_text(), timing,
+            require_vpp_500ms=require_vpp_500ms,
         )
         if summary != record:
             raise ValueError(f"{name}: replay differs from console log")
@@ -47,6 +48,10 @@ if __name__ == "__main__":
     parser.add_argument("log", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument(
+        "--require-vpp-500ms", action="store_true",
+        help="reject VPP restart reply gaps over 500 ms before rounding",
+    )
+    parser.add_argument(
         "--require-cleanup",
         action="store_true",
         help="require SQLite cleanup evidence even for older logs",
@@ -56,7 +61,10 @@ if __name__ == "__main__":
         with args.log.open() as stream:
             print(
                 json.dumps(
-                    replay(args.evidence_dir, stream, args.require_cleanup), indent=2
+                    replay(
+                        args.evidence_dir, stream, args.require_cleanup,
+                        require_vpp_500ms=args.require_vpp_500ms,
+                    ), indent=2
                 )
             )
     except (OSError, ValueError, TypeError, KeyError) as exc:
