@@ -1,6 +1,7 @@
 """A deadline exactly met passes; rounding must not hide a late packet."""
 
 import gzip
+import hashlib
 import runpy
 import tempfile
 import unittest
@@ -9,9 +10,37 @@ from pathlib import Path
 scripts = Path(__file__).resolve().parents[1] / "scripts"
 ha = runpy.run_path(str(scripts / "ha-report.py"))
 restart = runpy.run_path(str(scripts / "restart-report.py"))
+upgrade = runpy.run_path(str(scripts / "package-upgrade-report.py"))
 
 
 class RecoveryTargets(unittest.TestCase):
+    def test_upgrade_gap_crosses_rollback_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "upgrade.ping"
+            path.write_text("".join(
+                f"[{stamp:.6f}] 64 bytes from 10.42.2.2: icmp_seq={seq} ttl=63 time=1 ms\n"
+                for seq, stamp in enumerate((1, 1.1, 1.2, 2.3, 2.4), 1)
+            ))
+            result = {
+                "received": 5, "max_reply_gap_ms": 1100,
+                "upgrade_trace": {
+                    "boundaries": [1.05, 1.15, 1.9, 2.35],
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                },
+            }
+            check = upgrade["replay_upgrade_ping"]
+            self.assertEqual(check(result, path), {
+                "gap_ending_sequence": 4, "gap_phases": ["upgrade", "rollback"],
+            })
+            with self.assertRaisesRegex(ValueError, "gap differs"):
+                check(result | {"max_reply_gap_ms": 100}, path)
+            path.write_text(path.read_text().replace("seq=4", "seq=3"))
+            with self.assertRaisesRegex(ValueError, "digest"):
+                check(result, path)
+            result["upgrade_trace"]["sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "reordered"):
+                check(result, path)
+
     def test_vrrp_deadline(self):
         events = {"failure": 1, "failed_node": 2, "survivor": 3, "rejoin_end": 2.1}
         with tempfile.TemporaryDirectory() as tmp:

@@ -256,6 +256,12 @@ python3 scripts/package-upgrade-report.py guest.log --target debian13 \
   --scale-dir "$LAB_SCALE_DIR" --package-dir "$lab/dev"
 ```
 
+Add `--require-upgrade-trace` to the combined replay for new Debian
+captures. The guest checks that the VPP systemd invocation ID stays the
+same through rollback. Replay checks `upgrade.ping` against the console
+SHA256, reply sequence, measurement window and maximum gap. The two
+`gap_phases` identify the replies bounding that gap, not its cause.
+
 `--require-netlink` verifies two VPP restarts in the disposable guest
 after the traffic and rollback checks. The guest reinstalls the candidate,
 creates an LCP pair and checks the route socket itself. A 212,992-byte

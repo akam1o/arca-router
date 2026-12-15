@@ -172,6 +172,8 @@ verify package-lab "$old"
 change_hostname before-upgrade
 export_config /root/before.conf before-upgrade
 cd /mnt/packages
+vpp_invocation=$(systemctl show vpp --property=InvocationID --value)
+[[ $vpp_invocation =~ ^[0-9a-f]{32}$ ]]
 probe_ce /run/traffic.log -D -i 0.02 -c "$count" -W 1 &
 probe=$!
 sleep 1
@@ -187,6 +189,7 @@ digest=$(python3 -c 'import json; print(json.load(open("/run/online.json"))["sha
 echo "PASS online SQLite snapshot $digest"
 systemctl stop arca-routerd
 test ! -s "$db-wal"
+upgrade_start=$EPOCHREALTIME
 "${upgrade[@]}"
 systemctl start arca-routerd
 verify before-upgrade "$new"
@@ -194,6 +197,7 @@ change_hostname after-upgrade
 verify_backup_restore
 # Make the new database distinguishable from the saved one on rollback.
 change_hostname before-rollback
+rollback_start=$EPOCHREALTIME
 systemctl stop arca-routerd
 test ! -s "$db-wal"
 "${rollback[@]}"
@@ -212,6 +216,8 @@ end=$EPOCHREALTIME
 # Let the final in-flight request finish. SIGINT can count it as a loss.
 kill -0 "$probe"
 wait "$probe"
+[[ $(systemctl show vpp --property=InvocationID --value) == "$vpp_invocation" ]]
+echo "PASS upgrade trace $vpp_invocation $start $upgrade_start $rollback_start $end $(sha256sum /run/traffic.log | cut -d' ' -f1)"
 tail -4 /run/traffic.log
 awk -v start="$start" -v end="$end" -v count="$count" '/bytes from/ {
     split($6, seq, "=")
@@ -341,6 +347,7 @@ PY
         (
             cd /root/scale
             trap 'tar czf - . >"$port"' EXIT
+            cp /run/traffic.log upgrade.ping
             unshare -nm --propagation private -pf --kill-child --mount-proc \
                 python3 -u /mnt/packages/readiness-lab.py / --routes 10000 \
                 --dynamic-arp --route-traffic --sample-netlink --netlink-buffer default \

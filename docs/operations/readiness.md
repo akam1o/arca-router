@@ -168,6 +168,13 @@ and IPv6 8,765/8,765 replies; maximum gaps were 755.353 / 839.743 ms.
 Netlink sampling gaps reached 1,821.185 ms. This run predates the table
 collection change in `c597277`.
 
+The third guest (50,000 per family) passed with maximum IPv4 / IPv6
+reply gaps of 247.986 / 240.059 ms during BGP. The earlier upgrade and
+rollback window recorded 1,500/1,500 replies but a **1,136.42 ms gap**
+(maximum RTT 1,132.605 ms). This window checks sequence continuity;
+the BGP one-second check applies separately. The console did not identify
+the upgrade phase in which that delay occurred.
+
 | `ffa3b8a` candidate DEB | SHA256 |
 | --- | --- |
 | Debian 12 | `7a08e5747e7d0a53b86223e524378b9adf4381c9a9d4a21cbb36eda365612b22` |
