@@ -2,9 +2,10 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-The priority after [v0.20.0](CHANGELOG.md) is reliable forwarding during
-configuration changes and a reversible upgrade to v1.0. The milestones
-below propose an order of work, not release dates.
+[v1.0.0](CHANGELOG.md) prioritizes forwarding during configuration changes
+and reversible upgrades. The v1.1 and v1.2 milestones below reflect the
+original plan. Route diagnostics, IPv6 punt checks and the HA and BGP
+tests shipped together in v1.0.0.
 
 **Development snapshot `0931548` (2026-12-15).** See the
 [Debian test results and package hashes](docs/operations/readiness.md)

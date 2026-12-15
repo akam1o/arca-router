@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v1.0.0 - Debian production readiness (current)
+
+- **Release scope**: Debian 12 and 13 amd64, VPP 26.10, SQLite schema 2. See the [release evidence](docs/operations/readiness.md) and [日本語の検証結果](docs/operations/readiness.ja.md) for candidate hashes and per-OS results.
+- **Large commits**: allow 90 seconds to write the HTTP response after authentication and commit request parsing. Route watches account for VPP adjacency host routes on the matching connected interface.
+- **Scale and recovery**: candidate `0931548` passed three upgrade/rollback and 10,000-static-route trials per OS. Staged BGP tests reached 25,000 prefixes per address family. This is not a capacity guarantee. A larger single jump failed on an earlier build. VPP restarts interrupted traffic; physical NICs remain untested.
 
 - **Route diagnostics**: optional `arca-routerd --route-watch` compares selected destination prefixes across zebra, Linux and VPP, with incident and recovery times in `arca show lcp`, gRPC and Prometheus.
 
@@ -11,7 +15,7 @@
 
 - **Platform support**: v1.0 targets Debian 12 and 13 (amd64) only. EL9, EL10 and Ubuntu 24.04 packages end with the v0.x line. Plan a separate Debian installation when migrating from those systems.
 
-- **Upgrade policy**: the v1.0 development line adds v0.20.x to the preflighted direct upgrade sources. SQLite remains at schema 2 and VPP at 26.10. Keep the previous packages and a matching datastore backup for rollback.
+- **Upgrade policy**: v1.0 adds v0.20.x to the preflighted direct upgrade sources. SQLite remains at schema 2 and VPP at 26.10. Keep the previous packages and a matching datastore backup for rollback.
 - **CLI**: `arca version` and `arca help` now work while the daemon is stopped.
 - **Interactive history**: command recall is session-only. The CLI no longer reads or writes `/tmp/.arca-history`. Review any existing file as sensitive data.
 - **Configuration backups**: publish a completed, synced file without overwriting an existing entry. The destination must support hard links. `arca check upgrade backup` checks this requirement. Exports with redacted secrets are rejected.
@@ -26,7 +30,7 @@
 - **Validation**: added [upgrade, recovery, resource and HA tests](docs/operations/maintenance.md)
   and [dual-stack IRB isolation and recovery checks](docs/vxlan-lab.md#overlapping-vrfs-during-a-daemon-crash).
 
-## v0.20.0 - Path Diagnostics and Optimization (current)
+## v0.20.0 - Path Diagnostics and Optimization
 
 - **Path measurements**: `monitor twamp` measures RTT, jitter and loss from the CLI host to a provisioned TWAMP Light reflector. Compare two paths with three consecutive wins and a 30-second hold-down. Recommendations do not change forwarding.
 - **Forwarding diagnostics**: `show forwarding-path source <ip> destination <ip>` compares FRR and VPP with VRF, ingress, filter, next-hop, SR encapsulation, local MTU and QoS context. See the [operator guide](docs/operations/troubleshooting.md).
