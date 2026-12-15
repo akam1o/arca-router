@@ -20,7 +20,14 @@ build `1.0.0~dev-1~debian12`, SHA256
 | v0.20.0 → candidate → v0.20.0 in KVM | 1,500/1,500 replies, maximum gap 56.29 ms. The online SQLite snapshot matched the original commit and restored digest. |
 | routerd / FRR restart | Ready in 458 / 84 ms, no sequence gaps. |
 | VPP restart | Ready in 992 ms, 39 missing replies, maximum gap 964.03 ms. |
+| VRRP master failure and rejoin | First UDP packet via the survivor after 3,124 ms; HA status recovered after 3,519 ms. 24,006 packets received, 62 missing at takeover only. |
 | Three-member etcd partition | 225 / 220 replies across both directions, HTTP 504 without quorum, version 2 on rejoin and 3 after the next commit. |
+
+The VRRP run used a single etcd member and one-way UDP. The survivor
+remained master during both 600-second windows. Replay checked 121 status
+samples per active node per window, both binaries and the change from
+version 2 / revision 10 to version 3 / revision 14. The separate
+three-member test kept both routers running.
 
 The package test keeps VPP running during the upgrade. Schedule a
 forwarding interruption for a separate VPP restart. For rollback, follow
