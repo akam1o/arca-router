@@ -40,6 +40,14 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_snapshot_preserves_escapes_across_chunks(self):
+        data = {"vpp": "x" * 65535 + '\\\"\n経路🚦\t' * 20000, "zebra": "{}", "linux": ""}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "tables.json.gz"
+            lab["save_tables"](path, data)
+            with gzip.open(path, "rt") as stream:
+                self.assertEqual(json.load(stream), data)
+
     def test_pending_zebra_skips_fib_but_never_passes(self):
         data = snapshot(4)
         rib = json.loads(data["zebra"])
@@ -116,7 +124,7 @@ class BGPScale(unittest.TestCase):
         stage = lab["stage"]
         clock = Mock()
         clock.monotonic.side_effect = [0, 46]
-        clock.time.side_effect = [100, 146]
+        clock.time.return_value = 100
         with (
             tempfile.TemporaryDirectory() as tmp,
             patch.dict(stage.__globals__, time=clock, tables=lambda family, count, **kw: data),

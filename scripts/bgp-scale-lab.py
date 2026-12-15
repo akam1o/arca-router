@@ -17,7 +17,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from itertools import pairwise
 from pathlib import Path
 
@@ -213,14 +213,28 @@ def pressure():
     return values
 
 
+@contextmanager
+def measure(name, family, count):
+    before = pressure()
+    started = time.time()
+    try:
+        yield
+    finally:
+        ended = time.time()
+        after = pressure()
+        print(json.dumps({
+            "dump": name, "family": family, "target": count,
+            "started": started, "ended": ended,
+            "pressure_delta": {k: after[k] - v for k, v in before.items() if k in after},
+        }))
+
+
 def tables(family, count, *, complete=False, spool=None):
     af = "ip" if family == 4 else "ipv6"
     # A full 100k IPv6 JSON dump can take more than the 12 s used for
     # short lab commands in a nested guest. Keep its cost in verified_ms.
     def dump(name, *args):
-        before = pressure()
-        started = time.time()
-        try:
+        with measure(name, family, count):
             if spool is not None and name == "zebra":
                 # Avoid accumulating a second copy of a large JSON response
                 # in Python while zebra is still serializing its routing table.
@@ -229,14 +243,6 @@ def tables(family, count, *, complete=False, spool=None):
                     output.seek(0)
                     return output.read()
             return sp.check_output(args, text=True, timeout=45).strip()
-        finally:
-            ended = time.time()
-            after = pressure()
-            print(json.dumps({
-                "dump": name, "family": family, "target": count,
-                "started": started, "ended": ended,
-                "pressure_delta": {k: after[k] - v for k, v in before.items() if k in after},
-            }))
 
     data = {
         "session": run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"),
@@ -296,6 +302,7 @@ def verify(data, family, count, *, uninterrupted=False):
             and hop["interfaceName"] == "ge0-0-1"
         ):
             raise ValueError(f"bad zebra path: {route}")
+    del rib
     linux = json.loads(data["linux"])
     if len(linux) != count:
         raise ValueError(f"linux v{family}: {len(linux)}/{count}")
@@ -311,6 +318,7 @@ def verify(data, family, count, *, uninterrupted=False):
         ):
             raise ValueError(f"bad kernel path: {row}")
         seen.add(key)
+    del linux
     seen.clear()
     pattern = r"^(198\.1[89]\.[\d.]+/\d+|2001:db8:100:[a-f0-9:]+/\d+)[^\n]*((?:\n[ \t]+[^\n]*)*)"
     if family == 4 and not re.search(r"^10\.42\.2\.0/24\b", data["vpp"], re.MULTILINE):
@@ -318,7 +326,8 @@ def verify(data, family, count, *, uninterrupted=False):
     if family == 6 and not re.search(r"^2001:db8:2::/64\b", data["vpp"], re.MULTILINE):
         raise ValueError("missing connected IPv6 route")
     rewrite = "020000000002020000000102" + ("0800" if family == 4 else "86dd")
-    for key, body in re.findall(pattern, data["vpp"], re.MULTILINE):
+    for match in re.finditer(pattern, data["vpp"], re.MULTILINE):
+        key, body = match.groups()
         if (
             key not in expected
             or key in seen
@@ -336,8 +345,18 @@ def verify(data, family, count, *, uninterrupted=False):
 
 
 def save_tables(path, data):
+    # Each value is raw command output. Escape it incrementally to avoid
+    # allocating an entire additional JSON string and UTF-8 buffer per table.
     with gzip.open(path, "wt", compresslevel=1) as f:
-        json.dump(data, f)
+        f.write("{")
+        for index, (name, text) in enumerate(data.items()):
+            if index:
+                f.write(",")
+            f.write(json.dumps(name) + ':"')
+            for offset in range(0, len(text), 65536):
+                f.write(json.dumps(text[offset:offset + 65536])[1:-1])
+            f.write('"')
+        f.write("}")
 
 
 def stage(count, peers, procs, evidence, *, split_cpu=False):
@@ -351,7 +370,8 @@ def stage(count, peers, procs, evidence, *, split_cpu=False):
         while True:
             data = tables(family, count, spool=evidence)
             try:
-                verify(data, family, count)
+                with measure("verify", family, count):
+                    verify(data, family, count)
                 break
             except (ValueError, KeyError) as exc:
                 if time.monotonic() - start > 45:
@@ -382,7 +402,8 @@ def stage(count, peers, procs, evidence, *, split_cpu=False):
                 time.sleep(0.5)
         # Release IPv4 before collecting IPv6. The two table snapshots
         # together can otherwise retain over 200 MB during the next dump.
-        save_tables(evidence / f"{count}-v{family}.json.gz", data)
+        with measure("compress", family, count):
+            save_tables(evidence / f"{count}-v{family}.json.gz", data)
         del data
     result = {
         "started": started,

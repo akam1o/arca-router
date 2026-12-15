@@ -228,6 +228,15 @@ withdrawal and re-addition cycles at 16 MiB effective passed with no
 Netlink drops. Each family received 1,602/1,603 replies with one pending
 at shutdown. Maximum IPv4 / IPv6 gaps were 446.703 / 432.484 ms.
 
+The separate Debian 12 100k run **failed** the one-second reply gap
+check. At 90k per family, gaps reached 1,504.036 / 1,408.036 ms, both
+after table collection for a family and outside the timed dump commands.
+IPv4 received 8,848/8,848 and IPv6 8,865/8,866 with one pending at stop.
+There were no internal sequence gaps, Netlink drops or socket changes.
+The last increment and withdrawal took 42,931.529 / 10,033.956 ms including
+compression. Later measurements time verification and compression separately
+and escape raw output in 64 KiB chunks before gzip compression.
+
 ## Debian 13: faster VRRP status refresh (`8729d56`)
 
 All seven runs passed the forwarding target and matched offline replay.
@@ -284,6 +293,11 @@ With the same fixture on Debian 13 `ffa3b8a`, the maximum gaps were
 788 / 788 / 744 ms for graceful restarts and 760 / 716 / 816 ms for
 abrupt exits. All six exceeded 500 ms. Routerd and FRR restarts had no
 missing replies between successful probes.
+
+With Linux pidfd exit notification on Debian 12 `8729d56`, graceful
+restarts measured 784 / 748 / 748 ms; abrupt exits measured 708 / 796 /
+736 ms. All six still failed. Stop took 185–222 ms, CLI detection another
+203–212 ms and observing both restored addresses another 242–327 ms.
 
 ## Debian 13 VRRP baseline before the faster status refresh
 
