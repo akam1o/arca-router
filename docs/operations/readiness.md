@@ -387,6 +387,17 @@ forwarding resumed in 735 ms and status recovered in 1,015 ms. The long
 run received 24,042 packets and missed 14 at takeover. All three passed
 the forwarding criterion and finished at revision 14.
 
+In three separate three-member etcd tests on Debian 13 `fbdddd3`, all
+commits without a majority returned HTTP 504. Version 2 survived the
+partition; the next successful commit reached version 3, revision 14.
+All 918 outbound and 906 return probes received replies, with maximum
+gaps of 116.047 and 116.020 ms respectively.
+
+Separate injections recorded a route mismatch, removal and recovery at
+4, 9 and 14 seconds from watch start. The deliberately undersized Netlink
+socket showed 1,864 drops; its replacement was observed 4 seconds later.
+These whole-second monitoring timestamps do not measure forwarding gaps.
+
 ## Debian 12: VRRP confirmation on `fbdddd3`
 
 With 60-second holds at 100 / 200 ms advertisement intervals, forwarding
