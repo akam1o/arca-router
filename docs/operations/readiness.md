@@ -380,6 +380,19 @@ and 7 / 15 UDP packets were missing. With 200 ms advertisements and two
 1,510 ms. The long run received 24,045 packets and missed 14 at takeover.
 All three passed the forwarding criterion and finished at revision 14.
 
+In three separate three-member etcd tests on Debian 12 `fbdddd3`, every
+commit without a majority returned HTTP 504. The configuration stayed at
+version 2 through the partition and advanced to version 3, revision 14,
+after healing and a new commit. Outbound and return probes received
+684/685 and 672/673 replies, with maximum gaps of 116.076 / 116.690 ms.
+Only run two had one outstanding probe per direction at shutdown.
+
+In separate fault injections, the route watcher recorded a mismatch
+5 seconds after starting, removal at 10 seconds and recovery at 15 seconds.
+With an intentionally undersized Netlink socket, the observed drop count
+was 1,830 and the replacement was observed 4 seconds later. These are
+differences between recorded whole-second timestamps, not forwarding gaps.
+
 ## Debian 13 VRRP baseline before the faster status refresh
 
 On `ffa3b8a`, 100 ms advertisements and 60-second observation windows
