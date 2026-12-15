@@ -356,6 +356,26 @@ def stage_plan(levels, cycles):
     return levels + levels[-2:] * cycles + [0]
 
 
+def netlink_loss_summary(trace):
+    # Each socket has a cumulative counter. Samples may miss its last
+    # updates before replacement, so the sum of maxima is a lower bound.
+    before, after = trace["before"], trace["after"]
+    current = before["inode"]
+    peaks = {current: before["drops"]}
+    changes = 0
+    for _, _, drops, inode in trace["samples"]:
+        changes += inode != current
+        current = inode
+        peaks[inode] = max(peaks.get(inode, 0), drops)
+    changes += after["inode"] != current
+    peaks[after["inode"]] = max(peaks.get(after["inode"], 0), after["drops"])
+    return (
+        f"peak sampled drops={max(peaks.values())}, "
+        f"observed socket changes={changes}, "
+        f"minimum new drops={sum(peaks.values()) - before['drops']}"
+    )
+
+
 def report(evidence, root, *, require_sessions=False, flap_cycles=0):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
@@ -439,9 +459,8 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0):
         or not trace["samples"]
         or any(s[2] or s[3] != before["inode"] for s in trace["samples"])
     ):
-        peak = max((s[2] for s in trace["samples"]), default=0)
         raise ValueError(
-            f"Netlink loss or socket change: peak sampled drops={peak}, "
+            f"Netlink loss or socket change: {netlink_loss_summary(trace)}, "
             f"inode={before['inode']}->{after['inode']}, "
             f"bytes={before['effective_bytes']}->{after['effective_bytes']}"
         )

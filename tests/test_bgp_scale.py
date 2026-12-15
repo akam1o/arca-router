@@ -40,6 +40,17 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_loss_across_replacements_counts_each_counter_once(self):
+        trace = {
+            "before": {"inode": 11, "drops": 2},
+            "samples": [[1, 0, 3, 11], [2, 0, 3, 11], [3, 0, 7, 12]],
+            "after": {"inode": 13, "drops": 1},
+        }
+        detail = lab["netlink_loss_summary"](trace)
+        self.assertIn("peak sampled drops=7", detail)
+        self.assertIn("observed socket changes=2", detail)
+        self.assertIn("minimum new drops=9", detail)
+
     def test_flap_requires_original_session_even_after_routes_return(self):
         data = snapshot(4)
         peer = {"state": "Established", "pfxRcd": 2}

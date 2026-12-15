@@ -120,6 +120,16 @@ including session continuity and full withdrawal. Debian 12 received
 803/803 replies per family. Debian 13 received 688/689 IPv4 (one outstanding
 at stop) and 689/689 IPv6. These socket overrides bypass the package floor.
 
+The same burst on `681f797` with the **packaged 8 MiB effective buffer**
+passed on Debian 12 (1,309/1,310 replies per family, one outstanding at
+stop). Debian 13 failed despite matching final tables. Three socket
+changes were observed; the per-socket drop counters peaked at 453, 502,
+646 and 0. This accounts for at least 1,601 lost notifications, even
+though the last socket still had 8 MiB and reported zero drops. The
+forced 8 MiB run above had six changes and at least 10,684 drops.
+These lower bounds sum each socket's highest sampled counter, subtracting
+the initial count. Drops between the last sample and close can be missed.
+
 On `681f797`, all three quorum-loss trials per OS returned HTTP 504 for
 the failed write and reached revision 14 after recovery. Forward/reverse
 replies totaled 678/666 on Debian 12 and 914/902 on Debian 13, with no
