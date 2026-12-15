@@ -42,6 +42,20 @@ withdrawal took 15,895 / 3,191 ms including verification. IPv4 received
 routerd / zebra / bgpd RSS at 20k: 485340 / 100104 / 191464 / 45284 KiB.
 No Netlink drops were observed; the longest sample gap was 979.728 ms.
 
+The third guest passed **25,000 eBGP routes per family** with 5k steps
+above 10k. Last add / withdrawal: 17,905 / 3,265 ms. IPv4 received
+1,123/1,123; IPv6 1,123/1,124 (one outstanding at stop). Maximum gaps
+were 515.711 / 528.012 ms; no intermediate losses or observed Netlink
+drops. VPP / routerd / zebra / bgpd RSS at 25k: 494956 / 103428 / 41988 /
+51860 KiB. This does not reproduce the earlier failed 10k → 25k jump.
+
+The third upgrade received 1,500/1,500 replies (49.40 ms maximum gap).
+Static add / withdrawal took 29,088 / 8,716 ms, with 2,087/2,088 replies
+(one outstanding at stop, 475.15 ms maximum gap). Across all three
+fresh guests the six ARP warm-ups passed, all static changes matched
+across the three tables and no sequence gaps occurred between replies.
+The three console logs and archives passed offline replay against the DEB.
+
 ### Debian 12: isolated faults and recovery with the same build
 
 These checks used separate namespaces on the Debian VM, outside the

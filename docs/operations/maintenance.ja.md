@@ -158,14 +158,13 @@ python3 scripts/package-upgrade-report.py guest.log --target debian13 \
 `package-upgrade-guest.sh` の起動時に `LAB_SCALE_DIR` に**未作成**のディレクトリを指定すると、追加で経路数試験を実行します。ゲスト用メモリ 3 GiB、virtio コンソール、ゲスト側の `ethtool` と `openssh-client` が必要です（オフライン時は依存 DEB に含めます）。systemd が引き上げた上限でゲスト内の隔離転送ラボを起動し、virtio ポートから証跡を取り出します。展開済みの候補と次のように照合します。
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13 \
-  --require-online --require-netlink --require-diagnostics --require-scale
 tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
-python3 scripts/route-scale-report.py "$LAB_SCALE_DIR/scale.log" \
-  --evidence-dir "$LAB_SCALE_DIR/run" --package-dir "$lab/dev" --require-default-10k
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics --require-scale \
+  --scale-dir "$LAB_SCALE_DIR" --package-dir "$lab/dev"
 ```
 
-起動時に `LAB_BGP_MAX` に `10000`、`20000`、`25000` のいずれかを指定すると、静的経路試験後に別の名前空間で IPv4・IPv6 の eBGP 試験を実行します。各 1 万経路を超える部分は各 5,000 経路ずつ追加します。ソケットを強制変更せず実効 8 MiB で、撤回後も両セッションが維持されることを求めます。コンソール検査には `--require-bgp "$LAB_BGP_MAX"` を追加し、展開後に `python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions --evidence-dir "$LAB_SCALE_DIR/bgp"` で再検証します。
+起動時に `LAB_BGP_MAX` に `10000`、`20000`、`25000` のいずれかを指定すると、静的経路試験後に別の名前空間で IPv4・IPv6 の eBGP 試験を実行します。各 1 万経路を超える部分は各 5,000 経路ずつ追加します。ソケットを強制変更せず実効 8 MiB で、撤回後も両セッションが維持されることを求めます。上記の検査に `--require-bgp "$LAB_BGP_MAX"` を追加してください。`--scale-dir` を指定すると静的経路と BGP の証跡を再検証し、OS、ビルド、実効バッファ、静的経路の所要時間、BGP の段階をコンソールと照合します。
 
 `--require-netlink` は疎通測定と復元の終了後に使い捨てゲストで行う VPP 再起動 2 回の記録を検証します。候補を再導入し、再起動ごとに LCP ペアを作成して経路ソケットの実効値を測ります。上限 212,992 バイトは 4 MiB に上がり、8 MiB の上限は維持され、どちらも実効 8 MiB 以上になることを要求します。旧記録ではこの指定を省きます。
 

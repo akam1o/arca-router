@@ -5,6 +5,7 @@ import argparse
 import json
 import math
 import re
+import runpy
 from pathlib import Path
 
 
@@ -222,9 +223,60 @@ def report(
     }
 
 
+def replay_scale(result, directory, package):
+    """Bind guest-side PASS markers to the actual installed binary and captures."""
+    env = json.loads((directory / "run/environment.json").read_text())
+    release = result["target"].removeprefix("debian")
+    build = env["binaries"]["/usr/bin/arca"]["version"]
+    if not env["os"].startswith(f"Debian GNU/Linux {release} ") or (
+        f"(commit {result['new_commit']}, built " not in build
+    ):
+        raise ValueError("guest OS or build differs from the console")
+    static = runpy.run_path(str(Path(__file__).with_name("route-scale-report.py")))
+    records = static["replay"](
+        directory / "run",
+        (directory / "scale.log").read_text().splitlines(),
+        package_dir=package,
+        require_default_10k=True,
+    )
+    size = result["netlink_startup_bytes"][0]
+    if {r["action"]: r["converged_ms"] for r in records} != result[
+        "default_10k_ms"
+    ] or any(r["netlink"]["before_bytes"] != size for r in records):
+        raise ValueError("static scale capture differs from the console")
+    summary = {"static_traffic": records[-1]["traffic_in_run"]}
+    maximum = result["default_bgp_per_family"]
+    if bool(maximum) != (directory / "bgp").is_dir():
+        raise ValueError("BGP capture and console disagree")
+    if maximum:
+        bgp_env = json.loads((directory / "bgp/environment.json").read_text())
+        for key in ("os", "kernel", "vpp", "frr", "binaries"):
+            if env[key] != bgp_env[key]:
+                raise ValueError(f"BGP and static environments differ: {key}")
+        bgp = runpy.run_path(str(Path(__file__).with_name("bgp-scale-lab.py")))
+        data = bgp["report"](directory / "bgp", package, require_sessions=True)
+        levels = [100, 1000, *range(10000, maximum + 1, 5000), 0]
+        if (
+            data["buffer_mode"] != "default"
+            or data["netlink"]["effective_bytes"] != size
+            or [s["per_family"] for s in data["stages"]] != levels
+        ):
+            raise ValueError("BGP profile differs from the console")
+        summary["bgp"] = data
+    return summary
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument(
+        "--scale-dir",
+        type=Path,
+        help="replay extracted guest evidence against this console",
+    )
+    parser.add_argument(
+        "--package-dir", type=Path, help="unpacked candidate for --scale-dir"
+    )
     parser.add_argument("--require-netlink", action="store_true")
     parser.add_argument("--require-diagnostics", action="store_true")
     parser.add_argument(
@@ -247,20 +299,20 @@ if __name__ == "__main__":
         "--target", required=True, choices=("debian12", "debian13", "el10")
     )
     args = parser.parse_args()
+    if bool(args.scale_dir) != bool(args.package_dir):
+        parser.error("specify --scale-dir and --package-dir together")
     try:
-        print(
-            json.dumps(
-                report(
-                    args.log.read_text(errors="replace"),
-                    args.target,
-                    args.require_online,
-                    args.require_netlink,
-                    args.require_diagnostics,
-                    require_scale=args.require_scale,
-                    require_bgp=args.require_bgp,
-                ),
-                indent=2,
-            )
+        result = report(
+            args.log.read_text(errors="replace"),
+            args.target,
+            args.require_online,
+            args.require_netlink,
+            args.require_diagnostics,
+            require_scale=args.require_scale or bool(args.scale_dir),
+            require_bgp=args.require_bgp,
         )
+        if args.scale_dir:
+            result["replay"] = replay_scale(result, args.scale_dir, args.package_dir)
+        print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))

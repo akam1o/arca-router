@@ -237,16 +237,15 @@ namespace after the static test, also set `LAB_BGP_MAX` to `10000`,
 `20000` or `25000` before boot. Above 10,000, each step adds 5,000
 prefixes per family. All profiles require an unmodified 8 MiB effective
 socket and live peers through withdrawal. Add `--require-bgp "$LAB_BGP_MAX"`
-to the console check below to enforce that profile. Replay the optional capture with
-`python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions --evidence-dir "$LAB_SCALE_DIR/bgp"`
-after extraction.
+to the check below to enforce that profile. `--scale-dir` replays both
+captures when BGP is present and compares the OS, build, effective buffer,
+static timings and BGP levels to the console.
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13 \
-  --require-online --require-netlink --require-diagnostics --require-scale
 tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
-python3 scripts/route-scale-report.py "$LAB_SCALE_DIR/scale.log" \
-  --evidence-dir "$LAB_SCALE_DIR/run" --package-dir "$lab/dev" --require-default-10k
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics --require-scale \
+  --scale-dir "$LAB_SCALE_DIR" --package-dir "$lab/dev"
 ```
 
 `--require-netlink` verifies two VPP restarts in the disposable guest
