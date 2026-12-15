@@ -1465,8 +1465,9 @@ func TestUpgradeNetlinkBufferCheck(t *testing.T) {
 	}{
 		{"", "cannot read net.core.rmem_max", 1},
 		{"bad", "invalid net.core.rmem_max", 1},
-		{"212992\n", "nl-rx-buffer-size 4194304", 1},
-		{"4194304\n", "not the live VPP socket", 0},
+		{"212992\n", "nl-rx-buffer-size 8388608", 1},
+		{"4194304\n", "nl-rx-buffer-size 8388608", 1},
+		{"8388608\n", "not the live VPP socket", 0},
 	} {
 		if tc.value != "" {
 			if err := os.WriteFile(path, []byte(tc.value), 0600); err != nil {

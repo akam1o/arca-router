@@ -14,6 +14,7 @@ import (
 	internalengine "github.com/akam1o/arca-router/internal/engine"
 	nbgrpc "github.com/akam1o/arca-router/internal/northbound/grpc"
 	"github.com/akam1o/arca-router/pkg/auth"
+	"github.com/akam1o/arca-router/pkg/datastore"
 	pkgnetconf "github.com/akam1o/arca-router/pkg/netconf"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -52,6 +53,15 @@ func webConfigEditErrorResponse(err error) (int, string) {
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return http.StatusGatewayTimeout, "configuration operation timed out"
+	}
+	// etcd 3.4 can return an expired Range as Unknown during quorum loss.
+	// Inspect only the original RPC status, never the wrapped error text.
+	var storeErr *datastore.Error
+	if errors.As(err, &storeErr) && storeErr.Code == datastore.ErrCodeInternal {
+		if rpc, ok := status.FromError(storeErr.Cause); ok && rpc != nil &&
+			rpc.Code() == codes.Unknown && rpc.Message() == context.DeadlineExceeded.Error() {
+			return http.StatusGatewayTimeout, "configuration operation timed out"
+		}
 	}
 	if grpcStatus := status.Code(err); grpcStatus != codes.Unknown {
 		switch grpcStatus {

@@ -395,8 +395,8 @@ func upgradeCompatibilityPreflightLines() []string {
 }
 
 func appendNetlinkBufferCheck(lines []string, warnings int, path string) ([]string, int) {
-	// Linux doubles SO_RCVBUF after applying rmem_max. The lab target is 8 MiB effective.
-	const request = 4 << 20
+	// Linux doubles SO_RCVBUF after applying rmem_max. Target 16 MiB effective.
+	const request = 8 << 20
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return appendUpgradePreflightWarning(lines, warnings, "cannot read net.core.rmem_max: "+err.Error())
@@ -408,7 +408,7 @@ func appendNetlinkBufferCheck(lines []string, warnings int, path string) ([]stri
 	msg := fmt.Sprintf("net.core.rmem_max=%d bytes (kernel ceiling, not the live VPP socket)", limit)
 	if limit < request {
 		return appendUpgradePreflightWarning(lines, warnings, msg+fmt.Sprintf(
-			"; for 10,000-route changes test a ceiling of at least %d and VPP nl-rx-buffer-size %d; see docs/vpp-setup-debian.md", request, request))
+			"; for bulk route changes test a ceiling of at least %d and VPP nl-rx-buffer-size %d; see docs/vpp-setup-debian.md", request, request))
 	}
 	return append(lines, "  "+msg), warnings
 }
