@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -25,6 +26,8 @@ import (
 	pkgconfig "github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/datastore"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func TestEffectiveWebListenUsesFlagOverride(t *testing.T) {
@@ -2245,6 +2248,31 @@ func TestWebConfigValidateEndpointRedactsInternalErrors(t *testing.T) {
 	source.handleWebConfigValidate(rec, req)
 
 	requireWebJSONInternalError(t, rec, "session store", "/var/lib/arca/session.db")
+}
+
+func TestWebConfigCommitEtcdDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		cause error
+		want  int
+	}{
+		{status.Error(codes.Unknown, "context deadline exceeded"), http.StatusGatewayTimeout},
+		{status.Error(codes.Unknown, "context deadline exceeded: private"), http.StatusInternalServerError},
+		{errors.New("context deadline exceeded"), http.StatusInternalServerError},
+		{nil, http.StatusInternalServerError},
+	} {
+		source := newWebAuthTestSource(t, "operator", "secret", "operator")
+		lockErr := datastore.NewError(datastore.ErrCodeInternal, "failed to check legacy lock", tc.cause)
+		source.configAPI = &webConfigEditErrorTestAPI{
+			commitErr: fmt.Errorf("prepare commit persistence: acquire commit lock: %w", lockErr),
+		}
+		req := newWebJSONTestRequest(http.MethodPost, "/api/config/commit", `{"config_text":"set system host-name edge02"}`)
+		req.SetBasicAuth("operator", "secret")
+		rec := httptest.NewRecorder()
+		source.handleWebConfigCommit(rec, req)
+		if rec.Code != tc.want || strings.Contains(rec.Body.String(), "lock") || strings.Contains(rec.Body.String(), "private") {
+			t.Fatalf("cause %v: got %d %s, want %d with redacted body", tc.cause, rec.Code, rec.Body, tc.want)
+		}
+	}
 }
 
 func TestWebConfigCommitEndpointRedactsInternalErrors(t *testing.T) {
