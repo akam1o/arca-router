@@ -67,6 +67,7 @@ to 8 MiB. The VM's `rmem_max` was 212,992 bytes after the runs.
 | VPP-only `/32` | First differing sample 5 s after injection; recovery 5 s after removal. The learned neighbor stayed `ok`. |
 | Netlink overflow | 1,830 drops; one socket replacement 4 s after detection. New socket: zero drops; 3/3 recovery probes. |
 | routerd / FRR / VPP restart | Ready after 628 / 167 / 1,107 ms. Missing replies: 0 / 0 / 47. Maximum gap during VPP restart: 1,151.36 ms. |
+| VRRP takeover and rejoin, single etcd member | One-way UDP resumed in 3,049 ms, HA status in 3,522 ms. 24,046 packets received, 60 missing at takeover only. Both 600 s holds passed with 121 status samples per active node per hold. |
 | Three-member etcd partition | 211/211 outbound, 207/207 return. HTTP 504 without quorum; versions 1 → 2 → 2 → 2 → 3, final revision 14. |
 | Forced socket, eBGP 20k per family | Last add / withdrawal verified in 3,839 / 1,679 ms. Both sessions Established at each checkpoint; 343/343 replies per family. VPP / routerd / zebra / bgpd RSS at 20k: 484536 / 100652 / 37900 / 44988 KiB. |
 
