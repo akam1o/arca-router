@@ -168,6 +168,8 @@ python3 scripts/package-upgrade-report.py guest.log --target debian13 \
 
 `LAB_BGP_MAX=25000 LAB_BGP_FLAP=3` では各 10,000 → 25,000 経路に一括で増やし、増分の撤回・再追加を 3 回繰り返して全撤回します。検証時は `--require-flap --require-bgp 25000`、BGP 単独の再検証では `--flap-cycles 3` を指定します。
 
+2 vCPU の割り当て比較ではゲスト起動時に `LAB_BGP_SPLIT_CPU=1` を追加します。隔離 BGP 試験内でのみ、VPP は CPU 1、試験用の経路表取得・FRR・routerd・疎通プローブは CPU 0 を継承します。各段階で VPP、zebra、経路表取得プロセスのメインスレッドの CPU 設定を記録し、再検証時に照合して `split_cpu: true` と表示します。通常のスケジューリングとは別条件で、ホスト CPU は予約しません。
+
 新しい Debian ゲストの統合再検証では `--require-upgrade-trace` を追加します。ゲスト内で復元終了まで VPP の systemd 起動識別子が変わらないことを確認します。再検証では `upgrade.ping` の SHA256 とコンソール記録、応答連番、測定範囲、最大応答間隔を照合します。`gap_phases` は最大間隔の前後の応答が属する段階を表し、遅延原因の特定には使えません。
 
 `--require-netlink` は疎通測定と復元の終了後に使い捨てゲストで行う VPP 再起動 2 回の記録を検証します。候補を再導入し、再起動ごとに LCP ペアを作成して経路ソケットの実効値を測ります。上限 212,992 バイトは 8 MiB に上がり、16 MiB の上限は維持され、どちらも実効 16 MiB 以上になることを要求します。旧下限 4 MiB の記録だけに `--legacy-netlink` を追加します。起動検査がない旧記録では `--require-netlink` を省きます。

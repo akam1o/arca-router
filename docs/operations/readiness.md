@@ -153,6 +153,18 @@ does not identify the cause of the pause. `c597277` timestamps each
 table dump and skips downstream reads for already incomplete zebra
 samples. Passing checkpoints still require all three tables.
 
+The instrumented retry also failed. At 90,000 prefixes per family, the
+longest IPv4 / IPv6 gaps were 2,497.912 / 2,460.260 ms. All gaps above
+one second fell within IPv6 zebra JSON collection at 60,000 or 90,000.
+This is a timing correlation, not proof of the cause. All 9,014 IPv4
+and 9,009 IPv6 requests received replies. There were no observed Netlink
+drops or socket changes.
+
+A separate 50,000-profile guest stopped during the v1.0.0 baseline:
+three requests returned three replies plus two duplicates. No candidate
+upgrade or BGP measurement took place. Subsequent guests disable kernel
+IPv4 forwarding and ARP on the underlying veth ports to isolate VPP.
+
 ### Debian 13: packaged 16 MiB target (`ffa3b8a`)
 
 The three 15,000-prefix withdrawal and restoration cycles passed. IPv4

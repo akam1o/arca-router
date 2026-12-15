@@ -128,7 +128,7 @@ def speaker(family):
             print(new, flush=True)
 
 
-def setup(nodes, root, evidence):
+def setup(nodes, root, evidence, *, split_cpu=False):
     for i, node in enumerate(nodes, 1):
         ns = ["nsenter", "-t", str(node.pid), "-n"]
         run(*ns, "sysctl", "-qw", "net.ipv6.conf.edge.disable_ipv6=0")
@@ -150,7 +150,15 @@ def setup(nodes, root, evidence):
     run(*ns, "ip", "addr", "add", "2001:db8:2::3/64", "dev", "edge", "nodad")
     run(*ns, "ip", "link", "set", "lo", "up")
     run("sysctl", "-qw", "net.ipv6.conf.default.disable_ipv6=0")
+    if split_cpu:
+        if os.sched_getaffinity(0) != {0, 1}:
+            raise RuntimeError("split CPU comparison requires CPUs 0 and 1 only")
+        os.sched_setaffinity(0, {1})
     vpp = lab["start_vpp"]()
+    if split_cpu:
+        # The FRR children and each table reader inherit CPU 0. This
+        # changes only the private lab processes, not the host scheduler.
+        os.sched_setaffinity(0, {0})
     frr = lab["start_frr"]()
     lab["record_environment"](evidence, [root])
     lab["prepare"]()
@@ -309,7 +317,7 @@ def save_tables(path, data):
         json.dump(data, f)
 
 
-def stage(count, peers, procs, evidence):
+def stage(count, peers, procs, evidence, *, split_cpu=False):
     started = time.time()
     start = time.monotonic()
     for peer in peers:
@@ -363,6 +371,12 @@ def stage(count, peers, procs, evidence):
             name: lab["resources"](proc)["rss_kib"] for name, proc in procs.items()
         },
     }
+    if split_cpu:
+        result["cpu_affinity"] = {
+            "reader": sorted(os.sched_getaffinity(0)),
+            "zebra": sorted(os.sched_getaffinity(procs["zebra"].pid)),
+            "vpp": sorted(os.sched_getaffinity(procs["vpp"].pid)),
+        }
     print(json.dumps(result))
     for family, data in snapshots.items():
         save_tables(evidence / f"{count}-v{family}.json.gz", data)
@@ -421,6 +435,10 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0):
         if matches != [digest]:
             raise ValueError(f"package mismatch: {relative}")
     stages = json.loads((evidence / "stages.json").read_text())
+    split_cpu = "--split-cpu" in env.get("arguments", [])
+    expected_affinity = {"vpp": [1], "zebra": [0], "reader": [0]} if split_cpu else None
+    if any(stage.get("cpu_affinity") != expected_affinity for stage in stages):
+        raise ValueError("BGP CPU affinity differs from the recorded profile")
     counts = [stage["per_family"] for stage in stages]
     plan_path = evidence / "flap-plan.json"
     if plan_path.exists():
@@ -504,6 +522,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0):
         "max_netlink_sample_gap_ms": round(max(gaps) * 1000, 3),
         "verified_sessions": all(sessions),
         "buffer_mode": mode,
+        **({"split_cpu": True} if split_cpu else {}),
     }
 
 
@@ -527,6 +546,10 @@ def main():
         help="withdraw and restore the last increment N times; repeat this option on replay",
     )
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument(
+        "--split-cpu", action="store_true",
+        help="compare VPP on CPU 1 with FRR and the table reader on CPU 0",
+    )
     parser.add_argument(
         "--require-sessions",
         action="store_true",
@@ -554,7 +577,7 @@ def main():
         return
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
-    procs = setup(nodes, root, evidence)
+    procs = setup(nodes, root, evidence, split_cpu=args.split_cpu)
     if args.flap_cycles:
         (evidence / "flap-plan.json").write_text(
             json.dumps({"cycles": args.flap_cycles, "levels": args.levels}) + "\n"
@@ -613,7 +636,7 @@ def main():
                     if args.flap_cycles:
                         directory = evidence / f"step-{index}"
                         directory.mkdir()
-                    results.append(stage(count, peers, procs, directory))
+                    results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu))
                     if count:
                         for family in (4, 6):
                             for n in sorted({0, 1, count - 1}):

@@ -74,13 +74,16 @@ for i in {1..50}; do
     sleep 0.2
 done
 vtysh -c 'show version' | sed -n '1p'
+# Only VPP should forward the upgrade probes. These precreated AF_PACKET
+# ports bypass routerd's normal isolation of the underlying Linux device.
+sysctl -qw net.ipv4.ip_forward=0
 cd /etc/arca-router
 echo 'interfaces:' >hardware.yaml
 echo 'set system host-name package-lab' >arca-router.conf
 for i in 1 2; do
     ip netns add "ce$i"
     ip link add "link$i" type veth peer name edge netns "ce$i"
-    ip link set "link$i" up
+    ip link set "link$i" arp off up
     ip -n "ce$i" link set edge up
     ip -n "ce$i" addr add "10.42.$i.2/24" dev edge
     ip -n "ce$i" route add default via "10.42.$i.1"
@@ -105,6 +108,7 @@ probe_ce() {
 }
 
 verify() {
+    [[ $(sysctl -n net.ipv4.ip_forward) == 0 ]]
     for i in {1..50}; do
         if arca show configuration >/run/config.out; then break; fi
         sleep 0.2
@@ -375,6 +379,10 @@ PY
                     levels+=("$level")
                 done
                 cycles=0
+                placement=()
+                if [[ -f /mnt/packages/bgp-split ]]; then
+                    placement=(--split-cpu)
+                fi
                 if [[ -f /mnt/packages/bgp-flap ]]; then
                     [[ $maximum == 25000 && $(cat /mnt/packages/bgp-flap) == 3 ]]
                     cycles=3
@@ -382,7 +390,7 @@ PY
                 fi
                 unshare -nm --propagation private -pf --kill-child --mount-proc \
                     python3 -u /mnt/packages/bgp-scale-lab.py / --levels "${levels[@]}" \
-                    --flap-cycles "$cycles" --evidence-dir "$PWD/bgp" >bgp.log 2>&1 ||
+                    --flap-cycles "$cycles" "${placement[@]}" --evidence-dir "$PWD/bgp" >bgp.log 2>&1 ||
                     { tail -12 bgp.log; exit 1; }
                 python3 /mnt/packages/bgp-scale-lab.py / --replay --require-sessions \
                     --flap-cycles "$cycles" --evidence-dir bgp >bgp.json
@@ -392,6 +400,9 @@ import sys
 from pathlib import Path
 
 report = json.loads(Path("bgp.json").read_text())
+assert report.get("split_cpu", False) == Path("/mnt/packages/bgp-split").exists()
+if report.get("split_cpu"):
+    print("PASS split CPU VPP=1 zebra=0 reader=0")
 assert report["buffer_mode"] == "default" and report["netlink"]["effective_bytes"] == 16777216
 cycles = int(sys.argv[1])
 levels = list(map(int, sys.argv[2:]))

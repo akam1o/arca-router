@@ -17,6 +17,11 @@ cmdline='console=ttyS0 root=/dev/vda1 rw panic=5'
 disk=6G
 memory=2304
 evidence=()
+if [[ -n ${LAB_BGP_SPLIT_CPU:-} ]]; then
+    [[ $LAB_BGP_SPLIT_CPU == 1 && -n ${LAB_BGP_MAX:-} ]] ||
+        { echo 'LAB_BGP_SPLIT_CPU=1 requires LAB_BGP_MAX' >&2; exit 2; }
+    echo 1 >"$work/seed/bgp-split"
+fi
 if [[ -n ${LAB_BGP_FLAP:-} ]]; then
     [[ $LAB_BGP_FLAP == 3 && ${LAB_BGP_MAX:-} == 25000 ]] ||
         { echo 'LAB_BGP_FLAP=3 requires LAB_BGP_MAX=25000' >&2; exit 2; }
@@ -57,6 +62,7 @@ echo 'instance-id: arca-package' >meta-data
 sha256sum -- *.deb *.py upgrade-order >checksums
 if [[ -f bgp-max ]]; then sha256sum bgp-max >>checksums; fi
 if [[ -f bgp-flap ]]; then sha256sum bgp-flap >>checksums; fi
+if [[ -f bgp-split ]]; then sha256sum bgp-split >>checksums; fi
 genisoimage -quiet -output ../seed.iso -volid cidata -joliet -rock .
 cd ..
 qemu-img create -f qcow2 -F qcow2 -b "$base" test.qcow2 "$disk"

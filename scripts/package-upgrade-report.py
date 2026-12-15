@@ -197,6 +197,11 @@ def report(
         line for line in lines if line.startswith("PASS packaged default ")
     ]
     bgp_records = [line for line in lines if line.startswith("PASS packaged BGP ")]
+    split_cpu = "bgp-split: OK" in lines
+    if lines.count("PASS split CPU VPP=1 zebra=0 reader=0") != int(split_cpu) or (
+        split_cpu and not bgp_records
+    ):
+        raise ValueError("missing or unexpected split CPU evidence")
     if len(bgp_records) > 1 or ((require_bgp or require_flap) and not bgp_records):
         raise ValueError("expected exactly one packaged BGP result")
     bgp = None
@@ -238,6 +243,7 @@ def report(
         "packaged_diagnostics": diagnostics,
         "default_10k_ms": scale,
         "default_bgp_per_family": bgp,
+        **({"split_cpu": True} if split_cpu else {}),
         **({"flap_cycles": 3} if require_flap else {}),
         "received": count,
         "max_reply_gap_ms": gap,
@@ -313,6 +319,7 @@ def replay_scale(result, directory, package):
             levels = [100, 1000] + [10000, 25000] * 4 + [0]
         if (
             data["buffer_mode"] != "default"
+            or data.get("split_cpu") != result.get("split_cpu")
             or data["netlink"]["effective_bytes"] != size
             or [s["per_family"] for s in data["stages"]] != levels
         ):

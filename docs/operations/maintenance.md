@@ -249,6 +249,13 @@ directly from 10,000 to 25,000, withdraws and restores the increment three
 times and withdraws all routes. Add `--require-flap --require-bgp 25000`
 on replay. Use `--flap-cycles 3` for standalone BGP replay.
 
+For a two-vCPU placement comparison, add `LAB_BGP_SPLIT_CPU=1` to the
+guest launch. This affects only the isolated BGP run: VPP inherits CPU 1,
+the lab reader, FRR, routerd and probes inherit CPU 0. Each stage records
+the main-thread affinity of VPP, zebra and the reader. Replay checks
+these masks and marks the result `split_cpu: true`. This is a separate
+profile from normal scheduling; no host CPU is reserved.
+
 ```bash
 tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
 python3 scripts/package-upgrade-report.py guest.log --target debian13 \
