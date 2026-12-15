@@ -339,6 +339,13 @@ On Debian 13 `8729d56` with pidfd, graceful restarts measured 628 / 664 /
 detection 152–163 ms and observing the restored addresses 194–303 ms.
 All 12 pidfd runs across both OSes missed 500 ms on offline replay.
 
+On Debian 12 `fbdddd3` with the isolated ten-plugin allowlist,
+CLI detection took 71–82 ms. End-to-end maximum reply gaps were still
+628 / 568 / 572 ms for graceful restarts and 568 / 860 / 616 ms for
+abrupt exits. The second abrupt exit took 558 ms from CLI detection to
+observing the restored addresses. All six failed the 500 ms criterion.
+These are lab-specific startup settings, not the packaged defaults.
+
 ## Debian 13 VRRP baseline before the faster status refresh
 
 On `ffa3b8a`, 100 ms advertisements and 60-second observation windows

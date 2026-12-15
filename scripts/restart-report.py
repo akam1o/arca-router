@@ -11,7 +11,22 @@ lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 restart_summary = lab["interruption_summary"]
 
 
-def replay(directory, lines, require_cleanup=False, *, require_vpp_500ms=False):
+def check_package(directory, package_dir):
+    env = json.loads((directory / "environment.json").read_text())
+    args = env["arguments"]
+    if not args or not args[0] or "--restarts" not in args:
+        raise ValueError("expected restart capture with package root")
+    for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+        with (package_dir / relative).open("rb") as binary:
+            digest = hashlib.file_digest(binary, "sha256").hexdigest()
+        recorded = env["binaries"].get(str(Path(args[0]) / relative))
+        if not recorded or recorded.get("sha256") != digest:
+            raise ValueError(f"restart package mismatch: {relative}")
+
+
+def replay(directory, lines, require_cleanup=False, *, require_vpp_500ms=False, package_dir=None):
+    if package_dir is not None:
+        check_package(directory, package_dir)
     records = []
     digests = []
     cleaned = complete = False
@@ -67,6 +82,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
+    parser.add_argument("--package-dir", type=Path, help="verify CLI and routerd SHA256 against an extracted DEB")
     parser.add_argument(
         "--require-vpp-500ms", action="store_true",
         help="reject VPP restart reply gaps over 500 ms before rounding",
@@ -84,6 +100,7 @@ if __name__ == "__main__":
                     replay(
                         args.evidence_dir, stream, args.require_cleanup,
                         require_vpp_500ms=args.require_vpp_500ms,
+                        package_dir=args.package_dir,
                     ), indent=2
                 )
             )

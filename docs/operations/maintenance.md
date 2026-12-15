@@ -500,6 +500,13 @@ Runs marked `exit_wait: pidfd` use Linux child-exit notification instead
 of Python's timed wait loop. The measured gap still includes the entire
 stop. This change affects the lab supervisor, not routerd.
 
+To compare an isolated startup profile, add `--lean-plugins` to
+`--restarts --router-links`. Both starts use the same explicit plugin
+list. Replay checks the saved startup files and reports `lean_plugins`.
+Keep these results separate from the default lab profile. On Python 3.11+
+add `--package-dir "$lab/dev"` to `restart-report.py` to verify the CLI
+and routerd SHA256 hashes against the extracted candidate.
+
 The report compares monotonic readiness times, reply counts, missing
 sequences and maximum gaps with the console results. It requires at least
 10 replies before each restart and 20 after readiness. Duplicate or
