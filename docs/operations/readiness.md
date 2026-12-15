@@ -6,6 +6,41 @@ English | [日本語](readiness.ja.md)
 
 Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements below are historical.
 
+## Post-release BGP trials: 100,000 prefixes per family
+
+On 2026-12-15 we extracted the official v1.0.0 DEBs into isolated labs.
+These are **forced socket sizes**, not package defaults or capacity guarantees.
+The 8 MiB jump test (100 → 1,000 → 10,000 → 25,000 → 0) passed once on
+each OS with 316/316 replies per family on Debian 12 and 274/274 on Debian 13.
+
+The larger trial started at 1,000, then 10,000 and increments of 5,000 to
+100,000 each for IPv4 and IPv6. Both sessions withdrew everything at once.
+Times include reading and checking the three tables. RSS is the snapshot
+at 100,000, in KiB, ordered VPP / routerd / zebra / bgpd.
+
+| Debian | Effective buffer | Last increment / withdrawal (ms) | RSS (KiB) | Result |
+| --- | --- | --- | --- | --- |
+| 12 | 8 MiB | 11,695 / 6,562 | 570352 / 38512 / 678760 / 152176 | Pass: IPv4 4811/4811, IPv6 4810/4810 |
+| 13 | 8 MiB | 19,460 / 6,547 | 570432 / 37704 / 150396 / 172200 | **Fail**: 10,326 sampled drops and socket replacement during withdrawal |
+| 13 | 16 MiB | 16,928 / 4,848 | 583468 / 39344 / 149628 / 172052 | Pass: 3920/3920 in each family |
+
+The failed run reconverged, but the replacement socket had only 425,984
+bytes. One successful retry at 16 MiB does not establish a safe minimum.
+
+## VRRPv3 with a 200 ms advertisement interval
+
+Candidate `ebaa326` used the same 200 ms setting on both routers.
+`ha-lab.py --interval-ms 200 --hold 15` and `ha-report.py` checked
+the running FRR configuration on both peers and on rejoin, package
+hashes, UDP sequence numbers and configuration convergence (version 2
+to 3, revision 10 to 14). These are single trials with 15 seconds each
+after takeover and rejoin, not a bound on failover time.
+
+| Debian | Forwarding resumed | UDP received / missing | Healthy HA status |
+| --- | --- | --- | --- |
+| 12 | 702 ms | 838 / 14 | 5,039 ms |
+| 13 | 640 ms | 788 / 12 | 3,523 ms |
+
 ## Debian 13: candidate `0931548` in disposable KVM guests
 
 The `1.0.0~dev-1~debian13` DEB had SHA256
