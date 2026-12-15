@@ -136,6 +136,23 @@ replies totaled 678/666 on Debian 12 and 914/902 on Debian 13, with no
 missing replies. The fix maps the exact datastore RPC deadline to a
 timeout without exposing internal details.
 
+### Debian 12: packaged 16 MiB target (`ffa3b8a`)
+
+The service raised a 212,992-byte ceiling to 8 MiB and preserved a
+16 MiB ceiling. The corresponding live sockets measured 16 and 32 MiB.
+With the lower starting ceiling, three 15,000-prefix withdrawal and
+restoration cycles passed (1,503/1,503 replies per family). Upgrade and
+rollback delivered 1,500/1,500 replies, maximum gap 44.16 ms.
+
+The first staged 100,000 run **failed**. At 75,000 per family both reply
+streams paused for 1,120.089 ms, exceeding the one-second limit. IPv4
+received 9,874/9,875 (one outstanding at stop), IPv6 9,872/9,872.
+No Netlink drop or socket change was observed. The last increase and
+withdrawal took 39,038 / 12,375 ms including verification. The trace
+does not identify the cause of the pause. `c597277` timestamps each
+table dump and skips downstream reads for already incomplete zebra
+samples. Passing checkpoints still require all three tables.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
@@ -159,6 +176,13 @@ for routerd or FRR. A separate `--restarts --batch-restart-links` trial
 combined six lab commands into one `exec` and polled startup every 10 ms.
 Maximum reply gaps were 720 / 668 / 764 ms on Debian 12 (`a3cdf49`) and
 812 / 884 / 716 ms on Debian 13 (`8b27091`). All missed the target.
+
+On Debian 12 `ffa3b8a`, routerd created both AF_PACKET ports from an
+isolated PCI name fixture mapped to veth devices. The three graceful
+restarts measured 836 / 764 / 840 ms. Abrupt process loss (SIGKILL)
+measured 780 / 760 / 760 ms. All six failed the 500 ms check. Even
+after SIGKILL, observed process exit took 214 ms, followed by 214–266 ms
+to detect the CLI and 228–244 ms to observe the restored ports and addresses.
 
 ## VRRPv3 with a 200 ms advertisement interval
 
