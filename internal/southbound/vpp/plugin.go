@@ -53,6 +53,8 @@ type VPPPlugin struct {
 	evpnCommand        func(context.Context, string, ...string) ([]byte, error)
 	stopReconciliation func()
 	vppPID             uint32
+	recoveryPID        uint32
+	recoveryStarted    time.Time
 	replayAccess       map[int]*evpnAccess
 	resumeEVPN         bool
 

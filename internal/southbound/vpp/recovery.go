@@ -58,8 +58,11 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 			fast = probe.C
 		}
 		retries := 0
+		replaced := false
 		for {
-			if err := p.ensureProcess(ctx, eng); err != nil {
+			err := p.reconcileProcess(ctx, eng, replaced)
+			replaced = false
+			if err != nil {
 				if ctx.Err() == nil {
 					p.log.Warn("VPP unavailable; retrying recovery", "error", err)
 				}
@@ -85,6 +88,7 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 					break wait
 				case <-fast:
 					if watch.replaced() {
+						replaced = true
 						// Interfaces may not exist yet when VPP binds the socket.
 						retries = 3
 						break wait
@@ -101,22 +105,39 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 
 // Caller holds p.mu. Never use cached sw_if_index values on a new process.
 func (p *VPPPlugin) checkProcess(ctx context.Context) error {
+	_, err := p.probeProcess(ctx)
+	return err
+}
+
+func (p *VPPPlugin) probeProcess(ctx context.Context) (uint32, error) {
 	if p.vppPID == 0 {
-		return nil
+		return 0, nil
 	}
 	pid, err := p.client.(processProbe).ProcessID(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if pid != p.vppPID {
-		return fmt.Errorf("VPP process changed from %d to %d", p.vppPID, pid)
+		return pid, fmt.Errorf("VPP process changed from %d to %d", p.vppPID, pid)
 	}
-	return nil
+	return pid, nil
 }
 
 func (p *VPPPlugin) ensureProcess(ctx context.Context, eng *engine.Engine) error {
+	return p.reconcileProcess(ctx, eng, false)
+}
+
+func (p *VPPPlugin) reconcileProcess(ctx context.Context, eng *engine.Engine, replaced bool) error {
 	p.mu.RLock()
-	err := p.checkProcess(ctx)
+	// Bound only the potentially stale channel, never reconnect or replay.
+	probe := ctx
+	if replaced {
+		var cancel context.CancelFunc
+		probe, cancel = context.WithTimeout(ctx, 50*time.Millisecond)
+		defer cancel()
+	}
+	observed, err := p.probeProcess(probe)
+	observedAt := time.Now()
 	p.mu.RUnlock()
 	if err == nil || ctx.Err() != nil || eng == nil {
 		return err
@@ -128,6 +149,9 @@ func (p *VPPPlugin) ensureProcess(ctx context.Context, eng *engine.Engine) error
 		defer p.mu.Unlock()
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		if observed != 0 && observed != p.vppPID && observed != p.recoveryPID {
+			p.recoveryPID, p.recoveryStarted = observed, observedAt
 		}
 		if err := p.client.Close(); err != nil {
 			return err
@@ -142,8 +166,13 @@ func (p *VPPPlugin) ensureProcess(ctx context.Context, eng *engine.Engine) error
 			return err
 		}
 		if pid == p.vppPID {
+			p.recoveryPID = 0
 			p.log.Info("VPP API connection restored", "pid", pid)
 			return nil
+		}
+		// Keep the first observation across failed attempts for this PID.
+		if pid != p.recoveryPID {
+			p.recoveryPID, p.recoveryStarted = pid, time.Now()
 		}
 		return p.replayVPP(ctx, cfg, pid)
 	})
@@ -158,7 +187,6 @@ func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid 
 	next.log = p.log
 	next.vppPID = pid
 	next.segmentPath = p.segmentPath
-	next.updateQoSCapabilities(ctx)
 	next.evpnCommand = p.evpnCommand
 	next.replayAccess = make(map[int]*evpnAccess)
 	for id, v := range p.evpnSync {
@@ -185,7 +213,9 @@ func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid 
 	p.removedInterfaces = next.removedInterfaces
 	p.applyFailureRolledBack = false
 	p.evpnSync = next.evpnSync
-	p.log.Info("VPP configuration restored", "old_pid", p.vppPID, "pid", pid, "vnis", len(p.evpnSync))
+	p.log.Info("VPP configuration restored", "old_pid", p.vppPID, "pid", pid, "vnis", len(p.evpnSync),
+		"pid_to_restore_ms", time.Since(p.recoveryStarted).Seconds()*1000)
+	p.recoveryPID = 0
 	p.vppPID = pid
 	p.restoreCounters()
 	p.checkpointCounters(ctx)
