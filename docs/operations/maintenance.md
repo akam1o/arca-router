@@ -643,6 +643,8 @@ sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
 
 `--require-sessions` requires both peers to remain Established at each
 checkpoint, with the expected prefix count, including zero after withdrawal.
+Each peer must report exactly one establishment and zero drops. A reconnect
+followed by full route recovery still fails this check.
 Older captures without bgpd summaries can be replayed without this flag;
 they report `verified_sessions: false`.
 

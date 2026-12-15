@@ -14,8 +14,8 @@ tests shipped together in v1.0.0.
 | Order | Goal | Criteria and progress |
 | --- | --- | --- |
 | 1 · v1.0.1 | Bulk changes and reversible upgrades | `8b27091` passed three runs per OS from v1.0.0, including static 10k, restored packages, SQLite, VPP startup files and 1,500/1,500 replies per run. |
-| 2 · v1.1.0 | Shorter interruptions | VRRP resumed within one second in all six `8b27091` runs (607–748 ms, 200 ms advertisements). VPP restart missed the 500 ms goal at 696 / 792 ms. |
-| 3 · v1.2.0 | 100,000 BGP prefixes per family | `8b27091` passed staged growth and full withdrawal on both packages at 8 MiB effective. A separate repeated 15k burst lost Netlink notifications on Debian 13 at forced 8 MiB. Compare the new 16 MiB target separately. |
+| 2 · v1.1.0 | Shorter interruptions | VRRP resumed within one second in all six `8b27091` runs (607–748 ms, 200 ms advertisements). On Debian 13 `ffa3b8a`, 100 ms advertisements yielded 343–391 ms. All 12 routerd-managed VPP restarts across both OSes missed 500 ms (716–840 ms). |
+| 3 · v1.2.0 | 100,000 BGP prefixes per family | `8b27091` passed staged growth and withdrawal on both OSes at 8 MiB effective, but repeated 15k changes lost Netlink notifications on Debian 13. At 16 MiB `ffa3b8a` passed repeated changes on both OSes and 100k on Debian 13. Debian 12 exceeded the one-second reply gap at scale. |
 
 ## Original milestones through v1.0.0
 

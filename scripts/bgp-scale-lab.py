@@ -492,7 +492,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0):
             with gzip.open(directory / f"{count}-v{family}.json.gz", "rt") as f:
                 data = json.load(f)
                 sessions.append("session" in data)
-                verify(data, family, count, uninterrupted=bool(flap_cycles))
+                verify(data, family, count, uninterrupted=require_sessions or bool(flap_cycles))
             if count:
                 for n in sorted({0, 1, count - 1}):
                     path = directory / f"{count}-v{family}-{n}.probe"
@@ -573,7 +573,7 @@ def main():
     parser.add_argument(
         "--require-sessions",
         action="store_true",
-        help="reject historical snapshots without bgpd peer state",
+        help="require original bgpd sessions with one establishment and no drops",
     )
     parser.add_argument(
         "--netlink-buffer",
