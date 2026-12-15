@@ -85,6 +85,10 @@ for i in 1 2; do
     ip link add "link$i" type veth peer name edge netns "ce$i"
     ip link set "link$i" arp off up
     ip -n "ce$i" link set edge up
+    if [[ -f /mnt/packages/readiness-lab.py ]]; then
+        # Match the CE offload settings used by the subsequent scale tests.
+        ip netns exec "ce$i" ethtool -K edge tx off
+    fi
     ip -n "ce$i" addr add "10.42.$i.2/24" dev edge
     ip -n "ce$i" route add default via "10.42.$i.1"
     vppctl create host-interface name "link$i"
@@ -132,7 +136,16 @@ verify() {
     fi
     probe_ce /run/verify.log -c 3 -W 1 -i 0.2
     cat /run/verify.log
-    grep -q '3 received, 0% packet loss' /run/verify.log
+    if ! grep -q '3 received, 0% packet loss' /run/verify.log; then
+        for ce in ce1 ce2; do
+            ip -n "$ce" -s link show edge
+            ip -n "$ce" neigh show
+        done
+        ip -br address
+        vppctl show interface
+        vppctl show ip neighbors
+        return 1
+    fi
 }
 
 change_hostname() {
