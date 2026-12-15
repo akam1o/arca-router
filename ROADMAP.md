@@ -14,7 +14,7 @@ tests shipped together in v1.0.0.
 | Order | Goal | Criteria and progress |
 | --- | --- | --- |
 | 1 · v1.0.1 | Bulk changes and reversible upgrades | `fbdddd3` passed three runs per OS from v1.0.0, including static 10k, restored packages, SQLite, VPP startup files, unchanged VPP invocation and 9,000/9,000 replies in total. |
-| 2 · v1.1.0 | Shorter interruptions | VRRP resumed in 338–802 ms across all 14 `8729d56` trials on both OSes. With 100 ms advertisements, Debian 13 reported a healthy master in 1,015 ms instead of 3,028–3,530 ms. All 12 routerd-managed VPP restarts on `ffa3b8a` missed 500 ms (716–840 ms). |
+| 2 · v1.1.0 | Shorter interruptions | VRRP resumed in 399–798 ms across all six `fbdddd3` trials on both OSes. All 24 VPP restarts missed 500 ms: 640–812 ms with the standard lab plugins and 524–860 ms with ten plugins. |
 | 3 · v1.2.0 | 100,000 BGP prefixes per family | At 16 MiB effective, `fbdddd3` passed staged growth to 100k and full withdrawal on both OSes. Maximum gaps: Debian 12 446.690 ms, Debian 13 560.044 ms. Three repeated 15k changes per OS also passed. Earlier Debian 12 gap failures remain documented. |
 
 ## Original milestones through v1.0.0

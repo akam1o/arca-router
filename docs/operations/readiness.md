@@ -371,6 +371,22 @@ the gaps were 788 / 784 / 724 ms for graceful restarts and 744 / 812 /
 716 ms for abrupt exits. None met 500 ms. The fastest observed address
 recovery (639 ms from stop) was already outside the forwarding budget.
 
+On Debian 13 `fbdddd3`, the standard lab profile measured 748 / 640 /
+720 ms for graceful restarts and 796 / 672 / 688 ms for abrupt exits.
+The ten-plugin profile measured 524 / 544 / 596 ms and 604 / 596 /
+636 ms respectively. In the best case, addresses were observed after
+463 ms but the maximum reply gap was 523.989 ms. Across the two OSes
+and both profiles, **0 of 24** trials met the 500 ms forwarding target.
+
+## Debian 13: VRRP confirmation on `fbdddd3`
+
+With 60-second holds at 100 / 200 ms advertisement intervals, forwarding
+resumed in 399 / 647 ms, healthy master status appeared in 1,012 / 1,015 ms
+and 7 / 12 UDP packets were missing. At 200 ms with two 600-second holds,
+forwarding resumed in 735 ms and status recovered in 1,015 ms. The long
+run received 24,042 packets and missed 14 at takeover. All three passed
+the forwarding criterion and finished at revision 14.
+
 ## Debian 12: VRRP confirmation on `fbdddd3`
 
 With 60-second holds at 100 / 200 ms advertisement intervals, forwarding
