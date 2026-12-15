@@ -227,6 +227,14 @@ func (s metricsSource) handleWebConfigCommit(w http.ResponseWriter, r *http.Requ
 	}
 	ctx, correlationID := webCorrelationContext(r)
 	w.Header().Set(correlation.HeaderName, correlationID)
+	// A large FRR update can outlast the normal 30s write deadline even
+	// when it commits successfully. Reserve time for the acknowledgement
+	// only after authorization and request decoding.
+	deadline := time.Now().Add(90 * time.Second)
+	if err := http.NewResponseController(w).SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		s.writeWebJSONInternalError(w, "set commit response deadline", err)
+		return
+	}
 	commitID, version, err := s.commitWebConfig(ctx, username, configText, req.Message, req.ExpectedBaseVersion)
 	if err != nil {
 		s.writeWebConfigEditError(w, "commit config", err)

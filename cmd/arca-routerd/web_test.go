@@ -1605,6 +1605,53 @@ func TestWebConfigValidateEndpointPassesExpectedBaseVersion(t *testing.T) {
 	}
 }
 
+type commitDeadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadline time.Time
+	err      error
+}
+
+func (w *commitDeadlineRecorder) SetWriteDeadline(d time.Time) error {
+	w.deadline = d
+	return w.err
+}
+
+func TestWebCommitResponseBudget(t *testing.T) {
+	source, eng := newWebConfigAPITestSource(t, "operator")
+	for _, tc := range []struct {
+		body     string
+		auth     bool
+		fail     bool
+		wantCode int
+	}{
+		{`{"config_text":"set system host-name edge02"}`, false, false, http.StatusUnauthorized},
+		{`{`, true, false, http.StatusBadRequest},
+		{`{"config_text":"set system host-name edge02"}`, true, true, http.StatusInternalServerError},
+		{`{"config_text":"set system host-name edge02"}`, true, false, http.StatusOK},
+	} {
+		req := newWebJSONTestRequest(http.MethodPost, "/api/config/commit", tc.body)
+		if tc.auth {
+			req.SetBasicAuth("operator", "secret")
+		}
+		rec := &commitDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		if tc.fail {
+			rec.err = errors.New("deadline failed")
+		}
+		start := time.Now()
+		source.handleWebConfigCommit(rec, req)
+		if rec.Code != tc.wantCode {
+			t.Fatalf("status = %d, want %d", rec.Code, tc.wantCode)
+		}
+		if tc.wantCode == http.StatusOK {
+			if !rec.deadline.After(start.Add(observabilityWriteTimeout)) {
+				t.Fatal("commit still uses the short write deadline")
+			}
+		} else if eng.Running().System.HostName == "edge02" || (!tc.fail && !rec.deadline.IsZero()) {
+			t.Fatal("rejected request committed or extended the write deadline")
+		}
+	}
+}
+
 func TestWebConfigCommitEndpointAppliesConfig(t *testing.T) {
 	source, eng := newWebConfigAPITestSource(t, "operator")
 
