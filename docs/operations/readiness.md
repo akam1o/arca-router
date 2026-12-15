@@ -205,6 +205,29 @@ the upgrade phase in which that delay occurred.
 | Debian 12 | `7a08e5747e7d0a53b86223e524378b9adf4381c9a9d4a21cbb36eda365612b22` |
 | Debian 13 | `cfa5d74c1c1c4c216b5eddfeb7243ac04059c37ee1fee50d5572a62f275874d6` |
 
+## Debian 12: faster VRRP status refresh (`8729d56`)
+
+All seven runs passed the one-second forwarding check and matched offline
+replay. Times are in milliseconds, in trial order. Each hold applies both
+during the outage and after rejoin.
+
+| Advertisement (ms) | Hold (s) | Forwarding | Healthy master status | Missing UDP packets |
+| --- | --- | --- | --- | --- |
+| 200 | 60 | 606 / 793 / 802 | 1,009 / 1,010 / 1,012 | 12 / 15 / 15 |
+| 100 | 60 | 442 / 371 / 356 | 1,008 / 1,017 / 508 | 8 / 7 / 7 |
+| 200 | 600 | 747 | 1,512 | 14 |
+
+The long run received 24,043 packets. All runs advanced from version 2,
+revision 10 to version 3, revision 14. The one-second limit applies to
+forwarding, not to observing a healthy master.
+
+The same DEB (`a1af6ce50b9f0f114de57ef885428db20a39baeded1afb43748418eeee12be76`)
+passed upgrade and rollback with 1,500/1,500 replies and an unchanged VPP
+invocation. The maximum gap was 41.38 ms during rollback. Three 15k BGP
+withdrawal and re-addition cycles at 16 MiB effective passed with no
+Netlink drops. Each family received 1,602/1,603 replies with one pending
+at shutdown. Maximum IPv4 / IPv6 gaps were 446.703 / 432.484 ms.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
