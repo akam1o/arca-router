@@ -74,9 +74,10 @@ for i in {1..50}; do
     sleep 0.2
 done
 vtysh -c 'show version' | sed -n '1p'
-# Only VPP should forward the upgrade probes. These precreated AF_PACKET
-# ports bypass routerd's normal isolation of the underlying Linux device.
-sysctl -qw net.ipv4.ip_forward=0
+# FRR can re-enable kernel forwarding on reload. Exclude only the CE
+# transit flow from Linux routing in this disposable guest.
+ip -4 rule add pref 100 from 10.42.1.2 to 10.42.2.2 blackhole
+ip -4 rule add pref 101 from 10.42.2.2 to 10.42.1.2 blackhole
 cd /etc/arca-router
 echo 'interfaces:' >hardware.yaml
 echo 'set system host-name package-lab' >arca-router.conf
@@ -112,7 +113,8 @@ probe_ce() {
 }
 
 verify() {
-    [[ $(sysctl -n net.ipv4.ip_forward) == 0 ]]
+    ip -4 rule show pref 100 | grep -F 'from 10.42.1.2 to 10.42.2.2 blackhole'
+    ip -4 rule show pref 101 | grep -F 'from 10.42.2.2 to 10.42.1.2 blackhole'
     for i in {1..50}; do
         if arca show configuration >/run/config.out; then break; fi
         sleep 0.2
