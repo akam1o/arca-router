@@ -1625,6 +1625,8 @@ def main():
         parser.error("--check-route-monitor requires --sample-netlink")
     if args.check_route_watch and not args.evidence_dir:
         parser.error("--check-route-watch requires --evidence-dir")
+    if args.check_route_watch and args.seconds and (args.restarts or args.upgrade):
+        parser.error("a watch soak requires the same daemon throughout")
     if args.check_netlink_loss and (
         not args.evidence_dir
         or args.routes

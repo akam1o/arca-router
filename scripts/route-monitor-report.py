@@ -34,6 +34,7 @@ def check_watch_cycles(records, event, cycles):
     count = 0
     ages = {"watch": 0, "netlink": 0}
     previous = {}
+    last_scrape = event["recovered"]
 
     def fresh(metrics, now, key, kind, limit):
         checked = metrics[key]
@@ -48,12 +49,17 @@ def check_watch_cycles(records, event, cycles):
 
     for record in records:
         if record.get("netconf_marker") is None:
+            if count:
+                raise ValueError("missing watch cycle marker")
             continue
         if record["netconf_marker"] != f"cycle-{count}":
             raise ValueError("missing or reordered watch cycle")
         count += 1
         metrics = parse_metrics(record["metrics"], f"cycle {count}")
-        now = int(record["unix"])
+        if not record["unix"] > last_scrape:
+            raise ValueError(f"cycle {count}: stale or reordered scrape")
+        last_scrape = record["unix"]
+        now = int(last_scrape)
 
         netlink = "arca_router_vpp_netlink_"
         fresh(metrics, now, netlink + "last_sample_timestamp_seconds", "netlink", 4)
@@ -230,11 +236,20 @@ def replay(log, directory, package):
             )
     if len(result) == 1:
         raise ValueError("no diagnostic fault selected")
-    if "route_watch" in result and any(line.startswith('{"cycle":') for line in lines):
-        cycles = sum(line.startswith('{"cycle":') for line in lines)
+    options = argparse.ArgumentParser(add_help=False)
+    options.add_argument("--seconds", type=int, default=0)
+    seconds = options.parse_known_args(env["arguments"])[0].seconds
+    if "route_watch" in result and seconds:
+        cycles = [
+            json.loads(line)["cycle"]
+            for line in lines[:end]
+            if line.startswith('{"cycle":')
+        ]
+        if not cycles or cycles != list(range(1, len(cycles) + 1)):
+            raise ValueError("missing or reordered watch log cycles")
         with gzip.open(directory / "metrics.jsonl.gz", "rt") as stream:
             result["monitoring"] = check_watch_cycles(
-                map(json.loads, stream), result["route_watch"], cycles
+                map(json.loads, stream), result["route_watch"], len(cycles)
             )
     return result
 
