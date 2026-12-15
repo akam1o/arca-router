@@ -3,6 +3,8 @@
 import gzip
 import json
 import runpy
+import socket
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,6 +40,21 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_peer_drains_frames_and_reports_notification(self):
+        def frame(kind, payload):
+            return b"\xff" * 16 + struct.pack("!HB", 19 + len(payload), kind) + payload
+
+        reader, writer = socket.socketpair()
+        with reader, writer:
+            writer.sendall(frame(2, b"\0" * 4) + frame(4, b"") + frame(3, b"\x06\x00"))
+            writer.shutdown(socket.SHUT_WR)
+            for _ in range(2):
+                lab["receive_message"](reader, (2, 4))
+            with self.assertRaisesRegex(ValueError, "message 3: 0600"):
+                lab["receive_message"](reader, (2, 4))
+            with self.assertRaises(ConnectionError):
+                lab["receive_message"](reader, (2, 4))
+
     def test_dual_stack_updates_cross_16_bit_boundary(self):
         for family, final in ((4, "198.19.134.160"), (6, "2001:db8:100::1:86a0")):
             last = lab["destination"](family, 99_999)

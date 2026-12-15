@@ -9,6 +9,7 @@ import json
 import os
 import re
 import runpy
+import select
 import signal
 import socket
 import struct
@@ -70,6 +71,25 @@ def updates(family, old, new):
             )
 
 
+def receive_message(sock, expected):
+    def read_exact(size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("BGP peer closed the session")
+            data.extend(chunk)
+        return data
+
+    header = read_exact(19)
+    length, kind = struct.unpack("!HB", header[16:])
+    if header[:16] != b"\xff" * 16 or not 19 <= length <= 4096:
+        raise ValueError(f"invalid BGP header: {header!r}")
+    payload = read_exact(length - 19)
+    if kind not in expected or (kind == 4 and payload):
+        raise ValueError(f"unexpected BGP message {kind}: {payload[:32].hex()}")
+
+
 def speaker(family):
     with socket.socket(socket.AF_INET if family == 4 else socket.AF_INET6) as sock:
         sock.settimeout(15)
@@ -79,24 +99,28 @@ def speaker(family):
         def send(kind, data=b""):
             sock.sendall(b"\xff" * 16 + struct.pack("!HB", len(data) + 19, kind) + data)
 
-        def receive(kind):
-            header = sock.recv(19, socket.MSG_WAITALL)
-            if len(header) != 19 or header[-1] != kind:
-                raise ValueError(f"expected BGP message {kind}, got {header!r}")
-            sock.recv(int.from_bytes(header[16:18], "big") - 19, socket.MSG_WAITALL)
-
         cap = bytes.fromhex("0206010400020001") if family == 6 else b""
         send(
             1,
             struct.pack("!BHH4sB", 4, 65002, 0, socket.inet_aton("10.42.2.2"), len(cap))
             + cap,
         )
-        receive(1)
+        receive_message(sock, (1,))
         send(4)
-        receive(4)
+        receive_message(sock, (4,))
         print("ready", flush=True)
         old = 0
-        for line in sys.stdin:
+        # The parent submits one level at a time. While it verifies the FIBs,
+        # drain FRR's advertisements so TCP backpressure cannot stall bgpd.
+        while True:
+            ready, _, _ = select.select([sock, sys.stdin], [], [])
+            if sock in ready:
+                receive_message(sock, (2, 4))
+            if sys.stdin not in ready:
+                continue
+            line = sys.stdin.readline()
+            if not line:
+                return
             new = int(line)
             for payload in updates(family, old, new):
                 send(2, payload)
@@ -183,7 +207,11 @@ def verify(data, family, count):
     if "session" in data:
         summary = json.loads(data["session"])
         peer = summary[f"ipv{family}Unicast"]["peers"][edge(family, 2)]
-        if peer.get("state") != "Established" or peer.get("pfxRcd") != count:
+        if (
+            peer.get("state") != "Established"
+            or peer.get("pfxRcd") != count
+            or peer.get("connectionsDropped", 0) != 0
+        ):
             raise ValueError(f"unexpected BGP session v{family}: {peer}")
     bits = 32 if family == 4 else 128
     expected = {
