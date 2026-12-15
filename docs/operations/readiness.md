@@ -6,6 +6,40 @@ English | [日本語](readiness.ja.md)
 
 Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements below are historical.
 
+## Debian 13: candidate `0931548` in disposable KVM guests
+
+The `1.0.0~dev-1~debian13` DEB had SHA256
+`34073952e4ffc8a147c602582f96e2ecfad6d89c0904577ed43bf02017dcf90e`.
+Three fresh guests on `6.12.121+deb13-cloud-amd64` passed the v0.20.0
+upgrade, online SQLite restore and rollback with **1,500/1,500 replies
+each**. All three passed packaged IPv6 punt ordering, dual-stack CLI
+and Prometheus checks, and VPP restarts with effective 8 and 16 MiB
+sockets. Scale runs used the startup 8 MiB socket without forcing it.
+
+| Run | Upgrade max gap (ms) | Static 10k add / withdraw (ms) | Static replies | Max gap (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 29.02 | 40,984 / 13,470 | 2,823/2,824 | 58.69 |
+| 2 | 36.35 | 60,672 / 19,947 | 3,926/3,927 | 60.93 |
+| 3 | 27.91 | 55,886 / 21,315 | 3,856/3,857 | 61.34 |
+
+All six dynamic ARP warm-ups succeeded. Each single-burst change matched
+zebra, Linux and VPP with clean Netlink evidence. The longest commit
+acknowledgement took 59,612 ms. Each static run had one outstanding
+request at stop; no reply sequence gaps occurred.
+
+| eBGP per family | Last add / withdrawal verified (ms) | IPv4 replies | IPv6 replies | RSS KiB: VPP / routerd / zebra / bgpd |
+| ---: | ---: | ---: | ---: | --- |
+| 10,000 | 4,292 / 1,664 | 239/239 | 240/240 | 475272 / 102144 / 27252 / 34028 |
+| 20,000 | 6,109 / 2,664 | 511/512 | 511/511 | 482032 / 100740 / 42816 / 49164 |
+| 25,000 | 9,064 / 3,510 | 777/777 | 777/777 | 493820 / 103844 / 46088 / 56604 |
+
+Both peers were Established at every checkpoint including full withdrawal.
+The only unanswered ping in the BGP tests was at shutdown in run 2. At 25k the
+maximum IPv4 / IPv6 reply gaps were 163.783 / 213.726 ms. Neither OS
+showed Netlink drops in these staged runs. Both reached 25k per family
+using 5k steps above 10k, two next hops on one CE and no ECMP. This
+does not establish a production ceiling or validate a 15k jump.
+
 ## Debian 12: candidate `0931548` in a disposable KVM guest
 
 The `1.0.0~dev-1~debian12` DEB had SHA256
