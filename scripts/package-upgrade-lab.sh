@@ -60,6 +60,14 @@ linux-cp { lcp-sync }
 EOF
 sed -i -E 's/^(bgpd|ospfd|ospf6d|vrrpd|bfdd)=no$/\1=yes/' /etc/frr/daemons
 systemctl unmask --runtime vpp.service
+dropin=/usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf
+helper=/usr/lib/arca-router/netlink-buffer-floor
+if dpkg --compare-versions "$old" ge 1.0.0; then
+    [[ -f $dropin && -x $helper ]]
+    sha256sum "$dropin" "$helper" >/run/original-netlink.sha256
+else
+    [[ ! -e $dropin && ! -e $helper ]]
+fi
 systemctl restart vpp frr
 for i in {1..50}; do
     if vppctl show version; then break; fi
@@ -224,8 +232,12 @@ grep -F "$count packets transmitted, $count received, 0% packet loss" /run/traff
 
 # The scored upgrade must not restart VPP. Only after the rollback and
 # traffic window, reinstall the candidate in this throwaway guest.
-dropin=/usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf
-[[ ! -e $dropin ]]
+if [[ -f /run/original-netlink.sha256 ]]; then
+    sha256sum -c /run/original-netlink.sha256
+    [[ -x $helper ]]
+else
+    [[ ! -e $dropin && ! -e $helper ]]
+fi
 systemctl stop arca-routerd
 "${upgrade[@]}"
 systemctl stop arca-routerd
