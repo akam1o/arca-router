@@ -1493,6 +1493,11 @@ def check_netlink_loss(root, evidence, vpp, node):
 
 def check_route_watch(root, evidence):
     target = "10.42.2.99"
+    # Check the real neighbor as well as the deliberately divergent route.
+    # The former can have a VPP-only adjacency host entry after ARP.
+    (evidence / "watch-neighbor.fib").write_text(
+        cli("show ip fib 10.42.2.2 detail") + "\n"
+    )
     label = f'destination="{target}"'
     prefix = "arca_router_route_watch_"
 
@@ -1502,6 +1507,8 @@ def check_route_watch(root, evidence):
             text = run(root / "usr/bin/arca", "show", "lcp")
             if (
                 f"Route watch {target}: {state} (zebra=10.42.2.0/24 linux=10.42.2.0/24 vpp={vpp})"
+                in text
+                and "Route watch 10.42.2.2: ok (zebra=10.42.2.0/24 linux=10.42.2.0/24 vpp=10.42.2.0/24)"
                 in text
             ):
                 break
@@ -1518,6 +1525,7 @@ def check_route_watch(root, evidence):
             line.split() for line in metrics.splitlines() if line.startswith(prefix)
         )
         assert values[f'{prefix}state{{{label},state="{state}"}}'] == "1"
+        assert values[f'{prefix}state{{destination="10.42.2.2",state="ok"}}'] == "1"
         return [
             int(values[f"{prefix}{event}_timestamp_seconds{{{label}}}"])
             for event in ("last_mismatch", "last_recovery")
@@ -1654,7 +1662,7 @@ def main():
             shutil.copyfile("vpp.conf", evidence / "route-startup.conf")
     token = prepare()
     try:
-        extra = ["--route-watch=10.42.2.99"] if args.check_route_watch else []
+        extra = ["--route-watch=10.42.2.99,10.42.2.2"] if args.check_route_watch else []
         daemon = start_router(root, *extra)
         print(run(root / "usr/bin/arca", "version"))
         print(cli("show interface address"))

@@ -15,6 +15,7 @@ import (
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip_types"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/mpls"
+	"go.fd.io/govpp/binapi/fib"
 	neighborif "go.fd.io/govpp/binapi/interface_types"
 	"go.fd.io/govpp/binapi/ip_neighbor"
 	neighborip "go.fd.io/govpp/binapi/ip_types"
@@ -52,10 +53,64 @@ func (c *govppClient) LookupForwarding(ctx context.Context, table uint32, dst ne
 	return out, err
 }
 
-// LookupPrefix avoids interface and neighbor dumps for periodic comparisons.
-func (c *govppClient) LookupPrefix(ctx context.Context, dst netip.Addr) (netip.Prefix, error) {
-	prefix, _, err := c.lookupFIB(ctx, 0, dst)
-	return prefix, err
+// LookupPrefix compares routing entries, not VPP's learned neighbor host
+// entries. Never ignore a CLI/API host route just because a cover exists.
+func (c *govppClient) LookupPrefix(ctx context.Context, dst netip.Addr, cover netip.Prefix) (netip.Prefix, error) {
+	match, _, err := c.lookupFIB(ctx, 0, dst)
+	if err != nil || !match.IsSingleIP() || !cover.Contains(dst) || cover.IsSingleIP() {
+		return match, err
+	}
+	svc := ip.NewServiceClient(c.conn)
+	exact := func(p netip.Prefix) (ip.IPRouteV2, error) {
+		reply, err := svc.IPRouteLookupV2(ctx, &ip.IPRouteLookupV2{
+			Exact: 1, Prefix: ip_types.Prefix{Address: ip_types.NewAddress(p.Addr().AsSlice()), Len: uint8(p.Bits())},
+		})
+		if err != nil {
+			return ip.IPRouteV2{}, err
+		}
+		// Connected routes may carry the interface address (e.g. .1/24).
+		got, err := netip.ParsePrefix(reply.Route.Prefix.String())
+		if err != nil || reply.Route.TableID != 0 || got.Masked() != p {
+			return ip.IPRouteV2{}, fmt.Errorf("unexpected VPP route for %s", p)
+		}
+		return reply.Route, nil
+	}
+	host, err := exact(match)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	dump, err := fib.NewServiceClient(c.conn).FibSourceDump(ctx, &fib.FibSourceDump{})
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	sources := make(map[uint8]string)
+	for {
+		row, err := dump.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		sources[row.Src.ID] = row.Src.Name
+	}
+	if sources[host.Src] != "adjacency" {
+		return match, nil
+	}
+	network, err := exact(cover)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	if sameAttachedNetwork(host, network, sources) {
+		return cover, nil
+	}
+	return match, nil
+}
+
+func sameAttachedNetwork(host, network ip.IPRouteV2, sources map[uint8]string) bool {
+	return sources[host.Src] == "adjacency" && sources[network.Src] == "interface" &&
+		len(host.Paths) == 1 && len(network.Paths) == 1 &&
+		host.Paths[0].SwIfIndex != math.MaxUint32 && host.Paths[0].SwIfIndex == network.Paths[0].SwIfIndex
 }
 
 func (c *govppClient) lookupFIB(ctx context.Context, table uint32, dst netip.Addr) (netip.Prefix, []fib_types.FibPath, error) {

@@ -14,7 +14,7 @@ import (
 )
 
 type prefixReader interface {
-	LookupPrefix(context.Context, netip.Addr) (netip.Prefix, error)
+	LookupPrefix(context.Context, netip.Addr, netip.Prefix) (netip.Prefix, error)
 }
 
 func parseRouteWatch(raw string) ([]netip.Addr, error) {
@@ -100,7 +100,11 @@ func sampleRoute(ctx context.Context, dst netip.Addr, reader prefixReader) *apiv
 	if data, err := exec.CommandContext(ctx, "/usr/sbin/ip", "-j", flag, "route", "get", "fibmatch", dst.String()).Output(); err == nil {
 		row.KernelPrefix = linuxMatch(dst, data)
 	}
-	if p, err := reader.LookupPrefix(ctx, dst); err == nil && p.Contains(dst) {
+	var cover netip.Prefix
+	if row.ZebraPrefix != "" && row.ZebraPrefix == row.KernelPrefix {
+		cover, _ = netip.ParsePrefix(row.ZebraPrefix)
+	}
+	if p, err := reader.LookupPrefix(ctx, dst, cover); err == nil && p.Contains(dst) {
 		row.VppPrefix = p.Masked().String()
 	}
 	row.CheckedUnix = time.Now().Unix()
