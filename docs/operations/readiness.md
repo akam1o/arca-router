@@ -64,6 +64,29 @@ reply gaps were 985.411 / 985.338 ms. No Netlink drops or socket changes
 were observed. Samples were up to 4,551.784 ms apart, so these results
 cannot exclude brief queue spikes or guarantee low latency.
 
+Across all three Debian 12 guests (25,000 / 50,000 / 100,000 BGP prefixes
+per family), upgrade and rollback delivered 1,500/1,500 replies each.
+Maximum gaps were 54.84 / 53.43 / 48.32 ms. All three static runs passed.
+
+In a separate isolated run with an 8 MiB forced socket, the same build
+went from 10,000 to 25,000 per family, then withdrew and restored the
+last 15,000 three times. Verification took 3,788 / 3,498 / 3,755 ms for
+partial withdrawal and 6,365 / 6,258 / 6,519 ms for restoration.
+Both sessions survived full withdrawal. IPv4 received 1,064/1,064 and
+IPv6 1,063/1,063 replies. Netlink recorded no loss or socket change.
+
+### Debian 12: HA regression on `8b27091`
+
+At 200 ms advertisements and 60 seconds per hold window, the three
+VRRP trials resumed forwarding after 688 / 693 / 748 ms with 13 / 13 / 14
+missing UDP packets. HA status followed at 3,014 / 3,014 / 3,019 ms.
+During the separate three-member etcd partition, the write without
+quorum failed with HTTP 500: etcd returned gRPC `Unknown` with the
+message `context deadline exceeded` on the legacy lock check. The
+configuration stayed at version 2 until recovery and finished at version
+3, revision 14. The forward probe received 245/246 replies (one outstanding
+at shutdown) and the reverse probe received 241/241.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
