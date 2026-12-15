@@ -600,6 +600,59 @@ func TestValidateChangesAllowsRemovingUnsupportedV06FRRConfig(t *testing.T) {
 	}
 }
 
+func TestVRRPFastRefreshTracksConfiguredIntervals(t *testing.T) {
+	plugin := NewFRRPlugin(testLogger())
+	plugin.statusReader = fakeVRRPStatusReader{status: &pkgfrr.VRRPStatus{}}
+	for _, ms := range []int{0, 1000, 2000, 200, 100, 0} {
+		plugin.currentFRRConfig = &pkgfrr.Config{VRRP: &pkgfrr.VRRPConfig{
+			Groups: []pkgfrr.VRRPGroup{{ID: 10}, {ID: 11, AdvertisementIntervalMS: ms}},
+		}}
+		plugin.vrrpStatus = VRRPOperationalStatus{}
+		plugin.refreshVRRPStatus(context.Background(), false)
+		if got, want := plugin.vrrpStatus.ConfiguredGroups == 2, ms == 100 || ms == 200; got != want {
+			t.Fatalf("interval %d: fast refresh = %v, want %v", ms, got, want)
+		}
+		plugin.refreshVRRPStatus(context.Background(), true)
+		if plugin.vrrpStatus.ConfiguredGroups != 2 {
+			t.Fatalf("regular refresh skipped for interval %d", ms)
+		}
+	}
+}
+
+type delayedVRRPReader struct {
+	started, resume chan struct{}
+}
+
+func (r delayedVRRPReader) ReadVRRPStatus(context.Context) (*pkgfrr.VRRPStatus, error) {
+	close(r.started)
+	<-r.resume
+	return &pkgfrr.VRRPStatus{}, nil
+}
+
+func TestVRRPRefreshDoesNotOverwriteNewConfiguration(t *testing.T) {
+	plugin := NewFRRPlugin(testLogger())
+	reader := delayedVRRPReader{make(chan struct{}), make(chan struct{})}
+	plugin.statusReader = reader
+	plugin.currentFRRConfig = &pkgfrr.Config{VRRP: &pkgfrr.VRRPConfig{
+		Groups: []pkgfrr.VRRPGroup{{ID: 10, AdvertisementIntervalMS: 200}},
+	}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		plugin.refreshVRRPStatus(context.Background(), false)
+	}()
+	<-reader.started
+	plugin.mu.Lock()
+	plugin.currentFRRConfig = &pkgfrr.Config{}
+	plugin.vrrpStatus = VRRPOperationalStatus{}
+	plugin.mu.Unlock()
+	close(reader.resume)
+	<-done
+	if got := plugin.VRRPOperationalStatus(); got.ConfiguredGroups != 0 || len(got.Issues) != 0 {
+		t.Fatalf("stale VRRP status published after removal: %+v", got)
+	}
+}
+
 func TestCheckVRRPOperationalStatusReportsMissingGroup(t *testing.T) {
 	plugin := NewFRRPlugin(testLogger())
 	plugin.statusReader = fakeVRRPStatusReader{status: &pkgfrr.VRRPStatus{}}
