@@ -45,6 +45,25 @@ the IPv6 output queue was empty at 90,000 but retrieving the IPv6 zebra
 table at 95,000 hit the 12-second command timeout. `8b27091` allows 45
 seconds for full dumps and still includes collection time in the results.
 
+### Debian 12: packaged defaults on `8b27091`
+
+Upgrading v1.0.0 to `1.2.0~dev-1~debian12` and restoring v1.0.0 with
+SQLite yielded 1,500/1,500 replies and a maximum gap of 48.32 ms.
+Adding and withdrawing 10,000 static routes took 25,573 / 9,162 ms.
+Candidate DEB SHA256: `bd797e1a063ecbca7712ff9486d9369f0dbe457d90962cc115e2cccf651424c6`.
+
+With the default 8 MiB effective buffer, both sessions stayed established
+through staged additions to 100,000 per family and full withdrawal.
+Verification of the last increment and withdrawal took 43,046 / 9,153 ms.
+RSS at 100,000 was 570860 / 36000 / 524632 / 150528 KiB for VPP / routerd /
+zebra / bgpd.
+
+IPv4 received 8,914/8,914 replies, IPv6 8,914/8,915 (one outstanding
+at shutdown). There were no sequence gaps between replies, but maximum
+reply gaps were 985.411 / 985.338 ms. No Netlink drops or socket changes
+were observed. Samples were up to 4,551.784 ms apart, so these results
+cannot exclude brief queue spikes or guarantee low latency.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
