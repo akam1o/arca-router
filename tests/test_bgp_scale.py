@@ -40,6 +40,28 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_pending_zebra_skips_fib_but_never_passes(self):
+        data = snapshot(4)
+        rib = json.loads(data["zebra"])
+        next(iter(rib.values()))[0].pop("installed")
+        session = json.dumps({"ipv4Unicast": {"peers": {
+            "10.42.2.2": {"state": "Established", "pfxRcd": 2}
+        }}})
+        tables = lab["tables"]
+        with (
+            patch.dict(tables.__globals__, run=Mock(return_value=session)),
+            patch("subprocess.check_output", side_effect=[
+                json.dumps(rib), data["zebra"], data["linux"], data["vpp"]
+            ]) as dump,
+            patch("builtins.print"),
+        ):
+            pending = tables(4, 2)
+            self.assertEqual(dump.call_count, 1)
+            with self.assertRaisesRegex(KeyError, "installed"):
+                lab["verify"](pending, 4, 2)
+            lab["verify"](tables(4, 2), 4, 2)
+            self.assertEqual(dump.call_count, 4)
+
     def test_loss_across_replacements_counts_each_counter_once(self):
         trace = {
             "before": {"inode": 11, "drops": 2},
