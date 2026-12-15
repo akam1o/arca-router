@@ -228,6 +228,27 @@ withdrawal and re-addition cycles at 16 MiB effective passed with no
 Netlink drops. Each family received 1,602/1,603 replies with one pending
 at shutdown. Maximum IPv4 / IPv6 gaps were 446.703 / 432.484 ms.
 
+## Debian 13: faster VRRP status refresh (`8729d56`)
+
+All seven runs passed the forwarding target and matched offline replay.
+With 100 ms advertisements, healthy master status was observed in 1,015 ms
+in all three trials, down from 3,028–3,530 ms on `ffa3b8a`. Forwarding
+resumed earlier in both builds.
+
+| Advertisement (ms) | Hold (s) | Forwarding (ms) | Healthy master status (ms) | Missing UDP packets |
+| --- | --- | --- | --- | --- |
+| 200 | 60 | 701 / 672 / 797 | 1,515 / 1,021 / 1,513 | 13 / 13 / 15 |
+| 100 | 60 | 453 / 408 / 338 | 1,015 / 1,015 / 1,015 | 8 / 7 / 6 |
+| 200 | 600 | 750 | 1,010 | 14 |
+
+The long run received 24,038 packets. All seven ended at version 3,
+revision 14. The same DEB (`835fb3560e6fdc01f7ec7c8f95c32aae4b689fa83302e0a631e5f3af0c9c8b9c`)
+kept the VPP invocation through upgrade and rollback. All 1,500 probes
+returned; the longest gap was 39.89 ms during rollback. Three 15k BGP
+withdrawal and re-addition cycles at 16 MiB effective passed without
+Netlink drops. All 1,351 IPv4 and 1,350 IPv6 probes returned, with
+maximum gaps of 128.769 and 129.532 ms respectively.
+
 ## Post-release VPP restart trials
 
 `a3cdf49` checks the VPP process ID on API socket replacement without
