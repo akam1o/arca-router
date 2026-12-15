@@ -6,6 +6,16 @@ The priority after [v0.20.0](CHANGELOG.md) is reliable forwarding during
 configuration changes and a reversible upgrade to v1.0. The milestones
 below propose an order of work, not release dates.
 
+**Development snapshot `0931548` (2026-12-15).** See the
+[Debian test results and package hashes](docs/operations/readiness.md)
+and [replay and recovery procedures](docs/operations/maintenance.md).
+On each OS, three fresh guests passed upgrade and rollback and the
+10,000-route static test using package defaults. Isolated tests reproduced
+both types of route synchronization incidents and exercised a three-member
+etcd partition. The largest passing staged BGP run was 25,000 routes per
+address family on both systems. The results apply to virtual interfaces
+and the measured batch sizes; physical NIC validation is still open.
+
 ## v1.0.0 — Production readiness
 
 Target Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 2.

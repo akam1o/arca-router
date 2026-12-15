@@ -40,6 +40,20 @@ showed Netlink drops in these staged runs. Both reached 25k per family
 using 5k steps above 10k, two next hops on one CE and no ECMP. This
 does not establish a production ceiling or validate a 15k jump.
 
+### Debian 13: isolated faults and recovery with the same build
+
+The following checks ran outside the KVM guests, in separate namespaces.
+The on-VM and offline reports matched. AF_PACKET `Network is down`
+messages appeared after the final test output during teardown.
+
+| Check | Observed result |
+| --- | --- |
+| VPP-only `/32` | First differing sample 4 s after injection, recovery 5 s after removal. The learned neighbor stayed `ok`. |
+| Netlink overflow | 1,864 drops, one socket replacement 4 s after detection. New socket: zero drops; 3/3 recovery probes. |
+| routerd / FRR / VPP restart | Ready after 353 / 226 / 1,045 ms. Missing replies: 0 / 0 / 44. Maximum gap during VPP restart: 1,083.98 ms. |
+| Three-member etcd partition | 306/306 outbound, 302/302 return. HTTP 504 without quorum; versions 1 → 2 → 2 → 2 → 3, final revision 14. |
+| Forced 8 MiB socket, eBGP 20k per family | Last add / withdrawal verified in 3,406 / 1,322 ms. Both sessions Established at each checkpoint; 331/331 replies per family. VPP / routerd / zebra / bgpd RSS at 20k: 486724 / 102200 / 43460 / 49168 KiB. |
+
 ## Debian 12: candidate `0931548` in a disposable KVM guest
 
 The `1.0.0~dev-1~debian12` DEB had SHA256
