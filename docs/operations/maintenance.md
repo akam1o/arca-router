@@ -605,6 +605,14 @@ checkpoint, with the expected prefix count, including zero after withdrawal.
 Older captures without bgpd summaries can be replayed without this flag;
 they report `verified_sessions: false`.
 
+To repeat a burst on the same sessions, run with
+`--levels 100 1000 10000 25000 --flap-cycles 3`. After the first rise to
+25,000 per family, withdraw and restore the last 15,000 three times, then
+withdraw all prefixes. Pass `--flap-cycles 3` on replay too. Each step has
+its own `step-N/` directory. Replay requires one establishment and zero
+drops per peer, including after final withdrawal. Use a new evidence
+directory and allow time for repeated full table dumps.
+
 If the tables still disagree after 45 seconds, inspect `failure.json`
 and `failed-COUNT-vFAMILY.json.gz` for the failing stage. Completed
 stage timings in `partial-stages.json` are diagnostic only. Replay rejects

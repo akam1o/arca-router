@@ -40,6 +40,18 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_flap_requires_original_session_even_after_routes_return(self):
+        data = snapshot(4)
+        peer = {"state": "Established", "pfxRcd": 2}
+        for established, dropped in ((1, 0), (2, 0), (2, 1), (1, None)):
+            peer.update(connectionsEstablished=established, connectionsDropped=dropped)
+            data["session"] = json.dumps({"ipv4Unicast": {"peers": {"10.42.2.2": peer}}})
+            if (established, dropped) == (1, 0):
+                lab["verify"](data, 4, 2, uninterrupted=True)
+            else:
+                with self.assertRaisesRegex(ValueError, "unexpected BGP session"):
+                    lab["verify"](data, 4, 2, uninterrupted=True)
+
     def test_peer_drains_frames_and_reports_notification(self):
         def frame(kind, payload):
             return b"\xff" * 16 + struct.pack("!HB", 19 + len(payload), kind) + payload

@@ -208,7 +208,9 @@ def tables(family):
     }
 
 
-def verify(data, family, count):
+def verify(data, family, count, *, uninterrupted=False):
+    if uninterrupted and "session" not in data:
+        raise ValueError("missing BGP session evidence")
     if "session" in data:
         summary = json.loads(data["session"])
         peer = summary[f"ipv{family}Unicast"]["peers"][edge(family, 2)]
@@ -216,6 +218,9 @@ def verify(data, family, count):
             peer.get("state") != "Established"
             or peer.get("pfxRcd") != count
             or peer.get("connectionsDropped", 0) != 0
+            or (uninterrupted and (
+                peer.get("connectionsEstablished") != 1 or peer.get("connectionsDropped") != 0
+            ))
         ):
             raise ValueError(f"unexpected BGP session v{family}: {peer}")
     bits = 32 if family == 4 else 128
@@ -338,7 +343,20 @@ def stage(count, peers, procs, evidence):
     return result
 
 
-def report(evidence, root, *, require_sessions=False):
+def stage_plan(levels, cycles):
+    if (
+        not levels
+        or any(type(n) is not int or not 2 <= n <= MAX_PREFIXES for n in levels)
+        or levels != sorted(set(levels))
+        or type(cycles) is not int
+        or not 0 <= cycles <= 20
+        or (cycles and len(levels) < 2)
+    ):
+        raise ValueError("expected increasing levels and 0-20 cycles over the last two levels")
+    return levels + levels[-2:] * cycles + [0]
+
+
+def report(evidence, root, *, require_sessions=False, flap_cycles=0):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -358,17 +376,22 @@ def report(evidence, root, *, require_sessions=False):
             raise ValueError(f"package mismatch: {relative}")
     stages = json.loads((evidence / "stages.json").read_text())
     counts = [stage["per_family"] for stage in stages]
-    if (
-        len(counts) < 2
-        or any(type(count) is not int for count in counts)
-        or counts[-1] != 0
-        or counts[:-1] != sorted(set(counts[:-1]))
-        or not 2 <= counts[0] <= counts[-2] <= MAX_PREFIXES
-    ):
+    plan_path = evidence / "flap-plan.json"
+    if plan_path.exists():
+        plan = json.loads(plan_path.read_text())
+        if not flap_cycles or plan["cycles"] != flap_cycles:
+            raise ValueError("specify the recorded --flap-cycles for replay")
+        expected_counts = stage_plan(plan["levels"], plan["cycles"])
+    elif flap_cycles:
+        raise ValueError("missing BGP flap plan")
+    else:
+        expected_counts = stage_plan(counts[:-1], 0)
+    if counts != expected_counts or any(type(count) is not int for count in counts):
         raise ValueError("invalid levels or missing withdrawal")
     last = 0
     sessions = []
-    for stage in stages:
+    for index, stage in enumerate(stages):
+        directory = evidence / f"step-{index}" if flap_cycles else evidence
         count = stage["per_family"]
         elapsed = 1000 * (stage["ended"] - stage["started"])
         if not (
@@ -382,13 +405,13 @@ def report(evidence, root, *, require_sessions=False):
             if not stage["rss_kib"][name] > 0:
                 raise ValueError(f"invalid RSS: {name}")
         for family in (4, 6):
-            with gzip.open(evidence / f"{count}-v{family}.json.gz", "rt") as f:
+            with gzip.open(directory / f"{count}-v{family}.json.gz", "rt") as f:
                 data = json.load(f)
                 sessions.append("session" in data)
-                verify(data, family, count)
+                verify(data, family, count, uninterrupted=bool(flap_cycles))
             if count:
                 for n in sorted({0, 1, count - 1}):
-                    path = evidence / f"{count}-v{family}-{n}.probe"
+                    path = directory / f"{count}-v{family}-{n}.probe"
                     check_probe(path.read_text(), str(destination(family, n)))
     if (require_sessions or any(sessions)) and not all(sessions):
         raise ValueError("missing BGP session evidence")
@@ -454,6 +477,10 @@ def main():
     parser.add_argument("package", type=Path)
     parser.add_argument("--evidence-dir", required=True, type=Path)
     parser.add_argument("--levels", nargs="+", type=int, default=[100, 1000, 10000])
+    parser.add_argument(
+        "--flap-cycles", type=int, default=0,
+        help="withdraw and restore the last increment N times; repeat this option on replay",
+    )
     parser.add_argument("--replay", action="store_true")
     parser.add_argument(
         "--require-sessions",
@@ -467,22 +494,26 @@ def main():
         help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
-    if (
-        not 2 <= min(args.levels) <= max(args.levels) <= MAX_PREFIXES
-        or sorted(set(args.levels)) != args.levels
-    ):
-        parser.error(f"levels must increase from 2 to at most {MAX_PREFIXES}")
+    try:
+        counts = stage_plan(args.levels, args.flap_cycles)
+    except ValueError as exc:
+        parser.error(str(exc))
     root, evidence = args.package.resolve(), args.evidence_dir.resolve()
     if args.replay:
         print(
             json.dumps(
-                report(evidence, root, require_sessions=args.require_sessions), indent=2
+                report(evidence, root, require_sessions=args.require_sessions,
+                       flap_cycles=args.flap_cycles), indent=2
             )
         )
         return
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     procs = setup(nodes, root, evidence)
+    if args.flap_cycles:
+        (evidence / "flap-plan.json").write_text(
+            json.dumps({"cycles": args.flap_cycles, "levels": args.levels}) + "\n"
+        )
     ce = ["nsenter", "-t", str(nodes[1].pid), "-n"]
     client = ["nsenter", "-t", str(nodes[0].pid), "-n"]
     peers, pings, results = [], [], []
@@ -532,8 +563,12 @@ def main():
         try:
             time.sleep(1)
             with lab["watch_netlink"](procs["vpp"], before, True) as samples:
-                for count in [*args.levels, 0]:
-                    results.append(stage(count, peers, procs, evidence))
+                for index, count in enumerate(counts):
+                    directory = evidence
+                    if args.flap_cycles:
+                        directory = evidence / f"step-{index}"
+                        directory.mkdir()
+                    results.append(stage(count, peers, procs, directory))
                     if count:
                         for family in (4, 6):
                             for n in sorted({0, 1, count - 1}):
@@ -549,7 +584,7 @@ def main():
                                     str(destination(family, n)),
                                     env={**os.environ, "LC_ALL": "C"},
                                 )
-                                (evidence / f"{count}-v{family}-{n}.probe").write_text(
+                                (directory / f"{count}-v{family}-{n}.probe").write_text(
                                     text + "\n"
                                 )
                                 check_probe(text, str(destination(family, n)))
@@ -575,7 +610,8 @@ def main():
                 )
         assert all(peer.poll() is None for peer in peers)
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
-    print(json.dumps(report(evidence, root, require_sessions=True)["traffic"]))
+    result = report(evidence, root, require_sessions=True, flap_cycles=args.flap_cycles)
+    print(json.dumps(result["traffic"]))
     os.close(lock)
 
 
