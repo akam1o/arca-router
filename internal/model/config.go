@@ -201,10 +201,11 @@ type VRRPConfig struct {
 
 // VRRPGroup represents a VRRP group.
 type VRRPGroup struct {
-	Interface      string `json:"interface,omitempty"`
-	VirtualAddress string `json:"virtual-address,omitempty"`
-	Priority       int    `json:"priority,omitempty"`
-	Preempt        bool   `json:"preempt,omitempty"`
+	Interface               string `json:"interface,omitempty"`
+	VirtualAddress          string `json:"virtual-address,omitempty"`
+	Priority                int    `json:"priority,omitempty"`
+	AdvertisementIntervalMS int    `json:"advertisement_interval_ms,omitempty"`
+	Preempt                 bool   `json:"preempt,omitempty"`
 }
 
 // BGPConfig represents BGP configuration.

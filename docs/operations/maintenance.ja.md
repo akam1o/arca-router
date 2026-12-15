@@ -93,11 +93,11 @@ commit check
 commit comment "Restore known good configuration" and-quit
 ```
 
-## v1.0.x への更新
+## v1.1.x への更新
 
 開発版は SQLite スキーマ 2 と VPP 26.10 を維持します。v1.x 内では文書化された `set` 構文と NETCONF 設定 XML の後方互換性を維持します。以下の実パッケージ試験の更新元は v0.20.0 で、対応する旧版すべてを個別に試験したわけではありません。
 
-1. v0.10.x～v0.20.x から直接更新できます。それ以前はまず v0.11.x に更新します。通信断を見込んで作業時間とコンソール接続を確保します。既存のマップ名が `linux-htb` または `linux-htb-ef` の場合は、更新前に別名に変更するか、[スケジューラーの要件](../configuration/advanced.ja.md#qos)を満たしてください。
+1. v0.10.x～v0.20.x と v1.0.x から直接更新できます。それ以前はまず v0.11.x に更新します。通信断を見込んで作業時間とコンソール接続を確保します。既存のマップ名が `linux-htb` または `linux-htb-ef` の場合は、更新前に別名に変更するか、[スケジューラーの要件](../configuration/advanced.ja.md#qos)を満たしてください。
 2. バックアップ後、arca-router を更新します。VPP 24.10 を使用中の場合は、同時に VPP 26.10 に更新します。
     - Debian：[パッケージ更新手順](../compatibility.md)に従い、`fdio/2410` から `fdio/2610` に切り替えて `startup.conf` を保持します。
 3. VPP と arca-routerd を再起動し、`arca show lcp`、`arca show routes`、隣接状態、端点間の疎通を更新前と比較します。
@@ -256,6 +256,14 @@ VPP の Linux Netlink プラグインを有効にし、TCP 試験用に iperf3 �
 ```bash
 python3 scripts/restart-report.py restart.log --evidence-dir "$lab/run-01"
 ```
+
+v1.1 の目標を判定するには、再起動の再検証に `--require-vpp-500ms --require-cleanup`、VRRP の `ha-report.py` に `--require-one-second` を追加します。VPP は連続応答間の最大間隔、VRRP は障害発生から生存ルーター経由の最初の受信までを丸め前の時刻で判定します。従来の 5 秒以内の復旧確認だけでは目標達成を判定できません。VRRP 用の指定は `--quorum` と併用できません。
+
+`--restarts --router-links --evidence-dir DIR` を指定すると、`vppctl` で事前作成したポートの引き継ぎとは別に、routerd 自身による AF_PACKET ポート作成を検証します。専用マウント名前空間で 2 つの仮想 PCI 名を veth に対応付けるため、物理 NIC の試験ではありません。`--crash-vpp` は通常停止の代わりにラボの VPP 子プロセスを強制終了（SIGKILL）します。両方式とも起動とアドレス再適用を含め、結果は別々に記録します。
+
+`exit_wait: pidfd` の試行は、Python の周期的な終了確認に代えて Linux の子プロセス終了通知を使います。停止処理の全時間を応答間隔に含めます。試験側の起動管理だけの変更です。
+
+隔離環境の起動構成を比較するには `--restarts --router-links` に `--lean-plugins` を追加します。再起動前後とも同じプラグイン一覧を明示し、再検証で両起動設定を照合して `lean_plugins` を表示します。標準の試験構成とは別に記録します。Python 3.11 以降では `restart-report.py` に `--package-dir "$lab/dev"` を追加すると、展開した候補の CLI と routerd の SHA256 を照合できます。
 
 単調時計で測った準備完了時間、応答数、連番欠損数、最大応答間隔をログと照合します。各再起動前に 10 件以上、準備完了後に 20 件以上の応答が必要です。連番の重複・逆転や応答時刻の後退は失敗です。ping 停止時に応答待ちの要求が残り得るため、欠損は応答間の連番の抜けだけを数えます。
 
@@ -580,6 +588,8 @@ sudo python3 scripts/ha-report.py "$lab/quorum-01" --quorum --package-dir "$lab/
 転送復旧の目標は 5 秒以内、主系への昇格と正常な同期を観測する `status_ms` は 15 秒以内です。両監視区間の各サンプルで状態が正常であり、復旧後最初の受信以降は連番の欠損・逆転・重複がないことを確認します。
 
 開発版、`vrrpd`、`tc`、`bridge` と、隔離対象のマウント先以外に置いた etcd 実行ファイルを使います。次の例では障害中と再参加後を**各 10 分**監視します。既定値の 5 秒は簡易試験用です。
+
+転送再開 1 秒以内の目標を検証するには `ha-lab.py` に `--interval-ms 200`、`ha-report.py` に `--require-one-second` を追加します。両側と再参加ノードの広告間隔を実行設定で確認します。`8729d56` 以降、1 グループでも 1 秒未満の広告間隔を明示した場合、routerd は FRR の VRRP 状態を 5 秒周期から 500 ms 周期に切り替えて取得します。役割の表示を早める変更で、VRRP の選出処理は変わりません。`status_ms` には試験側の 500 ms 周期の確認待ちも含まれます。
 
 ```bash
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \

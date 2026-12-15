@@ -13,6 +13,7 @@ import os
 import platform
 import re
 import secrets
+import select
 import shutil
 import signal
 import socket
@@ -35,14 +36,14 @@ def run(*args, **kw):
     return sp.check_output(args, text=True, timeout=12, **kw).strip()
 
 
-def wait(check, what, proc=None):
+def wait(check, what, proc=None, *, interval=0.1):
     end = time.monotonic() + 20
     while not check():
         if proc and proc.poll() is not None:
             raise RuntimeError(f"{what} exited: {proc.returncode}")
         if time.monotonic() >= end:
             raise TimeoutError(what)
-        time.sleep(0.1)
+        time.sleep(interval)
 
 
 def isolate(lock_name="arca-core-lab.lock"):
@@ -135,28 +136,73 @@ def fabric(count=2):
     return nodes
 
 
-def start_vpp(node_id=1, *, nl_rx_bytes=None, nl_batch_size=None, nl_delay_ms=None):
-    Path(
-        "vpp.conf"
-    ).write_text("""unix { nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }
-api-segment { prefix readiness }
-socksvr { socket-name /run/vpp/api.sock }
-statseg { socket-name /run/vpp/stats.sock }
-buffers { buffers-per-numa 4096 page-size 4K }
-plugins { plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } plugin vrrp_plugin.so { disable } }
-linux-cp { lcp-sync }
+def map_lab_ports(nodes):
+    # isolate() mounted private /run and /sys. Expose only the two veth
+    # names to PCI discovery, never write into the real sysfs tree.
+    directory = Path("/run/lab/pci")
+    for i, node in enumerate(nodes, 1):
+        (directory / f"0000:0{i}:00.0/net/link{i}").mkdir(parents=True)
+        run("ip", "link", "set", f"link{i}", "address", f"02:00:00:00:01:0{i}")
+        # Match the stable MAC that the AF_PACKET driver derives from linkN.
+        run(
+            "nsenter", "-t", str(node.pid), "-n", "ip", "neigh", "replace",
+            f"10.42.{i}.1", "lladdr", f"02:fe:00:00:01:0{i}", "dev", "edge",
+        )
+    run("mount", "--bind", directory, "/sys/bus/pci/devices")
+
+
+RESTART_PLUGINS = (
+    "af_packet", "tap", "linux_cp", "linux_nl", "ping", "acl",
+    "policer", "flowprobe", "lacp", "vxlan",
+)
+
+
+def start_vpp(
+    node_id=1, *, nl_rx_bytes=None, nl_batch_size=None, nl_delay_ms=None,
+    phases=None, batch_links=False, router_links=False, lean_plugins=False,
+):
+    plugins = "plugin dpdk_plugin.so { disable } plugin linux_cp_plugin.so { enable } plugin linux_nl_plugin.so { enable } plugin vrrp_plugin.so { disable }"
+    if lean_plugins:
+        plugins = "plugin default { disable } " + " ".join(
+            f"plugin {name}_plugin.so {{ enable }}" for name in RESTART_PLUGINS
+        )
+    Path("vpp.conf").write_text(f"""unix {{ nodaemon nosyslog runtime-dir /run/vpp cli-listen /run/vpp/cli pidfile /run/vpp/lab.pid }}
+api-segment {{ prefix readiness }}
+socksvr {{ socket-name /run/vpp/api.sock }}
+statseg {{ socket-name /run/vpp/stats.sock }}
+buffers {{ buffers-per-numa 4096 page-size 4K }}
+plugins {{ {plugins} }}
+linux-cp {{ lcp-sync }}
 """)
     if any(v is not None for v in (nl_rx_bytes, nl_batch_size, nl_delay_ms)):
         with Path("vpp.conf").open("a") as conf:
             conf.write(netlink_config(nl_rx_bytes, nl_batch_size, nl_delay_ms) + "\n")
     proc = sp.Popen(["vpp", "-c", "/run/lab/vpp.conf"], stdout=sys.stderr)
-    wait(Path("/run/vpp/cli").exists, "VPP", proc)
+    wait(Path("/run/vpp/cli").exists, "VPP", proc, interval=0.01 if batch_links or router_links else 0.1)
+    if phases is not None:
+        phases["cli_seen"] = time.monotonic_ns()
+    if router_links:
+        return proc
+    commands = []
     for i in (1, 2):
-        cli(
-            f"create host-interface name link{i} hw-addr 02:00:00:00:{node_id:02x}:0{i}"
-        )
-        cli(f"set interface tag host-link{i} pci=0000:0{i}:00.0")
-        cli(f"set interface mtu packet 1500 host-link{i}")
+        commands.extend([
+            f"create host-interface name link{i} hw-addr 02:00:00:00:{node_id:02x}:0{i}",
+            f"set interface tag host-link{i} pci=0000:0{i}:00.0",
+            f"set interface mtu packet 1500 host-link{i}",
+        ])
+    if batch_links:
+        # Same AF_PACKET topology, one vppctl connection instead of six.
+        Path("links.cli").write_text("\n".join(commands) + "\n")
+        output = cli("exec /run/lab/links.cli")
+        # VPP exec may send command output to the server log instead.
+        # Verify the two PCI-mapped links by their replayed addresses below.
+        if output and output.split() != ["host-link1", "host-link2"]:
+            raise RuntimeError(f"unexpected VPP link setup response: {output!r}")
+    else:
+        for command in commands:
+            cli(command)
+    if phases is not None:
+        phases["links_ready"] = time.monotonic_ns()
     return proc
 
 
@@ -620,7 +666,7 @@ def ping_replies(output):
     )
 
 
-def interruption_summary(name, output, timing):
+def interruption_summary(name, output, timing, *, require_vpp_500ms=False):
     replies = ping_replies(output)
     counts = re.findall(
         r"^(\d+) packets transmitted, (\d+) received,", output, re.MULTILINE
@@ -664,9 +710,49 @@ def interruption_summary(name, output, timing):
         }
     if not 0 < ready <= 5_000_000_000:
         raise ValueError(f"{name}: invalid or late readiness")
+    extra = {}
     if name == "vpp":
+        if timing.get("batch_links"):
+            extra["batch_links"] = True
+        if "vpp_exit_code" in timing:
+            if timing["vpp_exit_code"] != -signal.SIGKILL:
+                raise ValueError("VPP crash simulation did not exit by SIGKILL")
+            extra["vpp_exit_code"] = timing["vpp_exit_code"]
         if gap > 5_000_000:
             raise ValueError("VPP reply gap exceeded five seconds")
+        if require_vpp_500ms and gap > 500_000:
+            raise ValueError(f"VPP reply gap exceeded 500 ms: {gap} us")
+        if "vpp_phases_ns" in timing:
+            if "exit_wait" in timing:
+                if timing["exit_wait"] != "pidfd":
+                    raise ValueError("unknown VPP exit wait method")
+                extra["exit_wait"] = timing["exit_wait"]
+            phases = timing["vpp_phases_ns"]
+            labels = ("exited", "cli_seen", "links_ready")
+            durations = ("stop", "start_to_cli", "lab_links", "observe_address")
+            if timing.get("router_links"):
+                if "lean_plugins" in timing:
+                    if timing["lean_plugins"] != list(RESTART_PLUGINS):
+                        raise ValueError("unexpected VPP restart plugin profile")
+                    extra["lean_plugins"] = timing["lean_plugins"]
+                if timing.get("batch_links"):
+                    raise ValueError("conflicting VPP link setup modes")
+                extra["router_links"] = True
+                labels = ("exited", "cli_seen")
+                durations = ("stop", "start_to_cli", "observe_router_links_and_addresses")
+            if set(phases) != set(labels):
+                raise ValueError("incomplete VPP restart phases")
+            stamps = [timing["start_ns"], *(phases[k] for k in labels), timing["ready_ns"]]
+            if any(type(t) is not int for t in stamps) or any(b < a for a, b in pairwise(stamps)):
+                raise ValueError("invalid VPP restart phase order")
+            extra["phase_ms"] = {
+                label: round((end - start) / 1_000_000, 2)
+                for label, (start, end) in zip(
+                    durations,
+                    pairwise(stamps),
+                    strict=True,
+                )
+            }
     elif loss:
         raise ValueError(f"{name}: missing replies")
     return {
@@ -675,11 +761,12 @@ def interruption_summary(name, output, timing):
         "max_reply_gap_ms": round(gap / 1000, 2),
         "lost_between_replies": loss,
         "received": len(seq),
+        **extra,
     }
 
 
 @contextmanager
-def interruption(node, name, evidence):
+def interruption(node, name, evidence, *, vpp_phases=None, batch_links=False, router_links=False):
     path = (evidence or Path(".")) / f"{name}.ping"
     with path.open("w") as log:
         ping = sp.Popen(
@@ -709,6 +796,16 @@ def interruption(node, name, evidence):
             timing["start_ns"] = time.monotonic_ns()
             yield mark
             timing["ready_ns"] = time.monotonic_ns()
+            if vpp_phases is not None:
+                vpp_phases = vpp_phases.copy()
+                if "lean_plugins" in vpp_phases:
+                    timing["lean_plugins"] = vpp_phases.pop("lean_plugins")
+                if "exit_code" in vpp_phases:
+                    timing["vpp_exit_code"] = vpp_phases.pop("exit_code")
+                timing["vpp_phases_ns"] = vpp_phases
+                timing["exit_wait"] = "pidfd"
+                timing["batch_links"] = batch_links
+                timing["router_links"] = router_links
             previous = path.read_text().count("bytes from")
             timing["at_ready"] = previous
             wait(
@@ -829,7 +926,25 @@ def pending_candidate(evidence=None):
     )
 
 
-def restarts(root, token, node, daemon, frr, vpp, evidence):
+def stop_lab_vpp(proc, crash):
+    # Timed Popen.wait() on Python 3.11 can sleep for up to 50 ms after
+    # exit. Wait on the child pidfd so the replacement can start promptly.
+    fd = os.pidfd_open(proc.pid)
+    try:
+        poller = select.poll()
+        poller.register(fd, select.POLLIN)
+        proc.send_signal(signal.SIGKILL if crash else signal.SIGTERM)
+        if not poller.poll(8000):
+            raise sp.TimeoutExpired(proc.args, 8)
+        return proc.wait()
+    finally:
+        os.close(fd)
+
+
+def restarts(
+    root, token, node, daemon, frr, vpp, evidence, *,
+    batch_links=False, crash_vpp=False, router_links=False, lean_plugins=False,
+):
     commit(token, "survive-restart")
     with pending_candidate(evidence), interruption(node, "routerd", evidence):
         daemon.kill()
@@ -860,16 +975,35 @@ def restarts(root, token, node, daemon, frr, vpp, evidence):
             "FRR connected route",
         )
     exercise(root, token)
-    with interruption(node, "vpp", evidence):
-        vpp.terminate()
-        vpp.wait(timeout=8)
+    phases = {}
+    with interruption(
+        node, "vpp", evidence, vpp_phases=phases,
+        batch_links=batch_links, router_links=router_links,
+    ):
+        exit_code = stop_lab_vpp(vpp, crash_vpp)
+        if crash_vpp:
+            phases["exit_code"] = exit_code
+        phases["exited"] = time.monotonic_ns()
         Path("/run/vpp/cli").unlink(missing_ok=True)
-        vpp = start_vpp()
+        vpp = start_vpp(
+            phases=phases, batch_links=batch_links, router_links=router_links,
+            lean_plugins=lean_plugins,
+        )
+        if lean_plugins:
+            phases["lean_plugins"] = list(RESTART_PLUGINS)
+
+        def addresses_restored():
+            addresses = cli("show interface address")
+            return all(f"10.42.{i}.1/24" in addresses for i in (1, 2))
+
         wait(
-            lambda: "10.42.2.1/24" in cli("show interface address"),
+            addresses_restored,
             "address replay",
             daemon,
+            interval=0.01 if batch_links or router_links else 0.1,
         )
+    if lean_plugins:
+        shutil.copyfile("vpp.conf", evidence / "restart-after.conf")
     exercise(root, token)
     assert all(proc.poll() is None for proc in [daemon, vpp, *frr])
     assert commit(token, "after-restarts")
@@ -1093,6 +1227,9 @@ NETLINK_BUFFER_BYTES = {
     "2m": 2 << 20,
     "4m": 4 << 20,
     "8m": 8 << 20,
+    "16m": 16 << 20,
+    "32m": 32 << 20,
+    "64m": 64 << 20,
 }
 
 # Requests via VPP startup.conf use ordinary SO_RCVBUF and can be capped.
@@ -1562,6 +1699,22 @@ def main():
     parser.add_argument("--seconds", type=int, default=0)
     parser.add_argument("--upgrade", type=Path)
     parser.add_argument("--restarts", action="store_true")
+    parser.add_argument(
+        "--router-links", action="store_true",
+        help="let routerd create both AF_PACKET links using an isolated PCI name fixture",
+    )
+    parser.add_argument(
+        "--lean-plugins", action="store_true",
+        help="compare an explicit VPP plugin allowlist for router-managed restart tests",
+    )
+    parser.add_argument(
+        "--crash-vpp", action="store_true",
+        help="simulate abrupt loss of the lab VPP child instead of a graceful restart",
+    )
+    parser.add_argument(
+        "--batch-restart-links", action="store_true",
+        help="compare single-exec AF_PACKET setup and 10 ms polling on VPP restart",
+    )
     parser.add_argument("--throughput", action="store_true")
     parser.add_argument("--routes", type=int, default=0)
     parser.add_argument(
@@ -1625,6 +1778,16 @@ def main():
         parser.error("--check-route-monitor requires --sample-netlink")
     if args.check_route_watch and not args.evidence_dir:
         parser.error("--check-route-watch requires --evidence-dir")
+    if args.batch_restart_links and not args.restarts:
+        parser.error("--batch-restart-links requires --restarts")
+    if args.crash_vpp and not (args.restarts and args.evidence_dir):
+        parser.error("--crash-vpp requires --restarts and --evidence-dir")
+    if args.lean_plugins and not args.router_links:
+        parser.error("--lean-plugins requires --router-links")
+    if args.router_links and (
+        not args.restarts or not args.evidence_dir or args.batch_restart_links or args.routes
+    ):
+        parser.error("--router-links requires a restart capture without batch links or route scale")
     if args.check_route_watch and args.seconds and (args.restarts or args.upgrade):
         parser.error("a watch soak requires the same daemon throughout")
     if args.check_netlink_loss and (
@@ -1646,6 +1809,8 @@ def main():
     evidence = args.evidence_dir.absolute() if args.evidence_dir else None
     lock = isolate()
     nodes = fabric()
+    if args.router_links:
+        map_lab_ports(nodes)
     nl_rx_bytes = NETLINK_STARTUP_BYTES.get(args.netlink_buffer)
     if args.check_netlink_loss:
         nl_rx_bytes = NETLINK_STARTUP_BYTES["vpp-64k"]
@@ -1653,10 +1818,14 @@ def main():
         nl_rx_bytes=nl_rx_bytes,
         nl_batch_size=args.netlink_batch_size,
         nl_delay_ms=args.netlink_batch_delay_ms,
+        router_links=args.router_links,
+        lean_plugins=args.lean_plugins,
     )
     frr = start_frr()
     if evidence:
         record_environment(evidence, [root, other] if other else [root])
+        if args.lean_plugins:
+            shutil.copyfile("vpp.conf", evidence / "restart-before.conf")
         if (
             nl_rx_bytes is not None
             or args.netlink_batch_size
@@ -1739,7 +1908,11 @@ def main():
                 assert commit(token, "restored")
         if args.restarts:
             daemon, frr, vpp = restarts(
-                root, token, nodes[0], daemon, frr, vpp, evidence
+                root, token, nodes[0], daemon, frr, vpp, evidence,
+                batch_links=args.batch_restart_links,
+                crash_vpp=args.crash_vpp,
+                router_links=args.router_links,
+                lean_plugins=args.lean_plugins,
             )
         if args.seconds:
             churn(root, token, daemon, nodes[0], args.seconds)

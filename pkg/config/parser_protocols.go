@@ -453,6 +453,14 @@ func (p *Parser) parseVRRP(pc *ProtocolConfig) error {
 		group.Priority = priority
 		p.nextToken()
 		return nil
+	case "advertisement-interval-ms":
+		ms, err := strconv.Atoi(p.current.Value)
+		if p.current.Type != TokenNumber || err != nil || !ValidVRRPInterval(ms) {
+			return p.error("VRRP advertisement-interval-ms must be 10-40950 in steps of 10")
+		}
+		group.AdvertisementIntervalMS = ms
+		p.nextToken()
+		return nil
 	case "preempt":
 		group.Preempt = true
 		return nil

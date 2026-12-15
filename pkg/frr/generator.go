@@ -718,11 +718,12 @@ func convertVRRPConfig(arcaVRRP *config.VRRPConfig, ifaceMapping map[string]stri
 			return nil, fmt.Errorf("VRRP group %s interface %s not found in interface mapping", name, group.Interface)
 		}
 		frrVRRP.Groups = append(frrVRRP.Groups, VRRPGroup{
-			ID:             id,
-			Interface:      linuxName,
-			VirtualAddress: group.VirtualAddress,
-			Priority:       group.Priority,
-			Preempt:        group.Preempt,
+			ID:                      id,
+			Interface:               linuxName,
+			VirtualAddress:          group.VirtualAddress,
+			Priority:                group.Priority,
+			Preempt:                 group.Preempt,
+			AdvertisementIntervalMS: group.AdvertisementIntervalMS,
 		})
 	}
 	if len(frrVRRP.Groups) == 0 {

@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v1.0.x development policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v1.1.x policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-The v1.0 line supports direct, preflighted upgrades from:
+The v1.1 line supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
@@ -17,8 +17,9 @@ The v1.0 line supports direct, preflighted upgrades from:
 - v0.18.x
 - v0.19.x
 - v0.20.x
+- v1.0.x
 
-Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v1.0.x. Before any package upgrade, run:
+Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v1.x. Before any package upgrade, run:
 
 ```bash
 arca check upgrade
@@ -27,7 +28,9 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v1.0 retains SQLite schema 2 and VPP 26.10. Install matching CLI and
+v1.1 retains SQLite schema 2 and VPP 26.10. Restore
+the pre-upgrade snapshot when reverting to v1.0.x: it cannot parse
+the new `advertisement-interval-ms` VRRP setting. Install matching CLI and
 daemon versions for `DiagnosticService.GetForwardingPath`. TWAMP Light
 runs on the CLI host. For EVPN multihoming use
 FRR 10.3 with `mgmtd`, `zebra` and `bgpd`, Linux bonding and the VPP

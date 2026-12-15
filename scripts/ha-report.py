@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 
-def check_packets(directory, events):
+def check_packets(directory, events, *, require_one_second=False):
     start = events["failure"]
     old, new = events["failed_node"], events["survivor"]
     first = None
@@ -44,6 +44,8 @@ def check_packets(directory, events):
             previous = now, seq
     if first is None or first - start > 5:
         raise ValueError("no takeover within five seconds")
+    if require_one_second and first - start > 1:
+        raise ValueError(f"VRRP takeover exceeded one second: {first - start:.6f} s")
     if not previous or abs(events["rejoin_end"] - previous[0]) >= 1:
         raise ValueError("missing end-of-test traffic")
     return {
@@ -90,7 +92,7 @@ def check_metrics(record, phase, node):
         raise ValueError(f"node {node} {phase}: missing {sorted(missing)}")
 
 
-def check_package(directory, old, new, package_dir, *, quorum=False):
+def check_package(directory, old, new, package_dir, *, quorum=False, interval=None):
     expected = {}
     for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
         with (package_dir / relative).open("rb") as binary:
@@ -106,6 +108,8 @@ def check_package(directory, old, new, package_dir, *, quorum=False):
         flags = ["--node", str(node)]
         if quorum:
             flags.append("--quorum")
+        if interval is not None:
+            flags.extend(["--interval-ms", str(interval)])
         if args[1:-1] != [*flags, "--evidence-dir"] or Path(args[-1]).name != name:
             raise ValueError(f"{name}: incorrect node or evidence directory")
         if root is None:
@@ -226,7 +230,7 @@ def check_window(records, events, phase, node, role):
     return version, revision, count
 
 
-def report(directory, min_hold=0, package_dir=None):
+def report(directory, min_hold=0, package_dir=None, *, require_one_second=False):
     events = json.loads((directory / "events.json").read_text())
     hold = events["hold_seconds"]
     old, new = events["failed_node"], events["survivor"]
@@ -242,8 +246,22 @@ def report(directory, min_hold=0, package_dir=None):
     delay = events["healthy"] - events["failure"]
     if delay > 15:
         raise ValueError("HA status recovery exceeded fifteen seconds")
-    result = check_packets(directory, events)
-    package = check_package(directory, old, new, package_dir) if package_dir else None
+    result = check_packets(directory, events, require_one_second=require_one_second)
+    interval = events.get("interval_ms")
+    if interval is not None:
+        if type(interval) is not int or not 10 <= interval <= 40950 or interval % 10:
+            raise ValueError("invalid VRRP interval")
+        for name in (f"node{old}", f"node{new}", f"node{old}-rejoin"):
+            value = (directory / name / "vrrp-interval.txt").read_text().strip()
+            if not value and interval == 1000:
+                continue
+            if value != f"vrrp 10 advertisement-interval {interval}":
+                raise ValueError(f"{name}: unexpected running VRRP interval")
+        result["interval_ms"] = interval
+    package = (
+        check_package(directory, old, new, package_dir, interval=interval)
+        if package_dir else None
+    )
     previous_version, previous_revision = check_transition(directory, events, package)
     revisions = set()
     samples = {}
@@ -327,6 +345,10 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--quorum", action="store_true")
     parser.add_argument(
+        "--require-one-second", action="store_true",
+        help="require a UDP reply via the survivor within one second of failure",
+    )
+    parser.add_argument(
         "--package-dir",
         type=Path,
         help="verify both nodes and the rejoined node against an extracted package",
@@ -344,13 +366,16 @@ if __name__ == "__main__":
         parser.error("--min-hold cannot be negative")
     try:
         if args.quorum:
-            if not args.package_dir or args.min_hold or args.log:
+            if not args.package_dir or args.min_hold or args.log or args.require_one_second:
                 parser.error(
-                    "--quorum requires --package-dir without --min-hold or --log"
+                    "--quorum requires --package-dir without failover options"
                 )
             result = quorum_report(args.directory, args.package_dir)
         else:
-            result = report(args.directory, args.min_hold, args.package_dir)
+            result = report(
+                args.directory, args.min_hold, args.package_dir,
+                require_one_second=args.require_one_second,
+            )
         if args.log:
             with args.log.open() as log:
                 check_log(log, result)

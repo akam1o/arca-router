@@ -3,6 +3,7 @@ package vpp
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 
 	"github.com/akam1o/arca-router/internal/engine"
@@ -12,6 +13,23 @@ import (
 
 type processProbe interface {
 	ProcessID(context.Context) (uint32, error)
+}
+
+// A new socket is a hint, never authority to replay configuration. Keep
+// the PID check and the slower reconciliation loop as the source of truth.
+type apiSocketWatch struct {
+	path string
+	last os.FileInfo
+}
+
+func (w *apiSocketWatch) replaced() bool {
+	info, err := os.Stat(w.path)
+	if err != nil || info.Mode()&os.ModeSocket == 0 {
+		return false
+	}
+	old := w.last
+	w.last = info
+	return old == nil || !os.SameFile(old, info) || old.ModTime() != info.ModTime()
 }
 
 // StartReconciliation monitors VPP independently of dynamic EVPN configuration.
@@ -30,12 +48,23 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 		defer close(done)
 		ticker := time.NewTicker(3 * time.Second)
 		defer ticker.Stop()
+		var watch apiSocketWatch
+		var fast <-chan time.Time
+		if client, ok := p.client.(interface{ APISocketPath() string }); ok && eng != nil {
+			watch.path = client.APISocketPath()
+			watch.replaced()
+			probe := time.NewTicker(100 * time.Millisecond)
+			defer probe.Stop()
+			fast = probe.C
+		}
+		retries := 0
 		for {
 			if err := p.ensureProcess(ctx, eng); err != nil {
 				if ctx.Err() == nil {
 					p.log.Warn("VPP unavailable; retrying recovery", "error", err)
 				}
 			} else {
+				retries = 0
 				p.syncEVPN(ctx, read)
 				if err := p.syncVPN(ctx, eng); err != nil && ctx.Err() == nil {
 					p.log.Warn("VPN reconciliation failed", "error", err)
@@ -47,10 +76,24 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 				p.checkpointCounters(ctx)
 				p.mu.Unlock()
 			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
+		wait:
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					break wait
+				case <-fast:
+					if watch.replaced() {
+						// Interfaces may not exist yet when VPP binds the socket.
+						retries = 3
+						break wait
+					}
+					if retries > 0 {
+						retries--
+						break wait
+					}
+				}
 			}
 		}
 	}()

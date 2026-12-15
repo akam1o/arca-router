@@ -273,6 +273,9 @@ func supportedVPPVersionList() string {
 	return strings.Join(versions, ", ")
 }
 
+// APISocketPath exposes the configured path for restart detection.
+func (c *govppClient) APISocketPath() string { return c.socketPath }
+
 // ProcessID probes the current API peer, including after a transparent
 // GoVPP reconnect. A successful version check alone cannot detect a restart.
 func (c *govppClient) ProcessID(ctx context.Context) (uint32, error) {

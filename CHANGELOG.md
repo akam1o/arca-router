@@ -1,6 +1,12 @@
 # Changelog
 
-## v1.0.1 - Bulk routing and datastore timeout fixes (current)
+## v1.1.0 - VRRP timing and VPP restart recovery (current)
+
+- Configure `advertisement-interval-ms` on both VRRPv3 peers via CLI or NETCONF. Subsecond settings enable 500 ms role refresh. Restore the previous configuration and database when reverting to v1.0.x.
+- Detect VPP API socket replacement and check the process ID before replaying the running configuration. This shortens recovery but does not provide hitless restart.
+- In integrated candidate `fbdddd3`, six virtual VRRP failovers resumed forwarding in 399–798 ms. **All 24 VPP restarts missed the 500 ms target**, including the reduced-plugin profile. Physical NICs were not tested.
+
+## v1.0.1 - Bulk routing and datastore timeout fixes
 
 - Raise the Debian VPP startup floor for `net.core.rmem_max` from 4 to 8 MiB to reduce Netlink loss during bulk route changes. Higher values are preserved. Installation does not restart VPP. Schedule a restart to apply the new floor and verify the [effective socket size](docs/vpp-setup-debian.md#netlink-buffer-sizing).
 - Report wrapped etcd 3.4 deadline failures as HTTP 504 instead of HTTP 500 without exposing backend errors. SQLite schema 2 and VPP 26.10 are unchanged.
