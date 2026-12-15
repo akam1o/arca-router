@@ -31,6 +31,20 @@ installed binaries against the unpacked DEB.
   VPP / routerd / zebra / bgpd RSS at 10k: 474784 / 97988 / 26940 /
   31728 KiB. These measurements describe this guest, not a capacity limit.
 
+### Debian 12: isolated faults and recovery with the same build
+
+These checks used separate namespaces on the Debian VM, outside the
+disposable guest. The BGP check forced the socket from 425,984 bytes
+to 8 MiB. The VM's `rmem_max` was 212,992 bytes after the runs.
+
+| Check | Observed result |
+| --- | --- |
+| VPP-only `/32` | First differing sample 5 s after injection; recovery 5 s after removal. The learned neighbor stayed `ok`. |
+| Netlink overflow | 1,830 drops; one socket replacement 4 s after detection. New socket: zero drops; 3/3 recovery probes. |
+| routerd / FRR / VPP restart | Ready after 628 / 167 / 1,107 ms. Missing replies: 0 / 0 / 47. Maximum gap during VPP restart: 1,151.36 ms. |
+| Three-member etcd partition | 211/211 outbound, 207/207 return. HTTP 504 without quorum; versions 1 → 2 → 2 → 2 → 3, final revision 14. |
+| Forced socket, eBGP 20k per family | Last add / withdrawal verified in 3,839 / 1,679 ms. Both sessions Established at each checkpoint; 343/343 replies per family. VPP / routerd / zebra / bgpd RSS at 20k: 484536 / 100652 / 37900 / 44988 KiB. |
+
 ## Debian 12: packaged diagnostics and a slow commit
 
 In a disposable guest, `d4944a2` restored the v0.20.0 SQLite snapshot
