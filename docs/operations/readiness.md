@@ -111,6 +111,20 @@ forwarding interruption for a separate VPP restart. For rollback, follow
 the [SQLite restore procedure](maintenance.md) with the old package and
 its matching snapshot.
 
+## Debian 13: 90-minute management regression on `77058cc`
+
+All 1,080 cycles matched versions 2–1,081 across management APIs,
+NETCONF and Prometheus. Replay verified both package binaries and
+1,081 daemon commits including bootstrap. The fixed-count ping received
+270,100/270,100 replies in 5,513.876 s (average / maximum RTT 16.096 /
+25.389 ms); configuration changes lasted 5,400 s. Commit / management
+p99 was 8.992 / 199.102 ms. The longest sample interval was 5.213 s.
+
+From quarter 2 to 4, median RSS rose 876 KiB and SQLite grew 1,384,544
+bytes. Median live heap after GC fell 8,320 bytes; median descriptors,
+sockets and goroutines remained at 20, 5 and 47. This run predates
+destination watches and the change to the HTTP commit response deadline.
+
 ## Debian 13: nine hours of continuous configuration changes
 
 The isolated `73daaf8` run completed on 2026-12-15 at 06:09 JST.
