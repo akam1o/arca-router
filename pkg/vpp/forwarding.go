@@ -15,6 +15,7 @@ import (
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/ip_types"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/mpls"
+	"go.fd.io/govpp/binapi/fib"
 	neighborif "go.fd.io/govpp/binapi/interface_types"
 	"go.fd.io/govpp/binapi/ip_neighbor"
 	neighborip "go.fd.io/govpp/binapi/ip_types"
@@ -43,22 +44,89 @@ type ForwardingPath struct {
 // LookupForwarding returns the longest matching VPP FIB entry. Report every
 // candidate; an address pair alone cannot determine a transport flow's hash.
 func (c *govppClient) LookupForwarding(ctx context.Context, table uint32, dst netip.Addr) (ForwardingRoute, error) {
-	var out ForwardingRoute
+	prefix, paths, err := c.lookupFIB(ctx, table, dst)
+	if err != nil {
+		return ForwardingRoute{}, err
+	}
+	out := ForwardingRoute{Prefix: prefix}
+	out.Paths, err = c.forwardingPaths(ctx, dst, paths)
+	return out, err
+}
+
+// LookupPrefix compares routing entries, not VPP's learned neighbor host
+// entries. Never ignore a CLI/API host route just because a cover exists.
+func (c *govppClient) LookupPrefix(ctx context.Context, dst netip.Addr, cover netip.Prefix) (netip.Prefix, error) {
+	match, _, err := c.lookupFIB(ctx, 0, dst)
+	if err != nil || !match.IsSingleIP() || !cover.Contains(dst) || cover.IsSingleIP() {
+		return match, err
+	}
+	svc := ip.NewServiceClient(c.conn)
+	exact := func(p netip.Prefix) (ip.IPRouteV2, error) {
+		reply, err := svc.IPRouteLookupV2(ctx, &ip.IPRouteLookupV2{
+			Exact: 1, Prefix: ip_types.Prefix{Address: ip_types.NewAddress(p.Addr().AsSlice()), Len: uint8(p.Bits())},
+		})
+		if err != nil {
+			return ip.IPRouteV2{}, err
+		}
+		// Connected routes may carry the interface address (e.g. .1/24).
+		got, err := netip.ParsePrefix(reply.Route.Prefix.String())
+		if err != nil || reply.Route.TableID != 0 || got.Masked() != p {
+			return ip.IPRouteV2{}, fmt.Errorf("unexpected VPP route for %s", p)
+		}
+		return reply.Route, nil
+	}
+	host, err := exact(match)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	dump, err := fib.NewServiceClient(c.conn).FibSourceDump(ctx, &fib.FibSourceDump{})
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	sources := make(map[uint8]string)
+	for {
+		row, err := dump.Recv()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return netip.Prefix{}, err
+		}
+		sources[row.Src.ID] = row.Src.Name
+	}
+	if sources[host.Src] != "adjacency" {
+		return match, nil
+	}
+	network, err := exact(cover)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	if sameAttachedNetwork(host, network, sources) {
+		return cover, nil
+	}
+	return match, nil
+}
+
+func sameAttachedNetwork(host, network ip.IPRouteV2, sources map[uint8]string) bool {
+	return sources[host.Src] == "adjacency" && sources[network.Src] == "interface" &&
+		len(host.Paths) == 1 && len(network.Paths) == 1 &&
+		host.Paths[0].SwIfIndex != math.MaxUint32 && host.Paths[0].SwIfIndex == network.Paths[0].SwIfIndex
+}
+
+func (c *govppClient) lookupFIB(ctx context.Context, table uint32, dst netip.Addr) (netip.Prefix, []fib_types.FibPath, error) {
 	if c.conn == nil || !dst.IsValid() || dst.Is4In6() || dst.Zone() != "" {
-		return out, fmt.Errorf("forwarding lookup requires a VPP connection and a native IP address")
+		return netip.Prefix{}, nil, fmt.Errorf("forwarding lookup requires a VPP connection and a native IP address")
 	}
 	prefix := ip_types.Prefix{Address: ip_types.NewAddress(dst.AsSlice()), Len: uint8(dst.BitLen())}
 	reply, err := ip.NewServiceClient(c.conn).IPRouteLookup(ctx, &ip.IPRouteLookup{TableID: table, Prefix: prefix})
 	if err != nil {
-		return out, fmt.Errorf("lookup %s in table %d: %w", dst, table, err)
+		return netip.Prefix{}, nil, fmt.Errorf("lookup %s in table %d: %w", dst, table, err)
 	}
-	out.Prefix, err = netip.ParsePrefix(reply.Route.Prefix.String())
-	out.Prefix = out.Prefix.Masked()
-	if err != nil || reply.Route.TableID != table || !out.Prefix.Contains(dst) {
-		return out, fmt.Errorf("unexpected VPP route for %s in table %d", dst, table)
+	match, err := netip.ParsePrefix(reply.Route.Prefix.String())
+	if err != nil || reply.Route.TableID != table || !match.Contains(dst) {
+		return netip.Prefix{}, nil, fmt.Errorf("unexpected VPP route for %s in table %d", dst, table)
 	}
-	out.Paths, err = c.forwardingPaths(ctx, dst, reply.Route.Paths)
-	return out, err
+	return match.Masked(), reply.Route.Paths, nil
 }
 
 // LookupSegmentLabel resolves a non-bottom-of-stack SR-MPLS adjacency.

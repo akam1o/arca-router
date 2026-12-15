@@ -7,9 +7,12 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/akam1o/arca-router/internal/compat"
 	"github.com/akam1o/arca-router/internal/model"
@@ -21,12 +24,18 @@ func upgradePreflightLines(ctx context.Context, client showClient) ([]string, er
 }
 
 type upgradePreflightOptions struct {
-	BackupPath string
-	Remote     bool
+	BackupPath  string
+	Remote      bool
+	RmemMaxPath string
+	VPPFeatures func(context.Context) ([]byte, error)
 }
 
 func parseUpgradePreflightOptions(flags *cliFlags, args []string) (upgradePreflightOptions, error) {
-	options := upgradePreflightOptions{Remote: flags != nil && strings.TrimSpace(flags.grpcAddress) != ""}
+	options := upgradePreflightOptions{
+		Remote:      flags != nil && strings.TrimSpace(flags.grpcAddress) != "",
+		RmemMaxPath: "/proc/sys/net/core/rmem_max",
+		VPPFeatures: localVPPFeatures,
+	}
 	if len(args) == 1 && args[0] == "upgrade" {
 		return options, nil
 	}
@@ -104,9 +113,21 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 		if len(archiveACLs) > 0 {
 			targets = append(targets, "latest rollback archive: "+strings.Join(archiveACLs, ", "))
 		}
-		lines, warnings = appendUpgradePreflightWarning(lines, warnings,
-			"IPv6 output ACL on "+strings.Join(targets, "; ")+": for EL10 use the default VPP plugin set with Linux CP and Linux NL enabled and vrrp_plugin.so disabled; "+
-				"reduced plugins crashed on 26.10.0-28~gfc97036. On the router, check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last")
+		label := "IPv6 output ACL on " + strings.Join(targets, "; ") + ": "
+		status := ""
+		if !options.Remote && options.VPPFeatures != nil {
+			features, err := options.VPPFeatures(ctx)
+			status = ipv6PuntStatus(features, err)
+		}
+		if status == "ok" {
+			lines = append(lines, "  "+label+"local ip6-punt order: ok")
+		} else {
+			if status != "" {
+				label += "local ip6-punt order: " + status + "; "
+			}
+			lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+				label+"check 'vppctl show features': under ip6-punt, expect ip6-punt-acl before ip6-punt-policer, then ip6-punt-redirect and error-punt last")
+		}
 	}
 
 	catalog, err := client.GetTelemetryCatalog(ctx)
@@ -150,6 +171,9 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 		packageLines, packageWarnings := upgradePackagePreflightLines()
 		lines = append(lines, packageLines...)
 		warnings += packageWarnings
+		if options.RmemMaxPath != "" {
+			lines, warnings = appendNetlinkBufferCheck(lines, warnings, options.RmemMaxPath)
+		}
 	}
 	lines = append(lines, upgradeReleaseReadinessLines()...)
 	lines = append(lines, upgradeRollbackGuidanceLines()...)
@@ -161,6 +185,49 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 	}
 	lines = append(lines, "  next step: keep a fresh configuration backup and verify release-specific package notes")
 	return lines, nil
+}
+
+func localVPPFeatures(ctx context.Context) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, "/usr/bin/vppctl", "-s", "/run/vpp/cli.sock", "show", "features").Output()
+}
+
+// Match the standard Ethernet profile in scripts/irb-lab.py. Other plugins
+// may insert nodes, but error-punt must terminate this arc.
+func ipv6PuntStatus(features []byte, err error) string {
+	if err != nil {
+		return "unavailable"
+	}
+	required := []string{"ip6-punt-acl", "ip6-punt-policer", "ip6-punt-redirect", "error-punt"}
+	var observed []string
+	var last string
+	var active, found bool
+	for line := range strings.SplitSeq(string(features), "\n") {
+		node := strings.TrimSpace(line)
+		if node == "" {
+			continue
+		}
+		if line[0] != ' ' && line[0] != '\t' {
+			active = node == "ip6-punt:"
+			if active && found {
+				return "unavailable"
+			}
+			found = found || active
+		} else if active {
+			last = node
+			if slices.Contains(required, node) {
+				observed = append(observed, node)
+			}
+		}
+	}
+	if last == "" {
+		return "unavailable"
+	}
+	if last != "error-punt" || !slices.Equal(observed, required) {
+		return "invalid"
+	}
+	return "ok"
 }
 
 func upgradeTelemetryIssues(live grpcclient.TelemetryCatalog) []string {
@@ -311,7 +378,7 @@ func upgradeReleaseReadinessLines() []string {
 	return []string{
 		"  release readiness:",
 		fmt.Sprintf("    review measured scale, restart and HA limits in %s or docs/operations/readiness.ja.md", compat.DeferredGateDocument),
-		"    attach package, compatibility, NETCONF and 24-hour resource evidence before release sign-off",
+		"    attach package, compatibility, NETCONF and resource evidence before release sign-off",
 		"    release sign-off must list owner, date, commit/tag, accepted warnings, and deferred gates",
 	}
 }
@@ -325,6 +392,25 @@ func upgradeCompatibilityPreflightLines() []string {
 		fmt.Sprintf("  API compatibility: %s, %s", compat.GRPCAPIPackage, compat.TelemetryEventSchema),
 		fmt.Sprintf("  datastore schema guard: SQLite schema 1-%d accepted", compat.CurrentSQLiteSchema),
 	}
+}
+
+func appendNetlinkBufferCheck(lines []string, warnings int, path string) ([]string, int) {
+	// Linux doubles SO_RCVBUF after applying rmem_max. The lab target is 8 MiB effective.
+	const request = 4 << 20
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return appendUpgradePreflightWarning(lines, warnings, "cannot read net.core.rmem_max: "+err.Error())
+	}
+	limit, err := strconv.ParseUint(strings.TrimSpace(string(raw)), 10, 64)
+	if err != nil {
+		return appendUpgradePreflightWarning(lines, warnings, "invalid net.core.rmem_max")
+	}
+	msg := fmt.Sprintf("net.core.rmem_max=%d bytes (kernel ceiling, not the live VPP socket)", limit)
+	if limit < request {
+		return appendUpgradePreflightWarning(lines, warnings, msg+fmt.Sprintf(
+			"; for 10,000-route changes test a ceiling of at least %d and VPP nl-rx-buffer-size %d; see docs/vpp-setup-debian.md", request, request))
+	}
+	return append(lines, "  "+msg), warnings
 }
 
 func appendUpgradePreflightWarning(lines []string, warnings int, message string) ([]string, int) {

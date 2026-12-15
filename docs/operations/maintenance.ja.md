@@ -70,7 +70,14 @@ sudo python3 scripts/backup-sqlite.py --verify "$dest/manifest.json" "$dest/conf
 
 コアルータでは更新先の CLI から稼働中のデーモンに対して `arca check upgrade` を実行します。稼働設定に応じて手動確認項目が表示されます。`/etc/frr/daemons` で IS-IS には `isisd=yes`、LDP には `ldpd=yes` が必要です。MPLS では更新先の VPP ビルド記録で[最終ラベル撤回時の修正](../compatibility.md#mpls-prerequisite)を確認してください。`26.10` というバージョンだけではバックポートの有無を判別できません。SR-MPLS では更新先の検証機で `vppctl show plugins` に `srmpls_plugin.so` があることも確認します。CLI はリモートのファイルを検査しないため、確認後も警告は残ります。
 
-IPv6 出力フィルターを適用している場合は、対象の論理インターフェースが表示されます。EL10 では更新先の VPP 起動設定と[既知のプラグイン制約](../compatibility.md#ethernet-lab-v0140-candidate)を照合します。標準のプラグイン構成で Linux CP と Linux NL を有効にし、VPP の `vrrp_plugin.so` を無効にしてください。FRR の `vrrpd` とは別の設定です。
+ローカルの `arca check upgrade` は `net.core.rmem_max` が 4194304 未満の場合に警告します。TCP 接続では検査しません。
+v1.0 の Debian パッケージは `vpp.service.d/50-arca-netlink.conf` で VPP 起動前にホスト全体の `net.core.rmem_max` を最低 4194304 に引き上げます。より大きな値と `rmem_default` は維持します。失敗はログに残し、VPP の起動を続行します。インストール時に既存の VPP は再起動されないため、保守時間内に再起動してください。
+
+試験した VPP の標準設定で要求量は十分でした。`linux-nl` で明示する場合は `nl-rx-buffer-size` を 4194304 以上にします。Linux は上限適用後に要求値を倍にします。`sudo ss -a -f netlink -p -m` で経路通知ソケットの `rb` が 8388608 以上か、再作成後も含めて確認してください。
+
+独自の管理方針を優先する場合は `/etc/systemd/system/vpp.service.d/50-arca-netlink.conf` を `/dev/null` へのシンボリックリンクにして `systemctl daemon-reload` を実行します。無効化やパッケージ削除では稼働中の上限は下がりません。以前の値への復元はホスト側で行ってください。
+
+IPv6 出力フィルターを適用している場合は、対象の論理インターフェースが表示されます。`vppctl show features` で punt の処理順を確認してください。
 
 `arca show telemetry paths live` と更新先 CLI の `arca show telemetry paths` を比較します。事前検査はイベントスキーマ・エンコーディングの相違、パスの重複、共通パスのペイロードスキーマ・集計単位の変更を警告します。負荷試験で使う `/system`、`/interfaces`、`/config/running` の欠落も検出します。ほかのパスの追加だけでは警告しません。
 
@@ -93,7 +100,6 @@ commit comment "Restore known good configuration" and-quit
 1. v0.10.x～v0.20.x から直接更新できます。それ以前はまず v0.11.x に更新します。通信断を見込んで作業時間とコンソール接続を確保します。既存のマップ名が `linux-htb` または `linux-htb-ef` の場合は、更新前に別名に変更するか、[スケジューラーの要件](../configuration/advanced.ja.md#qos)を満たしてください。
 2. バックアップ後、arca-router を更新します。VPP 24.10 を使用中の場合は、同時に VPP 26.10 に更新します。
     - Debian：[パッケージ更新手順](../compatibility.md)に従い、`fdio/2410` から `fdio/2610` に切り替えて `startup.conf` を保持します。
-    - EL10：[パッチ適用済み RPM](../setup-rhel10.md) を準備します。
 3. VPP と arca-routerd を再起動し、`arca show lcp`、`arca show routes`、隣接状態、端点間の疎通を更新前と比較します。
 4. 互換性の問題で起動できない場合は、旧パッケージ一式と対応する設定に戻します。旧デーモン起動前に保存データのスキーマ互換性を確認します。設定の復元だけでは VPP API のバージョンは戻りません。
 
@@ -106,7 +112,7 @@ git fetch origin tag v0.20.0
 python3 scripts/verify-release.py v0.20.0 --pr 28
 ```
 
-対象の正式版タグとマージ済み PR 番号を指定します。注釈付きタグ、マージコミット、正式公開状態を確認し、5 パッケージと `SHA256SUMS` を一時ディレクトリにダウンロードします。GitHub が記録したサイズ・ダイジェストと照合し、さらに全 5 件の SHA256 が一覧と一致することを確認します。出力を作業記録に保存し、実際に導入するファイルも同じハッシュと照合してください。
+対象の正式版タグとマージ済み PR 番号を指定します。注釈付きタグ、マージコミット、正式公開状態を確認し、対象パッケージ（v1.0 は 2 件、v0.20.0 は 5 件）と `SHA256SUMS` を一時ディレクトリにダウンロードします。GitHub が記録したサイズ・ダイジェストと照合し、さらに全件の SHA256 が一覧と一致することを確認します。出力を作業記録に保存し、実際に導入するファイルも同じハッシュと照合してください。
 
 <a id="test-debian-package-scripts-and-systemd"></a>
 
@@ -124,7 +130,7 @@ bash scripts/package-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
 
 一時的な差分ディスクから起動し、シリアルコンソールに出力します。`scripts/package-upgrade-lab.sh` はこのゲスト専用の cloud-init ユーザーデータです。v0.20.0 をインストールして配布ユニットを起動し、ホスト名のコミットと設定の書き出し後にデーモンの稼働中に SQLite をバックアップします。更新・復元中は 2 つの端末用名前空間の間で VPP 経由の ICMP を流します。終了時に差分ディスクを削除するため、コンソール出力を保存してください。
 
-ゲストには `sqlite3` を含む Python 3.11 以降が必要です。起動用 ISO に `backup-sqlite.py` を収録し、ゲスト内でハッシュを確認します。停止前にデーモンの PID が不変であること、保存ファイルのモードが `0600` で SHA256 が出力と一致することを確認します。復旧時は更新後のデータベースと付随ファイルを退避し、保存したファイルの所有者をサービス実行ユーザーに設定します。EL10 では SELinux コンテキストを復元し、旧デーモン起動前に再度 SHA256 を照合します。
+ゲストには `sqlite3` を含む Python 3.11 以降が必要です。起動用 ISO に `backup-sqlite.py` を収録し、ゲスト内でハッシュを確認します。停止前にデーモンの PID が不変であること、保存ファイルのモードが `0600` で SHA256 が出力と一致することを確認します。復旧時は更新後のデータベースと付随ファイルを退避し、保存したファイルの所有者をサービス実行ユーザーに設定します。旧デーモン起動前に再度 SHA256 を照合します。
 
 更新後はホスト名を変更して設定を書き出し、旧版の設定ファイルを新しい CLI で読み込んで `commit check` と `commit and-quit` を実行します。再出力したファイルと旧版の SHA256 が一致し、3 ファイルともモード `0600` で、上書きの試行が失敗して 2 番目のファイルが変化しないことを確認します。コンソールの `PASS configuration backup round trip and overwrite protection` が目印です。CLI での復元とデータベースの復元を区別するため、別のホスト名をコミットしてから旧パッケージとデータベースを復元します。
 
@@ -140,33 +146,33 @@ EL10 と同じ systemd journal 経由の記録方式で再試験した結果、�
 
 `d38d4c0` では設定の書き出し・復元・上書き拒否を含む試験にも両ゲストが合格しました。各 1,500/1,500 応答で、最大応答間隔は Debian 12 で 45.60 ms、Debian 13 で 31.96 ms でした。
 
-試験ごとにコンソールを保存し、パッケージに合わせて `debian12`、`debian13`、`el10` のいずれかを指定します。
+試験ごとにコンソールを保存し、パッケージに合わせて `debian12`、`debian13` のいずれかを指定します。
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics
 ```
+
+`--require-diagnostics` は復元後に再導入した候補で、配布サービスに経路監視を設定し、IPv4・IPv6 の `arca show lcp` と Prometheus の状態、および IPv6 出力 ACL 適用時のローカル `ip6-punt` 順序を確認した記録を求めます。旧記録では省きます。
+
+`package-upgrade-guest.sh` の起動時に `LAB_SCALE_DIR` に**未作成**のディレクトリを指定すると、追加で経路数試験を実行します。ゲスト用メモリ 3 GiB、virtio コンソール、ゲスト側の `ethtool` と `openssh-client` が必要です（オフライン時は依存 DEB に含めます）。systemd が引き上げた上限でゲスト内の隔離転送ラボを起動し、virtio ポートから証跡を取り出します。展開済みの候補と次のように照合します。
+
+```bash
+tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics --require-scale \
+  --scale-dir "$LAB_SCALE_DIR" --package-dir "$lab/dev"
+```
+
+起動時に `LAB_BGP_MAX` に `10000`、`20000`、`25000` のいずれかを指定すると、静的経路試験後に別の名前空間で IPv4・IPv6 の eBGP 試験を実行します。各 1 万経路を超える部分は各 5,000 経路ずつ追加します。ソケットを強制変更せず実効 8 MiB で、撤回後も両セッションが維持されることを求めます。上記の検査に `--require-bgp "$LAB_BGP_MAX"` を追加してください。`--scale-dir` を指定すると静的経路と BGP の証跡を再検証し、OS、ビルド、実効バッファ、静的経路の所要時間、BGP の段階をコンソールと照合します。
+
+`--require-netlink` は疎通測定と復元の終了後に使い捨てゲストで行う VPP 再起動 2 回の記録を検証します。候補を再導入し、再起動ごとに LCP ペアを作成して経路ソケットの実効値を測ります。上限 212,992 バイトは 4 MiB に上がり、8 MiB の上限は維持され、どちらも実効 8 MiB 以上になることを要求します。旧記録ではこの指定を省きます。
 
 `--require-online` はスキーマ 2、保存時のコミット ID と更新前の短縮 ID の一致、更新前と復元後の SHA256 の一致を必須とします。デーモン停止中にコピーした旧記録ではこの指定を省きます。その場合 `online_snapshot_sha256: null` と表示します。
 
 Debian のローカルビルド名（`-1~debian13`）と公開ファイル名（`-1.debian13`）の両方に対応します。パッケージのバージョンとアーキテクチャは変更しないでください。
 
 パッケージ名、CLI ビルド、サービスと LCP の状態、バックアップ・復元の順序、各段階の疎通と最終送受信件数を照合します。異なる 5 件のコミットのバージョンは順に 2、3、4、5、3 である必要があります。最後のコミットはバージョン 2 のデータベースを復元した後に実行します。最大応答間隔はゲスト側で計算し、個々の応答時刻はコンソールに含みません。
-
-## AlmaLinux 10 で RPM の更新と復元を検証する
-
-同じスクリプトに AlmaLinux 10.3 の **GenericCloud ext4** イメージ（ルートは第 4 パーティション）を指定します。[VPP の RPM](../setup-rhel10.md) 4 個を `vpp/` に、追加の依存 RPM を `deps/` に配置します。`frr` と `frr-selinux` を含め、ゲストのパッケージデータベースを基準に依存関係を解決します。配布元の署名とローカルビルドのハッシュを事前に検証してください。
-
-```bash
-bash scripts/package-upgrade-guest.sh "$lab"/AlmaLinux-10-GenericCloud-ext4-*.qcow2 \
-  "$lab"/arca-router-0.20.0-*.rpm "$lab"/arca-router-1.*.rpm \
-  "$lab"/vpp/*.rpm "$lab"/deps/*.rpm
-```
-
-ゲストには NIC を付けず、DNF のリポジトリを無効にして初期パッケージを導入します。SELinux が enforcing であることを確認し、`rpm -U` で更新、`--oldpackage` で復元します。ポリシーの導入時間を考慮して ICMP を 4,500 件送ります。
-
-AlmaLinux 10.3（`6.12.0-264.24.1.el10_3.x86_64`、FRR 10.6.1、VPP `26.10.0-28~gfc97036`）で v0.20.0 から `1.0.0~dev-1.el10`（`d52c2bb`）への更新と復元を通して 4,500/4,500 応答、最大応答間隔は 390.72 ms でした。全 3 段階で SELinux は enforcing、LCP 2 ペアは整合し、CLI からホスト名の変更をコミットできました。
-
-`d38d4c0` では Debian と同じ設定復元・上書き拒否の試験にも合格し、4,500/4,500 応答、最大応答間隔は 129.97 ms でした。
 
 <a id="rehearse-a-binary-upgrade-under-traffic"></a>
 
@@ -195,7 +201,7 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 
 NETCONF ではサーバーの hello、`get-config` と `close-session` の応答を順に解析し、メッセージ ID も照合します。固定のホスト名だけでは古い設定を検出できないため、`ge-0/0/0` の説明が今回のコミット（初回は `cycle-0`）と一致することを確認します。XML からはこの識別子だけを記録します。旧形式では `verified_netconf_cycles: 0` と表示し、`--require-netconf` 指定時は拒否します。
 
-12 サイクル以上実行すると、最後の `resources` に各指標の最大値と、全サンプルを 4 分割した第 2 区間・最終区間の中央値を出力します。一時的な接続と継続的な増加を区別するため両区間を比較してください。`churn_seconds` は最後の ICMP 送受信の完了待ちを含みません。24 時間試験では `--seconds 86400` を指定し、送受信の完了待ちを考慮して実行時間に余裕を持たせます。
+12 サイクル以上実行すると、最後の `resources` に各指標の最大値と、全サンプルを 4 分割した第 2 区間・最終区間の中央値を出力します。一時的な接続と継続的な増加を区別するため両区間を比較してください。`churn_seconds` は最後の ICMP 送受信の完了待ちを含みません。任意の 24 時間試験では `--seconds 86400` を指定し、送受信の完了待ちを考慮して実行時間に余裕を持たせます。
 
 `sqlite_bytes` は設定データベース・WAL・共有メモリファイルの論理サイズの合計です。コミット履歴の保存やチェックポイントによる変化を、デーモンの RSS と区別します。`commit_ms` は Web コミットでバージョンの応答を受け取るまで、`management_ms` はその後の CLI・テレメトリー・NETCONF・Web/NMS・Prometheus の確認全体にかかった時間です。どちらも実行間隔を調整する待ち時間を除き、全サイクルを昇順に並べた順位を切り上げて p50・p95・p99・p100（最大値）を求めます。
 
@@ -233,7 +239,7 @@ Go 指標のあるビルドで `--seconds` を指定し、12 サイクル以上�
 
 Debian 13 では Prometheus の 2,880 件がログと一致しました。管理 API 別のバージョン記録を追加する前の形式です（`verified_management_cycles: 0`）。WAL と共有メモリを含む SQLite の論理サイズの中央値は 7,053,464 → 10,772,728 バイトでした。Web コミットの p50 / p95 / p99 / 最大は 2.434 / 5.157 / 7.098 / 13.694 ms、その後の管理操作は 130.323 / 141.592 / 148.020 / 197.206 ms でした。
 
-AlmaLinux の設定変更試験の前に routerd、FRR、VPP を個別に再起動し、準備完了までそれぞれ 288、177、1,312 ms でした。routerd と FRR は欠損ゼロ、VPP は連続する応答の間に 60 件欠損し、最大応答間隔は 1,279.92 ms でした。これらは再起動時の応答原本と管理 API 別のバージョン記録を追加する前のコンソール集計です。24 時間のリーク検証は未完了です。
+AlmaLinux の設定変更試験の前に routerd、FRR、VPP を個別に再起動し、準備完了までそれぞれ 288、177、1,312 ms でした。routerd と FRR は欠損ゼロ、VPP は連続する応答の間に 60 件欠損し、最大応答間隔は 1,279.92 ms でした。これらは再起動時の応答原本と管理 API 別のバージョン記録を追加する前のコンソール集計です。
 
 <a id="measure-recovery"></a>
 
@@ -286,9 +292,56 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
   --require-resource-windows
 ```
 
+### 稼働中の経路プレフィックスを照合する
+
+`arca-routerd` に `--route-watch=192.0.2.5,2001:db8::5` を指定します。例の IP は経路が存在する監視対象のユニキャスト宛先に置き換えます（重複なし、最大 8 件）。5 秒周期、各宛先 1 秒以内で zebra の選択経路、Linux の main テーブルの `ip route get fibmatch`、VPP テーブル 0 のプレフィックスを比較します。ネクストホップ、VRF、疎通は対象外です。経路がない場合や読み取れない場合は `unavailable` です。
+
+`arca show lcp` は最初の不一致で `pending`、2 回連続で `mismatch` と表示し、最初の検出時刻を保持します。3 表の一致を確認した時だけ復旧を記録します。Prometheus では `arca_router_route_watch_state{state="mismatch"} == 1` と `state="unavailable"` を別々に確認します。`arca_router_route_watch_` に続く `checked_timestamp_seconds`、`last_mismatch_timestamp_seconds`、`last_recovery_timestamp_seconds` は Unix 秒で、0 は起動後に該当記録がないことを示します。Netlink のカウンターとは独立した観測です。
+
+隣接解決によって VPP にホスト経路が自動生成される場合があります。zebra と Linux が一致し、VPP のホスト経路の生成元が `adjacency`、一致するプレフィックスの生成元が `interface` で、両方とも同じインターフェースへの単一路であることを確認できた場合だけ、直結プレフィックスで比較します。CLI・API で明示したホスト経路は区別します。
+
+隔離した readiness ラボで `--check-route-watch --evidence-dir "$lab/watch-01"` を指定すると、VPP だけにより長いプレフィックスを追加して撤去し、各段階の CLI とメトリクスを保存します。
+
+別の試行で `--check-netlink-loss --evidence-dir "$lab/loss-01"` を指定すると、使い捨ての VPP だけを一時停止し、テーブル 4242 の更新で小さな受信キューをあふれさせます。ソケット交換後にカーネルの欠損数と CLI・Prometheus を照合し、転送復旧を確認します。デーモンは VPP に現在のソケットを問い合わせる前に、前回の inode のカウンターを読み取ります。1 秒の観測間隔内で欠損と交換が続くと見逃す場合があるため、独立した交換回数も確認します。
+
+各試行のコンソールを別々に保存します。再検証ではパッケージ内の両バイナリ、CLI・Prometheus の障害時刻と試験記録を照合します。経路不一致試験には、影響を受けなかった隣接宛先の監視記録も必要です。
+
+復旧後の管理操作を連続試験するには、新規試行で `--check-route-watch` と `--seconds 5400` を併用し、更新や再起動は組み合わせません。同じログと証跡に対して `churn-report.py` と `route-monitor-report.py` を実行します。後者は各サイクルの Prometheus 記録で、両宛先の `ok`、障害・復旧時刻の維持、ソケット交換・欠損がないことを確認します。`monitoring.max_age_seconds` は収集時点での観測値の最大経過秒数です（経路 10 秒、Netlink 4 秒が上限）。収集の合間の状態までは保証しません。
+
+```bash
+sudo python3 scripts/route-monitor-report.py "$lab/watch-01.log" \
+  --evidence-dir "$lab/watch-01" --package-dir "$lab/dev"
+sudo python3 scripts/route-monitor-report.py "$lab/loss-01.log" \
+  --evidence-dir "$lab/loss-01" --package-dir "$lab/dev"
+```
+
+### IPv4・IPv6 BGP の経路数試験
+
+静的経路試験と同じ Debian 検証環境、展開済みパッケージ、依存ツールを使用します。隔離した FRR・VPP・arca-routerd と疑似 CE の eBGP 2 セッションを起動します。各アドレスファミリーで同じ CE の 2 個のネクストホップアドレスに交互にホスト経路を割り当てます（同一 MAC、ECMP なし）。
+
+```bash
+sudo timeout 300 unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100 1000 10000 \
+  --evidence-dir "$lab/bgp-01" >"$lab/bgp-01.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
+  --evidence-dir "$lab/bgp-01"
+```
+
+`--require-sessions` は全段階で両ピアが Established であり、受信経路数が期待値と一致することを求めます。全撤回後も接続を維持して 0 件になることを確認します。bgpd の記録がない旧試行ではこの指定を省き、`verified_sessions: false` として扱います。
+
+指定値は **IPv4・IPv6 それぞれの累計経路数** です。最後に全経路を撤回します。再検証では両バイナリのハッシュ、全試験経路の zebra 選択状態・Linux BGP 経路・VPP の転送先 MAC、代表宛先への疎通、Netlink 欠損とソケット交換を確認します。既存の CE アドレスへの連続 ping は全変更をまたぎ、応答間の連番欠損がなく、終了時の未応答は各系統 1 件までとします。`verified_ms` は UPDATE 送信、ポーリング、3 表の取得・照合を含む収束時間の上限です。RSS は各段階の値（KiB）で、最大値ではありません。標準では起動時の実効バッファを観測します。`--netlink-buffer 4m` または `8m` は隔離ソケットへの強制要求です。毎回新しいディレクトリを使い、標準設定と分けて記録します。
+
+45 秒を過ぎても経路表が一致しない場合は、`failure.json` と `failed-COUNT-vFAMILY.json.gz` で失敗した段階の状態を確認します。`partial-stages.json` にある直前までの測定値は調査用です。途中まで一致していても再検証では不合格とします。
+
 <a id="test-static-route-scale"></a>
 
 ### 静的経路数を増やして測る
+
+大量更新時は HTTP クライアントと中継プロキシの待ち時間を 90 秒より長く設定してください。`POST /api/config/commit` は認可済みの設定を適用する直前に応答の書き込み期限を 90 秒に設定します。期限を過ぎても自動的にはロールバックされません。応答がないまま切断された場合は、再送前に `/api/config/history` と `/api/config` を確認してください。`expected_base_version` を指定すると、古い設定版を基にした更新を拒否できます。
+
+`arca show lcp` と Prometheus の `arca_router_vpp_netlink_*` は、デーモンが毎秒取得する共通の観測値です。最初に `available` と `last_sample_timestamp_seconds` を確認します。`socket_drops` は現在のソケットの累積値、`observed_drops_total` は初回観測後に検出した増加数、`replacements_total` はソケット交換の観測数です。交換前の欠損は観測できない場合があります。交換は VPP 再起動時にも発生するため、VPP ログと `arca show forwarding-path` を併せて確認してください。
+
+`--sample-netlink` と `--check-route-monitor` を併用すると、経路試験の前後に CLI と Prometheus の値を照合し、実際のソケット交換の有無と最終欠損カウンターを確認します。
 
 `--throughput --restarts` を `--routes 1000` に置き換えると、同じネクストホップを使う IPv4 ホスト経路を一括追加・撤回します。zebra、Linux、VPP の全対象プレフィックスを照合し、先頭・中間・末尾の宛先について撤回前後の疎通を確認します。`converged_ms` にはコミットとテーブル読み出しの時間を含みます。
 
@@ -391,7 +444,7 @@ Debian 12 で隣接を固定し、1 万経路の追加・撤回を各条件 6 �
 
 `--require-clean-netlink` は試験単位で判定します。再作成数は追加・撤回の合計で、1 試験で 2 回数える場合があります。256 件での中央値はわずかに短いものの、ソケットエラーのあった試験も含みます。
 
-VPP の起動設定を調べるには `--netlink-buffer vpp-64k`、`vpp-2m`、`vpp-8m` のいずれかを使います。`linux-nl { nl-rx-buffer-size N }` にバイト数を指定し、起動後のソケット設定は上書きしません。再検証では保存した `route-startup.conf` と指定モードを照合します。`below_requested_size` はコミット前の実効値が `startup_request_bytes` の 2 倍未満だったことを示します。欠損がなくても要求した容量を確保できたとは限りません。
+VPP の起動設定を調べるには `--netlink-buffer vpp-64k`、`vpp-2m`、`vpp-4m`、`vpp-8m` のいずれかを使います。`linux-nl { nl-rx-buffer-size N }` にバイト数を指定し、起動後のソケット設定は上書きしません。再検証では保存した `route-startup.conf` と指定モードを照合します。`below_requested_size` はコミット前の実効値が `startup_request_bytes` の 2 倍未満だったことを示します。欠損がなくても要求した容量を確保できたとは限りません。
 
 Debian 12（`net.core.rmem_max` は 212,992 バイト）では、起動時に 65,536 バイトを要求すると実効値は 131,072 バイトでした。2 MiB、8 MiB の要求では、どちらも標準と同じ 425,984 バイトでした。以下の実効 4 MiB の比較で使った指定は `vpp-2m` ではなく `2m` です。
 
@@ -506,6 +559,19 @@ AlmaLinux 10.3（FRR 10.6.1、VPP 26.10、SELinux enforcing）で `97cc416` を�
 別の試験では、展開した v0.20.0 の EL10 RPM から `97cc416` への切替が 324 ms、復元が 377 ms で、400/400 応答でした。検証済み RPM ごとに空のディレクトリを用意し、`rpm2cpio /path/to/package.rpm | cpio -idm --no-absolute-filenames` で展開します。
 
 Debian 12 で展開した v0.20.0 の DEB から `0b65851` のデーモンへの切替は 716 ms、旧版への復元は 652 ms で、400/400 応答でした。
+
+### etcd 分断中の双方向通信を確認する
+
+IPv4 ゲートウェイ試験と同じ Debian 検証環境を使います。`/tmp` の外に展開した etcd と、新しい証跡ディレクトリを指定します。外部クラスターには接続しません。
+
+```bash
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/ha-lab.py "$lab/dev" --quorum --etcd "$lab/usr/bin/etcd" \
+  --evidence-dir "$lab/quorum-01" >"$lab/quorum.log" 2>&1
+sudo python3 scripts/ha-report.py "$lab/quorum-01" --quorum --package-dir "$lab/dev"
+```
+
+3 メンバーを個別のネットワーク名前空間で起動し、クライアント接続を残して TCP 2380 の複製通信だけを遮断します。状態の安定後、1 台分断時には両ルーターで設定版 2 を確認し、過半数喪失時にはコミット失敗を求めます。再接続時は稼働リビジョンが変わらず、次のコミットで設定版 3 になることを確認します。往路側は VRRP の仮想 IP、復路側は当初のマスターの実アドレスを経由して双方から ICMP を送信します。試験中はマスターの交代を許容しません。
 
 <a id="test-ipv4-gateway-failover"></a>
 

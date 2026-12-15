@@ -7,14 +7,13 @@
 ## 初めての導入
 
 1. [動作要件とラボ検証範囲を確認する](reference/feature-matrix.ja.md)
-2. [Debian または EL10 に導入する](getting-started/install.ja.md)
+2. [Debian に導入する](getting-started/install.ja.md)
 3. [ホスト 2 台をつないで転送を確認する](getting-started/quick-start.ja.md)
 
 ### OS 別の詳細手順
 
 - [Debian：VPP のセットアップ](vpp-setup-debian.md)
 - [Debian：FRR のセットアップ](frr-setup-debian.md)
-- [EL10：VPP のビルドとルータの導入](setup-rhel10.md)
 
 ## 設定
 
@@ -61,7 +60,7 @@
 - [JSON Schema の規約](json-schema-convention.md)
 - [リリース手順](release-process.md)
 - [変更履歴](../CHANGELOG.md)
-- [ロードマップ](../ROADMAP.md)
+- [ロードマップ](../ROADMAP.ja.md)
 
 ## 旧版のリリース記録
 

@@ -5,8 +5,7 @@ set -e
 # Runs before package files are removed
 
 # Check if this is uninstall or upgrade.
-# RPM passes $1 = 0 (uninstall) / 1 (upgrade); DEB passes remove or upgrade.
-if [ "$1" = "0" ] || [ "$1" = "remove" ]; then
+if [ "$1" = "remove" ]; then
     # Uninstall: stop and disable the service
     systemctl stop arca-routerd >/dev/null 2>&1 || true
     systemctl disable arca-routerd >/dev/null 2>&1 || true
@@ -23,6 +22,6 @@ if [ "$1" = "0" ] || [ "$1" = "remove" ]; then
     echo "=========================================="
     echo ""
 fi
-# For upgrade ($1 = 1), do nothing - let the service continue running
+# On upgrade, let the service continue running.
 
 exit 0

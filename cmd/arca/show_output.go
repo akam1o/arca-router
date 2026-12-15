@@ -369,6 +369,34 @@ func printLCPReconciliation(info *grpcclient.LCPReconciliationInfo) {
 	fmt.Printf("%-18s %s\n", "State", lcpReconciliationState(info))
 	fmt.Printf("%-18s %s\n", "Last check", formatOptionalTime(info.LastRun))
 	fmt.Printf("%-18s %d\n", "Pairs", info.PairCount)
+	if nl := info.Netlink; nl != nil {
+		if nl.Available {
+			fmt.Printf("%-18s %d drops on current socket\n", "Route Netlink", nl.SocketDrops)
+		} else {
+			fmt.Printf("%-18s unavailable\n", "Route Netlink")
+		}
+		fmt.Printf("%-18s %d observed drops, %d socket changes\n", "Since baseline", nl.ObservedDrops, nl.Replacements)
+		for _, event := range []struct {
+			name string
+			when int64
+		}{{"Socket sampled", nl.LastSampleUnix}, {"Drop observed", nl.LastDropUnix}, {"Socket changed", nl.LastReplacementUnix}} {
+			if event.when > 0 {
+				fmt.Printf("%-18s %s\n", event.name, formatOptionalTime(time.Unix(event.when, 0)))
+			}
+		}
+	}
+	for _, watch := range info.RouteWatches {
+		fmt.Printf("Route watch %s: %s (zebra=%s linux=%s vpp=%s)\n",
+			watch.Destination, watch.State, watch.ZebraPrefix, watch.KernelPrefix, watch.VppPrefix)
+		for _, event := range []struct {
+			name string
+			when int64
+		}{{"Checked", watch.CheckedUnix}, {"Mismatch", watch.LastMismatchUnix}, {"Recovered", watch.LastRecoveryUnix}} {
+			if event.when > 0 {
+				fmt.Printf("  %-16s %s\n", event.name, formatOptionalTime(time.Unix(event.when, 0)))
+			}
+		}
+	}
 	if info.LastError != "" {
 		fmt.Printf("%-18s %s\n", "Last error", info.LastError)
 	}

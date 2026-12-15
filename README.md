@@ -17,7 +17,7 @@ With the `arca` CLI, you can configure VPP and FRR using the same Junos-like `se
 - [Upgrade an existing router](docs/operations/maintenance.md)
 - [Browse the manuals](docs/README.md)
 
-> **v0.20.x** — Requires VPP **26.10**. `arca-routerd` rejects other release series at connection time. See [path diagnostics and TWAMP](docs/operations/troubleshooting.md).
+> **v1.0.0** — Debian 12/13 amd64, VPP **26.10** only. Review [test results and limitations](docs/operations/readiness.md) and [upgrade and rollback procedures](docs/operations/maintenance.md) before upgrading.
 
 Use [RPKI and IPv4 FlowSpec](docs/configuration/bgp.md) to validate route origins and control inbound traffic.
 For address translation, see [NAT44 and NAT64](docs/configuration/advanced.md).
@@ -66,12 +66,12 @@ flowchart TD
 
 | Component | Requirements |
 | --- | --- |
-| Linux (x86_64) | Debian 12 / 13, AlmaLinux 10, Rocky Linux 10, RHEL 10 |
-| [FD.io VPP](https://fd.io/) | 26.10 (`fdio/2610` on Debian; build RPMs on EL10) |
+| Linux (x86_64) | Debian 12 / 13 |
+| [FD.io VPP](https://fd.io/) | 26.10 (`fdio/2610` on Debian) |
 | [FRRouting (FRR)](https://frrouting.org/) | 8.4+ (`frr-pythontools` on Debian) |
 | NIC | `af_packet` (Linux / virtio), `avf` (Intel VF), `rdma` (Mellanox) |
 
-Ubuntu 24.04 and EL9 packages are also published. See the [feature matrix](docs/reference/feature-matrix.md) for the scope of lab verification.
+See the [feature matrix](docs/reference/feature-matrix.md) for the scope of lab verification.
 
 ## Quick start
 

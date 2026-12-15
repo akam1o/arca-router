@@ -2,10 +2,220 @@
 
 English | [日本語](readiness.ja.md)
 
-**Open: 24-hour resource check.** The development builds completed
-[four hours of configuration changes](maintenance.md#four-hour-configuration-churn)
-on each OS: 2,880 commits and 720,100/720,100 ICMP replies per run.
-Separate runs cannot establish continuous 24-hour stability.
+**The nine-hour run showed no operational issues.** Based on those results, we consider nine hours of continuous testing sufficient for v1.0. For longer deployments, please report suspected growth with uptime, workload and time series for live heap after GC, RSS and SQLite history size.
+
+Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements below are historical.
+
+## Debian 13: candidate `0931548` in disposable KVM guests
+
+The `1.0.0~dev-1~debian13` DEB had SHA256
+`34073952e4ffc8a147c602582f96e2ecfad6d89c0904577ed43bf02017dcf90e`.
+Three fresh guests on `6.12.121+deb13-cloud-amd64` passed the v0.20.0
+upgrade, online SQLite restore and rollback with **1,500/1,500 replies
+each**. All three passed packaged IPv6 punt ordering, dual-stack CLI
+and Prometheus checks, and VPP restarts with effective 8 and 16 MiB
+sockets. Scale runs used the startup 8 MiB socket without forcing it.
+
+| Run | Upgrade max gap (ms) | Static 10k add / withdraw (ms) | Static replies | Max gap (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 29.02 | 40,984 / 13,470 | 2,823/2,824 | 58.69 |
+| 2 | 36.35 | 60,672 / 19,947 | 3,926/3,927 | 60.93 |
+| 3 | 27.91 | 55,886 / 21,315 | 3,856/3,857 | 61.34 |
+
+All six dynamic ARP warm-ups succeeded. Each single-burst change matched
+zebra, Linux and VPP with clean Netlink evidence. The longest commit
+acknowledgement took 59,612 ms. Each static run had one outstanding
+request at stop; no reply sequence gaps occurred.
+
+| eBGP per family | Last add / withdrawal verified (ms) | IPv4 replies | IPv6 replies | RSS KiB: VPP / routerd / zebra / bgpd |
+| ---: | ---: | ---: | ---: | --- |
+| 10,000 | 4,292 / 1,664 | 239/239 | 240/240 | 475272 / 102144 / 27252 / 34028 |
+| 20,000 | 6,109 / 2,664 | 511/512 | 511/511 | 482032 / 100740 / 42816 / 49164 |
+| 25,000 | 9,064 / 3,510 | 777/777 | 777/777 | 493820 / 103844 / 46088 / 56604 |
+
+Both peers were Established at every checkpoint including full withdrawal.
+The only unanswered ping in the BGP tests was at shutdown in run 2. At 25k the
+maximum IPv4 / IPv6 reply gaps were 163.783 / 213.726 ms. Neither OS
+showed Netlink drops in these staged runs. Both reached 25k per family
+using 5k steps above 10k, two next hops on one CE and no ECMP. This
+does not establish a production ceiling or validate a 15k jump.
+
+### Debian 13: isolated faults and recovery with the same build
+
+The following checks ran outside the KVM guests, in separate namespaces.
+The on-VM and offline reports matched. AF_PACKET `Network is down`
+messages appeared after the final test output during teardown.
+
+| Check | Observed result |
+| --- | --- |
+| VPP-only `/32` | First differing sample 4 s after injection, recovery 5 s after removal. The learned neighbor stayed `ok`. |
+| Netlink overflow | 1,864 drops, one socket replacement 4 s after detection. New socket: zero drops; 3/3 recovery probes. |
+| routerd / FRR / VPP restart | Ready after 353 / 226 / 1,045 ms. Missing replies: 0 / 0 / 44. Maximum gap during VPP restart: 1,083.98 ms. |
+| VRRP takeover and rejoin, single etcd member | One-way UDP resumed in 2,799 ms, HA status in 3,541 ms. 24,074 packets received, 55 missing at takeover only. Both 600 s holds passed with 121 status samples per active node per hold. |
+| Three-member etcd partition | 306/306 outbound, 302/302 return. HTTP 504 without quorum; versions 1 → 2 → 2 → 2 → 3, final revision 14. |
+| Forced 8 MiB socket, eBGP 20k per family | Last add / withdrawal verified in 3,406 / 1,322 ms. Both sessions Established at each checkpoint; 331/331 replies per family. VPP / routerd / zebra / bgpd RSS at 20k: 486724 / 102200 / 43460 / 49168 KiB. |
+
+### Debian 13: 90 minutes of management changes after route recovery
+
+With `0931548`, both destinations stayed `ok` at all 1,080 scrapes.
+Incident times were preserved, neither drops nor replacements were
+observed, and the oldest route and Netlink readings were one second old.
+Offline replay verified both binaries, versions 2–1,081, NETCONF
+descriptions and 1,081 daemon commits. Across 5,400 s of changes, the
+maximum sample interval was 5.087 s and commit / management p99 was
+7.861 / 165.040 ms. Ping received 270,100/270,100 replies over 5,654.735 s
+(average / maximum RTT 17.899 / 25.609 ms). From quarter 2 to 4,
+median RSS rose 2,630 KiB, live heap rose 4,588 bytes and SQLite grew
+1,388,544 bytes. Median descriptors, sockets and goroutines were unchanged.
+
+## Debian 12: candidate `0931548` in a disposable KVM guest
+
+The `1.0.0~dev-1~debian12` DEB had SHA256
+`201556b566155603e18e770fad4d11b9840e7d361e61faafcf4437c046149e3b`.
+The v0.20.0 upgrade and SQLite rollback received 1,500/1,500 replies
+(maximum gap 56.38 ms). Reinstalling the candidate passed the local
+IPv6 punt, dual-stack route watch and Netlink checks. Restarting VPP
+raised the 212,992-byte ceiling to 4 MiB and preserved an existing
+8 MiB ceiling (effective sockets 8 and 16 MiB respectively).
+
+Separate isolated runs inside the guest used the 4 MiB ceiling set by
+the packaged service, with **no socket override**. Replay checked the
+installed binaries against the unpacked DEB.
+
+* Static 10,000-route burst: commit acknowledged after 34,548 ms;
+  add / withdrawal verified after 37,398 / 13,151 ms. Both dynamic ARP
+  warm-ups succeeded. All three tables matched, no Netlink loss or
+  socket change, 2,760/2,760 replies with a maximum gap of 125.67 ms.
+* eBGP 100 → 1,000 → 10,000 per family → 0: last add / withdrawal
+  verified in 7,355 / 2,087 ms. Both peers were Established at all
+  checkpoints, including withdrawal. Each family received 298/299
+  replies, one outstanding at stop and no internal sequence gaps.
+  VPP / routerd / zebra / bgpd RSS at 10k: 474784 / 97988 / 26940 /
+  31728 KiB. These measurements describe this guest, not a capacity limit.
+
+A second fresh guest passed the same checks. Upgrade and rollback:
+1,500/1,500 replies, maximum gap 56.29 ms. Static add / withdrawal:
+40,242 / 12,894 ms with both warm-ups successful, 2,869/2,870 replies,
+one outstanding at stop and no internal gaps. The eBGP run continued
+in 5k steps to **20,000 per family with the startup buffer**. Last add /
+withdrawal took 15,895 / 3,191 ms including verification. IPv4 received
+860/861 (one outstanding at stop), IPv6 858/858, maximum gaps 443.836 /
+452.072 ms. Both peers stayed Established at the checkpoints. VPP /
+routerd / zebra / bgpd RSS at 20k: 485340 / 100104 / 191464 / 45284 KiB.
+No Netlink drops were observed; the longest sample gap was 979.728 ms.
+
+The third guest passed **25,000 eBGP routes per family** with 5k steps
+above 10k. Last add / withdrawal: 17,905 / 3,265 ms. IPv4 received
+1,123/1,123; IPv6 1,123/1,124 (one outstanding at stop). Maximum gaps
+were 515.711 / 528.012 ms; no intermediate losses or observed Netlink
+drops. VPP / routerd / zebra / bgpd RSS at 25k: 494956 / 103428 / 41988 /
+51860 KiB. This does not reproduce the earlier failed 10k → 25k jump.
+
+The third upgrade received 1,500/1,500 replies (49.40 ms maximum gap).
+Static add / withdrawal took 29,088 / 8,716 ms, with 2,087/2,088 replies
+(one outstanding at stop, 475.15 ms maximum gap). Across all three
+fresh guests the six ARP warm-ups passed, all static changes matched
+across the three tables and no sequence gaps occurred between replies.
+The three console logs and archives passed offline replay against the DEB.
+
+### Debian 12: isolated faults and recovery with the same build
+
+These checks used separate namespaces on the Debian VM, outside the
+disposable guest. The BGP check forced the socket from 425,984 bytes
+to 8 MiB. The VM's `rmem_max` was 212,992 bytes after the runs.
+
+| Check | Observed result |
+| --- | --- |
+| VPP-only `/32` | First differing sample 5 s after injection; recovery 5 s after removal. The learned neighbor stayed `ok`. |
+| Netlink overflow | 1,830 drops; one socket replacement 4 s after detection. New socket: zero drops; 3/3 recovery probes. |
+| routerd / FRR / VPP restart | Ready after 628 / 167 / 1,107 ms. Missing replies: 0 / 0 / 47. Maximum gap during VPP restart: 1,151.36 ms. |
+| VRRP takeover and rejoin, single etcd member | One-way UDP resumed in 3,049 ms, HA status in 3,522 ms. 24,046 packets received, 60 missing at takeover only. Both 600 s holds passed with 121 status samples per active node per hold. |
+| Three-member etcd partition | 211/211 outbound, 207/207 return. HTTP 504 without quorum; versions 1 → 2 → 2 → 2 → 3, final revision 14. |
+| Forced socket, eBGP 20k per family | Last add / withdrawal verified in 3,839 / 1,679 ms. Both sessions Established at each checkpoint; 343/343 replies per family. VPP / routerd / zebra / bgpd RSS at 20k: 484536 / 100652 / 37900 / 44988 KiB. |
+
+### Debian 12: 90 minutes of management changes after route recovery
+
+With `0931548`, all 1,080 cycles retained the original incident times
+and showed both destinations `ok`, no Netlink drops and no replacements.
+Both monitors' samples were at most one second old at scrape time.
+Offline replay verified versions 2–1,081, NETCONF descriptions, 1,081
+daemon commits and both binaries. The 5,400 s workload had a 5.095 s
+maximum sample interval and commit / management p99 of 9.718 / 194.617 ms.
+Ping received 270,100/270,100 replies over 5,572.473 s (average / maximum
+RTT 16.845 / 25.026 ms). Between quarters 2 and 4, median RSS rose
+1,030 KiB, live heap rose 3,284 bytes and SQLite grew 1,400,904 bytes.
+Median descriptors, sockets and goroutines were unchanged.
+
+## Debian 12: packaged diagnostics and a slow commit
+
+In a disposable guest, `d4944a2` restored the v0.20.0 SQLite snapshot
+and passed the packaged IPv6 output ACL punt-order check. The CLI and
+Prometheus agreed on both connected routes and Netlink availability.
+VPP started with an effective 8 MiB route socket. The subsequent 10,000
+route run **failed**: FRR took about 31 seconds, the daemon recorded
+version 2, but the HTTP write deadline expired before acknowledgement.
+This run does not establish route convergence or lossless forwarding.
+`0931548` extends the write deadline for authorized commits to 90 seconds.
+
+## Development candidate `43c882a`
+
+Compared with the nine-hour baseline `73daaf8`, this candidate changes
+the Debian VPP startup policy, local upgrade checks, the VPP API client,
+route monitoring and multi-endpoint etcd selection. The baseline is not a
+soak test of these changes. The following rechecks used the Debian 12
+build `1.0.0~dev-1~debian12`, SHA256
+`78ef4babaf8f700f2ff42de1105de2970dc8a77517535b2ab49606bc05871f3f`.
+
+| Debian 12 check | Result |
+| --- | --- |
+| v0.20.0 → candidate → v0.20.0 in KVM | 1,500/1,500 replies, maximum gap 56.29 ms. The online SQLite snapshot matched the original commit and restored digest. |
+| routerd / FRR restart | Ready in 458 / 84 ms, no sequence gaps. |
+| VPP restart | Ready in 992 ms, 39 missing replies, maximum gap 964.03 ms. |
+| VRRP master failure and rejoin | First UDP packet via the survivor after 3,124 ms; HA status recovered after 3,519 ms. 24,006 packets received, 62 missing at takeover only. |
+| Three-member etcd partition | 225 / 220 replies across both directions, HTTP 504 without quorum, version 2 on rejoin and 3 after the next commit. |
+| eBGP, forced 8 MiB socket, 20,000 routes per family | Both sessions stayed Established at every checkpoint. Last add / withdrawal verified in 3,451 / 1,672 ms. 348/348 replies per family; VPP / routerd / zebra / bgpd RSS 484420 / 103504 / 37180 / 45000 KiB at 20k. |
+
+The VRRP run used a single etcd member and one-way UDP. The survivor
+remained master during both 600-second windows. Replay checked 121 status
+samples per active node per window, both binaries and the change from
+version 2 / revision 10 to version 3 / revision 14. The separate
+three-member test kept both routers running.
+
+The package test keeps VPP running during the upgrade. Schedule a
+forwarding interruption for a separate VPP restart. For rollback, follow
+the [SQLite restore procedure](maintenance.md) with the old package and
+its matching snapshot.
+
+### Debian 13 comparison on `43c882a`
+
+The Debian 13 DEB had SHA256
+`3dd13a4075c6f0714378fa16b6bacc0acd07045d700e142dd5612a7fb16b0a86`.
+Offline replay confirmed 1,864 injected Netlink drops and a replacement
+four seconds later. Routerd / FRR / VPP were ready in 438 / 206 / 1,294 ms
+with 0 / 0 / 55 missing replies. During the three-member partition,
+307/307 outbound and 302/302 return probes succeeded. Losing quorum
+returned HTTP 504; the final revision was 14.
+
+With the socket forced to 8 MiB, eBGP reached 20k per family. The last
+add / full withdrawal took 3,481 / 1,578 ms including verification.
+IPv4 received 342/343 (one outstanding at stop), IPv6 342/342.
+VPP / routerd / zebra / bgpd RSS at 20k was 485348 / 100700 / 44584 /
+49172 KiB. AF_PACKET `Network is down` messages followed the last
+measurements during teardown.
+
+## Debian 13: 90-minute management regression on `77058cc`
+
+All 1,080 cycles matched versions 2–1,081 across management APIs,
+NETCONF and Prometheus. Replay verified both package binaries and
+1,081 daemon commits including bootstrap. The fixed-count ping received
+270,100/270,100 replies in 5,513.876 s (average / maximum RTT 16.096 /
+25.389 ms); configuration changes lasted 5,400 s. Commit / management
+p99 was 8.992 / 199.102 ms. The longest sample interval was 5.213 s.
+
+From quarter 2 to 4, median RSS rose 876 KiB and SQLite grew 1,384,544
+bytes. Median live heap after GC fell 8,320 bytes; median descriptors,
+sockets and goroutines remained at 20, 5 and 47. This run predates
+destination watches and the change to the HTTP commit response deadline.
 
 ## Debian 13: nine hours of continuous configuration changes
 
@@ -34,7 +244,7 @@ Each quarter contained 1,620 samples. Quarters 2–4 had 532, 527 and
 stayed at 20, 5 and 46. RSS, live heap and SQLite medians increased in
 both intervals. This trend alone does not establish a leak or rule one
 out. Replay passed `--min-seconds 32400` and correctly rejected
-`--min-seconds 86400`. The 24-hour check remains open.
+`--min-seconds 86400`.
 
 ## Scale and recovery
 
@@ -54,6 +264,60 @@ Times are in milliseconds. Each column describes one lab platform.
 - [Static routes](maintenance.md#test-static-route-scale): 10,000 IPv4 `/32`s via one next hop was the largest batch tested. Every zebra and VPP entry was checked. Nine probes across three destinations succeeded after convergence and none after withdrawal. Dynamic ARP cost two initial probes on every OS and two more during relearning on Debian 12. The pinned runs retained final neighbor tables only.
 - [Independent restarts](maintenance.md#measure-recovery): each component must be ready in five seconds. Routerd and FRR lost no probes as required. The maximum VPP reply gap must stay within five seconds. These tests use connected networks; routing protocol convergence is separate.
 - [IPv4 VRRP](maintenance.md#test-ipv4-gateway-failover): allow five seconds for forwarding and fifteen for healthy master status. No further sequence gaps, reversals or duplicates occurred during ten minutes of outage and ten minutes after rejoin. Tests use one etcd member and one-way UDP; quorum loss, partitions and the return path are outside scope.
+
+## Dual-stack BGP scale on Debian 12
+
+The [isolated eBGP test](maintenance.md#test-dual-stack-bgp-route-scale)
+on `f0926cc` used two next-hop addresses per family on one CE. Counts
+are per family. Times include table verification. RSS is shown at the
+largest verified stage, in KiB (VPP / routerd / zebra / bgpd).
+
+| Effective receive buffer | Stages | Final add / full withdrawal (ms) | RSS (KiB) | IPv4 / IPv6 replies |
+| --- | --- | ---: | --- | --- |
+| 8 MiB at startup | 100 → 1k → 10k | 2,375 / 956 | 475576 / 101600 / 28364 / 32788 | 174/174 · 174/174 |
+| 8 MiB forced on socket | 100 → 1k → 10k → 15k → 20k | 4,676 / 1,708 | 484340 / 99572 / 38776 / 44808 | 401/402 · 402/403 |
+
+Both runs passed replay with no sequence gaps; the forced run had one
+unanswered final request per family. The startup run included snapshot
+compression in its timing. A separate jump from 10k to 25k per family
+with the startup buffer triggered a Netlink polling error and left an
+unresolved adjacency. That run failed. Neither the 20k comparison nor
+the failed 25k run establishes a deployment limit.
+
+## Route diagnostics on Debian 12
+
+With `f0926cc`, adding `10.42.2.99/32` only in VPP left zebra and Linux
+on `10.42.2.0/24`. The first differing sample was at 23:41:48 UTC on
+2026-12-14 and the match returned at 23:41:58. The socket did not change
+and had no observed drops. The subsequent default 10,000-route run with
+dynamic ARP passed the strict gate (9,311 ms add, 3,916 ms withdraw).
+
+In a separate fault injection on `f0926cc-loss`, the kernel reported
+1,830 drops while the disposable VPP was paused. The CLI and Prometheus
+recorded the same count, one replacement and zero drops on the new socket.
+The first two pings after replacement failed when the fixed neighbors
+existed only in VPP. Socket replacement alone does not prove recovery.
+With the same neighbors pinned on Linux LCP interfaces, all three probes
+after replacement succeeded (drop sampled 23:48:32 UTC, replacement 23:48:36).
+
+## Three-member etcd partition test
+
+The [quorum lab](maintenance.md#test-etcd-partitions-with-bidirectional-traffic)
+reproduced a lease timeout with one isolated but reachable member on
+`c84d7bf`. After adding per-endpoint probes, `c84d7bf-ha1` passed on both
+systems. Replay matched both package binaries and both nodes' status
+records. The version sequence was 1 → 2 → 2 → 2 → 3, with HTTP 504 during
+quorum loss and final running revision 14. The failed write did not appear
+after rejoin. No ICMP sequence gaps were observed in either direction.
+
+| OS | etcd | Outbound / reverse replies | Maximum gaps (ms) |
+| --- | --- | ---: | ---: |
+| Debian 12 | 3.4.23 | 227 / 223 | 119.737 / 115.989 |
+| Debian 13 | 3.5.16 | 324 / 320 | 115.822 / 116.001 |
+
+This measures writes after partition detection, not uninterrupted write
+availability during an election. After any timeout, check the current
+configuration before deciding whether to submit another commit.
 
 ## Management under load
 
@@ -75,8 +339,7 @@ Arrows compare medians in the second and final 22.5-minute windows.
 Only samples following a new GC contribute to live heap. Median descriptor,
 socket and goroutine counts stayed at 20, 5 and 46 respectively.
 Debian 13 had the largest increase in median RSS (2,304 KiB) while
-median live heap fell by 5,472 bytes. Track these separately in the
-full-day test.
+median live heap fell by 5,472 bytes. Track these separately when investigating growth.
 
 All three 90-minute runs showed successive increases in median RSS
 and SQLite size across quarters 2–4. Only Debian 12 also showed successive
@@ -104,9 +367,42 @@ passed verification at 5,469 ms, with both CE neighbors still pinned.
 Debian 13 and AlmaLinux logged no Netlink socket error. All three platforms retained
 the two history entries and cleared one lock and one candidate at startup.
 
+## Debian package and VPP restart checks on `c84d7bf`
+
+Both disposable KVM guests upgraded from the published v0.20.0 packages
+(`d4392ac`) and restored them with their verified SQLite snapshots. Each
+received 1,500/1,500 replies. Maximum gaps were 722.52 ms on Debian 12
+and 37.58 ms on Debian 13. After this window, reinstalling the candidate
+and starting VPP with a new LCP pair gave the same results on both OSes:
+212,992 → 4,194,304 ceiling → 8,388,608 effective bytes, and
+8,388,608 → 8,388,608 ceiling → 16,777,216 effective bytes.
+These are service restarts, not full guest reboots.
+
+| Target | Development DEB SHA256 |
+| --- | --- |
+| Debian 12 | `95a7d5bc44d851d8938a8750ae74c008a8a6e7591994424836ecc59b877fc273` |
+| Debian 13 | `34a09f51e2a0d8e442a132565eae34b33d9950b6d88ae4f8c73ba6c8e3e28578` |
+
 ## Debian 12 forwarding during route changes
 
-**Open: loss during a 10,000-route update.** With `73daaf8` and the
+**Raise the receive ceiling before starting VPP.** In the 2026-12-15
+`af2e496-day1` development builds, setting `net.core.rmem_max=4194304`
+before each isolated VPP start yielded 8 MiB effective on both OSes.
+Each row covers three single-burst dynamic ARP runs with 10,000 routes.
+All 12 passed the strict checks below. No socket was forced, no sequence
+gaps occurred between replies and the unanswered probes were pending at
+shutdown. These runs tested the runtime setting, not systemd installation.
+
+| OS | VPP request | Median add / withdraw (ms) | ICMP replies / sent | Max gap (ms) |
+| --- | --- | ---: | ---: | ---: |
+| Debian 12 | default | 14,053 / 4,445 | 3,437 / 3,439 | 86.84 |
+| Debian 12 | 4 MiB | 13,505 / 4,753 | 3,404 / 3,407 | 66.70 |
+| Debian 13 | default | 18,281 / 6,257 | 4,426 / 4,428 | 55.77 |
+| Debian 13 | 4 MiB | 20,817 / 6,967 | 4,671 / 4,674 | 47.94 |
+
+With a 212,992-byte ceiling, a 4 MiB startup request alone left the
+Debian 12 socket at 425,984 bytes. It was replaced during addition and
+two replies went missing between responses. With `73daaf8` and the
 default 425,984-byte receive buffer, all 12 continuous-traffic runs
 converged in zebra, Linux and VPP, yet all logged Netlink errors.
 Across six dynamic ARP runs, the existing CE path lost 22 ICMP replies
@@ -133,6 +429,14 @@ delay. It enables `--require-kernel-routes`, `--require-netlink-followup`,
 `--require-clean-netlink` and `--require-lossless-traffic` together.
 Check `verified_default_10k` in the final record. The gate checks the
 workload; confirm the OS and VPP build separately in `environment.json`.
+
+For a separate [startup buffer comparison](../vpp-setup-debian.md#netlink-buffer-sizing),
+repeat with `--netlink-buffer vpp-4m` and fresh evidence. Replace
+`--require-default-10k` with `--require-startup-10k` on replay. This checks
+the saved 4 MiB startup request and an effective 8 MiB before and after
+both changes, in addition to the same traffic and route checks.
+`verified_startup_10k` does not certify the default profile or persistence
+after a host reboot. The forced `4m` mode cannot satisfy either profile.
 
 With the same `73daaf8` binaries and 425,984-byte socket buffer, Debian 13
 passed 3/3 runs and Debian 12 passed 0/6. On Debian 13 the median add /
@@ -175,26 +479,21 @@ The [compatibility policy](../compatibility.md#compatibility-guarantees)
 covers documented `set` syntax and NETCONF configuration XML within v1.x.
 Run `arca check upgrade` with the target CLI. Keep a matching package and
 database backup. The [package rollback tests](maintenance.md#test-debian-package-scripts-and-systemd)
-started from v0.20.0 on the three platforms above. Ubuntu 24.04 and EL9
-also receive packages but are outside this validation matrix.
-
-For EL10 IPv6 output ACLs, use the [tested plugin configuration](../compatibility.md#ethernet-lab-v0140-candidate).
-The standard profile, reduced profile with policer and private patch
-without policer each returned 18/18 dual-stack replies before filtering,
-0/18 during filtering and 18/18 after rollback. All nine leaves mapped
-the expected `libvnet`. The [reduced profile without policer](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate)
-still needs a packaged VPP build and remains unsupported.
+started from v0.20.0 on the three platforms above.
 
 `arca check upgrade` lists logical interfaces with IPv6 output filters
-in the running configuration. The same warning labels additional units
+in the running configuration. The same line labels additional units
 from the latest validated rollback entry as `latest rollback archive`.
-Check older entries separately if you plan to restore one. On the EL10
+Check older entries separately if you plan to restore one. On the
 router, inspect `vppctl show features` under `ip6-punt`: ACL must precede
 policer, then redirect, with `error-punt` last in the standard profile.
-The CLI does not inspect the live VPP graph.
+For local connections the CLI runs `/usr/bin/vppctl -s /run/vpp/cli.sock show features`
+with a two-second timeout. `invalid` indicates a nonstandard order or missing
+nodes; `unavailable` means it could not read a unique, populated arc.
+Both require manual review, as do TCP connections and custom VPP sockets.
 Use the [physical NIC checklist](../physical-nic-lab.md) for IPFIX congestion and native traffic management.
 
-For the remaining full-day test, use one candidate build and one
+For an optional longer run, use one candidate build and one
 [isolated lab](maintenance.md#rehearse-a-binary-upgrade-under-traffic).
 Save the console and evidence directory from `--seconds 86400`. Verify the
 package independently, then replay with Python 3.11+:

@@ -20,11 +20,12 @@ import (
 
 // etcdDatastore implements the Datastore interface using etcd.
 type etcdDatastore struct {
-	client    *clientv3.Client
-	endpoints []string
-	prefix    string        // Key prefix for all arca-router data (e.g., "/arca-router/")
-	timeout   time.Duration // Default operation timeout
-	closeOnce sync.Once
+	client     *clientv3.Client
+	endpoints  []string
+	prefix     string        // Key prefix for all arca-router data (e.g., "/arca-router/")
+	timeout    time.Duration // Default operation timeout
+	closeOnce  sync.Once
+	stopProbes func()
 }
 
 // NewEtcdDatastore creates a new etcd-backed datastore.
@@ -82,28 +83,30 @@ func NewEtcdDatastore(cfg *Config) (Datastore, error) {
 		return nil, fmt.Errorf("failed to create etcd client: %w", err)
 	}
 
-	// Test connection with a simple Get (with timeout)
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-
-	_, err = client.Get(ctx, prefix, clientv3.WithPrefix(), clientv3.WithLimit(1))
-	if err != nil {
-		if closeErr := client.Close(); closeErr != nil {
-			_ = closeErr
-		}
-		return nil, fmt.Errorf("failed to connect to etcd: %w", err)
-	}
-
 	ds := &etcdDatastore{
 		client:    client,
 		endpoints: append([]string(nil), cfg.EtcdEndpoints...),
 		prefix:    prefix,
 		timeout:   timeout,
 	}
-	if err := ds.ensureCommitHistoryIndex(ctx); err != nil {
-		if closeErr := client.Close(); closeErr != nil {
-			_ = closeErr
+	if len(ds.endpoints) > 1 {
+		if err := ds.startEndpointProbes(); err != nil {
+			_ = ds.Close()
+			return nil, err
 		}
+	}
+	// Test connection with a simple Get (with timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	_, err = client.Get(ctx, prefix, clientv3.WithPrefix(), clientv3.WithLimit(1))
+	if err != nil {
+		_ = ds.Close()
+		return nil, fmt.Errorf("failed to connect to etcd: %w", err)
+	}
+
+	if err := ds.ensureCommitHistoryIndex(ctx); err != nil {
+		_ = ds.Close()
 		return nil, fmt.Errorf("ensure commit history index: %w", err)
 	}
 
@@ -163,6 +166,9 @@ func (ds *etcdDatastore) Close() error {
 	var closeErr error
 
 	ds.closeOnce.Do(func() {
+		if ds.stopProbes != nil {
+			ds.stopProbes()
+		}
 		if ds.client != nil {
 			closeErr = ds.client.Close()
 		}

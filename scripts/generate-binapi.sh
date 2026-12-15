@@ -84,7 +84,7 @@ if [[ ! -d "$API_DIR" ]]; then
     echo -e "${RED}Error: API directory not found: $API_DIR${NC}" >&2
     echo ""
     echo "Possible solutions:"
-    echo "1. Install VPP 26.10 (see docs/vpp-setup-debian.md or docs/setup-rhel10.md)"
+    echo "1. Install VPP 26.10 (see docs/vpp-setup-debian.md)"
     echo "2. Specify custom path: --api-dir /path/to/api"
     exit 1
 fi

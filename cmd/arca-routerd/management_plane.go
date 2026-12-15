@@ -27,6 +27,7 @@ type daemonManagementPlane struct {
 	grpcServer   *nbgrpc.Server
 	grpcListener net.Listener
 	grpcErr      <-chan error
+	stopMonitor  context.CancelFunc
 
 	// endpointErr receives failures of running management services.
 	endpointErr chan error
@@ -77,7 +78,10 @@ func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *da
 	grpcServer := nbgrpc.NewServer(runtime.engine, runtime.configStore, slog.Default())
 	grpcServer.SetConfigTextParser(parseLegacyRouterConfigText)
 	grpcServer.SetInterfaceStateCollector(runtime.vppPlugin)
-	grpcServer.SetLCPReconciliationSource(newGRPCLCPReconciliationSource(runtime.vppPlugin))
+	monitor := &routeMonitor{}
+	lcp := newGRPCLCPReconciliationSource(runtime.vppPlugin)
+	lcp.netlink = monitor
+	grpcServer.SetLCPReconciliationSource(lcp)
 	grpcServer.SetBFDOperationalSource(runtime.frrPlugin)
 	grpcServer.SetQoSCapabilitySource(runtime.vppPlugin)
 	plane.grpcServer = grpcServer
@@ -88,6 +92,7 @@ func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *da
 	}
 
 	observabilitySource := metricsSource{
+		netlink:          monitor,
 		startedAt:        time.Now(),
 		engine:           runtime.engine,
 		netconfServer:    plane.currentNETCONFServer,
@@ -116,6 +121,14 @@ func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *da
 		grpcErr <- grpcServer.ServeWithOptions(lis, grpcServerOptions...)
 	}()
 
+	if runtime.vppPlugin != nil {
+		monitorCtx, cancel := context.WithCancel(ctx)
+		plane.stopMonitor = cancel
+		go monitor.run(monitorCtx, runtime.vppPlugin)
+		if len(f.routeWatch) > 0 {
+			go monitor.watchRoutes(monitorCtx, f.routeWatch, runtime.vppPlugin)
+		}
+	}
 	go plane.runReconcileLoop(ctx)
 	return plane, nil
 }
@@ -302,6 +315,9 @@ func (p *daemonManagementPlane) Stop(log *logger.Logger) {
 	}
 	p.reconcileMu.Lock()
 	p.stopped = true
+	if p.stopMonitor != nil {
+		p.stopMonitor()
+	}
 	stopDaemonEndpoint(log, "metrics endpoint", p.metricsStop)
 	stopDaemonEndpoint(log, "web endpoint", p.webStop)
 	stopDaemonEndpoint(log, "SNMP endpoint", p.snmpStop)

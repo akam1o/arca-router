@@ -1,4 +1,4 @@
-# Install on Debian or EL10
+# Install on Debian
 
 English | [日本語](install.ja.md)
 
@@ -17,9 +17,7 @@ sudo apt-get install -y ./arca-router_*.deb
 sudo systemctl restart vpp
 ```
 
-## AlmaLinux 10 / Rocky Linux 10 / RHEL 10
-
-Follow [EL10 setup](../setup-rhel10.md) steps 1–5 through RPM installation and VPP restart. Build VPP 26.10 with the EL10 patch, install FRR from AppStream (includes `frr-reload.py`), and mark the dataplane ports unmanaged in NetworkManager. Check the SELinux modules before starting the daemon.
+Before restarting VPP for large route batches, review [Netlink buffer sizing](../vpp-setup-debian.md#netlink-buffer-sizing). Debian 12 lost traffic during 10,000-route changes.
 
 ## Check both services
 

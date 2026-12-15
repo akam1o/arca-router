@@ -30,4 +30,4 @@ v0.20.x は VPP **26.10 系** と FRR **8.4 以上**が必須です。EVPN マ�
 
 **EVPN の制約：** FRR はカーネルの VXLAN デバイスから VNI を学習します。VPP のトンネルだけでは EVPN 経路を交換できません。[既知の制約](../compatibility.md#known-limitations)も参照してください。
 
-`avf` が使う `iavf` は Debian では `vpp-drivers`、EL10 では `vpp-plugins` に含まれます。Intel VF を `vfio-pci` にバインドします。VM では [af_packet の構成例](../getting-started/quick-start.ja.md)を参照してください。
+`avf` が使う `iavf` は Debian では `vpp-drivers` に含まれます。Intel VF を `vfio-pci` にバインドします。VM では [af_packet の構成例](../getting-started/quick-start.ja.md)を参照してください。

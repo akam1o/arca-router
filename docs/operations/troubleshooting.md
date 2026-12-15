@@ -82,7 +82,7 @@ sudo vppctl show lcp
 ip -br addr
 ```
 
-If missing in VPP, match PCI addresses against `hardware.yaml`. For `avf`, check `vfio-pci` and the `iavf` driver package. If only the Linux side is missing, check `linux_cp_plugin.so` and `linux_nl_plugin.so`. For disappearing addresses on EL10 check [NetworkManager exclusions](../setup-rhel10.md).
+If missing in VPP, match PCI addresses against `hardware.yaml`. For `avf`, check `vfio-pci` and the `iavf` driver package. If only the Linux side is missing, check `linux_cp_plugin.so` and `linux_nl_plugin.so`.
 
 If `arca show interfaces` times out but `arca show lcp` and `arca show
 routes` respond, check `journalctl -u arca-routerd` for `receive TX queue

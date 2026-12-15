@@ -220,7 +220,7 @@ interfaces:
 ```
 
 **対応ドライバ**:
-- `avf`: Intel Adaptive Virtual Function（Intel NIC で推奨）。VF は `vfio-pci` に bind しておく必要があります。arca-routerd は VPP のデバイス基盤と `iavf` ドライバ（`dev_attach` + `dev_create_port_if`）で VF を接続します。`iavf` は Debian では `vpp-drivers` パッケージ、RHEL 10 系では `vpp-plugins` に含まれます。従来の `avf` plugin は VPP 26.10 で削除されました。
+- `avf`: Intel Adaptive Virtual Function（Intel NIC で推奨）。VF は `vfio-pci` に bind しておく必要があります。arca-routerd は VPP のデバイス基盤と `iavf` ドライバ（`dev_attach` + `dev_create_port_if`）で VF を接続します。`iavf` は Debian では `vpp-drivers` パッケージ に含まれます。従来の `avf` plugin は VPP 26.10 で削除されました。
 - `rdma`: Mellanox の RDMA 対応 NIC
 - `af_packet`: 指定した PCI アドレスの NIC の kernel netdev に VPP を接続します（VM の virtio NIC など）。arca-routerd は VPP の L3 MTU を host netdev の MTU に合わせ、VPP interface と LCP tap に安定した MAC `02:fe:<host MAC の下位 4 byte>` を使い、host netdev の ARP と IPv6 アドレス自動生成を無効化します。host netdev は VPP 専用とし、管理用 NIC は使わないでください。
 
@@ -1128,7 +1128,7 @@ set security rate-limit per-user 20
 
 ### FRR apply backend
 
-arca-routerd は生成した FRR 設定を `/etc/frr/frr.conf` に書き出し、`vtysh --dryrun --inputfile` で検証して `frr-reload.py --stdout --rundir <tmp> --reload` で適用します。`frr-reload.py` がない場合のみ `vtysh -f /etc/frr/frr.conf` を使います。FRR 8.4 以降が必要です。`frr-reload.py` は Debian では `frr-pythontools`、EL10 では `frr` に含まれます。
+arca-routerd は生成した FRR 設定を `/etc/frr/frr.conf` に書き出し、`vtysh --dryrun --inputfile` で検証して `frr-reload.py --stdout --rundir <tmp> --reload` で適用します。`frr-reload.py` がない場合のみ `vtysh -f /etc/frr/frr.conf` を使います。FRR 8.4 以降が必要です。`frr-reload.py` は Debian では `frr-pythontools` に含まれます。
 
 パッケージの systemd unit は `SupplementaryGroups=vpp frrvty frr` と、`ReadWritePaths` に `/etc/frr` を含めて service を起動します。post-install script は `arca-router` をこれらのグループに追加し、`dpkg-statoverride` で `/etc/frr` を `0770 frr:frr` に、`/etc/frr/frr.conf` を group `frr`、mode `0660` に設定します。
 
@@ -1445,7 +1445,6 @@ sudo vppctl show interface addr
 - [Security Model](docs/security-model.md)
 - [VPP Setup Guide](docs/vpp-setup-debian.md)
 - [FRR Setup Guide](docs/frr-setup-debian.md)
-- [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md)
 
 ---
 

@@ -1,22 +1,36 @@
 # Changelog
 
-## Unreleased
+## v1.0.0 - Debian production readiness (current)
 
-- **Upgrade policy**: the v1.0 development line adds v0.20.x to the preflighted direct upgrade sources. SQLite remains at schema 2 and VPP at 26.10. Keep the previous packages and a matching datastore backup for rollback. The 24-hour resource check is still open.
+- **Release scope**: Debian 12 and 13 amd64, VPP 26.10, SQLite schema 2. See the [release evidence](docs/operations/readiness.md) and [日本語の検証結果](docs/operations/readiness.ja.md) for candidate hashes and per-OS results.
+- **Large commits**: allow 90 seconds to write the HTTP response after authentication and commit request parsing. Route watches account for VPP adjacency host routes on the matching connected interface.
+- **Scale and recovery**: candidate `0931548` passed three upgrade/rollback and 10,000-static-route trials per OS. Staged BGP tests reached 25,000 prefixes per address family. This is not a capacity guarantee. A larger single jump failed on an earlier build. VPP restarts interrupted traffic; physical NICs remain untested.
+
+- **Route diagnostics**: optional `arca-routerd --route-watch` compares selected destination prefixes across zebra, Linux and VPP, with incident and recovery times in `arca show lcp`, gRPC and Prometheus.
+
+- **Multi-endpoint etcd**: check each configured endpoint with a linearizable count-only read of the running key at startup and every two seconds. When at least one succeeds, use the responsive endpoints for subsequent operations. Keep probing excluded members for recovery. This does not replay failed commits. See the [partition lab](docs/operations/maintenance.md#test-etcd-partitions-with-bidirectional-traffic).
+
+- **Debian packaging**: before VPP starts, the systemd drop-in raises the host `net.core.rmem_max` ceiling to 4 MiB if lower. It preserves higher limits and does not restart VPP during installation. See [sizing and opt-out](docs/vpp-setup-debian.md#netlink-buffer-sizing).
+- **Route notifications**: `arca show lcp` and [Prometheus](docs/observability.md#route-notifications) report VPP Netlink socket changes and observed drops separately. The gRPC `GetLCPReconciliation` response gains an optional `netlink` field.
+
+- **Platform support**: v1.0 targets Debian 12 and 13 (amd64) only. EL9, EL10 and Ubuntu 24.04 packages end with the v0.x line. Plan a separate Debian installation when migrating from those systems.
+
+- **Upgrade policy**: v1.0 adds v0.20.x to the preflighted direct upgrade sources. SQLite remains at schema 2 and VPP at 26.10. Keep the previous packages and a matching datastore backup for rollback.
 - **CLI**: `arca version` and `arca help` now work while the daemon is stopped.
 - **Interactive history**: command recall is session-only. The CLI no longer reads or writes `/tmp/.arca-history`. Review any existing file as sensitive data.
 - **Configuration backups**: publish a completed, synced file without overwriting an existing entry. The destination must support hard links. `arca check upgrade backup` checks this requirement. Exports with redacted secrets are rejected.
 - **SQLite rollback**: `scripts/backup-sqlite.py` saves a standalone snapshot including committed WAL changes and checks the running configuration against commit history before publication. Use `--verify` to check an offline copy against the saved JSON manifest. See the [backup procedure](docs/operations/maintenance.md#save-the-sqlite-database).
 - **Upgrade preflight**: `arca check upgrade` flags the FRR daemons, [VPP last-label fix](docs/compatibility.md#mpls-prerequisite) and SR-MPLS plugin needed by the running core configuration.
   Local checks validate package file types and binary execute bits. TCP clients skip local package checks and direct operators to the router.
-  Preflight also compares live telemetry schemas with the target CLI and lists IPv6 output filter attachments for the [EL10 VPP plugin check](docs/compatibility.md#ethernet-lab-v0140-candidate).
+  Preflight also compares live telemetry schemas with the target CLI and checks local VPP `ip6-punt` order for IPv6 output filters in running and latest rollback configurations. TCP clients retain manual guidance.
+  Local checks warn when `net.core.rmem_max` limits [Netlink buffer sizing](docs/vpp-setup-debian.md#netlink-buffer-sizing) for large route changes.
 - **IPv4 VRRP on AF_PACKET**: register the virtual MAC in VPP and mirror ARP requests for the virtual IP to the LCP parent. Before upgrading, run the target CLI's `arca check upgrade` and review [the host settings](docs/configuration/routing.md#vrrp) on both routers. An incompatible `arp_ignore` setting prevents applying the group.
 - **NETCONF**: return a successful SSH exit status after `close-session` without disconnecting other channels. Avoid rehashing disabled passwords for unchanged key-only users on unrelated commits.
 - **Monitoring**: expose live Go heap bytes, completed collections and goroutine count in [Prometheus](docs/observability.md#prometheus).
 - **Validation**: added [upgrade, recovery, resource and HA tests](docs/operations/maintenance.md)
   and [dual-stack IRB isolation and recovery checks](docs/vxlan-lab.md#overlapping-vrfs-during-a-daemon-crash).
 
-## v0.20.0 - Path Diagnostics and Optimization (current)
+## v0.20.0 - Path Diagnostics and Optimization
 
 - **Path measurements**: `monitor twamp` measures RTT, jitter and loss from the CLI host to a provisioned TWAMP Light reflector. Compare two paths with three consecutive wins and a 30-second hold-down. Recommendations do not change forwarding.
 - **Forwarding diagnostics**: `show forwarding-path source <ip> destination <ip>` compares FRR and VPP with VRF, ingress, filter, next-hop, SR encapsulation, local MTU and QoS context. See the [operator guide](docs/operations/troubleshooting.md).
@@ -91,7 +105,7 @@
 
 - **Generated binapi**: all VPP bindings are generated from the VPP 26.10 API files, including the modules previously taken from govpp's bundled bindings (`af_packet`, `l2`, `mpls`, `vrrp`, `vxlan`), so message CRCs match the running VPP
 - **AVF**: VPP 26.10 removed the `avf` plugin. The `avf` driver now attaches the VF through VPP's device infrastructure with the `iavf` driver (`dev_attach` + `dev_create_port_if`). The DEB recommends `vpp-drivers`, which ships `iavf`
-- **RHEL 10 family**: [docs/setup-rhel10.md](docs/setup-rhel10.md) builds VPP 26.10 RPMs with `build/vpp/vpp-26.10-el10.patch`, which also packages the device drivers in `vpp-plugins`
+- **RHEL 10 family**: [v0.12.0 setup guide](https://github.com/akam1o/arca-router/blob/v0.12.0/docs/setup-rhel10.md) builds VPP 26.10 RPMs with `build/vpp/vpp-26.10-el10.patch`, which also packages the device drivers in `vpp-plugins`
 
 ### CI
 
@@ -99,7 +113,7 @@
 
 ## v0.11.1 - RHEL 10 Support
 
-- **RHEL 10 family**: AlmaLinux 10, Rocky Linux 10, and RHEL 10 (x86_64) are supported. [docs/setup-rhel10.md](docs/setup-rhel10.md) covers building the VPP 24.10 RPMs from source for EL10, FRR from AppStream, NetworkManager, SELinux, and installing arca-router
+- **RHEL 10 family**: AlmaLinux 10, Rocky Linux 10, and RHEL 10 (x86_64) are supported. [v0.11.1 setup guide](https://github.com/akam1o/arca-router/blob/v0.11.1/docs/setup-rhel10.md) covers building the VPP 24.10 RPMs from source for EL10, FRR from AppStream, NetworkManager, SELinux, and installing arca-router
 - **RPM dependencies**: the RPM depends on `vpp-plugins`, the plugin package of VPP's RPM spec, instead of the Debian name `vpp-plugin-core`, which made it uninstallable
 - **SELinux**: the RPM loads `arca-router-vpp` and `arca-router-frr` modules. Without them VPP hung creating af_packet interfaces and FRR vrrpd stayed in `Initialize` with SELinux enforcing
 - **NetworkManager**: the RPM installs a `conf.d` snippet that leaves LCP taps, VRRP macvlans, and VRF devices unmanaged. NetworkManager removed their addresses, and linux-cp then removed them from VPP

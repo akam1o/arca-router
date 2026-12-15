@@ -44,7 +44,6 @@ nav:
       - getting-started/quick-start.md
       - vpp-setup-debian.md
       - frr-setup-debian.md
-      - setup-rhel10.md
   - Configuration:
       - configuration/routing.md
       - configuration/bgp.md

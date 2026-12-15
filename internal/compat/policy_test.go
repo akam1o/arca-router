@@ -55,7 +55,7 @@ func TestComponentMatrixIncludesDataplaneAndSchemaGuards(t *testing.T) {
 func TestDeferredCompatibilityGates(t *testing.T) {
 	gates := strings.Join(DeferredCompatibilityGates(), "\n")
 	for _, want := range []string{
-		"24-hour resource leak",
+		"10,000-route changes",
 	} {
 		if !strings.Contains(gates, want) {
 			t.Fatalf("DeferredCompatibilityGates() = %q, want %q", gates, want)

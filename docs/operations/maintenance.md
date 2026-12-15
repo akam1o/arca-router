@@ -114,9 +114,12 @@ The `26.10` version string cannot identify the backport. For SR-MPLS,
 check `vppctl show plugins` for `srmpls_plugin.so` on the staged router.
 The CLI does not inspect remote files or clear these warnings automatically.
 
+For large route changes, review [Netlink buffer sizing](../vpp-setup-debian.md#netlink-buffer-sizing).
+Local preflight warns below `net.core.rmem_max=4194304`. It cannot verify
+the live VPP socket and skips the kernel check over TCP.
+
 If the running configuration attaches an IPv6 output filter, preflight
-lists the affected logical units. For EL10, check the target VPP startup
-configuration against the [known plugin constraint](../compatibility.md#ethernet-lab-v0140-candidate).
+lists the affected logical units. Check `vppctl show features` for punt ordering.
 Keep the default plugin set, enable Linux CP and Linux NL, and disable
 `vrrp_plugin.so`. This refers to VPP, not FRR's `vrrpd`.
 
@@ -148,7 +151,6 @@ supported source release.
 1. Direct upgrades support v0.10.x through v0.20.x. For older versions, first upgrade to v0.11.x. Schedule a forwarding interruption and have console access. If a legacy profile uses `linux-htb` or `linux-htb-ef`, rename the map or meet the [new scheduler requirements](../configuration/advanced.md#qos) before upgrading.
 2. After backup, install arca-router. If still on VPP 24.10, upgrade VPP to 26.10 in the same step.
     - Debian: follow the [package upgrade instructions](../compatibility.md) to switch from `fdio/2410` to `fdio/2610` and keep `startup.conf`.
-    - EL10: prepare the [patched RPMs](../setup-rhel10.md).
 3. Restart VPP and arca-routerd. Compare `arca show lcp`, `arca show routes`, neighbor state and end-to-end connectivity with the baseline.
 4. If package compatibility blocks startup, restore the previous matched package set and settings. Check datastore schema compatibility before starting an older daemon. A configuration rollback alone cannot change the VPP API version.
 
@@ -162,9 +164,9 @@ python3 scripts/verify-release.py v0.20.0 --pr 28
 ```
 
 Use the stable tag and its merged PR number. The verifier checks the
-annotated tag, merge commit and publication status. It downloads the five
-packages and manifest temporarily, checks GitHub's sizes and digests and
-requires five matching SHA256 entries. Keep the output for the maintenance
+annotated tag, merge commit and publication status. It downloads the release packages (two for v1.0, five for v0.20.0)
+ and manifest temporarily, checks GitHub's sizes and digests and
+requires matching SHA256 entries. Keep the output for the maintenance
 record. Verify the copy you install against the same hash.
 
 ## Test Debian package scripts and systemd
@@ -193,7 +195,7 @@ The guest needs Python 3.11+ with `sqlite3`. The wrapper includes
 Before stopping the daemon, the lab checks that its PID stayed the same,
 the snapshot mode is `0600` and its SHA256 matches the reported value.
 On rollback it moves the newer database and sidecars aside, installs the
-snapshot as the service user, restores the EL10 SELinux context and checks
+snapshot as the service user, and checks
 the digest again before starting the previous daemon. After upgrading,
 the guest changes the hostname and exports the new configuration. The
 upgraded CLI restores the old export with `commit check` and `commit and-quit`.
@@ -212,12 +214,46 @@ the final commit. The lab rejects missing or reordered sequence numbers and
 reports `max_reply_gap_ms` from the timestamps of consecutive replies.
 Save the console output; the wrapper deletes the overlay on exit.
 
-Check one saved console log per run. Choose `debian12`, `debian13` or
-`el10` to match the package release suffix:
+Check one saved console log per run. Choose `debian12` or `debian13` to match the package release suffix:
 
 ```bash
-python3 scripts/package-upgrade-report.py guest.log --target debian13 --require-online
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics
 ```
+
+`--require-diagnostics` checks the reinstalled candidate after rollback.
+The guest enables route watches on the packaged service, verifies both IP
+families in `arca show lcp` and Prometheus and checks local `ip6-punt`
+ordering with an IPv6 output ACL. Omit it for older captures.
+
+For an additional scale run, set `LAB_SCALE_DIR` to a **new** directory
+when invoking `package-upgrade-guest.sh`. This requires 3 GiB of guest
+RAM, virtio console support and guest `ethtool` and `openssh-client`
+packages (include them for an offline run). After systemd raises the
+ceiling, the guest starts an isolated forwarding lab under that limit
+and streams its evidence over a virtio port. Extract the archive and
+compare with the unpacked candidate. To run dual-stack eBGP in a fresh
+namespace after the static test, also set `LAB_BGP_MAX` to `10000`,
+`20000` or `25000` before boot. Above 10,000, each step adds 5,000
+prefixes per family. All profiles require an unmodified 8 MiB effective
+socket and live peers through withdrawal. Add `--require-bgp "$LAB_BGP_MAX"`
+to the check below to enforce that profile. `--scale-dir` replays both
+captures when BGP is present and compares the OS, build, effective buffer,
+static timings and BGP levels to the console.
+
+```bash
+tar -xzf "$LAB_SCALE_DIR/scale.tar.gz" -C "$LAB_SCALE_DIR"
+python3 scripts/package-upgrade-report.py guest.log --target debian13 \
+  --require-online --require-netlink --require-diagnostics --require-scale \
+  --scale-dir "$LAB_SCALE_DIR" --package-dir "$lab/dev"
+```
+
+`--require-netlink` verifies two VPP restarts in the disposable guest
+after the traffic and rollback checks. The guest reinstalls the candidate,
+creates an LCP pair and checks the route socket itself. A 212,992-byte
+ceiling must rise to 4 MiB, an 8 MiB ceiling must remain unchanged, and
+the effective receive buffer must be at least 8 MiB in both cases.
+Omit this switch for historical captures.
 
 `--require-online` requires schema 2, a snapshot commit ID matching the
 short ID of the pre-upgrade commit, and matching SHA256 records before
@@ -257,34 +293,6 @@ on Debian 12 and 34.41 ms on Debian 13.
 With `d38d4c0`, both Debian guests also passed the configuration export,
 restore and overwrite checks. Each received 1,500/1,500 replies; maximum
 gaps were 45.60 ms on Debian 12 and 31.96 ms on Debian 13.
-
-## Test RPM upgrade and rollback on AlmaLinux 10
-
-Use the same wrapper with an AlmaLinux 10.3 **GenericCloud ext4** image
-(root partition 4). Put the four [VPP RPMs](../setup-rhel10.md) under
-`vpp/` and all additional dependency RPMs under `deps/`. Resolve them
-against the guest package database, including `frr` and `frr-selinux`.
-Verify distribution signatures and local build hashes before staging.
-
-```bash
-bash scripts/package-upgrade-guest.sh "$lab"/AlmaLinux-10-GenericCloud-ext4-*.qcow2 \
-  "$lab"/arca-router-0.20.0-*.rpm "$lab"/arca-router-1.*.rpm \
-  "$lab"/vpp/*.rpm "$lab"/deps/*.rpm
-```
-
-The guest has no network adapter and installs the initial packages with
-DNF repositories disabled. It checks SELinux enforcing mode, uses `rpm -U`
-for the upgrade and `--oldpackage` for rollback, and sends 4,500 ICMP
-requests to cover the longer policy installation time.
-
-AlmaLinux 10.3 (`6.12.0-264.24.1.el10_3.x86_64`, FRR 10.6.1, VPP
-`26.10.0-28~gfc97036`) received 4,500/4,500 replies across the v0.20.0
-to `1.0.0~dev-1.el10` (`d52c2bb`) upgrade and rollback. The maximum
-reply gap was 390.72 ms. At all three stages SELinux was enforcing, both
-LCP pairs were consistent, and the CLI committed a hostname change.
-
-The `d38d4c0` run passed the same configuration round trip and overwrite
-checks as Debian, with 4,500/4,500 replies and a maximum gap of 129.97 ms.
 
 ## Rehearse a binary upgrade under traffic
 
@@ -330,7 +338,7 @@ After at least 12 cycles,
 the final `resources` record reports the peak and the medians of the second
 and last quarters for each counter. Compare those windows to distinguish a
 temporary connection from persistent growth. `churn_seconds` excludes the
-time spent waiting for the last ICMP probes. For the 24-hour check, use
+time spent waiting for the last ICMP probes. For an optional 24-hour check, use
 `--seconds 86400` and allow extra time for the probes to finish.
 
 `sqlite_bytes` sums the logical lengths of the configuration database,
@@ -418,7 +426,7 @@ Before the AlmaLinux churn window, separate routerd, FRR and VPP restarts
 took 288, 177 and 1,312 ms to become ready. The first two lost no probes.
 VPP lost 60 between replies, with a maximum gap of 1,279.92 ms. These
 console results predate raw restart traces and per-cycle management
-version records. The 24-hour leak check remains open.
+version records.
 
 ### Measure recovery
 
@@ -519,7 +527,107 @@ sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
 
 The readiness checks differ: after `SIGKILL` of arca-routerd, read the previously committed setting; after restarting FRR, find the connected prefix in zebra; after restarting VPP, find the replayed egress address. The lab recreates the two tagged AF_PACKET ports for VPP, while the daemon restores the IP configuration. The test uses directly connected networks. The maximum reply gap includes probe spacing and scheduling delay; it is not a routing-protocol convergence guarantee.
 
+### Compare live route prefixes
+
+Start `arca-routerd` with `--route-watch=192.0.2.5,2001:db8::5` (replace
+these with up to eight distinct unicast destinations with expected routes).
+The optional check compares the selected zebra prefix, Linux `ip route get
+fibmatch` in the main table and VPP table 0 every five seconds. Each
+destination has a one-second budget. This does not compare next hops,
+VRFs or reachability. An absent or unreadable match is `unavailable`.
+
+VPP can install a host entry after neighbor discovery. When zebra and
+Linux agree, the watch reports the connected prefix only if VPP confirms
+an `adjacency` host entry and an `interface` route for that exact prefix,
+both with one path on the same interface. Explicit CLI and API host
+routes remain visible as more-specific routes.
+
+`arca show lcp` reports `pending` on the first difference and `mismatch`
+on the second consecutive difference, retaining the first sample time.
+Only a successful three-way match records recovery. In Prometheus use
+`arca_router_route_watch_state{state="mismatch"} == 1` and check
+`state="unavailable"` separately. The `arca_router_route_watch_` gauges
+`checked_timestamp_seconds`, `last_mismatch_timestamp_seconds` and
+`last_recovery_timestamp_seconds` use Unix seconds (zero means never
+since daemon start). These samples are independent of Netlink counters.
+
+To exercise detection and recovery, run the isolated readiness lab with
+`--check-route-watch --evidence-dir "$lab/watch-01"`. It inserts and
+removes a more specific VPP-only route and saves CLI and metrics snapshots.
+
+Use `--check-netlink-loss --evidence-dir "$lab/loss-01"` in a separate
+run. It pauses only the disposable VPP, fills its small receive queue
+with updates in table 4242 and compares the kernel drop counter with
+the CLI and Prometheus after VPP replaces the socket. It checks forwarding
+after recovery. The daemon reads the previous inode before asking VPP for
+the current one. A drop followed by replacement between one-second samples
+can still be missed; inspect the independent replacement count too.
+
+Save the two console logs separately. Replay compares both package
+binaries, CLI and Prometheus incident times, and the fault evidence.
+The watch check requires a second, unaffected neighbor in the capture.
+
+For a management soak after recovery, combine `--check-route-watch`
+with `--seconds 5400` in a fresh run without restarts or upgrades.
+Run both `churn-report.py` and `route-monitor-report.py` against the
+same log and evidence. The latter verifies each cycle's Prometheus
+sample: both watches must stay `ok`, the incident times must persist,
+and no socket changes or drops may occur. `monitoring.max_age_seconds`
+reports the oldest observed samples (limits: 10 s for routes, 4 s for
+Netlink). This tests freshness at scrape time, not between scrapes.
+
+```bash
+sudo python3 scripts/route-monitor-report.py "$lab/watch-01.log" \
+  --evidence-dir "$lab/watch-01" --package-dir "$lab/dev"
+sudo python3 scripts/route-monitor-report.py "$lab/loss-01.log" \
+  --evidence-dir "$lab/loss-01" --package-dir "$lab/dev"
+```
+
+### Test dual-stack BGP route scale
+
+Use the same isolated Debian host, extracted package and prerequisites
+as the static route lab. The test starts private FRR, VPP and arca-routerd
+processes and two eBGP sessions on a synthetic CE. Each family alternates
+host routes between two next-hop addresses on that CE (one MAC, no ECMP).
+
+```bash
+sudo timeout 300 unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100 1000 10000 \
+  --evidence-dir "$lab/bgp-01" >"$lab/bgp-01.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
+  --evidence-dir "$lab/bgp-01"
+```
+
+`--require-sessions` requires both peers to remain Established at each
+checkpoint, with the expected prefix count, including zero after withdrawal.
+Older captures without bgpd summaries can be replayed without this flag;
+they report `verified_sessions: false`.
+
+If the tables still disagree after 45 seconds, inspect `failure.json`
+and `failed-COUNT-vFAMILY.json.gz` for the failing stage. Completed
+stage timings in `partial-stages.json` are diagnostic only. Replay rejects
+partial runs even if the preceding stages matched.
+
+Levels are cumulative **per family**. Both sessions withdraw everything at
+the end. Replay checks the two binary hashes, selected zebra routes, Linux
+BGP routes and VPP rewrites for every test prefix, representative forwarded
+pings, Netlink drops and socket identity. Continuous pings to the existing
+CE addresses must span all changes with no missing sequence numbers between
+replies. One unanswered final request per family is allowed at shutdown.
+`verified_ms` includes UPDATE transmission, polling and reading and checking
+all three tables; it bounds convergence from above. RSS is a snapshot in
+KiB, not peak memory. The default observes the actual startup buffer.
+`--netlink-buffer 4m` or `8m` forces a request on the private socket only;
+record these comparisons separately and use a fresh directory each time.
+
 ### Test static route scale
+
+For large updates, allow more than 90 seconds for the HTTP client and
+any intermediate proxy. `POST /api/config/commit` sets a 90-second write
+deadline immediately before applying an authorized edit. This is a
+response deadline, not a rollback timer. If the connection closes without
+a response, check `/api/config/history` and `/api/config` before submitting
+another change. Use `expected_base_version` to reject stale edits.
 
 Use `--routes 1000` instead of `--throughput --restarts` to add and withdraw a batch of IPv4 host routes through a single next hop. The lab compares all prefixes in zebra, Linux and VPP, then probes the first, middle and last addresses before and after withdrawal. `converged_ms` includes the commit and table reads.
 
@@ -771,7 +879,7 @@ both phases, so a run can contribute twice. The slightly lower median
 times at 256 include runs with socket errors.
 
 To test VPP startup settings instead, use `--netlink-buffer vpp-64k`,
-`vpp-2m` or `vpp-8m`. The lab writes `linux-nl { nl-rx-buffer-size N }`
+`vpp-2m`, `vpp-4m` or `vpp-8m`. The lab writes `linux-nl { nl-rx-buffer-size N }`
 in bytes and does not override the socket. Replay checks the saved
 `route-startup.conf` against the requested mode. `below_requested_size`
 means the effective size before the commit was less than twice
@@ -1006,11 +1114,32 @@ iperf3 RPM tree with dependencies under `usr/lib64`.
 
 In a separate run, the switch from the extracted v0.20.0 EL10 RPM to
 `97cc416` and restoration took 324 and 377 ms respectively (400/400 replies).
-Extract each verified RPM into a separate empty directory with
-`rpm2cpio /path/to/package.rpm | cpio -idm --no-absolute-filenames`.
 
 On Debian 12, switching from the extracted v0.20.0 DEB to the `0b65851`
 daemon and restoring the old release took 716 and 652 ms (400/400 replies).
+
+### Test etcd partitions with bidirectional traffic
+
+Run the following on an isolated Debian test host with the same prerequisites
+as the IPv4 gateway lab. Use an extracted etcd binary outside `/tmp` and
+a fresh evidence directory. No external cluster is contacted.
+
+```bash
+sudo unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/ha-lab.py "$lab/dev" --quorum --etcd "$lab/usr/bin/etcd" \
+  --evidence-dir "$lab/quorum-01" >"$lab/quorum.log" 2>&1
+sudo python3 scripts/ha-report.py "$lab/quorum-01" --quorum --package-dir "$lab/dev"
+```
+
+Three etcd members run in distinct network namespaces. The test blocks
+peer replication on TCP 2380 while keeping client connections available.
+It waits for stable member health before writing. Both routers must
+observe version 2 with one member isolated. Without a majority the commit
+must fail; after healing, the same running revision must remain and a new
+commit must produce version 3. The two ICMP streams use the VRRP VIP
+outbound and the original master's real address on the return side.
+The master must stay put. This tests datastore partitions separately from
+router failure.
 
 ### Test IPv4 gateway failover
 

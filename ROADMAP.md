@@ -1,30 +1,65 @@
 # Roadmap
 
-This roadmap covers upcoming work. See [CHANGELOG.md](CHANGELOG.md) for
-released features and fixes.
+English | [日本語](ROADMAP.ja.md)
 
-## Pending validation
+[v1.0.0](CHANGELOG.md) prioritizes forwarding during configuration changes
+and reversible upgrades. The v1.1 and v1.2 milestones below reflect the
+original plan. Route diagnostics, IPv6 punt checks and the HA and BGP
+tests shipped together in v1.0.0.
 
-- Resolve Debian 12 VPP Netlink loss during 10,000-route changes. Verify
-  both clean notifications and uninterrupted forwarding with dynamic ARP
-  on the packaged configuration. See the [route-scale tests](docs/operations/maintenance.md#test-static-route-scale).
-- [Physical NIC backlog](docs/physical-nic-lab.md): batch the IPFIX congestion
-  test and native VPP traffic management evaluation when hardware is available.
-- Verify the EL10 IPv6 output ACL fix in a packaged VPP build without
-  `policer_plugin.so` before supporting the reduced plugin set.
-  See the [isolated VPP candidate](docs/compatibility.md#el10-punt-ordering-isolated-vpp-candidate).
+**Development snapshot `0931548` (2026-12-15).** See the
+[Debian test results and package hashes](docs/operations/readiness.md)
+and [replay and recovery procedures](docs/operations/maintenance.md).
+On each OS, three fresh guests passed upgrade and rollback and the
+10,000-route static test using package defaults. Isolated tests reproduced
+both types of route synchronization incidents and exercised a three-member
+etcd partition. The largest passing staged BGP run was 25,000 routes per
+address family on both systems. The results apply to virtual interfaces
+and the measured batch sizes; physical NIC validation is still open.
 
-## Planned releases
+## v1.0.0 — Production readiness
 
-### v1.0.0 - Production Readiness
+Target Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 2.
+Preserve documented `set` syntax and NETCONF configuration XML across
+v1.x under the [compatibility policy](docs/compatibility.md#compatibility-guarantees).
 
-- **Release criteria:** Review the [validation results](docs/operations/readiness.md)
-  against the final candidate and record any remaining limitations.
+### P0 — Keep existing traffic flowing during route changes
 
-## Outstanding validation
+On Debian 12, all six dynamic ARP runs in the paired neighbor test
+converged, yet all six lost replies between successful probes.
+Splitting changes into five batches also failed to eliminate Netlink loss.
 
-- Complete a continuous 24-hour resource leak check
-  with CLI, NETCONF, Web/NMS and telemetry traffic on a candidate build.
-  Review post-warm-up growth and attach the evidence.
-- Recheck NETCONF XPath interoperability when client libraries or query
-  safety limits change.
+1. Compare the default receive buffer with a persistent configuration
+   targeting an effective 8 MiB. Check the actual size after restart.
+2. Repeat the [10,000-route test](docs/operations/maintenance.md#test-static-route-scale)
+   on both systems using the proposed package defaults, dynamic ARP and
+   one batch each for addition and withdrawal.
+3. Require matching zebra, Linux and VPP tables, `--require-clean-netlink`
+   and no sequence gaps on the continuous probe to an existing destination
+   in every run. Record initial ARP resolution separately.
+
+### P0 — Verify the release candidate
+
+- On both systems, rehearse the v0.20.0 upgrade and restore the old
+  packages and SQLite backup. Verify the saved commit ID and forwarding.
+- Compare the candidate with the [validation results](docs/operations/readiness.md).
+  Recheck affected restart, VRRP and management tests. The nine-hour
+  Debian 13 run meets the duration target; 24 hours is optional.
+- Publish the candidate revision, package hashes, results by OS, known
+  limitations and rollback instructions before tagging.
+
+## Proposed work after v1.0
+
+| Priority | Deliverable | Completion criteria |
+| --- | --- | --- |
+| P1 · v1.1 | Diagnose route synchronization from the CLI and Prometheus | Reproduce a notification loss and a persistent table mismatch separately. Show when each occurred and verify recovery against the lab logs. |
+| P1 · v1.1 | Automate upgrade checks | Check live VPP IPv6 punt feature order locally. Distinguish valid, invalid and unavailable results in fixture tests. |
+| P2 · v1.2 | Extend HA coverage beyond one etcd member and one-way traffic | Test quorum loss, network partition and rejoin with three members. Record both traffic directions, write availability and configuration versions after recovery. |
+| P2 · v1.2 | Establish routing scale limits | Increase IPv4 and IPv6 BGP workloads in steps with multiple next hops. Publish the largest passing workload per OS with convergence time, loss and memory use. |
+
+## In parallel — Physical NIC validation
+
+Run [NIC-01 and NIC-02](docs/physical-nic-lab.md) when hardware is available.
+Start with IPFIX accounting and per-class forwarding under congestion.
+Evaluate native VPP traffic management only on a supported driver and
+record the NIC, firmware and recovery results before claiming support.

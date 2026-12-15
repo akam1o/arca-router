@@ -12,7 +12,8 @@ type lcpReconciliationRuntimeSource interface {
 }
 
 type grpcLCPReconciliationSource struct {
-	source lcpReconciliationRuntimeSource
+	source  lcpReconciliationRuntimeSource
+	netlink *routeMonitor
 }
 
 func newGRPCLCPReconciliationSource(source lcpReconciliationRuntimeSource) *grpcLCPReconciliationSource {
@@ -25,6 +26,8 @@ func newGRPCLCPReconciliationSource(source lcpReconciliationRuntimeSource) *grpc
 func (s *grpcLCPReconciliationSource) LCPReconciliationInfo() nbgrpc.LCPReconciliationInfo {
 	status := s.source.LCPReconciliationStatus()
 	return nbgrpc.LCPReconciliationInfo{
+		Netlink:         s.netlink.snapshot(),
+		RouteWatches:    s.netlink.routes(),
 		LastRun:         status.LastRun,
 		PairCount:       status.PairCount,
 		Inconsistencies: append([]string(nil), status.Inconsistencies...),

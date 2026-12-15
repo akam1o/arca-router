@@ -435,7 +435,8 @@ def commit(token, description, extra=""):
             "Authorization": "Bearer " + token,
         },
     )
-    with urllib.request.urlopen(request, timeout=90) as reply:
+    # Leave time for the daemon's 90-second commit response budget.
+    with urllib.request.urlopen(request, timeout=105) as reply:
         result = json.load(reply)
         assert result["commit_id"]
         return result["version"]
@@ -1095,7 +1096,12 @@ NETLINK_BUFFER_BYTES = {
 }
 
 # Requests via VPP startup.conf use ordinary SO_RCVBUF and can be capped.
-NETLINK_STARTUP_BYTES = {"vpp-64k": 65536, "vpp-2m": 2 << 20, "vpp-8m": 8 << 20}
+NETLINK_STARTUP_BYTES = {
+    "vpp-64k": 65536,
+    "vpp-2m": 2 << 20,
+    "vpp-4m": 4 << 20,
+    "vpp-8m": 8 << 20,
+}
 NETLINK_MODES = (*NETLINK_BUFFER_BYTES, *NETLINK_STARTUP_BYTES)
 NETLINK_BATCH_SIZES = (256, 2048)
 NETLINK_BATCH_DELAYS_MS = (1, 50)
@@ -1386,6 +1392,170 @@ def route_scale(
             check_route_probe(result.stdout, addr, installed)
 
 
+def route_monitor(root, evidence, stage):
+    """Compare cached CLI and Prometheus status after a stable sampling interval."""
+    prefix = "arca_router_vpp_netlink_"
+    with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=5) as reply:
+        metrics = reply.read().decode()
+    values = {}
+    for line in metrics.splitlines():
+        if line.startswith(prefix):
+            name, value = line.split()
+            values[name.removeprefix(prefix)] = float(value)
+    output = run(root / "usr/bin/arca", "show", "lcp")
+    (evidence / f"{stage}.lcp").write_text(output + "\n")
+    (evidence / f"{stage}.metrics").write_text(metrics)
+    if values.get("available") != 1 or not (
+        0 <= time.time() - values["last_sample_timestamp_seconds"] < 4
+    ):
+        raise ValueError(f"{stage}: no fresh Netlink socket observation")
+    drops = values["observed_drops_total"]
+    changes = values["replacements_total"]
+    if (
+        f" {drops:g} observed drops, {changes:g} socket changes\n" not in output + "\n"
+        or f" {values['socket_drops']:g} drops on current socket\n" not in output + "\n"
+    ):
+        raise ValueError(f"{stage}: CLI and Prometheus disagree")
+    print(json.dumps({"route_monitor": stage, **values}))
+    return values
+
+
+def check_netlink_loss(root, evidence, vpp, node):
+    # Only the isolated child is paused. Use a separate table so no lab
+    # destination changes its selected path in the default table.
+    pin_lcp_neighbors()
+    time.sleep(2)
+    before = route_monitor(root, evidence, "loss-before")
+    original = netlink_sample(vpp)
+    if original["drops"] or original["effective_bytes"] > 131072:
+        raise ValueError(f"expected a clean small receive buffer: {original}")
+    start = int(time.time())
+    vpp.send_signal(signal.SIGSTOP)
+    try:
+        run(
+            "ip",
+            "-batch",
+            "-",
+            input="".join(
+                f"route add blackhole 198.18.{i // 256}.{i % 256}/32 table 4242\n"
+                for i in range(2000)
+            ),
+        )
+        stalled = netlink_sample(vpp)
+        assert stalled["inode"] == original["inode"] and stalled["drops"] > 0
+        time.sleep(2)
+    finally:
+        vpp.send_signal(signal.SIGCONT)
+
+    def replacement_sampled():
+        return "Socket changed" in run(root / "usr/bin/arca", "show", "lcp")
+
+    wait(replacement_sampled, "VPP route socket replacement", vpp)
+    after = route_monitor(root, evidence, "loss-after")
+    current = netlink_sample(vpp)
+    assert current["inode"] != original["inode"] and current["drops"] == 0
+    assert (
+        after["observed_drops_total"] - before["observed_drops_total"]
+        == stalled["drops"]
+    )
+    assert after["replacements_total"] - before["replacements_total"] == 1
+    drop = after["last_drop_timestamp_seconds"]
+    changed = after["last_replacement_timestamp_seconds"]
+    assert start <= drop <= changed <= time.time()
+    text = (evidence / "loss-after.lcp").read_text()
+    for field, stamp in (("Drop observed", drop), ("Socket changed", changed)):
+        assert (
+            f"{field:18} " + time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(stamp))
+            in text
+        )
+    replies = run(
+        "nsenter",
+        "-t",
+        str(node.pid),
+        "-n",
+        "ping",
+        "-c",
+        "3",
+        "-W",
+        "1",
+        "-i",
+        "0.2",
+        "10.42.2.2",
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    (evidence / "loss-after.ping").write_text(replies + "\n")
+    assert "3 packets transmitted, 3 received," in replies
+    print(
+        json.dumps(
+            {"before": original, "stalled": stalled, "after": current, "start": start}
+        )
+    )
+
+
+def check_route_watch(root, evidence):
+    target = "10.42.2.99"
+    # Check the real neighbor as well as the deliberately divergent route.
+    # The former can have a VPP-only adjacency host entry after ARP.
+    (evidence / "watch-neighbor.fib").write_text(
+        cli("show ip fib 10.42.2.2 detail") + "\n"
+    )
+    label = f'destination="{target}"'
+    prefix = "arca_router_route_watch_"
+
+    def observe(stage, state, vpp):
+        deadline = time.monotonic() + 22
+        while True:
+            text = run(root / "usr/bin/arca", "show", "lcp")
+            if (
+                f"Route watch {target}: {state} (zebra=10.42.2.0/24 linux=10.42.2.0/24 vpp={vpp})"
+                in text
+                and "Route watch 10.42.2.2: ok (zebra=10.42.2.0/24 linux=10.42.2.0/24 vpp=10.42.2.0/24)"
+                in text
+            ):
+                break
+            if time.monotonic() > deadline:
+                raise ValueError(f"{stage}: unexpected CLI status: {text}")
+            time.sleep(0.25)
+        with urllib.request.urlopen(
+            "http://127.0.0.1:9090/metrics", timeout=5
+        ) as reply:
+            metrics = reply.read().decode()
+        (evidence / f"watch-{stage}.lcp").write_text(text + "\n")
+        (evidence / f"watch-{stage}.metrics").write_text(metrics)
+        values = dict(
+            line.split() for line in metrics.splitlines() if line.startswith(prefix)
+        )
+        assert values[f'{prefix}state{{{label},state="{state}"}}'] == "1"
+        assert values[f'{prefix}state{{destination="10.42.2.2",state="ok"}}'] == "1"
+        return [
+            int(values[f"{prefix}{event}_timestamp_seconds{{{label}}}"])
+            for event in ("last_mismatch", "last_recovery")
+        ]
+
+    assert observe("before", "ok", "10.42.2.0/24") == [0, 0]
+    start = int(time.time())
+    route = f"{target}/32 via 10.42.2.2 host-link2"
+    cli(f"ip route add {route}")
+    try:
+        detected, recovery = observe("fault", "mismatch", f"{target}/32")
+        assert start <= detected <= time.time() and not recovery
+    finally:
+        removed = int(time.time())
+        cli(f"ip route del {route}")
+    previous, recovered = observe("after", "ok", "10.42.2.0/24")
+    assert previous == detected and removed <= recovered <= time.time()
+    print(
+        json.dumps(
+            {
+                "watch_start": start,
+                "mismatch": detected,
+                "removed": removed,
+                "recovered": recovered,
+            }
+        )
+    )
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("package", type=Path)
@@ -1407,6 +1577,9 @@ def main():
         help="split addition and withdrawal into this many separate commits each",
     )
     parser.add_argument("--dynamic-arp", action="store_true")
+    parser.add_argument("--check-route-monitor", action="store_true")
+    parser.add_argument("--check-route-watch", action="store_true")
+    parser.add_argument("--check-netlink-loss", action="store_true")
     parser.add_argument(
         "--sample-netlink",
         action="store_true",
@@ -1448,6 +1621,21 @@ def main():
         parser.error("--netlink-buffer requires --routes and --evidence-dir")
     if args.sample_netlink and not args.netlink_buffer:
         parser.error("--sample-netlink requires --netlink-buffer")
+    if args.check_route_monitor and not args.sample_netlink:
+        parser.error("--check-route-monitor requires --sample-netlink")
+    if args.check_route_watch and not args.evidence_dir:
+        parser.error("--check-route-watch requires --evidence-dir")
+    if args.check_route_watch and args.seconds and (args.restarts or args.upgrade):
+        parser.error("a watch soak requires the same daemon throughout")
+    if args.check_netlink_loss and (
+        not args.evidence_dir
+        or args.routes
+        or args.seconds
+        or args.restarts
+        or args.upgrade
+        or args.throughput
+    ):
+        parser.error("--check-netlink-loss requires a separate run with --evidence-dir")
     if args.netlink_batch_size and not args.netlink_buffer:
         parser.error("--netlink-batch-size requires --netlink-buffer")
     if args.netlink_batch_delay_ms and not args.netlink_buffer:
@@ -1459,6 +1647,8 @@ def main():
     lock = isolate()
     nodes = fabric()
     nl_rx_bytes = NETLINK_STARTUP_BYTES.get(args.netlink_buffer)
+    if args.check_netlink_loss:
+        nl_rx_bytes = NETLINK_STARTUP_BYTES["vpp-64k"]
     vpp = start_vpp(
         nl_rx_bytes=nl_rx_bytes,
         nl_batch_size=args.netlink_batch_size,
@@ -1475,7 +1665,8 @@ def main():
             shutil.copyfile("vpp.conf", evidence / "route-startup.conf")
     token = prepare()
     try:
-        daemon = start_router(root)
+        extra = ["--route-watch=10.42.2.99,10.42.2.2"] if args.check_route_watch else []
+        daemon = start_router(root, *extra)
         print(run(root / "usr/bin/arca", "version"))
         print(cli("show interface address"))
         if not args.dynamic_arp:
@@ -1500,9 +1691,17 @@ def main():
             )
         )
         exercise(root, token)
+        if args.check_route_watch:
+            check_route_watch(root, evidence)
+        if args.check_netlink_loss:
+            check_netlink_loss(root, evidence, vpp, nodes[0])
+            exercise(root, token)
         if args.throughput:
             throughput(nodes, prefix)
         if args.routes:
+            if args.check_route_monitor:
+                initial = route_monitor(root, evidence, "before")
+                initial_inode = netlink_sample(vpp)["inode"]
             monitor = (
                 interruption(nodes[0], "route-traffic", evidence)
                 if args.route_traffic
@@ -1522,6 +1721,17 @@ def main():
                     steps=args.route_steps,
                     mark=mark,
                 )
+            if args.check_route_monitor:
+                final = route_monitor(root, evidence, "after")
+                current = netlink_sample(vpp)
+                if current["drops"] != final["socket_drops"]:
+                    raise ValueError("monitor disagrees with current drop counter")
+                replaced = current["inode"] != initial_inode
+                changes = final["replacements_total"] - initial["replacements_total"]
+                if replaced != (changes > 0):
+                    raise ValueError(
+                        "monitor disagrees with VPP socket identity change"
+                    )
         if other:
             with traffic(nodes[0], 8):
                 daemon = upgrade(root, other, daemon, token)

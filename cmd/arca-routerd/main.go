@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -77,6 +78,7 @@ type daemonFlags struct {
 	mockVPP          bool
 	vppAPISocket     string
 	vppStatsSocket   string
+	routeWatch       []netip.Addr
 
 	// NETCONF settings.
 	netconfListen   string
@@ -218,6 +220,13 @@ func parseFlags() *daemonFlags {
 }
 
 func registerVPPFlags(flags *flag.FlagSet, f *daemonFlags) {
+	flags.Func("route-watch", "Compare default-table prefixes for up to eight comma-separated destination IPs", func(raw string) error {
+		targets, err := parseRouteWatch(raw)
+		if err == nil {
+			f.routeWatch = targets
+		}
+		return err
+	})
 	defaults := pkgvpp.DefaultGovppClientOptions()
 	flags.StringVar(&f.vppAPISocket, "vpp-api-socket", defaults.SocketPath,
 		"Path to VPP binary API socket (or VPP_API_SOCKET_PATH)")

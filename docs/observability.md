@@ -70,6 +70,10 @@ Exported metrics:
 - `arca_router_vpp_lcp_inconsistencies`
 - `arca_router_vpp_lcp_reconcile_error`
 - `arca_router_vpp_lcp_last_reconcile_timestamp_seconds`
+- `arca_router_vpp_netlink_available`, `arca_router_vpp_netlink_last_sample_timestamp_seconds`
+- `arca_router_vpp_netlink_socket_drops`, `arca_router_vpp_netlink_observed_drops_total`
+- `arca_router_vpp_netlink_replacements_total`, `arca_router_vpp_netlink_last_replacement_timestamp_seconds`
+- `arca_router_vpp_netlink_last_drop_timestamp_seconds`
 - `arca_router_class_of_service_configured`
 - `arca_router_class_of_service_forwarding_classes`
 - `arca_router_class_of_service_traffic_control_profiles`
@@ -95,6 +99,23 @@ The packaged Grafana dashboard is installed at:
 ```
 
 The dashboard includes EVPN/VXLAN overlay configured, total VNI, L2 VNI, L3 VNI, multicast VNI, class-of-service capability, and VPP LCP reconciliation panels backed by the Prometheus metrics endpoint.
+
+### Route notifications
+
+`arca show lcp` and Prometheus share a one-second daemon sampler. It matches
+the `linux-cp netlink route socket` inode in VPP `show file` to the subscribed
+NETLINK_ROUTE socket in `/proc/net/netlink`. Scrapes use the cached result.
+Check `available` and sample age first. An unavailable sample omits
+`socket_drops` but preserves the previous successful timestamp and totals.
+
+`socket_drops` is the current socket's kernel counter. `observed_drops_total`
+counts increases since the daemon's initial baseline, including drops on a
+newly seen socket. `replacements_total` records inode changes independently.
+If the old socket disappears between samples, even a zero drop total can
+accompany lost notifications. A VPP restart also changes the socket.
+Event timestamps are observation times in Unix seconds (zero until observed).
+Compare with VPP logs and `arca show forwarding-path` before concluding
+that a route is missing. LCP pair consistency alone does not verify routes.
 
 Source path:
 

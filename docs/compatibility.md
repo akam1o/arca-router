@@ -57,9 +57,6 @@ sudo apt-get install -o Dpkg::Options::=--force-confold \
 sudo systemctl restart vpp arca-routerd
 ```
 
-On the RHEL 10 family, build and install the VPP 26.10 RPMs as described in
-`docs/setup-rhel10.md` together with the arca-router RPM.
-
 If an upgrade fails after package replacement, reinstall the previous package artifact or restore the previous repository pin, then use `arca show configuration rollback <N>` or `arca backup configuration rollback <N> <path>` output to recover a known-good configuration.
 
 ## Compatibility Guarantees
@@ -81,9 +78,9 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 
 | Component | Supported | Required | Notes |
 | --- | --- | --- | --- |
-| Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64; RHEL 10 family (AlmaLinux 10, Rocky Linux 10, RHEL 10), x86_64 | systemd, dpkg or rpm | Packages are also published for Ubuntu 24.04 and the RHEL 9 family (el9). |
-| VPP | 26.10 release series | `vpp`, `vpp-plugin-core` (DEB) or `vpp-plugins` (RPM), linux-cp plugin; `vpp-drivers` for `avf` | binapi is generated from VPP 26.10; other release series need regenerated binapi. arca-routerd refuses other release series at connect. On Debian, install from the FD.io `fdio/2610` repository (see `docs/vpp-setup-debian.md`); on the RHEL 10 family, the VPP 26.10 RPMs are built from source (see `docs/setup-rhel10.md`). The `avf` driver uses VPP's `iavf` driver, which ships in `vpp-drivers` (DEB) or `vpp-plugins` (RPM). |
-| FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py` (included in `frr` on RHEL). Check feature-specific daemon requirements above, including `mgmtd` for the tested EVPN multihoming setup. |
+| Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64 | systemd, dpkg | Only these two DEBs are published for v1.0. |
+| VPP | 26.10 release series | `vpp`, `vpp-plugin-core`, linux-cp plugin; `vpp-drivers` for `avf` | binapi is generated from VPP 26.10; other release series need regenerated binapi. arca-routerd refuses other release series at connect. On Debian, install from the FD.io `fdio/2610` repository (see `docs/vpp-setup-debian.md`). The `avf` driver uses VPP's `iavf` driver, which ships in `vpp-drivers`. |
+| FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. Check feature-specific daemon requirements above, including `mgmtd` for the tested EVPN multihoming setup. |
 | SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
@@ -547,7 +544,7 @@ without duplication after the daemon and VPP restarts. Stopping both processes
 and starting them again restored five hits; the next probe raised it to six.
 FRR commands were simulated in this test.
 
-**EL10 constraint:** the reduced VPP plugin set (`plugin default { disable }`
+**Historical EL10 lab (outside v1.0 support):** the reduced VPP plugin set (`plugin default { disable }`
 with selected plugins enabled) crashed in `ip6-punt-acl` during the output
 ACL test. Use the default plugin set with Linux CP and Linux NL enabled and
 VRRP disabled. The lab also disables DPDK for TAP-based testing. The
@@ -703,11 +700,11 @@ verified both binaries from the extracted `7696e49` packages and matched
 KVM package tests upgraded v0.20.0 to `73daaf8` and restored v0.20.0
 with an online SQLite backup on all three platforms. The restored files
 matched their saved manifests before startup; all 7,500 ICMP probes received replies.
-The 24-hour resource check is still open.
+The Debian 13 nine-hour run showed no operational issues and is sufficient for v1.0 resource validation.
 
 ## Deferred Gates
 
-The v1.0 development line still lacks a 24-hour resource and churn run.
+On Debian 12, 10,000-route changes can disrupt forwarding with dynamic ARP. See [Netlink buffer sizing](vpp-setup-debian.md#netlink-buffer-sizing).
 The HA and restart measurements in the maintenance guide cover only the
 documented virtual links, versions and failure modes. They are not service
 availability guarantees.

@@ -40,14 +40,6 @@ overrides:
     # iavf (the AVF driver since VPP 26.10) ships in vpp-drivers.
     recommends:
       - vpp-drivers (>= 26.10)
-  rpm:
-    depends:
-      - vpp >= 26.10
-      - vpp < 27.0
-      # FD.io's RPM spec ships all plugins in vpp-plugins.
-      - vpp-plugins >= 26.10
-      - vpp-plugins < 27.0
-      - frr >= 8.4
 
 contents:
   # Daemon binary
@@ -92,6 +84,20 @@ contents:
       group: root
 
   # systemd unit files
+  - src: build/package/scripts/netlink-buffer-floor
+    dst: /usr/lib/arca-router/netlink-buffer-floor
+    file_info:
+      mode: 0755
+      owner: root
+      group: root
+
+  - src: build/systemd/50-arca-netlink.conf
+    dst: /usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+
   - src: build/systemd/arca-routerd.service
     dst: /usr/lib/systemd/system/arca-routerd.service
     file_info:
@@ -132,29 +138,6 @@ contents:
       owner: root
       group: root
 
-  # SELinux and NetworkManager integration for RHEL-family hosts
-  - src: build/package/selinux/arca-router-vpp.cil
-    dst: /usr/share/arca-router/selinux/arca-router-vpp.cil
-    packager: rpm
-    file_info:
-      mode: 0644
-      owner: root
-      group: root
-  - src: build/package/selinux/arca-router-frr.cil
-    dst: /usr/share/arca-router/selinux/arca-router-frr.cil
-    packager: rpm
-    file_info:
-      mode: 0644
-      owner: root
-      group: root
-  - src: build/package/networkmanager/90-arca-router.conf
-    dst: /etc/NetworkManager/conf.d/90-arca-router.conf
-    type: config
-    packager: rpm
-    file_info:
-      mode: 0644
-      owner: root
-      group: root
 
 # Installation scripts
 scripts:
@@ -163,16 +146,6 @@ scripts:
   preremove: build/package/scripts/preuninstall.sh
   postremove: build/package/scripts/postuninstall.sh
 
-# RPM-specific settings
-rpm:
-  arch: x86_64
-  scripts:
-    posttrans: build/package/scripts/posttrans.sh
-  group: System Environment/Daemons
-  compression: xz
-  signature:
-    key_file: ""
-    key_id: ""
 
 deb:
   arch: amd64

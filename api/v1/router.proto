@@ -505,6 +505,8 @@ message GetLCPReconciliationResponse {
   uint32 pair_count = 2;
   repeated string inconsistencies = 3;
   string last_error = 4;
+  RouteNetlinkStatus netlink = 5;
+  repeated RouteWatchStatus route_watches = 6;
 }
 
 message GetHAStatusRequest {}
@@ -718,4 +720,26 @@ message GetForwardingPathRequest {
 
 message GetForwardingPathResponse {
   string output = 1;
+}
+
+// Independently sampled. A socket change is not proof of dropped messages.
+message RouteNetlinkStatus {
+  bool available = 1;
+  int64 last_sample_unix = 2;
+  uint64 socket_drops = 3;
+  uint64 observed_drops = 4;
+  uint64 replacements = 5;
+  int64 last_drop_unix = 6;
+  int64 last_replacement_unix = 7;
+}
+
+message RouteWatchStatus {
+  string destination = 1;
+  string state = 2;
+  string zebra_prefix = 3;
+  string kernel_prefix = 4;
+  string vpp_prefix = 5;
+  int64 checked_unix = 6;
+  int64 last_mismatch_unix = 7;
+  int64 last_recovery_unix = 8;
 }

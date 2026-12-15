@@ -1,5 +1,5 @@
 #!/bin/bash
-# NoCloud user-data for disposable Debian and AlmaLinux guests only.
+# NoCloud user-data for disposable Debian guests only.
 set -euo pipefail
 [[ $(cat /sys/class/dmi/id/product_serial) == arca-disposable-upgrade ]]
 [[ ! -e /etc/arca-router && ! -e /var/lib/arca-router ]]
@@ -16,41 +16,27 @@ sha256sum -c checksums
 # The package otherwise reserves up to 2 GiB in hugepages during install.
 # This small guest uses 4 KiB buffers and only starts VPP after configuration.
 systemctl mask --runtime vpp.service
-if command -v dpkg-deb >/dev/null; then
-    old=$(dpkg-deb -f ./arca-router_0.20.0-*.deb Version)
-    new=$(dpkg-deb -f ./arca-router_1.*.deb Version)
-    dpkg --compare-versions "$new" gt "$old"
-    export VPP_INSTALL_SKIP_SYSCTL=1
-    installed() { dpkg-query -W -f='${Version}' arca-router; }
-    upgrade=(dpkg -i ./arca-router_1.*.deb)
-    rollback=(dpkg -i ./arca-router_0.20.0-*.deb)
-    count=1500
-    if [[ -e offline ]]; then
-        packages=()
-        for file in ./*.deb; do
-            [[ $file == ./arca-router_1.* ]] || packages+=("$file")
-        done
-        apt-get -y --no-install-recommends install "${packages[@]}"
-    else
-        apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
-        apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
-            ./arca-router_0.20.0-*.deb iputils-ping
-    fi
-else
-    [[ -e offline && $(getenforce) == Enforcing ]]
-    echo 'vm.nr_hugepages=0' >/etc/sysctl.d/99-lab.conf
-    old=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' ./arca-router-0.20.0-*.rpm)
-    new=$(rpm -qp --qf '%{VERSION}-%{RELEASE}' ./arca-router-1.*.rpm)
-    installed() { rpm -q --qf '%{VERSION}-%{RELEASE}' arca-router; }
-    upgrade=(rpm -Uvh ./arca-router-1.*.rpm)
-    rollback=(rpm -Uvh --oldpackage ./arca-router-0.20.0-*.rpm)
-    count=4500
+old=$(dpkg-deb -f ./arca-router_0.20.0-*.deb Version)
+new=$(dpkg-deb -f ./arca-router_1.*.deb Version)
+dpkg --compare-versions "$new" gt "$old"
+export VPP_INSTALL_SKIP_SYSCTL=1
+installed() { dpkg-query -W -f='${Version}' arca-router; }
+upgrade=(dpkg -i ./arca-router_1.*.deb)
+rollback=(dpkg -i ./arca-router_0.20.0-*.deb)
+count=1500
+if [[ -e offline ]]; then
     packages=()
-    for file in ./*.rpm; do
-        [[ $file == ./arca-router-1.* ]] || packages+=("$file")
+    for file in ./*.deb; do
+        [[ $file == ./arca-router_1.* ]] || packages+=("$file")
     done
-    dnf -y --disablerepo='*' install "${packages[@]}"
-    nmcli general reload
+    apt-get -y --no-install-recommends install "${packages[@]}"
+else
+    apt-get -q -o Acquire::Languages=none -o Acquire::IndexTargets::deb-src::Sources::DefaultEnabled=false update
+    apt-get -y --no-install-recommends install ./libvppinfra_*.deb ./vpp_*.deb ./vpp-plugin-core_*.deb \
+        ./arca-router_0.20.0-*.deb iputils-ping
+    if [[ -f readiness-lab.py ]]; then
+        apt-get -y --no-install-recommends install ethtool openssh-client
+    fi
 fi
 cat >/etc/vpp/startup.conf <<'EOF'
 unix { nodaemon cli-listen /run/vpp/cli.sock gid vpp }
@@ -109,7 +95,6 @@ verify() {
     done
     grep -F "$1" /run/config.out
     [[ $(installed) == "$2" ]]
-    if [[ -e /etc/almalinux-release ]]; then getenforce | grep -x Enforcing; fi
     local pid
     pid=$(systemctl show --property MainPID --value arca-routerd)
     [[ /proc/$pid/exe -ef /usr/sbin/arca-routerd ]]
@@ -202,7 +187,6 @@ for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
     if [[ -e $file ]]; then mv "$file" /root/failed-state/; fi
 done
 install -o arca-router -g arca-router -m 0600 /root/backup.db "$db"
-if [[ -e /etc/almalinux-release ]]; then restorecon "$db"; fi
 python3 backup-sqlite.py --verify /run/online.json "$db" >/dev/null
 echo "PASS restored SQLite snapshot $digest"
 systemctl start arca-routerd
@@ -229,4 +213,156 @@ awk -v start="$start" -v end="$end" -v count="$count" '/bytes from/ {
     if (bad || prev != count || first >= start || last <= end) exit 1
 }' /run/traffic.log
 grep -F "$count packets transmitted, $count received, 0% packet loss" /run/traffic.log
+
+# The scored upgrade must not restart VPP. Only after the rollback and
+# traffic window, reinstall the candidate in this throwaway guest.
+dropin=/usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf
+[[ ! -e $dropin ]]
+systemctl stop arca-routerd
+"${upgrade[@]}"
+systemctl stop arca-routerd
+[[ -f $dropin && -x /usr/lib/arca-router/netlink-buffer-floor ]]
+systemctl show vpp -p DropInPaths --value | grep -F "$dropin"
+# Check the actual packaged service account and VPP CLI socket. Keep
+# diagnostics outside the measured upgrade window and rollback history.
+mkdir -p /run/systemd/system/arca-routerd.service.d
+cat >/run/systemd/system/arca-routerd.service.d/lab.conf <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/arca-routerd -config /etc/arca-router/arca-router.conf -hardware /etc/arca-router/hardware.yaml -datastore /var/lib/arca-router/config.db -route-watch 10.42.2.2,2001:db8:2::2 -metrics-listen 127.0.0.1:9090
+EOF
+systemctl daemon-reload
+systemctl start arca-routerd
+for i in {1..50}; do
+    if arca show configuration >/run/lab-current.conf; then break; fi
+    sleep 0.2
+done
+grep -q 'set system host-name restored' /run/lab-current.conf
+[[ $(ps -o user:32= -p "$(systemctl show --property MainPID --value arca-routerd)" | xargs) == arca-router ]]
+arca >/run/lab-filter.log <<'EOF'
+configure
+set interfaces ge-0/0/1 unit 0 family inet6 address 2001:db8:2::1/64
+set firewall family inet6 filter EDGE term default then accept
+set interfaces ge-0/0/1 unit 0 family inet6 filter output EDGE
+commit and-quit
+exit
+EOF
+grep -q 'commit complete' /run/lab-filter.log
+arca check upgrade | grep -F 'local ip6-punt order: ok'
+for i in {1..40}; do
+    arca show lcp >/run/watch.out
+    # An earlier sample may still show agreement on the default route.
+    if grep -Fxq 'Route watch 10.42.2.2: ok (zebra=10.42.2.0/24 linux=10.42.2.0/24 vpp=10.42.2.0/24)' /run/watch.out &&
+       grep -Fxq 'Route watch 2001:db8:2::2: ok (zebra=2001:db8:2::/64 linux=2001:db8:2::/64 vpp=2001:db8:2::/64)' /run/watch.out; then
+        break
+    fi
+    sleep 0.5
+done
+cat /run/watch.out
+python3 - <<'PY'
+from pathlib import Path
+import urllib.request
+
+lines = Path("/run/watch.out").read_text().splitlines()
+with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=5) as response:
+    metrics = response.read().decode().splitlines()
+for addr, prefix in (("10.42.2.2", "10.42.2.0/24"), ("2001:db8:2::2", "2001:db8:2::/64")):
+    assert f"Route watch {addr}: ok (zebra={prefix} linux={prefix} vpp={prefix})" in lines
+    assert f'arca_router_route_watch_state{{destination="{addr}",state="ok"}} 1' in metrics
+assert "arca_router_vpp_netlink_available 1" in metrics
+print("PASS packaged route watch IPv4 IPv6 Netlink")
+PY
+systemctl stop arca-routerd
+for initial in 212992 8388608; do
+    sysctl -qw net.core.rmem_max="$initial"
+    systemctl restart vpp
+    for i in {1..50}; do
+        if vppctl show version; then break; fi
+        sleep 0.2
+    done
+    # linux-nl subscribes when the first LCP pair appears. The original
+    # AF_PACKET interfaces and taps disappear with the previous VPP.
+    vppctl create host-interface name link1
+    vppctl set interface state host-link1 up
+    vppctl lcp create host-link1 host-if arca-lab0
+    for i in {1..50}; do
+        if vppctl show file | grep -q 'linux-cp netlink route socket'; then break; fi
+        sleep 0.2
+    done
+    python3 - "$initial" <<'PY'
+import ctypes
+import os
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+initial = int(sys.argv[1])
+limit = int(Path("/proc/sys/net/core/rmem_max").read_text())
+assert limit == max(initial, 4194304), (initial, limit)
+pid = int(subprocess.check_output(["systemctl", "show", "vpp", "-p", "MainPID", "--value"]))
+files = subprocess.check_output(["vppctl", "show", "file"], text=True)
+row, = [line.split() for line in files.splitlines() if "linux-cp netlink route socket" in line]
+fd = ctypes.CDLL(None).pidfd_getfd(os.pidfd_open(pid), int(row[0]), 0)
+assert fd >= 0 and row[5] == f"socket:[{os.fstat(fd).st_ino}]"
+with socket.socket(fileno=fd) as sock:
+    assert (sock.family, sock.proto) == (socket.AF_NETLINK, socket.NETLINK_ROUTE)
+    size = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
+    assert size >= 8388608
+print(f"PASS VPP Netlink startup initial={initial} limit={limit} effective={size}")
+PY
+    if [[ $initial == 212992 && -f readiness-lab.py ]]; then
+        # Use a fresh network/PID/mount namespace in the guest with the
+        # ceiling just applied by the installed VPP service drop-in.
+        modprobe virtio_console
+        port=/dev/virtio-ports/org.arca.scale
+        [[ -c $port ]]
+        mkdir -m 700 /root/scale
+        (
+            cd /root/scale
+            trap 'tar czf - . >"$port"' EXIT
+            unshare -nm --propagation private -pf --kill-child --mount-proc \
+                python3 -u /mnt/packages/readiness-lab.py / --routes 10000 \
+                --dynamic-arp --route-traffic --sample-netlink --netlink-buffer default \
+                --check-route-monitor --evidence-dir "$PWD/run" >scale.log 2>&1 ||
+                { tail -12 scale.log; exit 1; }
+            python3 /mnt/packages/route-scale-report.py scale.log \
+                --evidence-dir run --package-dir / --require-default-10k >report.json
+            python3 - <<'PY'
+import json
+from pathlib import Path
+
+add, withdraw = json.loads(Path("report.json").read_text())
+assert withdraw["verified_default_10k"]
+assert all(r["netlink"]["before_bytes"] == 8388608 for r in (add, withdraw))
+print("PASS packaged default 10000 routes", add["converged_ms"], withdraw["converged_ms"])
+PY
+            if [[ -f /mnt/packages/bgp-max ]]; then
+                levels=(100 1000 10000)
+                case $(cat /mnt/packages/bgp-max) in
+                    10000) ;;
+                    20000) levels+=(15000 20000) ;;
+                    25000) levels+=(15000 20000 25000) ;;
+                    *) exit 2 ;;
+                esac
+                unshare -nm --propagation private -pf --kill-child --mount-proc \
+                    python3 -u /mnt/packages/bgp-scale-lab.py / --levels "${levels[@]}" \
+                    --evidence-dir "$PWD/bgp" >bgp.log 2>&1 ||
+                    { tail -12 bgp.log; exit 1; }
+                python3 /mnt/packages/bgp-scale-lab.py / --replay --require-sessions \
+                    --evidence-dir bgp >bgp.json
+                python3 - "${levels[@]}" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+report = json.loads(Path("bgp.json").read_text())
+assert report["buffer_mode"] == "default" and report["netlink"]["effective_bytes"] == 8388608
+assert [s["per_family"] for s in report["stages"]] == [*map(int, sys.argv[1:]), 0]
+print("PASS packaged BGP", sys.argv[-1], "per family")
+PY
+            fi
+        )
+    fi
+done
 echo "PASS package upgrade and rollback"

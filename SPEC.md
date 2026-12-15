@@ -224,7 +224,7 @@ interfaces:
 ```
 
 **Supported Drivers**:
-- `avf`: Intel Adaptive Virtual Function (recommended for Intel NICs). The VF must be bound to `vfio-pci`; arca-routerd attaches it with VPP's device infrastructure and the `iavf` driver (`dev_attach` + `dev_create_port_if`), which ships in the `vpp-drivers` package on Debian and in `vpp-plugins` on the RHEL 10 family. VPP 26.10 removed the former `avf` plugin.
+- `avf`: Intel Adaptive Virtual Function (recommended for Intel NICs). The VF must be bound to `vfio-pci`; arca-routerd attaches it with VPP's device infrastructure and the `iavf` driver (`dev_attach` + `dev_create_port_if`), which ships in the `vpp-drivers` package on Debian. VPP 26.10 removed the former `avf` plugin.
 - `rdma`: Mellanox RDMA-capable NICs
 - `af_packet`: Attaches VPP to the kernel netdev of the NIC at the given PCI address (for example virtio NICs in VMs). arca-routerd sets the VPP L3 MTU to the host netdev MTU, uses the stable MAC `02:fe:<last 4 bytes of the host MAC>` for the VPP interface and its LCP tap, and disables ARP and IPv6 address generation on the host netdev. The host netdev must be dedicated to VPP; do not use the management NIC.
 
@@ -1066,7 +1066,7 @@ Common options:
 
 ### FRR Apply Backend
 
-arca-routerd writes the generated FRR configuration to `/etc/frr/frr.conf`, validates it with `vtysh --dryrun --inputfile`, and applies it with `frr-reload.py --stdout --rundir <tmp> --reload`. If `frr-reload.py` is not installed, it falls back to `vtysh -f /etc/frr/frr.conf`. Use FRR 8.4 or later. Debian provides `frr-reload.py` in `frr-pythontools`; EL10 includes it in `frr`.
+arca-routerd writes the generated FRR configuration to `/etc/frr/frr.conf`, validates it with `vtysh --dryrun --inputfile`, and applies it with `frr-reload.py --stdout --rundir <tmp> --reload`. If `frr-reload.py` is not installed, it falls back to `vtysh -f /etc/frr/frr.conf`. Use FRR 8.4 or later. Debian provides `frr-reload.py` in `frr-pythontools`.
 
 The packaged systemd unit runs the service with `SupplementaryGroups=vpp frrvty frr` and `/etc/frr` in `ReadWritePaths`. The package post-install script adds `arca-router` to these groups, sets `/etc/frr` to `0770 frr:frr` with `dpkg-statoverride`, and sets `/etc/frr/frr.conf` to group `frr`, mode `0660`.
 
@@ -1386,7 +1386,6 @@ sudo vppctl show interface addr
 - [Security Model](docs/security-model.md)
 - [VPP Setup Guide](docs/vpp-setup-debian.md)
 - [FRR Setup Guide](docs/frr-setup-debian.md)
-- [Setup Guide for RHEL 10 Family](docs/setup-rhel10.md)
 
 ---
 

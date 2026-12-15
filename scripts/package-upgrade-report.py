@@ -5,10 +5,20 @@ import argparse
 import json
 import math
 import re
+import runpy
 from pathlib import Path
 
 
-def report(text, target, require_online=False):
+def report(
+    text,
+    target,
+    require_online=False,
+    require_netlink=False,
+    require_diagnostics=False,
+    *,
+    require_scale=False,
+    require_bgp=None,
+):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
     normalized = "\n".join(lines)
@@ -148,6 +158,55 @@ def report(text, target, require_online=False):
     if not math.isfinite(gap) or gap <= 0:
         raise ValueError("invalid reply gap")
     expect(re.escape(summary[0]))
+    diagnostics = "PASS packaged route watch IPv4 IPv6 Netlink" in lines
+    if require_diagnostics or diagnostics:
+        if rpm:
+            raise ValueError("expected Debian diagnostics")
+        expect(r"\s*IPv6 output ACL on .+: local ip6-punt order: ok")
+        for addr, prefix in (
+            ("10.42.2.2", "10.42.2.0/24"),
+            ("2001:db8:2::2", "2001:db8:2::/64"),
+        ):
+            expect(
+                re.escape(
+                    f"Route watch {addr}: ok (zebra={prefix} linux={prefix} vpp={prefix})"
+                )
+            )
+        expect("PASS packaged route watch IPv4 IPv6 Netlink")
+    buffers = []
+    scale = None
+    scale_records = [
+        line for line in lines if line.startswith("PASS packaged default ")
+    ]
+    bgp_records = [line for line in lines if line.startswith("PASS packaged BGP ")]
+    if len(bgp_records) > 1 or (require_bgp and not bgp_records):
+        raise ValueError("expected exactly one packaged BGP result")
+    bgp = None
+    if len(scale_records) > 1 or ((require_scale or bgp_records) and not scale_records):
+        raise ValueError("expected exactly one packaged route-scale result")
+    startup = [line for line in lines if line.startswith("PASS VPP Netlink startup")]
+    if startup or require_netlink or scale_records:
+        if rpm or len(startup) != 2:
+            raise ValueError("expected two Debian VPP startup checks")
+        for initial, limit in ((212992, 4194304), (8388608, 8388608)):
+            match = expect(
+                rf"PASS VPP Netlink startup initial={initial} limit={limit} effective=(\d+)"
+            )
+            size = int(match[1])
+            if not 8388608 <= size <= 2 * limit:
+                raise ValueError("unexpected effective VPP Netlink buffer")
+            buffers.append(size)
+            if initial == 212992 and scale_records:
+                times = expect(
+                    r"PASS packaged default 10000 routes ([1-9]\d*) ([1-9]\d*)"
+                )
+                scale = {"add": int(times[1]), "withdraw": int(times[2])}
+                if bgp_records:
+                    bgp = int(
+                        expect(r"PASS packaged BGP (10000|20000|25000) per family")[1]
+                    )
+                    if require_bgp and bgp != require_bgp:
+                        raise ValueError("unexpected packaged BGP scale")
     expect("PASS package upgrade and rollback")
     return {
         "target": target,
@@ -155,14 +214,82 @@ def report(text, target, require_online=False):
         "old_commit": versions[0][1],
         "new_commit": versions[1][1],
         "online_snapshot_sha256": digest,
+        "netlink_startup_bytes": buffers,
+        "packaged_diagnostics": diagnostics,
+        "default_10k_ms": scale,
+        "default_bgp_per_family": bgp,
         "received": count,
         "max_reply_gap_ms": gap,
     }
 
 
+def replay_scale(result, directory, package):
+    """Bind guest-side PASS markers to the actual installed binary and captures."""
+    env = json.loads((directory / "run/environment.json").read_text())
+    release = result["target"].removeprefix("debian")
+    build = env["binaries"]["/usr/bin/arca"]["version"]
+    if not env["os"].startswith(f"Debian GNU/Linux {release} ") or (
+        f"(commit {result['new_commit']}, built " not in build
+    ):
+        raise ValueError("guest OS or build differs from the console")
+    static = runpy.run_path(str(Path(__file__).with_name("route-scale-report.py")))
+    records = static["replay"](
+        directory / "run",
+        (directory / "scale.log").read_text().splitlines(),
+        package_dir=package,
+        require_default_10k=True,
+    )
+    size = result["netlink_startup_bytes"][0]
+    if {r["action"]: r["converged_ms"] for r in records} != result[
+        "default_10k_ms"
+    ] or any(r["netlink"]["before_bytes"] != size for r in records):
+        raise ValueError("static scale capture differs from the console")
+    summary = {"static_traffic": records[-1]["traffic_in_run"]}
+    maximum = result["default_bgp_per_family"]
+    if bool(maximum) != (directory / "bgp").is_dir():
+        raise ValueError("BGP capture and console disagree")
+    if maximum:
+        bgp_env = json.loads((directory / "bgp/environment.json").read_text())
+        for key in ("os", "kernel", "vpp", "frr", "binaries"):
+            if env[key] != bgp_env[key]:
+                raise ValueError(f"BGP and static environments differ: {key}")
+        bgp = runpy.run_path(str(Path(__file__).with_name("bgp-scale-lab.py")))
+        data = bgp["report"](directory / "bgp", package, require_sessions=True)
+        levels = [100, 1000, *range(10000, maximum + 1, 5000), 0]
+        if (
+            data["buffer_mode"] != "default"
+            or data["netlink"]["effective_bytes"] != size
+            or [s["per_family"] for s in data["stages"]] != levels
+        ):
+            raise ValueError("BGP profile differs from the console")
+        summary["bgp"] = data
+    return summary
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("log", type=Path)
+    parser.add_argument(
+        "--scale-dir",
+        type=Path,
+        help="replay extracted guest evidence against this console",
+    )
+    parser.add_argument(
+        "--package-dir", type=Path, help="unpacked candidate for --scale-dir"
+    )
+    parser.add_argument("--require-netlink", action="store_true")
+    parser.add_argument("--require-diagnostics", action="store_true")
+    parser.add_argument(
+        "--require-bgp",
+        type=int,
+        choices=(10000, 20000, 25000),
+        help="require the guest BGP run at this scale per family; replay the archive separately",
+    )
+    parser.add_argument(
+        "--require-scale",
+        action="store_true",
+        help="require the guest-side default 10k result; replay its archive separately",
+    )
     parser.add_argument(
         "--require-online",
         action="store_true",
@@ -172,16 +299,20 @@ if __name__ == "__main__":
         "--target", required=True, choices=("debian12", "debian13", "el10")
     )
     args = parser.parse_args()
+    if bool(args.scale_dir) != bool(args.package_dir):
+        parser.error("specify --scale-dir and --package-dir together")
     try:
-        print(
-            json.dumps(
-                report(
-                    args.log.read_text(errors="replace"),
-                    args.target,
-                    args.require_online,
-                ),
-                indent=2,
-            )
+        result = report(
+            args.log.read_text(errors="replace"),
+            args.target,
+            args.require_online,
+            args.require_netlink,
+            args.require_diagnostics,
+            require_scale=args.require_scale or bool(args.scale_dir),
+            require_bgp=args.require_bgp,
         )
+        if args.scale_dir:
+            result["replay"] = replay_scale(result, args.scale_dir, args.package_dir)
+        print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError, TypeError) as exc:
         parser.error(str(exc))

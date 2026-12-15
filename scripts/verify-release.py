@@ -15,10 +15,16 @@ def read(*args):
 
 
 def package_names(version):
-    return {
+    packages = {
         f"arca-router_{version}-1.{target}_amd64.deb"
-        for target in ("debian12", "debian13", "ubuntu24.04")
-    } | {f"arca-router-{version}-1.el{major}.x86_64.rpm" for major in (9, 10)}
+        for target in ("debian12", "debian13")
+    }
+    if version.startswith("0."):
+        packages.add(f"arca-router_{version}-1.ubuntu24.04_amd64.deb")
+        packages.update(
+            f"arca-router-{version}-1.el{major}.x86_64.rpm" for major in (9, 10)
+        )
+    return packages
 
 
 def verify_files(directory, packages, assets):

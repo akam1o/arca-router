@@ -17,7 +17,7 @@ arca-router は、高速パケット転送を担う VPP（Vector Packet Processi
 - [既存のルータをアップグレードする](docs/operations/maintenance.ja.md)
 - [マニュアル一覧](docs/README.ja.md)
 
-> **v0.20.x** — VPP **26.10 系** が必須です。`arca-routerd` は接続時にほかの系列を拒否します。[経路診断と TWAMP の手順](docs/operations/troubleshooting.ja.md)を参照してください。
+> **v1.0.0** — Debian 12・13（amd64）、VPP **26.10 系** が対象です。更新前に[検証結果と制約](docs/operations/readiness.ja.md)および[更新・復旧手順](docs/operations/maintenance.ja.md)を確認してください。
 
 経路起点の検証と受信制御には [RPKI と IPv4 FlowSpec](docs/configuration/bgp.ja.md) を使用できます。
 アドレス変換は [NAT44 と NAT64](docs/configuration/advanced.ja.md) を参照してください。
@@ -66,12 +66,12 @@ flowchart TD
 
 | 項目 | 要件 |
 | --- | --- |
-| Linux (x86_64) | Debian 12 / 13, AlmaLinux 10, Rocky Linux 10, RHEL 10 |
-| [FD.io VPP](https://fd.io/) | 26.10（Debian は `fdio/2610` を使用。EL10 は RPM をビルド） |
+| Linux (x86_64) | Debian 12 / 13 |
+| [FD.io VPP](https://fd.io/) | 26.10（Debian は `fdio/2610` を使用） |
 | [FRRouting（FRR）](https://frrouting.org/) | 8.4 以上（Debian は `frr-pythontools` が必要） |
 | NIC | `af_packet` (Linux / virtio), `avf` (Intel VF), `rdma` (Mellanox) |
 
-Ubuntu 24.04 と EL9 向けにもパッケージを配布しています。ラボ検証の範囲は[機能対応表](docs/reference/feature-matrix.ja.md)で確認できます。
+ラボ検証の範囲は[機能対応表](docs/reference/feature-matrix.ja.md)で確認できます。
 
 ## クイックスタート
 
@@ -96,7 +96,7 @@ Linux で [go.mod](go.mod) 指定の Go を用意し、`make build` と `make te
 - [開発ガイド](docs/development.md)
 - [コントリビュート](CONTRIBUTING.md)
 - [変更履歴](CHANGELOG.md)
-- [ロードマップ](ROADMAP.md)
+- [ロードマップ](ROADMAP.ja.md)
 
 ## サポートとライセンス
 
