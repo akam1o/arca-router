@@ -16,6 +16,7 @@ import subprocess as sp
 import sys
 import time
 from contextlib import ExitStack
+from itertools import pairwise
 from pathlib import Path
 
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
@@ -169,6 +170,7 @@ set protocols bgp group FEED neighbor 2001:db8:2::2 peer-as 65002
 def tables(family):
     af = "ip" if family == 4 else "ipv6"
     return {
+        "session": run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"),
         "zebra": run("vtysh", "-d", "zebra", "-c", f"show {af} route bgp json"),
         "linux": run("ip", "-j", f"-{family}", "route", "show", "proto", "186"),
         "vpp": cli("show ip fib" if family == 4 else "show ip6 fib"),
@@ -176,6 +178,11 @@ def tables(family):
 
 
 def verify(data, family, count):
+    if "session" in data:
+        summary = json.loads(data["session"])
+        peer = summary[f"ipv{family}Unicast"]["peers"][edge(family, 2)]
+        if peer.get("state") != "Established" or peer.get("pfxRcd") != count:
+            raise ValueError(f"unexpected BGP session v{family}: {peer}")
     bits = 32 if family == 4 else 128
     expected = {
         f"{destination(family, i)}/{bits}": edge(family, 2 + i % 2)
@@ -277,7 +284,7 @@ def stage(count, peers, procs, evidence):
     return result
 
 
-def report(evidence, root):
+def report(evidence, root, *, require_sessions=False):
     from ha_quorum import ping_trace
 
     env = json.loads((evidence / "environment.json").read_text())
@@ -302,6 +309,7 @@ def report(evidence, root):
     ):
         raise ValueError("invalid levels or missing withdrawal")
     last = 0
+    sessions = []
     for stage in stages:
         count = stage["per_family"]
         elapsed = 1000 * (stage["ended"] - stage["started"])
@@ -317,11 +325,15 @@ def report(evidence, root):
                 raise ValueError(f"invalid RSS: {name}")
         for family in (4, 6):
             with gzip.open(evidence / f"{count}-v{family}.json.gz", "rt") as f:
-                verify(json.load(f), family, count)
+                data = json.load(f)
+                sessions.append("session" in data)
+                verify(data, family, count)
             if count:
                 for n in sorted({0, 1, count - 1}):
                     path = evidence / f"{count}-v{family}-{n}.probe"
                     check_probe(path.read_text(), str(destination(family, n)))
+    if (require_sessions or any(sessions)) and not all(sessions):
+        raise ValueError("missing BGP session evidence")
     traffic = {}
     for family in (4, 6):
         trace = ping_trace(evidence / f"v{family}.ping", edge(family, 2))
@@ -344,12 +356,19 @@ def report(evidence, root):
         or any(s[2] or s[3] != before["inode"] for s in trace["samples"])
     ):
         raise ValueError("Netlink loss or socket change")
+    samples = trace["samples"]
+    gaps = [b[0] - a[0] for a, b in pairwise(samples)]
+    duration = last - stages[0]["started"]
+    if not gaps or min(gaps) <= 0 or samples[-1][0] - samples[0][0] < duration - 0.1:
+        raise ValueError("incomplete or reordered Netlink observations")
     return {
         "os": env["os"],
         "max_per_family": counts[-2],
         "stages": stages,
         "traffic": traffic,
         "netlink": before,
+        "max_netlink_sample_gap_ms": round(max(gaps) * 1000, 3),
+        "verified_sessions": all(sessions),
         "buffer_mode": mode,
     }
 
@@ -371,6 +390,11 @@ def main():
     parser.add_argument("--levels", nargs="+", type=int, default=[100, 1000, 10000])
     parser.add_argument("--replay", action="store_true")
     parser.add_argument(
+        "--require-sessions",
+        action="store_true",
+        help="reject historical snapshots without bgpd peer state",
+    )
+    parser.add_argument(
         "--netlink-buffer",
         choices=("default", "4m", "8m"),
         default="default",
@@ -384,7 +408,11 @@ def main():
         parser.error("levels must increase from 2 to at most 50000")
     root, evidence = args.package.resolve(), args.evidence_dir.resolve()
     if args.replay:
-        print(json.dumps(report(evidence, root), indent=2))
+        print(
+            json.dumps(
+                report(evidence, root, require_sessions=args.require_sessions), indent=2
+            )
+        )
         return
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
@@ -476,7 +504,7 @@ def main():
                 )
         assert all(peer.poll() is None for peer in peers)
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
-    print(json.dumps(report(evidence, root)["traffic"]))
+    print(json.dumps(report(evidence, root, require_sessions=True)["traffic"]))
     os.close(lock)
 
 

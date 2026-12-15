@@ -154,7 +154,9 @@ def ping_trace(path, target):
     if min(gaps) <= 0 or max(gaps) > 1:
         raise ValueError(f"invalid reply timing: {path.name}")
     return {
+        "transmitted": int(summary[0][0]),
         "received": len(seq),
+        "unanswered_at_stop": int(summary[0][0]) - len(seq),
         "max_gap_ms": round(max(gaps) * 1000, 3),
         "first": stamps[0],
         "last": stamps[-1],

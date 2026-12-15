@@ -35,6 +35,22 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_session_loss_is_not_a_withdrawal(self):
+        empty = {"zebra": "{}", "linux": "[]", "vpp": "2001:db8:2::/64\n"}
+        for state, received in (("Idle", 0), ("Established", 1), ("Established", 0)):
+            empty["session"] = json.dumps(
+                {
+                    "ipv6Unicast": {
+                        "peers": {"2001:db8:2::2": {"state": state, "pfxRcd": received}}
+                    }
+                }
+            )
+            if state == "Established" and received == 0:
+                lab["verify"](empty, 6, 0)
+            else:
+                with self.assertRaisesRegex(ValueError, "unexpected BGP session"):
+                    lab["verify"](empty, 6, 0)
+
     def test_each_next_hop_must_match_in_all_three_tables(self):
         for family in (4, 6):
             data = snapshot(family)
