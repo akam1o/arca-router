@@ -33,7 +33,7 @@ set protocols vrrp group 10 priority 110
 """
 
 
-def router(root, number, evidence, quorum=False, interval=None, track=False):
+def router(root, number, evidence, quorum=False, interval=None, track=False, ipv6=False):
     if os.getpid() != 1 or not __debug__:
         sys.exit("router must be PID 1")
     # Outer namespace already holds the host lock. Each node gets its own /run.
@@ -46,11 +46,16 @@ def router(root, number, evidence, quorum=False, interval=None, track=False):
     for link in ("link1", "link2"):
         run("ip", "link", "set", "dev", link, "arp", "off")
     run("ip", "addr", "add", f"10.99.0.{number}/24", "dev", "mgmt")
+    if ipv6:
+        run("sysctl", "-qw", "net.ipv6.conf.default.disable_ipv6=0",
+            "net.ipv6.conf.default.accept_dad=0")
     vpp = lab["start_vpp"](number)
     for i in (1, 2):
         cli(f"set interface state host-link{i} up")
         cli(f"lcp create host-link{i} host-if ge0-0-{i - 1}")
         cli(f"set interface ip address host-link{i} 10.42.{i}.{number}/24")
+        if ipv6:
+            cli(f"set interface ip address host-link{i} 2001:db8:{i}::{number}/64")
     frr = lab["start_frr"]("vrrpd", *(["bfdd"] if track else []))
     if evidence:
         lab["record_environment"](evidence, [root])
@@ -67,6 +72,8 @@ def router(root, number, evidence, quorum=False, interval=None, track=False):
     if interval is not None:
         text += f"\nset protocols vrrp group 10 advertisement-interval-ms {interval}\n"
     extra = []
+    if ipv6:
+        text = text.replace("virtual-address 10.42.1.1", "virtual-address 2001:db8:1::1")
     if track:
         run("ip", "link", "add", "wan0", "type", "dummy")
         run("ip", "link", "set", "wan0", "up")
@@ -81,11 +88,14 @@ set protocols bfd peer 10.99.0.1 detect-multiplier 3
         daemon = lab["start_router"](
             root, "--datastore-backend=etcd", "--etcd-endpoints=" + ",".join(endpoints), *extra
         )
-        assert "10.42.1.1" in run(
-            "tc", "-j", "filter", "show", "dev", "link1", "ingress"
-        )
         macs = "show interface secondary-mac-address host-link1"
-        assert "00:00:5e:00:01:0a" in cli(macs)
+        selectors = ("ff02::1:ff00:1", "2001:db8:1::1") if ipv6 else ("10.42.1.1",)
+        vmac = "00:00:5e:00:02:0a" if ipv6 else "00:00:5e:00:01:0a"
+        def filters():
+            return run("tc", "-j", "filter", "show", "dev", "link1", "ingress")
+
+        assert all(selector in filters() for selector in selectors)
+        assert vmac in cli(macs)
         if interval is not None:
             running = run("vtysh", "-d", "vrrpd", "-c", "show running-config")
             lines = [
@@ -115,11 +125,8 @@ set protocols bfd peer 10.99.0.1 detect-multiplier 3
             if command.strip() == "removed":
                 wait(
                     lambda: (
-                        "10.42.1.1"
-                        not in run(
-                            "tc", "-j", "filter", "show", "dev", "link1", "ingress"
-                        )
-                        and "00:00:5e:00:01:0a" not in cli(macs)
+                        all(selector not in filters() for selector in selectors)
+                        and vmac not in cli(macs)
                     ),
                     "withdraw VRRP access",
                     daemon,
@@ -140,6 +147,7 @@ set protocols bfd peer 10.99.0.1 detect-multiplier 3
             if command.strip() == "diagnose":
                 for value in (
                     run("ip", "-br", "addr"),
+                    run("vtysh", "-c", "show vrrp json"),
                     run("tc", "-s", "filter", "show", "dev", "link1", "ingress"),
                     cli("show hardware-interfaces host-link1"),
                     cli("show errors"),
@@ -214,7 +222,7 @@ def exchange(proc, cmd):
     return line.strip()
 
 
-def launch(root, number, evidence=None, *, quorum=False, interval=None, track=False):
+def launch(root, number, evidence=None, *, quorum=False, interval=None, track=False, ipv6=False):
     proc = sp.Popen(
         [
             "unshare",
@@ -231,6 +239,7 @@ def launch(root, number, evidence=None, *, quorum=False, interval=None, track=Fa
             "--node",
             str(number),
             *(["--quorum"] if quorum else []),
+            *(["--ipv6"] if ipv6 else []),
             *(["--track-test", str(track)] if track else []),
             *(["--interval-ms", str(interval)] if interval is not None else []),
             *(["--evidence-dir", evidence] if evidence else []),
@@ -504,11 +513,76 @@ def verify_tracking(nodes, packets, proc, evidence):
         print("PASS", fault, results[-1]["ms"], flush=True)
 
 
+def verify_ipv6(ns, nodes, evidence):
+    vip = "2001:db8:1::1"
+    run(*ns, "sysctl", "-qw", "net.ipv6.conf.eth0.disable_ipv6=0")
+    run(*ns, "ip", "-6", "addr", "add", "2001:db8:1::10/64", "dev", "eth0", "nodad")
+    run(*ns, "ip", "-6", "route", "add", "default", "via", vip)
+    run("sysctl", "-qw", "net.ipv6.conf.br2.disable_ipv6=0")
+    run("ip", "-6", "addr", "add", "2001:db8:2::10/64", "dev", "br2", "nodad")
+    sender = """import socket,time
+s=socket.socket(socket.AF_INET6,socket.SOCK_DGRAM)
+for i in range(50):
+    s.sendto(b'ARCA6'+bytes([i]),('2001:db8:2::10',49001))
+    time.sleep(0.05)
+"""
+    try:
+        master = converge(nodes)
+        for phase in ("before", "after"):
+            if phase == "after":
+                failed = nodes.pop(master)
+                failed.kill()
+                failed.wait(timeout=3)
+                assert converge(nodes) == 5 - master
+            active = master if phase == "before" else 5 - master
+            run(*ns, "ip", "-6", "neigh", "flush", "to", vip)
+            with (
+                socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x86DD)) as capture,
+                socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as sink,
+            ):
+                capture.bind(("br2", 0))
+                capture.settimeout(0.3)
+                sink.bind(("2001:db8:2::10", 49001))
+                sink.settimeout(0.3)
+                run(*ns, sys.executable, "-c", sender)
+                seq = []
+                while True:
+                    try:
+                        packet = capture.recv(1500)
+                    except TimeoutError:
+                        break
+                    if packet[62:67] == b"ARCA6":
+                        assert packet[21] == 63 and packet[6:12] == bytes([2, 0, 0, 0, active, 2])
+                        seq.append(packet[67])
+                neighbor = run(*ns, "ip", "-6", "neigh", "show", "to", vip)
+                assert "00:00:5e:00:02:0a" in neighbor and seq[-20:] == list(range(30, 50)), (neighbor, seq)
+                for number in seq:
+                    data, source = sink.recvfrom(1500)
+                    assert data == b"ARCA6" + bytes([number]) and source[0] == "2001:db8:1::10"
+                run(*ns, "ip", "-6", "neigh", "replace", vip, "lladdr", "00:00:5e:00:02:0a",
+                    "nud", "probe", "dev", "eth0")
+                wait(lambda: "REACHABLE" in run(*ns, "ip", "-6", "neigh", "show", "to", vip),
+                     "unicast NDP confirmation")
+                (evidence / f"{phase}.json").write_text(json.dumps(
+                    {"router": active, "neighbor": neighbor, "sequence": seq,
+                     "unicast": run(*ns, "ip", "-6", "neigh", "show", "to", vip)}))
+                print("PASS IPv6 VRRP", phase, active, neighbor, len(seq))
+        survivor = nodes[5-master]
+        assert int(exchange(survivor, "withdraw")) > 1
+        assert exchange(survivor, "removed") == "removed"
+        print("PASS IPv6 VRRP withdrawal")
+    except Exception:
+        for p in nodes.values():
+            exchange(p, "diagnose")
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("package", type=Path)
     parser.add_argument("--node", type=int, choices=(2, 3))
     parser.add_argument("--quorum", action="store_true")
+    parser.add_argument("--ipv6", action="store_true")
     parser.add_argument("--impair", action="store_true", help="add 25 ms delay and 2%% netem loss on majority links")
     parser.add_argument("--track-test", type=int, nargs="?", const=100, choices=(50, 100),
                         metavar="BFD_MS", help="exercise link, route and BFD failures (50 or 100 ms BFD)")
@@ -519,6 +593,8 @@ def main():
         "--evidence-dir", type=Path, help="new private directory outside lab mounts"
     )
     args = parser.parse_args()
+    if args.ipv6 and (args.quorum or args.track_test or not args.evidence_dir):
+        parser.error("--ipv6 requires --evidence-dir without --quorum or --track-test")
     if args.impair and not args.quorum:
         parser.error("--impair requires --quorum")
     if args.track_test and (args.quorum or not args.evidence_dir or not args.interval_ms):
@@ -532,7 +608,7 @@ def main():
     root = args.package.resolve()
     evidence = args.evidence_dir.absolute() if args.evidence_dir else None
     if args.node:
-        router(root, args.node, evidence, args.quorum, args.interval_ms, args.track_test)
+        router(root, args.node, evidence, args.quorum, args.interval_ms, args.track_test, args.ipv6)
         return
     etcd = args.etcd.resolve()
     lock = lab["isolate"]()
@@ -581,11 +657,15 @@ def main():
                 "-c", "no shutdown")
         assert all(p.poll() is None for p in peers)
     nodes = {
-        i: launch(root, i, evidence / f"node{i}" if evidence else None, interval=args.interval_ms, track=args.track_test)
+        i: launch(root, i, evidence / f"node{i}" if evidence else None, interval=args.interval_ms,
+                  track=args.track_test, ipv6=args.ipv6)
         for i in (2, 3)
     }
     ce, ns = client()
-    verify(ns, root, nodes, args.hold, evidence, args.interval_ms, args.track_test)
+    if args.ipv6:
+        verify_ipv6(ns, nodes, evidence)
+    else:
+        verify(ns, root, nodes, args.hold, evidence, args.interval_ms, args.track_test)
     assert ce.poll() is None
     os.close(lock)
 

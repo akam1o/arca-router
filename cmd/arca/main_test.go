@@ -1338,6 +1338,9 @@ set protocols vrrp group 10 interface ge-0/0/0
 set protocols vrrp group 10 virtual-address 192.0.2.1
 set protocols vrrp group 11 interface ge-0/0/0
 set protocols vrrp group 11 virtual-address 192.0.2.3
+set interfaces ge-0/0/1 unit 0 family inet6 address 2001:db8::2/64
+set protocols vrrp group 12 interface ge-0/0/1
+set protocols vrrp group 12 virtual-address 2001:db8::1
 `}
 	lines, err := upgradePreflightLines(context.Background(), client)
 	if err != nil {
@@ -1345,6 +1348,9 @@ set protocols vrrp group 11 virtual-address 192.0.2.3
 	}
 	text := strings.Join(lines, "\n")
 	if !strings.Contains(text, "IPv4 VRRP on ge-0/0/0: if using AF_PACKET") || strings.Count(text, "arp_ignore=1") != 1 || !strings.Contains(text, "rp_filter") {
+		t.Fatal(text)
+	}
+	if !strings.Contains(text, "IPv6 VRRP on ge-0/0/1: if using AF_PACKET") || !strings.Contains(text, "44000+VRID") {
 		t.Fatal(text)
 	}
 }

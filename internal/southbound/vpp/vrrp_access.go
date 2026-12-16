@@ -19,7 +19,8 @@ type secondaryMACClient interface {
 }
 
 // VPP Linux CP passes gratuitous ARP and replies to the tap, but not
-// ordinary who-has requests. Mirror only the IPv4 VIP to the LCP parent.
+// ordinary who-has requests. Mirror VIP ARP or IPv6 neighbor solicitations
+// (multicast resolution and unicast reachability probes) to the LCP parent.
 // Linux macvlan delivery then follows the FRR-managed protodown state.
 type vrrpAccess struct {
 	port  tcPort
@@ -29,8 +30,30 @@ type vrrpAccess struct {
 	vip   netip.Addr
 }
 
-func (a vrrpAccess) selector() string {
-	return fmt.Sprintf("ingress protocol arp pref %d handle 0x%x flower", 42000+int(a.vrid), uint32(0xa7ca0000)+uint32(a.vrid))
+type mirrorRule struct {
+	protocol string
+	pref     int
+	handle   uint32
+	match    string
+	keys     map[string]any
+}
+
+func (a vrrpAccess) rules() []mirrorRule {
+	if a.vip.Is6() {
+		ip := a.vip.As16()
+		group := netip.MustParseAddr("ff02::1:ff00:0").As16()
+		copy(group[13:], ip[13:])
+		var rules []mirrorRule
+		for i, dst := range []string{netip.AddrFrom16(group).String(), a.vip.String()} {
+			rules = append(rules, mirrorRule{"ipv6", 43000 + i*1000 + int(a.vrid), 0xa7cb0000 + uint32(i)<<16 + uint32(a.vrid),
+				"ip_proto icmpv6 type 135 dst_ip " + dst,
+				map[string]any{"eth_type": "ipv6", "ip_proto": "icmpv6", "icmp_type": "135", "dst_ip": dst}})
+		}
+		return rules
+	}
+	return []mirrorRule{{"arp", 42000 + int(a.vrid), 0xa7ca0000 + uint32(a.vrid),
+		"arp_op request arp_tip " + a.vip.String(),
+		map[string]any{"eth_type": "arp", "arp_tip": a.vip.String(), "arp_op": "request"}}}
 }
 
 type arpFilter struct {
@@ -49,18 +72,18 @@ type arpFilter struct {
 	}
 }
 
-func (a vrrpAccess) owns(rows []arpFilter) bool {
+func (a vrrpAccess) owns(rows []arpFilter, rule mirrorRule) bool {
 	found := false
 	for _, row := range rows {
-		if row.Protocol != "arp" || row.Kind != "flower" || row.Chain != 0 {
+		if row.Protocol != rule.protocol || row.Kind != "flower" || row.Chain != 0 {
 			return false
 		}
 		o := row.Options
 		if o == nil {
 			continue
 		}
-		if found || !o.SkipHW || o.Handle != 0xa7ca0000+uint32(a.vrid) || len(o.Actions) != 1 ||
-			!maps.Equal(o.Keys, map[string]any{"eth_type": "arp", "arp_tip": a.vip.String(), "arp_op": "request"}) {
+		if found || !o.SkipHW || o.Handle != rule.handle || len(o.Actions) != 1 ||
+			!maps.Equal(o.Keys, rule.keys) {
 			return false
 		}
 		action := o.Actions[0]
@@ -72,7 +95,7 @@ func (a vrrpAccess) owns(rows []arpFilter) bool {
 	return found
 }
 
-func (a vrrpAccess) mirror(ctx context.Context, add bool) (bool, error) {
+func (a vrrpAccess) mirror(ctx context.Context, r mirrorRule, add bool) (bool, error) {
 	var qdiscs []struct{ Kind string }
 	if err := a.port.run(ctx, &qdiscs, "qdisc", "show", ""); err != nil {
 		return false, err
@@ -87,19 +110,20 @@ func (a vrrpAccess) mirror(ctx context.Context, add bool) (bool, error) {
 		}
 	}
 	var filters []arpFilter
-	if err := a.port.run(ctx, &filters, "filter", "show", fmt.Sprintf("ingress pref %d", 42000+int(a.vrid))); err != nil {
+	if err := a.port.run(ctx, &filters, "filter", "show", fmt.Sprintf("ingress pref %d", r.pref)); err != nil {
 		return false, err
 	}
-	if len(filters) > 0 && !a.owns(filters) {
-		return false, fmt.Errorf("refusing to change unrelated ingress filter on %s at preference %d", a.port, 42000+int(a.vrid))
+	if len(filters) > 0 && !a.owns(filters, r) {
+		return false, fmt.Errorf("refusing to change unrelated ingress filter on %s at preference %d", a.port, r.pref)
 	}
 	if add == (len(filters) > 0) {
 		return false, nil
 	}
+	selector := fmt.Sprintf("ingress protocol %s pref %d handle 0x%x flower", r.protocol, r.pref, r.handle)
 	if !add {
-		return true, a.port.run(ctx, nil, "filter", "del", a.selector())
+		return true, a.port.run(ctx, nil, "filter", "del", selector)
 	}
-	rule := fmt.Sprintf("%s skip_hw arp_op request arp_tip %s action mirred ingress mirror dev %s", a.selector(), a.vip, a.tap)
+	rule := fmt.Sprintf("%s skip_hw %s action mirred ingress mirror dev %s", selector, r.match, a.tap)
 	return true, a.port.run(ctx, nil, "filter", "add", rule)
 }
 
@@ -113,9 +137,10 @@ func (p *VPPPlugin) vrrpAccess(ctx context.Context, id string, g *model.VRRPGrou
 		return a, nil
 	}
 	ip, err := netip.ParseAddr(g.VirtualAddress)
-	if err != nil || !ip.Is4() {
+	if err != nil {
 		return a, err
 	}
+	ip = ip.Unmap()
 	n, err := strconv.ParseUint(id, 10, 8)
 	if err != nil || n == 0 {
 		return a, fmt.Errorf("invalid VRRP group %q", id)
@@ -170,7 +195,7 @@ func (p *VPPPlugin) applyVRRPAccess(ctx context.Context, old, next *model.VRRPCo
 				continue
 			}
 			add := a == to
-			if add {
+			if add && a.vip.Is4() {
 				// Prevent a backup replying for the macvlan address using its
 				// parent MAC. This is a host prerequisite, not a global knob
 				// that the daemon should change on an operator's behalf.
@@ -190,18 +215,26 @@ func (p *VPPPlugin) applyVRRPAccess(ctx context.Context, old, next *model.VRRPCo
 					return fmt.Errorf("VRRP requires effective arp_ignore=1 on %s (maximum of all and parent, got %d)", a.tap, effective)
 				}
 			}
-			changed, err := a.mirror(ctx, add)
-			if err != nil {
-				return err
-			}
-			if changed {
-				*undo = append(*undo, func(ctx context.Context) error { _, err := a.mirror(ctx, !add); return err })
+			allChanged := true
+			for _, rule := range a.rules() {
+				changed, err := a.mirror(ctx, rule, add)
+				if err != nil {
+					return err
+				}
+				if changed {
+					*undo = append(*undo, func(ctx context.Context) error { _, err := a.mirror(ctx, rule, !add); return err })
+				} else {
+					allChanged = false
+				}
 			}
 			mac := [6]byte{0, 0, 0x5e, 0, 1, a.vrid}
+			if a.vip.Is6() {
+				mac[4] = 2
+			}
 			if err := client.SetSecondaryMAC(ctx, a.index, mac, add); err != nil {
 				return err
 			}
-			if changed || !add {
+			if allChanged || !add {
 				*undo = append(*undo, func(ctx context.Context) error { return client.SetSecondaryMAC(ctx, a.index, mac, !add) })
 			}
 		}
