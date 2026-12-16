@@ -30,6 +30,13 @@ receiver = """
 import json,socket,struct,time
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
 s.bind(('10.42.2.2',49001))
+def socket_drops():
+    # This receiver runs in a private CE network namespace. Report the
+    # kernel's cumulative per-socket drops separately from sequence gaps.
+    with open('/proc/net/udp') as table:
+        rows=[line.split() for line in table if line.split()[1].endswith(':%04X' % 49001)]
+    assert len(rows)==1
+    return int(rows[0][-1])
 last=previous=None
 count=missing=0
 gap=0
@@ -47,7 +54,7 @@ while True:
     last,previous=now,seq
     if now-start>=1:
         print(json.dumps(dict(start=start,end=now,count=count,missing=missing,
-                              max_gap_ms=gap*1000,sequence=seq)),flush=True)
+                              max_gap_ms=gap*1000,sequence=seq,rx_drops=socket_drops())),flush=True)
         start=now
         count=missing=0
         gap=0
@@ -93,6 +100,8 @@ def report(evidence, *, require_targets=False):
                "payload_mbps": received * 9600 / duration / 1e6,
                "max_gap_ms": max(r["max_gap_ms"] for r in rows),
                "stall_ms": [(e["timeout"] - e["stop"]) * 1000 for e in events]}
+    if "rx_drops" in rows[-1]:
+        summary["receiver_socket_drops"] = rows[-1]["rx_drops"]
     if require_targets and (not normal or summary["normal_missing"] or summary["max_gap_ms"] > 1000
                             or max(summary["stall_ms"]) > 100):
         raise ValueError(f"recovery targets missed: {summary}")

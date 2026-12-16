@@ -57,11 +57,6 @@ const (
 
 	// Exponential backoff base duration
 	retryBackoff = 1 * time.Second
-
-	// A replacement socket can exist before VPP starts accepting clients.
-	// Preserve GoVPP's 1.5 s retry window without a 500 ms first sleep.
-	socketRetryInterval = 25 * time.Millisecond
-	socketRetries       = core.DefaultMaxReconnectAttempts * core.DefaultReconnectInterval / socketRetryInterval
 )
 
 type vppVersion struct {
@@ -78,6 +73,7 @@ type govppClient struct {
 	socketPath      string
 	statsSocketPath string
 	conn            *core.Connection
+	cancelRetries   context.CancelFunc
 	statsConn       *core.StatsConnection
 	ch              api.Channel
 }
@@ -168,33 +164,41 @@ func (c *govppClient) Connect(ctx context.Context) error {
 
 		// AsyncConnect returns immediately. Keep ownership of the handle
 		// until success so cancelled recovery attempts cannot leak clients.
-		conn, events, err := core.AsyncConnect(socketclient.NewVppClient(c.socketPath), int(socketRetries), socketRetryInterval)
+		// Automatic reconnects outlive the caller's initial Connect context.
+		lifetime, cancel := context.WithCancel(context.Background())
+		sock := &backoffSocket{VppAPI: socketclient.NewVppClient(c.socketPath), lifetime: lifetime}
+		conn, events, err := core.AsyncConnect(sock, socketRetries, socketRetryInterval)
 		if err != nil {
+			cancel()
 			lastErr = err
 			continue
+		}
+		disconnect := func() {
+			cancel()
+			conn.Disconnect()
 		}
 		select {
 		case event := <-events:
 			if event.State != core.Connected {
 				lastErr = fmt.Errorf("connection failed (state: %v)", event.State)
-				conn.Disconnect()
+				disconnect()
 				continue
 			}
 		case <-time.After(connectTimeout):
-			conn.Disconnect()
+			disconnect()
 			lastErr = fmt.Errorf("connection timeout")
 			continue
 		case <-ctx.Done():
-			conn.Disconnect()
+			disconnect()
 			return fmt.Errorf("connect cancelled: %w", ctx.Err())
 		}
 		ch, err := conn.NewAPIChannelBuffered(128, 128)
 		if err != nil {
-			conn.Disconnect()
+			disconnect()
 			return fmt.Errorf("failed to create API channel: %w", err)
 		}
 		ch.SetReplyTimeout(apiTimeout)
-		c.conn, c.ch = conn, ch
+		c.conn, c.ch, c.cancelRetries = conn, ch, cancel
 		if err := c.checkVersionCompatibility(); err != nil {
 			_ = c.Close()
 			return err
@@ -301,6 +305,10 @@ func (c *govppClient) ProcessID(ctx context.Context) (uint32, error) {
 
 // Close closes the VPP connection
 func (c *govppClient) Close() error {
+	if c.cancelRetries != nil {
+		c.cancelRetries()
+		c.cancelRetries = nil
+	}
 	if c.ch != nil {
 		c.ch.Close()
 		c.ch = nil
