@@ -1,10 +1,86 @@
-# v1.0–v1.2 validation results
+# v1.0–v1.3 validation results
 
 English | [日本語](readiness.ja.md)
 
 **The nine-hour run showed no operational issues.** Based on those results, we consider nine hours of continuous testing sufficient for v1.0. For longer deployments, please report suspected growth with uptime, workload and time series for live heap after GC, RSS and SQLite history size.
 
 Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements below are historical.
+
+## v1.3 development: HA and recovery
+
+### v1.3.0~rc2 (`61baa21`) package regression
+
+For each OS, we installed the candidate DEB in a disposable KVM guest for the upgrade test and extracted the same package into isolated namespaces for fault injection. These are not final release artifacts.
+
+| Measurement | Debian 12 | Debian 13 |
+|---|---:|---:|
+| Official v1.2.1 → RC2 → v1.2.1 replies / maximum gap | 1,500 / 36.82 ms | 1,500 / 29.49 ms |
+| VRRP master failure to standby delivery (IPv4 / IPv6, 100 ms advertisements, one trial each) | 447 / 292 ms | 358 / 308 ms |
+| Maximum reply gap on standalone VPP restart | 696.08 ms | 752.00 ms |
+| API availability to configuration restore upper bound after 60 s offline | 236.01 ms | 225.11 ms |
+| Restore upper bound including LCP name conflict, rollback and retry | 354.32 ms | 339.81 ms |
+
+Online backup, reloading the old configuration, adding and withdrawing 10,000 static routes and 25,000 BGP prefixes per family passed. There were no gaps between reply sequence numbers during separate routerd and FRR restarts or etcd quorum loss with delay and loss. One outbound request was outstanding at shutdown in the Debian 12 quorum test. Both OSes returned HTTP 504 for writes without quorum and reached configuration version 3 after recovery.
+
+RC1 retried the stale socket during extended outages. On Debian 12, replay finished about 2.1 s after the CLI appeared. After detecting local exit, RC2 waits for socket replacement or an API response before deciding whether to reconnect. The extended outage test used `--cycles 1 --period 80 --downtime 60 --receive-buffer 4194304`. The one-second receive gap target excludes this intentional 60-second outage.
+
+Each OS ran two ten-minute trials at about 93 Mbit/s, comparing the default receiver buffer (212,992 bytes) with `--receive-buffer 4194304` (8 MiB effective). Across 40 cycles, pause detection took 39.9–74.0 ms, restore upper bounds were 179.1–259.6 ms and the maximum receive gap was under 662 ms. The bound runs from the last observation without the new socket to observation of the restore log.
+
+**Closed: sequence gaps outside fault windows.** The most likely cause of the earlier gaps was UDP socket drops when the test receiver's buffer filled. No gaps occurred outside fault windows in any of the four RC2 trials. Including faults, the default buffer recorded 1,163 socket drops on Debian 12 and 728 on Debian 13. With the larger buffer, both recorded zero socket drops. Sequence gaps during faults persisted even with the larger buffer.
+
+### Earlier development measurements
+
+Debian 12 and 13 amd64 VMs, private namespaces, VPP 26.10, extracted development packages. Measurements below are not release guarantees.
+
+- `8df28f7`: with 100 ms VRRP advertisements, all six primary failures resumed forwarding within 382–443 ms (rounded, 50 ms UDP sampling, 7–8 missing packets). Status converged separately in 507–1,017 ms. With 100 ms BFD × 3, one of six BFD failures exceeded 500 ms (509.31 ms).
+- `378566d`: polling BFD every 50 ms via vtysh still missed the 500 ms target in all three Debian 12 trials (548–662 ms), versus 391–430 ms on Debian 13. Across four VPP restarts the maximum reply gaps were 736–904.06 ms; separate routerd and FRR restarts lost no sequence numbers.
+- `378566d`, separate forced restarts with `--recovery-neighbors=10.42.1.2,2001:db8:2::2`: all six **upper bounds** on API-ready to configuration restoration were 246.68–497.38 ms. We timed from the last observation without the replacement API socket to observing the restoration log. This includes time before readiness; it does not measure failure detection. Dynamic ARP and NDP entries appeared 253.09–512.37 ms after CLI observation. The optional probes use VPP ping for up to eight directly connected default-table neighbors on untagged unit 0.
+- FRR alone on both OSes retained a stale BGP path in the Linux FIB during a peer bgpd crash and refreshed it after restart. IPv6 VRRP elected a new master and NDP resolved the virtual MAC again.
+- `8df28f7`: both three-member etcd labs exercised 25 ms delay and 2% random loss on majority links, then quorum loss and rejoin. Separately, `ARCA_TEST_ETCD=/path/to/etcd go test -race ./pkg/datastore -run TestEtcdLeaderFailover -count=1` passed locally with etcd 3.6.7: actual leader paused, replacement elected, only the lock owner committed, minority commit failed and all three running configurations agreed after rejoin.
+
+Follow-up trials used locally built binaries in the same VM labs:
+
+- `d4d9368`: SIGKILL request to routerd detection log took 2.57–27.19 ms in six runs, including log sampling. Kernel exit took 187–265 ms. Linux task exit flags provide an early hint; pidfd, socket and API checks remain available. These results do not cover a hung process. API restoration upper bounds were 245.11–437.80 ms.
+- `--rollback`: reserving the second LCP name forced a partial replay. Both OSes removed the first TAP, preserved the unrelated device and retried after the conflict cleared. Socket-to-restore upper bounds including the conflict were 459.12 ms (12) and 357.20 ms (13).
+- `486c293`: before and after master failure on both OSes, the receiver got 49/50 IPv6 UDP probes per window via VPP with hop limit 63. Fresh multicast NDP, unicast reachability probes and withdrawal passed. These windows excluded the transition. IPv4 regression: 394 ms (12), 348 ms (13).
+
+### Continuous IPv6 probes and repeated VPP failures
+
+The `c0fb713` development work added 10 ms UDP probes throughout IPv6 takeover. With 100 ms VRRP advertisements, the time from killing the master to first delivery through the standby was 356, 340 and 368 ms on Debian 12 and 352, 368 and 292 ms on Debian 13 (rounded). All six passed the unrounded 500 ms check. Each transition lost 28–35 probes. This trial preceded the GoVPP retry change.
+
+On each VM we ran two ten-minute trials with 1,200-byte IPv4 UDP payloads. Each minute we committed a description, paused VPP with SIGSTOP, resumed the same PID, then killed and replaced VPP and checked the LCP pairs and committed version. Before tuning, 9/20 restart windows exceeded one second. A diagnostic run showed a 502 ms connection step. We reduced GoVPP's retry interval from 500 to 25 ms within the same 1.5 s budget and let the socket watcher handle the first second after exit.
+
+| After tuning | Debian 12 | Debian 13 |
+|---|---:|---:|
+| Received payload rate | 93.13 Mbit/s | 93.45 Mbit/s |
+| Pause to API timeout log, 10 trials | 37.91–69.75 ms | 39.84–75.63 ms |
+| Longest receive gap, before → after | 1,413.68 → 887.91 ms | 1,159.58 → 757.45 ms |
+| Received / missing, including faults | 5,825,698 / 65,402 | 5,843,877 / 61,971 |
+| Missing outside fault windows | 0 | 0 |
+
+Normal samples exclude any one-second bucket overlapping the pause through one second after the restoration log. The monitor checks every 40 ms with a 35 ms deadline and skips probes while the plugin write lock is busy. A timeout alone does not authorize replay. SIGSTOP simulates API unresponsiveness, not a forwarding-only hang. These VM trials do not measure physical link capacity or day-long stability.
+
+### Staged socket backoff (`033ca01`)
+
+The fixed 25 ms setting above was an intermediate build. After a failed socket connection, GoVPP now retries at 25 ms × 10, 50 ms × 5, 100 ms × 5 and 500 ms × 1. Success resets the schedule. One connection loop allows 21 retries instead of 60; the scheduled waits total 1.5 s, excluding socket readiness, I/O and outer retries. A simulated unavailable listener verified all 22 dial times including the initial attempt.
+
+Two more ten-minute runs per OS at 93.2–93.6 Mbit/s passed all 40 restart and stall timing checks. Maximum receive gaps were 690/822 ms on Debian 12 and 959/699 ms on Debian 13. Outside fault windows, the runs recorded 38/2 missing sequences on Debian 12 and 2/0 on Debian 13. Only the second run recorded receiver socket drops. Its two missing sequences coincided with two kernel socket drops in the same Debian 12 sample.
+
+Run each lab inside a fresh `sudo unshare -nm --propagation private -pf --kill-child --mount-proc` using `python3 -u scripts/` followed by the script name and arguments below. Use a new private evidence directory for each run.
+
+```text
+ha-lab.py ROOT --etcd ETCD --interval-ms 100 --track-test 50 --evidence-dir DIR
+ha-lab.py ROOT --etcd ETCD --quorum --impair --evidence-dir DIR
+ha-lab.py ROOT --etcd ETCD --ipv6 --interval-ms 100 --evidence-dir DIR
+neighbor-lab.py ROOT --evidence-dir DIR
+neighbor-lab.py ROOT --rollback --evidence-dir DIR
+recovery-load-lab.py ROOT --cycles 10 --period 60 --evidence-dir DIR
+frr-ha-lab.py --evidence-dir DIR
+```
+
+Offline checks: `python3 scripts/ha-report.py DIR --ipv6 --package-dir ROOT --require-500ms` and `python3 scripts/recovery-load-lab.py --replay --evidence-dir DIR --require-targets`. The latter checks pause detection ≤100 ms, maximum UDP gap ≤1 s and zero missing sequence numbers outside fault windows.
+
+Replay the first run with `python3 scripts/ha-report.py DIR --package-dir ROOT --track-test 50 --require-500ms`. The BFD interval is independent of the VRRP interval. For a primary crash omit `--track-test 50` from both commands.
 
 ## Post-release BGP trials: 100,000 prefixes per family
 

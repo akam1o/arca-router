@@ -166,7 +166,7 @@ def ping_trace(path, target):
     }
 
 
-def verify_quorum(etcd, urls, root, evidence, launch, client, converge, exchange):
+def verify_quorum(etcd, urls, root, evidence, launch, client, converge, exchange, *, impair=False):
     children = members(etcd, urls, evidence)
     healthy = [True] * 3
     settle(urls, healthy, children)
@@ -212,8 +212,20 @@ def verify_quorum(etcd, urls, root, evidence, launch, client, converge, exchange
         try:
             time.sleep(1)
             mark("baseline", healthy)
+            if impair:
+                # Inside the outer network namespace only. Keep the two
+                # majority members reachable while perturbing replication.
+                for port in ("store1", "store2"):
+                    run("tc", "qdisc", "add", "dev", port, "root", "netem",
+                        "delay", "25ms", "loss", "2%")
             partition("store0")
             majority = mark("minority", [False, True, True], "replicated")
+            if impair:
+                stats = {}
+                for port in ("store1", "store2"):
+                    stats[port] = json.loads(run("tc", "-s", "-j", "qdisc", "show", "dev", port))
+                    run("tc", "qdisc", "del", "dev", port, "root")
+                (evidence / "netem.json").write_text(json.dumps(stats, indent=2))
             partition("store1")
             mark("no-quorum", [False] * 3, "isolated")
             for port in ("store0", "store1"):

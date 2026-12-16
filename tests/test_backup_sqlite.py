@@ -67,6 +67,28 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(self.target.read_bytes(), b"existing")
         self.assertFalse(list(self.target.parent.glob(".arca-db-*")))
 
+    def test_restore_offline_no_overwrite(self):
+        receipt = self.target.with_suffix(".json")
+        expected = backup(self.source, self.target)
+        receipt.write_text(json.dumps(expected))
+        destination = self.target.with_name("restored.db")
+        restore = helper["restore"]
+        sidecar = Path(str(destination) + "-wal")
+        sidecar.touch()
+        with self.assertRaises(FileExistsError):
+            restore(self.target, receipt, destination)
+        sidecar.unlink()
+        self.assertEqual(restore(self.target, receipt, destination), expected)
+        self.assertNotEqual(destination.stat().st_ino, self.target.stat().st_ino)
+        with self.assertRaises(FileExistsError):
+            restore(self.target, receipt, destination)
+        self.assertEqual(verify_snapshot(destination, receipt), expected)
+        destination.unlink()
+        self.target.write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "SHA256"):
+            restore(self.target, receipt, destination)
+        self.assertFalse(destination.exists())
+
     def test_verify_offline_copy(self):
         original = backup(self.source, self.target)
         receipt = self.target.with_suffix(".json")

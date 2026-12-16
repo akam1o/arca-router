@@ -71,14 +71,25 @@ func upgradePreflightLinesWithOptions(ctx context.Context, client showClient, op
 			// from the client host or assume which driver backs the port.
 			if cfg.Protocols != nil && cfg.Protocols.VRRP != nil {
 				ports := map[string]bool{}
+				ports6 := map[string]bool{}
 				for _, group := range cfg.Protocols.VRRP.Groups {
-					if ip, err := netip.ParseAddr(group.VirtualAddress); err == nil && ip.Is4() {
+					ip, err := netip.ParseAddr(group.VirtualAddress)
+					if err != nil {
+						continue
+					}
+					if ip.Unmap().Is4() {
 						ports[group.Interface] = true
+					} else {
+						ports6[group.Interface] = true
 					}
 				}
 				if len(ports) > 0 {
 					lines, warnings = appendUpgradePreflightWarning(lines, warnings,
 						"IPv4 VRRP on "+strings.Join(slices.Sorted(maps.Keys(ports)), ", ")+": if using AF_PACKET, verify tc flower/mirred, effective LCP parent arp_ignore=1 and non-strict macvlan rp_filter on both routers before upgrade")
+				}
+				if len(ports6) > 0 {
+					lines, warnings = appendUpgradePreflightWarning(lines, warnings,
+						"IPv6 VRRP on "+strings.Join(slices.Sorted(maps.Keys(ports6)), ", ")+": if using AF_PACKET, verify IPv6 on LCP parents and reserve tc flower/mirred ingress preferences 43000+VRID and 44000+VRID on both routers")
 				}
 			}
 		}

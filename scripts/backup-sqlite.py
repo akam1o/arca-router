@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import time
@@ -61,6 +62,31 @@ def verify_snapshot(path, manifest):
     return result
 
 
+def restore(source, manifest, destination):
+    """Verify and publish a private offline copy; never replace a live file."""
+    if os.path.lexists(destination):
+        raise FileExistsError(f"destination exists: {destination}")
+    check_sidecars(destination)
+    expected = verify_snapshot(source, manifest)
+    with tempfile.TemporaryDirectory(prefix=".arca-restore-", dir=destination.parent) as tmp:
+        staged = Path(tmp) / "restored.db"
+        staged.touch(mode=0o600, exist_ok=False)
+        with source.open("rb") as src, staged.open("wb") as dst:
+            shutil.copyfileobj(src, dst)
+            dst.flush()
+            os.fsync(dst.fileno())
+        if verify_snapshot(staged, manifest) != expected:
+            raise ValueError("backup changed during restore")
+        check_sidecars(destination)
+        os.link(staged, destination)
+        directory = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    return expected
+
+
 def backup(source, destination):
     if not source.is_file():
         raise ValueError("source must be an existing SQLite file")
@@ -100,12 +126,15 @@ def backup(source, destination):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument(
         "--verify",
         metavar="MANIFEST",
         type=Path,
         help="check an offline snapshot against saved JSON instead of creating a backup",
     )
+    action.add_argument("--restore", metavar="MANIFEST", type=Path,
+                        help="verify and restore a snapshot to a new offline destination")
     parser.add_argument(
         "source", type=Path, help="live database, or offline snapshot with --verify"
     )
@@ -114,7 +143,9 @@ if __name__ == "__main__":
     if bool(args.verify) == bool(args.destination):
         parser.error("specify either a destination or --verify MANIFEST")
     try:
-        if args.verify:
+        if args.restore:
+            print(json.dumps(restore(args.source, args.restore, args.destination)))
+        elif args.verify:
             print(json.dumps(verify_snapshot(args.source, args.verify)))
         else:
             print(json.dumps(backup(args.source, args.destination)))

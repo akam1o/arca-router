@@ -1,8 +1,10 @@
 package vpp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -17,6 +19,27 @@ import (
 	"github.com/akam1o/arca-router/pkg/frr"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
+
+func TestRecoveryNeighborScope(t *testing.T) {
+	cfg := &model.RouterConfig{Interfaces: map[string]*model.InterfaceConfig{
+		"ge-0/0/0": {Units: map[int]*model.Unit{0: {Family: map[string]*model.AddressFamily{
+			"inet":  {Addresses: []string{"192.0.2.1/25"}},
+			"inet6": {Addresses: []string{"2001:db8::1/64"}},
+		}}}},
+	}}
+	for addr, want := range map[string]bool{
+		"192.0.2.2": true, "2001:db8::2": true, "192.0.2.0": false, "192.0.2.127": false,
+		"192.0.2.128": false, "2001:db8::1": false, "fe80::1": false,
+	} {
+		if connectedNeighbor(cfg, netip.MustParseAddr(addr)) != want {
+			t.Errorf("unexpected recovery neighbor eligibility: %s", addr)
+		}
+	}
+	cfg.RoutingInstances = map[string]*model.RoutingInstance{"blue": {Interfaces: []string{"ge-0/0/0.0"}}}
+	if connectedNeighbor(cfg, netip.MustParseAddr("192.0.2.2")) {
+		t.Fatal("probed a VRF neighbor in the default table")
+	}
+}
 
 func TestEVPNResumeChecksLinuxOwnership(t *testing.T) {
 	const links = `[
@@ -184,6 +207,31 @@ func (c *staleProbeClient) GetQoSCapabilities(ctx context.Context) (pkgvpp.QoSCa
 	return c.MockClient.GetQoSCapabilities(ctx)
 }
 
+func TestMonitorAPIReportsStallWithoutReplaying(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &staleProbeClient{restartClient: &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}}
+		var log bytes.Buffer
+		p := NewVPPPlugin(client, nil, slog.New(slog.NewTextHandler(&log, nil)))
+		p.vppPID = client.pid
+		client.stale = true
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			p.monitorAPI(ctx)
+		}()
+		synctest.Wait()
+		time.Sleep(86 * time.Millisecond)
+		cancel()
+		<-done
+		if strings.Count(log.String(), "VPP API response timeout") != 1 ||
+			!strings.Contains(log.String(), "VPP API responsive again") || p.vppPID != 101 || client.qosReads != 0 {
+			t.Fatalf("unexpected same-PID recovery: %s", log.String())
+		}
+	})
+}
+
 func TestSocketReplacementBoundsOnlyStaleProbe(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx := t.Context()
@@ -246,6 +294,42 @@ func TestStaticToDynamicVXLAN(t *testing.T) {
 	}
 	if p.vppPID != client.pid || p.evpnSync[10020] == nil {
 		t.Fatal("dynamic VNI did not start monitoring")
+	}
+}
+
+func TestLCPReplayFailureDoesNotPublishNewPID(t *testing.T) {
+	ctx := t.Context()
+	client := &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}
+	const port = "ge-0/0/0"
+	p := NewVPPPlugin(client, &device.HardwareConfig{Interfaces: []device.PhysicalInterface{
+		{Name: port, PCI: "0000:03:00.0", Driver: "avf"},
+	}}, testLogger())
+	if err := p.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	cfg := model.NewRouterConfig()
+	cfg.Interfaces[port] = &model.InterfaceConfig{}
+	eng := engine.NewEngine([]engine.Plugin{p}, testLogger())
+	if err := eng.ApplyInitial(ctx, cfg, 17); err != nil {
+		t.Fatal(err)
+	}
+	old := p.lcpManager
+	client.Reset()
+	client.pid++
+	if err := client.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client.CreateLCPInterfaceError = errors.New("pair creation unavailable")
+	if err := p.ensureProcess(ctx, eng); err == nil || p.vppPID != 101 || p.lcpManager != old {
+		t.Fatalf("published failed LCP replay: %v", err)
+	}
+	client.CreateLCPInterfaceError = nil
+	if err := p.ensureProcess(ctx, eng); err != nil {
+		t.Fatal(err)
+	}
+	if pairs := p.lcpManager.List(); len(pairs) != 1 || pairs[0].LinuxIfName != "ge0-0-0" || p.vppPID != 102 {
+		t.Fatalf("incomplete retry: PID=%d pairs=%v", p.vppPID, pairs)
 	}
 }
 

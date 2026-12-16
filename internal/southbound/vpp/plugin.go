@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -55,7 +56,9 @@ type VPPPlugin struct {
 	vppPID             uint32
 	recoveryPID        uint32
 	recoveryStarted    time.Time
+	recoveryNeighbors  []netip.Addr
 	replayAccess       map[int]*evpnAccess
+	replayPairs        map[uint32]string
 	resumeEVPN         bool
 
 	// appliedAddrs tracks addresses applied per interface for rollback
@@ -133,8 +136,27 @@ func (p *VPPPlugin) Init(ctx context.Context) error {
 
 func (p *VPPPlugin) discoverInterfaces(ctx context.Context) error {
 	// Sync LCP state from VPP
-	if err := p.lcpManager.Sync(ctx); err != nil {
-		p.log.Warn("LCP state sync failed, continuing", slog.Any("error", err))
+	syncErr := p.lcpManager.Sync(ctx)
+	if syncErr != nil {
+		p.log.Warn("LCP state sync failed, continuing", slog.Any("error", syncErr))
+	}
+	if p.replayAccess != nil {
+		// A fresh replay already has the complete pair inventory. A cache
+		// miss through Get would dump the entire table again for each port.
+		p.replayPairs = make(map[uint32]string)
+		pairs := p.lcpManager.List()
+		if syncErr != nil {
+			// Sync also reports persistence warnings. Require a live
+			// inventory before deciding which pairs belong to this attempt.
+			var err error
+			pairs, err = p.client.ListLCPInterfaces(ctx)
+			if err != nil {
+				return fmt.Errorf("verify LCP inventory before replay: %w", err)
+			}
+		}
+		for _, pair := range pairs {
+			p.replayPairs[pair.VPPSwIfIndex] = pair.LinuxIfName
+		}
 	}
 	p.updateQoSCapabilities(ctx)
 
@@ -152,7 +174,9 @@ func (p *VPPPlugin) discoverInterfaces(ctx context.Context) error {
 		}
 	}
 
-	p.updateLCPReconciliation(ctx)
+	if p.replayPairs == nil {
+		p.updateLCPReconciliation(ctx)
+	}
 	return err
 }
 
@@ -521,6 +545,16 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		p.checkpointCounters(ctx)
 	}
 	p.updateLCPReconciliationLocked(ctx)
+	if p.replayAccess != nil {
+		// Do not publish partial state or undo operations on reused indexes
+		// if another restart occurred during this replay.
+		if err := p.checkProcess(ctx); err != nil {
+			return fmt.Errorf("verify VPP replay: %w", err)
+		}
+		if p.lcpReconciliation.LastError != "" || len(p.lcpReconciliation.Inconsistencies) != 0 {
+			return p.rollbackApplyError(ctx, errors.New("LCP state did not converge during VPP replay"), rollbackOps)
+		}
+	}
 	return nil
 }
 
@@ -860,7 +894,7 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 	}
 	if swIfIndex, ok := p.ifaceIndex[name]; ok {
 		// The interface survived a daemon restart; Init matched it by PCI tag.
-		return p.adoptExistingInterface(ctx, name, swIfIndex)
+		return p.adoptExistingInterface(ctx, name, swIfIndex, rollback)
 	}
 
 	// Determine interface type
@@ -903,10 +937,15 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 	}
 
 	p.ifaceIndex[name] = vppIface.SwIfIndex
+	linuxName, nameErr := pkgvpp.ConvertJunosToLinuxName(name)
 	*rollback = append(*rollback, func(ctx context.Context) error {
 		var rollbackErr error
-		if err := p.client.DeleteLCPInterface(ctx, vppIface.SwIfIndex); err != nil {
-			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("delete LCP interface %s: %w", name, err))
+		if p.replayAccess != nil {
+			if nameErr == nil {
+				rollbackErr = p.undoReplayPair(ctx, vppIface.SwIfIndex, linuxName)
+			}
+		} else if err := p.client.DeleteLCPInterface(ctx, vppIface.SwIfIndex); err != nil {
+			rollbackErr = fmt.Errorf("delete LCP interface %s: %w", name, err)
 		}
 		if err := p.client.SetInterfaceDown(ctx, vppIface.SwIfIndex); err != nil {
 			rollbackErr = errors.Join(rollbackErr, fmt.Errorf("set interface %s down: %w", name, err))
@@ -921,11 +960,13 @@ func (p *VPPPlugin) createInterface(ctx context.Context, name string, ifaceCfg *
 	}
 
 	// Create LCP pair
-	linuxName, err := pkgvpp.ConvertJunosToLinuxName(name)
-	if err != nil {
-		p.log.Warn("LCP name conversion failed", slog.String("interface", name), slog.Any("error", err))
+	if nameErr != nil {
+		p.log.Warn("LCP name conversion failed", slog.String("interface", name), slog.Any("error", nameErr))
 	} else {
 		if err := p.lcpManager.Create(ctx, vppIface.SwIfIndex, linuxName, name); err != nil {
+			if p.replayAccess != nil && !p.hasReplayPair(vppIface.SwIfIndex, linuxName) {
+				return fmt.Errorf("restore LCP pair %s: %w", name, err)
+			}
 			p.log.Warn("LCP creation failed", slog.String("interface", name), slog.Any("error", err))
 		}
 	}
@@ -951,19 +992,73 @@ func (p *VPPPlugin) warnIfVPPVRRPPluginLoaded(ctx context.Context) {
 	p.log.Warn("VPP vrrp_plugin.so is loaded and drops VRRP adverts before they reach FRR; disable it in /etc/vpp/startup.conf (plugins { plugin vrrp_plugin.so { disable } })")
 }
 
-func (p *VPPPlugin) adoptExistingInterface(ctx context.Context, name string, swIfIndex uint32) error {
+// A failed add can leave no pair at all, or fail after creating the TAP.
+// Check live ownership before undoing changes on a replacement VPP.
+func (p *VPPPlugin) undoReplayPair(ctx context.Context, index uint32, name string) error {
+	if _, existed := p.replayPairs[index]; existed {
+		return nil
+	}
+	pairs, err := p.client.ListLCPInterfaces(ctx)
+	if err != nil {
+		return fmt.Errorf("verify rollback pair %s: %w", name, err)
+	}
+	for _, pair := range pairs {
+		if pair.VPPSwIfIndex != index {
+			continue
+		}
+		if pair.LinuxIfName != name {
+			return fmt.Errorf("refusing to remove foreign LCP pair %s", pair.LinuxIfName)
+		}
+		if err := p.checkProcess(ctx); err != nil {
+			return err
+		}
+		return p.lcpManager.Delete(ctx, index)
+	}
+	return nil
+}
+
+func (p *VPPPlugin) hasReplayPair(index uint32, name string) bool {
+	// Create can report a persistence warning after the pair was created.
+	for _, pair := range p.lcpManager.List() {
+		if pair.VPPSwIfIndex == index && pair.LinuxIfName == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *VPPPlugin) adoptExistingInterface(ctx context.Context, name string, swIfIndex uint32, rollback *[]func(context.Context) error) error {
+	linuxName, err := pkgvpp.ConvertJunosToLinuxName(name)
+	if existing, found := p.replayPairs[swIfIndex]; found && existing != linuxName {
+		return fmt.Errorf("refusing to replace foreign LCP pair %s on %s", existing, name)
+	}
 	if err := p.client.SetInterfaceUp(ctx, swIfIndex); err != nil {
 		return fmt.Errorf("set up: %w", err)
 	}
-	if _, err := p.lcpManager.Get(ctx, swIfIndex); err == nil {
+	if _, found := p.replayPairs[swIfIndex]; found {
 		return nil
 	}
-	linuxName, err := pkgvpp.ConvertJunosToLinuxName(name)
+	if p.replayPairs == nil {
+		if pair, lookupErr := p.lcpManager.Get(ctx, swIfIndex); lookupErr == nil {
+			if p.replayAccess != nil && pair.LinuxIfName != linuxName {
+				return fmt.Errorf("unexpected LCP pair %s on %s", pair.LinuxIfName, name)
+			}
+			return nil
+		}
+	}
 	if err != nil {
 		p.log.Warn("LCP name conversion failed", slog.String("interface", name), slog.Any("error", err))
 		return nil
 	}
+	if p.replayAccess != nil {
+		*rollback = append(*rollback, func(ctx context.Context) error {
+			return p.undoReplayPair(ctx, swIfIndex, linuxName)
+		})
+	}
 	if err := p.lcpManager.Create(ctx, swIfIndex, linuxName, name); err != nil {
+		if p.replayAccess != nil && !p.hasReplayPair(swIfIndex, linuxName) {
+			return fmt.Errorf("restore LCP pair %s: %w", name, err)
+		}
 		p.log.Warn("LCP creation failed", slog.String("interface", name), slog.Any("error", err))
 	}
 	return nil
@@ -1873,6 +1968,11 @@ func (p *VPPPlugin) rollbackApplyError(ctx context.Context, operationErr error, 
 	// a live context to reattach the member and remove staged VLANs.
 	undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
+	if p.replayAccess != nil {
+		if err := p.checkProcess(undoCtx); err != nil {
+			return errors.Join(operationErr, fmt.Errorf("skip replay rollback on unverified VPP: %w", err))
+		}
+	}
 	rollbackErr := p.executeRollback(undoCtx, rollbackOps)
 	if rollbackErr == nil {
 		p.applyFailureRolledBack = true

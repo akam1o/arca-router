@@ -1,6 +1,19 @@
 # Changelog
 
-## v1.2.1 - VPP recovery after socket replacement (current)
+## v1.3.0 - HA and recovery (current)
+
+- Track link, BFD and route failures per router with `--vrrp-track`. Delay re-entry after recovery and preserve administrative shutdown. Improve IPv6 VRRP forwarding and neighbor discovery on AF_PACKET. BGP advertisement timers are unchanged.
+- Detect VPP exits and API stalls, use staged reconnect delays, verify the replacement PID and roll back partial LCP replay. `--recovery-neighbors` probes selected directly connected neighbors.
+- Accept v1.2.x in upgrade preflight. Restore verified SQLite snapshots to new offline paths with `backup-sqlite.py --restore`. SQLite schema 2 and VPP 26.10 remain supported.
+- [Candidate results and limits](docs/operations/readiness.md): the 500 ms HA target was not consistently met for BFD-triggered failover.
+
+### v1.3.0 日本語
+
+- `--vrrp-track` で装置ごとにリンク・BFD・経路を監視し、復帰待機と管理者による停止を尊重します。AF_PACKET の IPv6 VRRP 転送・近隣探索を改善しました。BGP 広告間隔は変更していません。
+- VPP の終了・API 無応答を検出し、段階的に再接続します。新 PID を照合し、LCP 復元の途中失敗時は切り戻します。`--recovery-neighbors` で直接接続先の再学習を促せます。
+- 更新前検査に v1.2.x を追加し、`backup-sqlite.py --restore` で検証済みバックアップをオフラインの新規パスに復元できます。SQLite スキーマ 2、VPP 26.10 を維持します。BFD 連携時の 500 ms 目標は一部未達です。[候補版の検証結果と制約](docs/operations/readiness.ja.md)
+
+## v1.2.1 - VPP recovery after socket replacement
 
 - Limit the old connection probe to 50 ms on API socket replacement. Recheck the PID after reconnecting and log time from first observing the new PID through successful configuration replay, including retries.
 - The [roadmap](ROADMAP.md) and [日本語版](ROADMAP.ja.md) target 500 ms each for HA failover and configuration recovery after API availability, and a one-second maximum reply gap for single-instance VPP restarts. These are targets, not measured improvements.

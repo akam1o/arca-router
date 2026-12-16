@@ -7,6 +7,29 @@ import (
 	"testing"
 )
 
+func TestVRRPNeighborSolicitations(t *testing.T) {
+	a := vrrpAccess{tap: "ge0-0-0", vrid: 10, vip: netip.MustParseAddr("2001:db8::12ab:cdef")}
+	rules := a.rules()
+	if len(rules) != 2 || rules[0].keys["dst_ip"] != "ff02::1:ffab:cdef" || rules[1].keys["dst_ip"] != a.vip.String() {
+		t.Fatalf("invalid NDP selectors: %+v", rules)
+	}
+	const dump = `[{"protocol":"ipv6","kind":"flower","chain":0,"options":{
+	"handle":2815098890,"keys":{"eth_type":"ipv6","ip_proto":"icmpv6","dst_ip":"ff02::1:ffab:cdef","icmp_type":"135"},
+	"skip_hw":true,"actions":[{"kind":"mirred","mirred_action":"mirror","direction":"ingress",
+	"to_dev":"ge0-0-0","control_action":{"type":"pipe"}}]}}]`
+	var rows []arpFilter
+	if err := json.Unmarshal([]byte(dump), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if !a.owns(rows, rules[0]) || a.owns(rows, rules[1]) {
+		t.Fatal("wrong multicast mirror ownership")
+	}
+	rows[0].Options.Keys["icmp_type"] = "136"
+	if a.owns(rows, rules[0]) {
+		t.Fatal("claimed unrelated neighbor advertisement filter")
+	}
+}
+
 func TestVRRPMirrorOwnership(t *testing.T) {
 	// iproute2 6.1 omits pref when show is scoped to that preference.
 	const dump = `[{"protocol":"arp","kind":"flower","chain":0},
@@ -36,7 +59,7 @@ func TestVRRPMirrorOwnership(t *testing.T) {
 			if err := json.Unmarshal([]byte(strings.ReplaceAll(dump, tc.before, tc.after)), &rows); err != nil {
 				t.Fatal(err)
 			}
-			if a.owns(rows) != (tc.name == "owned") {
+			if a.owns(rows, a.rules()[0]) != (tc.name == "owned") {
 				t.Fatalf("unexpected ownership for %s", tc.name)
 			}
 		})

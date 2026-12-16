@@ -60,25 +60,27 @@ const (
 var grpcSocketUmaskMu sync.Mutex
 
 type daemonFlags struct {
-	configPath       string
-	hardwarePath     string
-	datastorePath    string
-	datastoreMode    string
-	etcdEndpoints    string
-	etcdPrefix       string
-	etcdTimeout      time.Duration
-	etcdUsername     string
-	etcdPassword     string
-	etcdPasswordFile string
-	etcdCertFile     string
-	etcdKeyFile      string
-	etcdCAFile       string
-	logLevel         string
-	version          bool
-	mockVPP          bool
-	vppAPISocket     string
-	vppStatsSocket   string
-	routeWatch       []netip.Addr
+	configPath        string
+	hardwarePath      string
+	datastorePath     string
+	datastoreMode     string
+	etcdEndpoints     string
+	etcdPrefix        string
+	etcdTimeout       time.Duration
+	etcdUsername      string
+	etcdPassword      string
+	etcdPasswordFile  string
+	etcdCertFile      string
+	etcdKeyFile       string
+	etcdCAFile        string
+	logLevel          string
+	version           bool
+	mockVPP           bool
+	vppAPISocket      string
+	vppStatsSocket    string
+	routeWatch        []netip.Addr
+	vrrpTrack         *sbfrr.VRRPTrack
+	recoveryNeighbors []netip.Addr
 
 	// NETCONF settings.
 	netconfListen   string
@@ -215,11 +217,29 @@ func parseFlags() *daemonFlags {
 	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", "file",
 		"Deprecated: FRR is always configured through frr.conf; only \"file\" is accepted")
 
+	flag.Func("vrrp-track", "Local VRRP health policy: group=10,interface=lan0,bfd=192.0.2.1,link=wan0,route=0.0.0.0/0,hold=5s", func(raw string) error {
+		if f.vrrpTrack != nil {
+			return fmt.Errorf("only one --vrrp-track policy is supported")
+		}
+		track, err := sbfrr.ParseVRRPTrack(raw)
+		if err == nil {
+			f.vrrpTrack = track
+		}
+		return err
+	})
 	flag.Parse()
 	return f
 }
 
 func registerVPPFlags(flags *flag.FlagSet, f *daemonFlags) {
+	flags.Func("recovery-neighbors", "Probe up to eight directly connected IPs once after VPP replay to warm ARP/NDP", func(raw string) error {
+		targets, err := parseRouteWatch(raw)
+		if err != nil {
+			return fmt.Errorf("recovery-neighbors requires 1–8 distinct unicast IP addresses")
+		}
+		f.recoveryNeighbors = targets
+		return nil
+	})
 	flags.Func("route-watch", "Compare default-table prefixes for up to eight comma-separated destination IPs", func(raw string) error {
 		targets, err := parseRouteWatch(raw)
 		if err == nil {
@@ -453,7 +473,9 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 
 	clusterPlugin := newClusterSyncPlugin(datastoreConfig)
 	vppPlugin := sbvpp.NewVPPPlugin(vppClient, hwConfig, slog.Default())
+	vppPlugin.SetRecoveryNeighbors(f.recoveryNeighbors)
 	frrPlugin := sbfrr.NewFRRPlugin(slog.Default())
+	frrPlugin.SetVRRPTrack(f.vrrpTrack)
 
 	plugins := []engine.Plugin{clusterPlugin, vppPlugin, frrPlugin}
 	runtime.vppPlugin = vppPlugin

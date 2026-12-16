@@ -88,6 +88,10 @@ the snapshot, verify the offline copy against that manifest before use:
 sudo python3 scripts/backup-sqlite.py --verify "$dest/manifest.json" "$dest/config.db"
 ```
 
+With the v1.3 helper, stage an independent offline copy using
+`sudo python3 scripts/backup-sqlite.py --restore "$dest/manifest.json" "$dest/config.db" "$dest/restored.db"`.
+The helper verifies both copies and refuses an existing destination or SQLite sidecars. Set the service owner before activating the restored file with the daemon stopped.
+
 Use `--verify` on a standalone copy only, never on the live database.
 It rejects symlinks, group or other permissions, and SQLite sidecars.
 It checks the digest before opening SQLite read-only, then repeats the

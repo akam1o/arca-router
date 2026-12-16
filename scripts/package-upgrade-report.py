@@ -53,12 +53,12 @@ def report(
     if (
         len(versions) != 3
         or versions[0] != versions[2]
-        or versions[0][0] not in (("0.20.0",) if rpm else ("0.20.0", "1.0.0", "1.0.1", "1.1.0"))
+        or versions[0][0] not in (("0.20.0",) if rpm else ("0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1"))
         or versions[0][0] == versions[1][0]
         or not versions[1][0].startswith("1.")
     ):
         raise ValueError(
-            "expected v0.20.0 or Debian v1.0.0/v1.0.1/v1.1.0, a distinct v1 build, then original build"
+            "expected v0.20.0 or a supported Debian v1.0–1.2 release, a distinct v1 build, then original build"
         )
     for version, _ in versions[:2]:
         prefix = ("arca-router-" if rpm else "arca-router_") + version + "-1"
