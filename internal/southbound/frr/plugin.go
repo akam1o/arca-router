@@ -27,6 +27,7 @@ type FRRPlugin struct {
 	statusCancel    context.CancelFunc
 	vrrpStatus      VRRPOperationalStatus
 	bfdStatus       BFDOperationalStatus
+	track           *VRRPTrack
 
 	currentConfig     string
 	rollbackConfig    string
@@ -58,6 +59,9 @@ func (p *FRRPlugin) Init(ctx context.Context) error {
 	p.mu.Unlock()
 	go p.runVRRPStatusLoop(statusCtx)
 	go p.runBFDStatusLoop(statusCtx)
+	if p.track != nil {
+		go p.runVRRPTrack(statusCtx)
+	}
 	go p.runOriginRevalidation(statusCtx)
 	return nil
 }
@@ -119,7 +123,9 @@ func (p *FRRPlugin) HealthCheck(ctx context.Context) error {
 		if !vrrpStatus.LastRun.Before(p.vrrpStatus.LastRun) {
 			p.vrrpStatus = vrrpStatus
 		}
-		p.bfdStatus = bfdStatus
+		if !bfdStatus.LastRun.Before(p.bfdStatus.LastRun) {
+			p.bfdStatus = bfdStatus
+		}
 	}
 	p.mu.Unlock()
 

@@ -25,6 +25,7 @@ type VRRPRouterStatus struct {
 	State     string
 	IPv4State string
 	IPv6State string
+	Shutdown  *bool
 }
 
 // VtyshVRRPStatusReader reads VRRP state through vtysh.
@@ -117,6 +118,9 @@ func parseVRRPObject(object map[string]any) VRRPRouterStatus {
 			"statusv6", "v6status", "ipv6status", "statusipv6",
 			"statev6", "v6state", "ipv6state", "stateipv6",
 		),
+	}
+	if shutdown, ok := object["shutdown"].(bool); ok {
+		group.Shutdown = &shutdown
 	}
 	if group.IPv4State == "" {
 		group.IPv4State = nestedState(object, "v4", "ipv4")

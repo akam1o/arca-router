@@ -79,6 +79,7 @@ type daemonFlags struct {
 	vppAPISocket     string
 	vppStatsSocket   string
 	routeWatch       []netip.Addr
+	vrrpTrack        *sbfrr.VRRPTrack
 
 	// NETCONF settings.
 	netconfListen   string
@@ -215,6 +216,16 @@ func parseFlags() *daemonFlags {
 	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", "file",
 		"Deprecated: FRR is always configured through frr.conf; only \"file\" is accepted")
 
+	flag.Func("vrrp-track", "Local VRRP health policy: group=10,interface=lan0,bfd=192.0.2.1,link=wan0,route=0.0.0.0/0,hold=5s", func(raw string) error {
+		if f.vrrpTrack != nil {
+			return fmt.Errorf("only one --vrrp-track policy is supported")
+		}
+		track, err := sbfrr.ParseVRRPTrack(raw)
+		if err == nil {
+			f.vrrpTrack = track
+		}
+		return err
+	})
 	flag.Parse()
 	return f
 }
@@ -454,6 +465,7 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 	clusterPlugin := newClusterSyncPlugin(datastoreConfig)
 	vppPlugin := sbvpp.NewVPPPlugin(vppClient, hwConfig, slog.Default())
 	frrPlugin := sbfrr.NewFRRPlugin(slog.Default())
+	frrPlugin.SetVRRPTrack(f.vrrpTrack)
 
 	plugins := []engine.Plugin{clusterPlugin, vppPlugin, frrPlugin}
 	runtime.vppPlugin = vppPlugin

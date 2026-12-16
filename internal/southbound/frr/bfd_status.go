@@ -70,6 +70,10 @@ func (p *FRRPlugin) refreshBFDStatus(ctx context.Context) {
 	p.mu.Unlock()
 	status := p.checkBFDOperationalStatus(ctx, cfg)
 	p.mu.Lock()
+	if cfg != p.currentFRRConfig || status.LastRun.Before(p.bfdStatus.LastRun) {
+		p.mu.Unlock()
+		return
+	}
 	p.bfdStatus = status
 	p.mu.Unlock()
 	p.logBFDStatus(status)
