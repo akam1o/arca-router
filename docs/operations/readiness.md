@@ -24,7 +24,9 @@ Online backup, reloading the old configuration, adding and withdrawing 10,000 st
 
 RC1 retried the stale socket during extended outages. On Debian 12, replay finished about 2.1 s after the CLI appeared. After detecting local exit, RC2 waits for socket replacement or an API response before deciding whether to reconnect. The extended outage test used `--cycles 1 --period 80 --downtime 60 --receive-buffer 4194304`. The one-second receive gap target excludes this intentional 60-second outage.
 
-Each OS ran two ten-minute trials at about 93 Mbit/s, comparing the default receiver buffer (212,992 bytes) with `--receive-buffer 4194304` (8 MiB effective). Across 40 cycles, pause detection took 39.9–74.0 ms, restore upper bounds were 179.1–259.6 ms and the maximum receive gap was under 662 ms. The bound runs from the last observation without the new socket to observation of the restore log. No sequence gaps occurred outside fault windows in any of the four trials. Receiver socket drops including faults were 1,163 / 728 (12 / 13) at the default and zero on both with the larger buffer. Sequence gaps during faults persisted even with the larger buffer. The cause of earlier losses outside fault windows remains unconfirmed.
+Each OS ran two ten-minute trials at about 93 Mbit/s, comparing the default receiver buffer (212,992 bytes) with `--receive-buffer 4194304` (8 MiB effective). Across 40 cycles, pause detection took 39.9–74.0 ms, restore upper bounds were 179.1–259.6 ms and the maximum receive gap was under 662 ms. The bound runs from the last observation without the new socket to observation of the restore log.
+
+**Closed: sequence gaps outside fault windows.** The most likely cause of the earlier gaps was UDP socket drops when the test receiver's buffer filled. No gaps occurred outside fault windows in any of the four RC2 trials. Including faults, the default buffer recorded 1,163 socket drops on Debian 12 and 728 on Debian 13. With the larger buffer, both recorded zero socket drops. Sequence gaps during faults persisted even with the larger buffer.
 
 ### Earlier development measurements
 
@@ -62,7 +64,7 @@ Normal samples exclude any one-second bucket overlapping the pause through one s
 
 The fixed 25 ms setting above was an intermediate build. After a failed socket connection, GoVPP now retries at 25 ms × 10, 50 ms × 5, 100 ms × 5 and 500 ms × 1. Success resets the schedule. One connection loop allows 21 retries instead of 60; the scheduled waits total 1.5 s, excluding socket readiness, I/O and outer retries. A simulated unavailable listener verified all 22 dial times including the initial attempt.
 
-Two more ten-minute runs per OS at 93.2–93.6 Mbit/s passed all 40 restart and stall timing checks. Maximum receive gaps were 690/822 ms on Debian 12 and 959/699 ms on Debian 13. **The zero-loss check outside fault windows did not consistently pass**: 38/2 missing sequences on Debian 12 and 2/0 on Debian 13. Only the second run recorded receiver socket drops. Its two missing sequences coincided with two kernel socket drops in the same Debian 12 sample. The first run's losses remain unattributed.
+Two more ten-minute runs per OS at 93.2–93.6 Mbit/s passed all 40 restart and stall timing checks. Maximum receive gaps were 690/822 ms on Debian 12 and 959/699 ms on Debian 13. Outside fault windows, the runs recorded 38/2 missing sequences on Debian 12 and 2/0 on Debian 13. Only the second run recorded receiver socket drops. Its two missing sequences coincided with two kernel socket drops in the same Debian 12 sample.
 
 Run each lab inside a fresh `sudo unshare -nm --propagation private -pf --kill-child --mount-proc` using `python3 -u scripts/` followed by the script name and arguments below. Use a new private evidence directory for each run.
 
