@@ -20,7 +20,23 @@ Follow-up trials used locally built binaries in the same VM labs:
 
 - `d4d9368`: SIGKILL request to routerd detection log took 2.57–27.19 ms in six runs, including log sampling. Kernel exit took 187–265 ms. Linux task exit flags provide an early hint; pidfd, socket and API checks remain available. These results do not cover a hung process. API restoration upper bounds were 245.11–437.80 ms.
 - `--rollback`: reserving the second LCP name forced a partial replay. Both OSes removed the first TAP, preserved the unrelated device and retried after the conflict cleared. Socket-to-restore upper bounds including the conflict were 459.12 ms (12) and 357.20 ms (13).
-- `486c293`: before and after master failure on both OSes, the receiver got 49/50 IPv6 UDP probes per window via VPP with hop limit 63. Fresh multicast NDP, unicast reachability probes and withdrawal passed. The windows exclude the transition, so IPv6 failover time remains unmeasured. IPv4 regression: 394 ms (12), 348 ms (13).
+- `486c293`: before and after master failure on both OSes, the receiver got 49/50 IPv6 UDP probes per window via VPP with hop limit 63. Fresh multicast NDP, unicast reachability probes and withdrawal passed. These windows excluded the transition. IPv4 regression: 394 ms (12), 348 ms (13).
+
+### Continuous IPv6 probes and repeated VPP failures
+
+The `c0fb713` development work added 10 ms UDP probes throughout IPv6 takeover. With 100 ms VRRP advertisements, the time from killing the master to first delivery through the standby was 356, 340 and 368 ms on Debian 12 and 352, 368 and 292 ms on Debian 13 (rounded). All six passed the unrounded 500 ms check. Each transition lost 28–35 probes. This trial preceded the GoVPP retry change.
+
+On each VM we ran two ten-minute trials with 1,200-byte IPv4 UDP payloads. Each minute we committed a description, paused VPP with SIGSTOP, resumed the same PID, then killed and replaced VPP and checked the LCP pairs and committed version. Before tuning, 9/20 restart windows exceeded one second. A diagnostic run showed a 502 ms connection step. We reduced GoVPP's retry interval from 500 to 25 ms within the same 1.5 s budget and let the socket watcher handle the first second after exit.
+
+| After tuning | Debian 12 | Debian 13 |
+|---|---:|---:|
+| Received payload rate | 93.13 Mbit/s | 93.45 Mbit/s |
+| Pause to API timeout log, 10 trials | 37.91–69.75 ms | 39.84–75.63 ms |
+| Longest receive gap, before → after | 1,413.68 → 887.91 ms | 1,159.58 → 757.45 ms |
+| Received / missing, including faults | 5,825,698 / 65,402 | 5,843,877 / 61,971 |
+| Missing outside fault windows | 0 | 0 |
+
+Normal samples exclude any one-second bucket overlapping the pause through one second after the restoration log. The monitor checks every 40 ms with a 35 ms deadline and skips probes while the plugin write lock is busy. A timeout alone does not authorize replay. SIGSTOP simulates API unresponsiveness, not a forwarding-only hang. These VM trials do not measure physical link capacity or day-long stability.
 
 Run each lab inside a fresh `sudo unshare -nm --propagation private -pf --kill-child --mount-proc` using `python3 -u scripts/` followed by the script name and arguments below. Use a new private evidence directory for each run.
 
@@ -30,8 +46,11 @@ ha-lab.py ROOT --etcd ETCD --quorum --impair --evidence-dir DIR
 ha-lab.py ROOT --etcd ETCD --ipv6 --interval-ms 100 --evidence-dir DIR
 neighbor-lab.py ROOT --evidence-dir DIR
 neighbor-lab.py ROOT --rollback --evidence-dir DIR
+recovery-load-lab.py ROOT --cycles 10 --period 60 --evidence-dir DIR
 frr-ha-lab.py --evidence-dir DIR
 ```
+
+Offline checks: `python3 scripts/ha-report.py DIR --ipv6 --package-dir ROOT --require-500ms` and `python3 scripts/recovery-load-lab.py --replay --evidence-dir DIR --require-targets`. The latter checks pause detection ≤100 ms, maximum UDP gap ≤1 s and zero missing sequence numbers outside fault windows.
 
 Replay the first run with `python3 scripts/ha-report.py DIR --package-dir ROOT --track-test 50 --require-500ms`. The BFD interval is independent of the VRRP interval. For a primary crash omit `--track-test 50` from both commands.
 

@@ -20,7 +20,23 @@ Debian 12・13 amd64 VM の隔離名前空間で VPP 26.10 と展開した開発
 
 - `d4d9368`：SIGKILL 指示から routerd の検出ログ確認まで 6 回で 2.57～27.19 ms（ログ観測遅延を含む）。カーネルでの終了完了は 187～265 ms。Linux の終了処理フラグで早期に検出し、pidfd・ソケット・API の確認も維持します。ハングは対象外です。API 利用可能後の設定復元上限は 245.11～437.80 ms でした。
 - `--rollback`：2 本目の LCP 名を占有して再適用を途中で失敗させました。両 OS とも 1 本目の TAP を撤去し、別の装置を残して競合解消後に自動復旧。競合時間込みのソケット出現から復元までの上限は 12 で 459.12 ms、13 で 357.20 ms でした。
-- `486c293`：両 OS で主系停止前後に VPP 経由で IPv6 UDP を各 49/50 件受信し、ホップリミット 63 を確認。マルチキャストでの NDP 再解決、ユニキャスト到達確認、設定撤去も合格。切替中は送信していないため IPv6 切替時間は未測定です。IPv4 回帰試験は 12 で 394 ms、13 で 348 ms でした。
+- `486c293`：両 OS で主系停止前後に VPP 経由で IPv6 UDP を各 49/50 件受信し、ホップリミット 63 を確認。マルチキャストでの NDP 再解決、ユニキャスト到達確認、設定撤去も合格。この試験は切替中の送信を除外しました。IPv4 回帰試験は 12 で 394 ms、13 で 348 ms でした。
+
+### IPv6 連続送信と負荷中の VPP 反復障害
+
+`c0fb713` の開発中に IPv6 切替中も 10 ms 周期で UDP を送信しました。VRRP 広告間隔 100 ms で、主系停止指示から待機系経由の初回受信までは Debian 12 で 356、340、368 ms、13 で 352、368、292 ms（丸め値）。丸め前の判定で全 6 回が 500 ms 以内でした。切替中に各 28～35 件欠損しました。この試験は GoVPP 再試行間隔の変更前です。
+
+各 VM で IPv4 UDP（ペイロード 1,200 バイト）を流す 10 分間の試験を 2 回実施しました。毎分、説明文のコミット、SIGSTOP による VPP 一時停止、同じ PID での再開、強制終了と再起動、LCP ペアと設定バージョンの確認を行いました。改善前は再起動 20 回中 9 回が 1 秒超過。追加計測で接続処理に 502 ms かかった例がありました。GoVPP の再試行枠は 1.5 秒のまま間隔を 500 ms から 25 ms に短縮し、終了直後の 1 秒はソケット交換監視を優先しました。
+
+| 改善後 | Debian 12 | Debian 13 |
+|---|---:|---:|
+| 受信ペイロード速度 | 93.13 Mbit/s | 93.45 Mbit/s |
+| 一時停止から API 応答タイムアウトのログ確認まで（各 10 回） | 37.91～69.75 ms | 39.84～75.63 ms |
+| 最大受信間隔（改善前 → 改善後） | 1,413.68 → 887.91 ms | 1,159.58 → 757.45 ms |
+| 障害中を含む受信数 / 欠損数 | 5,825,698 / 65,402 | 5,843,877 / 61,971 |
+| 障害時間帯を除く欠損数 | 0 | 0 |
+
+通常時の集計からは、一時停止指示から復元ログ確認の 1 秒後までに重なる約 1 秒単位のサンプルを除外しました。API 監視は 40 ms 周期、応答期限 35 ms で、プラグインの書き込みロック取得中は監視をスキップします。タイムアウトだけで設定を再適用しません。SIGSTOP は API 無応答を模擬するもので、転送処理だけが停止する障害は対象外です。物理回線の上限や終日安定性はこの試験では評価していません。
 
 各行の前に `sudo unshare -nm --propagation private -pf --kill-child --mount-proc python3 -u scripts/` を付け、試験ごとに新しい非公開の証跡ディレクトリを指定します。
 
@@ -30,8 +46,11 @@ ha-lab.py ROOT --etcd ETCD --quorum --impair --evidence-dir DIR
 ha-lab.py ROOT --etcd ETCD --ipv6 --interval-ms 100 --evidence-dir DIR
 neighbor-lab.py ROOT --evidence-dir DIR
 neighbor-lab.py ROOT --rollback --evidence-dir DIR
+recovery-load-lab.py ROOT --cycles 10 --period 60 --evidence-dir DIR
 frr-ha-lab.py --evidence-dir DIR
 ```
+
+再判定は `python3 scripts/ha-report.py DIR --ipv6 --package-dir ROOT --require-500ms` と `python3 scripts/recovery-load-lab.py --replay --evidence-dir DIR --require-targets` で行います。後者は一時停止検出 100 ms 以内、UDP 最大受信間隔 1 秒以内、障害時間帯を除く連番欠損ゼロを判定します。
 
 先頭の試験は `python3 scripts/ha-report.py DIR --package-dir ROOT --track-test 50 --require-500ms` で再判定します。BFD 間隔と VRRP 間隔は独立です。主系停止試験は実行・再判定とも `--track-test 50` を省きます。
 
