@@ -44,6 +44,10 @@ def check_packets(directory, events, *, require_one_second=False, require_500ms=
             previous = now, seq
     if first is None or first - start > 5:
         raise ValueError("no takeover within five seconds")
+    if "first" in events and first != events["first"]:
+        raise ValueError("first standby packet differs from recorded time")
+    if "end" in events and (not previous or previous[0] != events["end"]):
+        raise ValueError("last standby packet differs from recorded time")
     if require_one_second and first - start > 1:
         raise ValueError(f"VRRP takeover exceeded one second: {first - start:.6f} s")
     if require_500ms and first - start > 0.5:
@@ -94,14 +98,14 @@ def check_metrics(record, phase, node):
         raise ValueError(f"node {node} {phase}: missing {sorted(missing)}")
 
 
-def check_package(directory, old, new, package_dir, *, quorum=False, interval=None, track=None):
+def check_package(directory, old, new, package_dir, *, quorum=False, interval=None, track=None, ipv6=False):
     expected = {}
     for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
         with (package_dir / relative).open("rb") as binary:
             expected[relative] = hashlib.file_digest(binary, "sha256").hexdigest()
     root = None
     nodes = [(old, ""), (new, "")]
-    if not quorum and not track:
+    if not quorum and not track and not ipv6:
         nodes.append((old, "-rejoin"))
     for node, suffix in nodes:
         name = f"node{node}{suffix}"
@@ -110,6 +114,8 @@ def check_package(directory, old, new, package_dir, *, quorum=False, interval=No
         flags = ["--node", str(node)]
         if quorum:
             flags.append("--quorum")
+        if ipv6:
+            flags.append("--ipv6")
         if track:
             flags.extend(["--track-test", str(track)])
         if interval is not None:
@@ -318,6 +324,24 @@ def check_log(log, result):
         )
 
 
+def ipv6_report(directory, package_dir, require_500ms):
+    events = json.loads((directory / "ipv6-events.json").read_text())
+    old, new = events["failed_node"], events["survivor"]
+    if {old, new} != {2, 3} or not events["failure"] < events["first"] <= events["end"] - 1:
+        raise ValueError("invalid IPv6 transition")
+    for phase, node in (("before", old), ("after", new)):
+        data = json.loads((directory / f"{phase}.json").read_text())
+        if (data["router"] != node or data["sequence"][-20:] != list(range(30, 50))
+                or "00:00:5e:00:02:0a" not in data["neighbor"]
+                or "REACHABLE" not in data["unicast"]):
+            raise ValueError(f"invalid IPv6 {phase} forwarding evidence")
+    if package_dir:
+        args = json.loads((directory / f"node{old}/environment.json").read_text())["arguments"]
+        interval = int(args[args.index("--interval-ms") + 1]) if "--interval-ms" in args else None
+        check_package(directory, old, new, package_dir, ipv6=True, interval=interval)
+    return check_packets(directory, {**events, "rejoin_end": events["end"]}, require_500ms=require_500ms)
+
+
 def tracking_report(directory, package_dir, bfd_ms, require_500ms):
     events = json.loads((directory / "events.json").read_text())
     interval = events["interval_ms"]
@@ -391,6 +415,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--quorum", action="store_true")
+    parser.add_argument("--ipv6", action="store_true")
     parser.add_argument("--track-test", type=int, choices=(50, 100), metavar="BFD_MS")
     parser.add_argument("--require-500ms", action="store_true", help="check the unrounded HA failover target")
     parser.add_argument(
@@ -414,7 +439,11 @@ if __name__ == "__main__":
     if args.min_hold < 0:
         parser.error("--min-hold cannot be negative")
     try:
-        if args.track_test:
+        if args.ipv6:
+            if args.track_test or args.quorum or args.min_hold or args.log or args.require_one_second:
+                parser.error("--ipv6 accepts --package-dir and --require-500ms")
+            result = ipv6_report(args.directory, args.package_dir, args.require_500ms)
+        elif args.track_test:
             if not args.package_dir or args.quorum or args.min_hold or args.log or args.require_one_second:
                 parser.error("--track-test requires --package-dir and optionally --require-500ms")
             result = tracking_report(args.directory, args.package_dir, args.track_test, args.require_500ms)

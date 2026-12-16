@@ -57,6 +57,11 @@ const (
 
 	// Exponential backoff base duration
 	retryBackoff = 1 * time.Second
+
+	// A replacement socket can exist before VPP starts accepting clients.
+	// Preserve GoVPP's 1.5 s retry window without a 500 ms first sleep.
+	socketRetryInterval = 25 * time.Millisecond
+	socketRetries       = core.DefaultMaxReconnectAttempts * core.DefaultReconnectInterval / socketRetryInterval
 )
 
 type vppVersion struct {
@@ -163,7 +168,7 @@ func (c *govppClient) Connect(ctx context.Context) error {
 
 		// AsyncConnect returns immediately. Keep ownership of the handle
 		// until success so cancelled recovery attempts cannot leak clients.
-		conn, events, err := core.AsyncConnect(socketclient.NewVppClient(c.socketPath), 0, 0)
+		conn, events, err := core.AsyncConnect(socketclient.NewVppClient(c.socketPath), int(socketRetries), socketRetryInterval)
 		if err != nil {
 			lastErr = err
 			continue

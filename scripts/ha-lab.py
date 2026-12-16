@@ -513,6 +513,66 @@ def verify_tracking(nodes, packets, proc, evidence):
         print("PASS", fault, results[-1]["ms"], flush=True)
 
 
+def ipv6_takeover(ns, nodes, master, evidence):
+    # Timestamp on receipt, not after waiting for FRR status convergence.
+    sender = """import itertools,socket,struct,time
+s=socket.socket(socket.AF_INET6,socket.SOCK_DGRAM)
+for i in itertools.count():
+    s.sendto(b'HA6!'+struct.pack('!I',i),('2001:db8:2::10',49001))
+    time.sleep(0.01)
+"""
+    standby = 5 - master
+    events = {"failed_node": master, "survivor": standby}
+    packets = []
+    with (
+        socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(0x86DD)) as capture,
+        socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as sink,
+    ):
+        capture.bind(("br2", 0))
+        capture.settimeout(0.2)
+        sink.bind(("2001:db8:2::10", 49001))
+        sink.settimeout(0.2)
+        proc = sp.Popen([*ns, sys.executable, "-c", sender])
+        try:
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline:
+                try:
+                    packet = capture.recv(1500)
+                except TimeoutError:
+                    continue
+                if packet[62:66] != b"HA6!":
+                    continue
+                node = packet[10]
+                assert packet[21] == 63 and packet[6:12] == bytes([2, 0, 0, 0, node, 2])
+                data, source = sink.recvfrom(1500)
+                now = time.monotonic()
+                assert data == packet[62:70] and source[0] == "2001:db8:1::10"
+                seq = struct.unpack("!I", data[4:])[0]
+                packets.append((now, seq, node))
+                if len(packets) == 50:
+                    assert all(p[2] == master for p in packets)
+                    failed = nodes.pop(master)
+                    events["failure"] = time.monotonic()
+                    failed.kill()
+                if node == standby:
+                    events.setdefault("first", now)
+                    if now - events["first"] >= 1:
+                        events["end"] = now
+                        break
+            else:
+                raise TimeoutError("IPv6 UDP takeover")
+            failed.wait(timeout=3)
+        finally:
+            proc.kill()
+            proc.wait()
+            (evidence / "ipv6-events.json").write_text(json.dumps(events, indent=2))
+            with gzip.open(evidence / "udp.csv.gz", "wt", encoding="ascii") as log:
+                log.write("monotonic,sequence,node\n")
+                for timestamp, sequence, number in packets:
+                    log.write(f"{timestamp},{sequence},{number}\n")
+    print("IPv6 failover_ms", 1000 * (events["first"] - events["failure"]))
+
+
 def verify_ipv6(ns, nodes, evidence):
     vip = "2001:db8:1::1"
     run(*ns, "sysctl", "-qw", "net.ipv6.conf.eth0.disable_ipv6=0")
@@ -530,9 +590,7 @@ for i in range(50):
         master = converge(nodes)
         for phase in ("before", "after"):
             if phase == "after":
-                failed = nodes.pop(master)
-                failed.kill()
-                failed.wait(timeout=3)
+                ipv6_takeover(ns, nodes, master, evidence)
                 assert converge(nodes) == 5 - master
             active = master if phase == "before" else 5 - master
             run(*ns, "ip", "-6", "neigh", "flush", "to", vip)

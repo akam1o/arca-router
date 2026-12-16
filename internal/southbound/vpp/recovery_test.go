@@ -1,8 +1,10 @@
 package vpp
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"net/netip"
 	"os"
@@ -203,6 +205,31 @@ func (c *staleProbeClient) ProcessID(ctx context.Context) (uint32, error) {
 func (c *staleProbeClient) GetQoSCapabilities(ctx context.Context) (pkgvpp.QoSCapabilities, error) {
 	c.qosReads++
 	return c.MockClient.GetQoSCapabilities(ctx)
+}
+
+func TestMonitorAPIReportsStallWithoutReplaying(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &staleProbeClient{restartClient: &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}}
+		var log bytes.Buffer
+		p := NewVPPPlugin(client, nil, slog.New(slog.NewTextHandler(&log, nil)))
+		p.vppPID = client.pid
+		client.stale = true
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			p.monitorAPI(ctx)
+		}()
+		synctest.Wait()
+		time.Sleep(86 * time.Millisecond)
+		cancel()
+		<-done
+		if strings.Count(log.String(), "VPP API response timeout") != 1 ||
+			!strings.Contains(log.String(), "VPP API responsive again") || p.vppPID != 101 || client.qosReads != 0 {
+			t.Fatalf("unexpected same-PID recovery: %s", log.String())
+		}
+	})
 }
 
 func TestSocketReplacementBoundsOnlyStaleProbe(t *testing.T) {

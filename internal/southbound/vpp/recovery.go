@@ -109,6 +109,44 @@ func (p *VPPPlugin) StartReconciliation(parent context.Context, eng *engine.Engi
 	p.startReconciliation(parent, eng, frr.ReadEVPNState)
 }
 
+// A stopped or stuck VPP can keep both its PID and API socket. Probe the
+// API independently of the slow reconciliation work. A timeout is diagnostic
+// only: reconnect and replay remain serialized with configuration changes.
+func (p *VPPPlugin) monitorAPI(ctx context.Context) {
+	tick := time.NewTicker(40 * time.Millisecond)
+	defer tick.Stop()
+	var stalled uint32
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if !p.mu.TryRLock() {
+			continue
+		}
+		pid := p.vppPID
+		probe, cancel := context.WithTimeout(ctx, 35*time.Millisecond)
+		observed, err := p.probeProcess(probe)
+		timedOut := probe.Err() == context.DeadlineExceeded
+		cancel()
+		p.mu.RUnlock()
+		if ctx.Err() != nil {
+			return
+		}
+		if pid != stalled {
+			stalled = 0
+		}
+		if err != nil && timedOut && stalled == 0 {
+			p.log.Warn("VPP API response timeout", "pid", pid, "timeout_ms", 35)
+			stalled = pid
+		} else if stalled != 0 && err == nil && observed == stalled {
+			p.log.Info("VPP API responsive again", "pid", pid)
+			stalled = 0
+		}
+	}
+}
+
 func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engine, read evpnReader) {
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan struct{})
@@ -132,6 +170,12 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 			}
 		}()
 		if client, ok := p.client.(interface{ APISocketPath() string }); ok && eng != nil {
+			monitorDone := make(chan struct{})
+			go func() {
+				defer close(monitorDone)
+				p.monitorAPI(ctx)
+			}()
+			defer func() { <-monitorDone }()
 			watch.path = client.APISocketPath()
 			watch.replaced()
 			probe := time.NewTicker(100 * time.Millisecond)
@@ -162,7 +206,7 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 		armExitWatch()
 		retries := 0
 		replaced := false
-		exitSeen := false
+		var exitSeen time.Time
 		for {
 			err := p.reconcileProcess(ctx, eng, replaced)
 			replaced = false
@@ -172,7 +216,7 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 				}
 			} else {
 				armExitWatch()
-				exitSeen = false
+				exitSeen = time.Time{}
 				retries = 0
 				p.syncEVPN(ctx, read)
 				if err := p.syncVPN(ctx, eng); err != nil && ctx.Err() == nil {
@@ -191,17 +235,22 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
+					// Let the socket watcher initiate reconnect during a
+					// restart rather than dialing the dead listener.
+					if !exitSeen.IsZero() && time.Since(exitSeen) < time.Second {
+						continue
+					}
 					break wait
 				case <-exitTick:
 					if exited != nil && exited() {
 						p.log.Warn("VPP process exit detected", "pid", watched)
 						release()
 						exited, release = nil, nil
-						exitSeen = true
+						exitSeen = time.Now()
 					}
 					// Only accelerate socket checks after a confirmed exit.
 					// Reconnect still requires a live API and a verified PID.
-					if exitSeen && watch.replaced() {
+					if !exitSeen.IsZero() && watch.replaced() {
 						replaced, retries = true, 3
 						break wait
 					}
@@ -247,6 +296,7 @@ func (p *VPPPlugin) ensureProcess(ctx context.Context, eng *engine.Engine) error
 }
 
 func (p *VPPPlugin) reconcileProcess(ctx context.Context, eng *engine.Engine, replaced bool) error {
+	start := time.Now()
 	p.mu.RLock()
 	// Bound only the potentially stale channel, never reconnect or replay.
 	probe := ctx
@@ -272,9 +322,11 @@ func (p *VPPPlugin) reconcileProcess(ctx context.Context, eng *engine.Engine, re
 		if observed != 0 && observed != p.vppPID && observed != p.recoveryPID {
 			p.recoveryPID, p.recoveryStarted = observed, observedAt
 		}
+		locked := time.Now()
 		if err := p.client.Close(); err != nil {
 			return err
 		}
+		closed := time.Now()
 		connect, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		if err := p.client.Connect(connect); err != nil {
@@ -293,6 +345,9 @@ func (p *VPPPlugin) reconcileProcess(ctx context.Context, eng *engine.Engine, re
 		if pid != p.recoveryPID {
 			p.recoveryPID, p.recoveryStarted = pid, time.Now()
 		}
+		p.log.Info("VPP replacement verified", "pid", pid, "socket_changed", replaced,
+			"probe_ms", observedAt.Sub(start).Milliseconds(), "lock_ms", locked.Sub(observedAt).Milliseconds(),
+			"close_ms", closed.Sub(locked).Milliseconds(), "connect_ms", time.Since(closed).Milliseconds())
 		return p.replayVPP(ctx, cfg, pid)
 	})
 }
