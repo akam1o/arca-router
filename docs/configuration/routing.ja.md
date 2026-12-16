@@ -42,6 +42,14 @@ set protocols bfd peer 192.0.2.2 profile fast
 
 ## VRRP
 
+v1.3 開発版では各装置の `arca-routerd` に監視ポリシーを 1 件指定できます。
+
+```text
+--vrrp-track=group=10,interface=ge0-0-0,link=wan0,bfd=192.0.2.2,route=0.0.0.0/0,hold=5s
+```
+
+Linux 名を使い、`link`・`bfd`・`route` のうち 1 つ以上を指定します。BFD セッションはデフォルト VRF で別途設定します。リンク消失・停止、一意な BFD セッションの Down、main テーブルの完全一致ユニキャスト経路消失のいずれかで、実行中の VRRP を shutdown します。BFD 情報の欠落・重複や取得失敗だけでは停止も復帰も行いません。全条件が `hold`（既定 5 秒、0～1 時間）連続して正常なら再参加します。監視周期は BFD 指定時 50 ms、それ以外は 100 ms です。BGP の広告間隔や共有設定は変更しません。停止中に routerd を再起動すると shutdown の実行主体を判別できないため、停止が残る場合は `show vrrp json` を確認して手動で解除してください。
+
 更新先の CLI から稼働中のルーターに `arca check upgrade` を実行すると、確認対象の IPv4 VRRP ポートが表示されます。リモートの CLI からはドライバーとカーネル設定を検証できないため、各ルーター上で確認してください。
 
 専用の AF_PACKET ポートで IPv4 VRRP を使う場合、`tc`（Debian は iproute2、EL は iproute-tc）と `flower` 分類器・`mirred` アクションが必要です。グループを適用する前に、**両ルーター**の LCP 親インターフェースに `net.ipv4.conf.ge0-0-0.arp_ignore=1` を設定します。TAP 再作成時にも適用されるよう `/etc/sysctl.d/90-arca-vrrp.conf` などに保存し、TAP 出現後に確認してください。親と `all` の設定値の最大値が 1 であることが必要です。これにより待機系の親が自分の MAC で仮想 IP に応答するのを防ぎます。

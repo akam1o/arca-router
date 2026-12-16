@@ -42,6 +42,14 @@ Reverse the addresses on the peer. Check `arca show bfd status` and `arca show b
 
 ## VRRP
 
+In v1.3 development builds, optionally pass one local policy to `arca-routerd` on each router:
+
+```text
+--vrrp-track=group=10,interface=ge0-0-0,link=wan0,bfd=192.0.2.2,route=0.0.0.0/0,hold=5s
+```
+
+Use Linux names and at least one of `link`, `bfd` or `route`. Configure the BFD session separately in the default VRF. A missing/down link, an unambiguous Down session or loss of the exact main-table unicast route requests a runtime VRRP shutdown. Missing or ambiguous BFD data and failed reads alone do not trigger shutdown or permit re-entry. All selected checks must stay healthy for `hold` (default 5 s, 0–1 h). Tracking polls every 50 ms with BFD, otherwise 100 ms. It does not change BGP timers or shared configuration. If routerd restarts during withdrawal, check `show vrrp json` before manually releasing a remaining shutdown: a new process cannot establish ownership.
+
 Run `arca check upgrade` with the target CLI against the running router.
 It lists IPv4 VRRP ports for review. Check the driver and kernel settings
 on each router; the CLI cannot verify them from a remote host.

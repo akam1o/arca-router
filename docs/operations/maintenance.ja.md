@@ -62,6 +62,8 @@ dest=$(sudo mktemp -d /root/arca-backup.XXXXXXXX) &&
 sudo python3 scripts/backup-sqlite.py --verify "$dest/manifest.json" "$dest/config.db"
 ```
 
+v1.3 の `sudo python3 scripts/backup-sqlite.py --restore "$dest/manifest.json" "$dest/config.db" "$dest/restored.db"` で独立したオフライン復元用ファイルを作成できます。元とコピーの両方を検証し、復元先や SQLite 付随ファイルが既にある場合は拒否します。デーモン停止中にサービスの所有者を設定してから切り替えてください。
+
 `--verify` は稼働中のデータベースには使わず、オフラインのコピーにだけ使います。シンボリックリンク、グループ・その他への権限、SQLite の付随ファイルがあれば拒否します。SHA256 の一致を確認してから読み取り専用で開き、整合性と履歴を再検査してスキーマとコミット ID を照合します。失敗したファイルは復元に使わないでください。
 
 復旧時は `arca-routerd` を停止し、パッケージスクリプトによる自動起動も抑止します。障害時の本体と `-wal`、`-shm`、`-journal` があれば一緒に別ディレクトリへ退避します。旧パッケージと検証済みのデータベースを戻し、設定されたパス、サービス実行ユーザーの所有権、アクセス権限、SELinux コンテキストを確認します。別のデータベースの付随ファイルは流用しません。起動後に `arca show configuration`、`arca check upgrade` と転送を確認します。保存後の変更は復元したデータベースには含まれません。

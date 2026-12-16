@@ -71,8 +71,8 @@ def router(root, number, evidence, quorum=False, interval=None, track=False):
         run("ip", "link", "add", "wan0", "type", "dummy")
         run("ip", "link", "set", "wan0", "up")
         run("ip", "route", "add", "198.51.100.0/24", "dev", "mgmt")
-        text += """set protocols bfd peer 10.99.0.1 receive-interval 100
-set protocols bfd peer 10.99.0.1 transmit-interval 100
+        text += f"""set protocols bfd peer 10.99.0.1 receive-interval {track}
+set protocols bfd peer 10.99.0.1 transmit-interval {track}
 set protocols bfd peer 10.99.0.1 detect-multiplier 3
 """
         extra.append("--vrrp-track=group=10,interface=ge0-0-0,bfd=10.99.0.1,link=wan0,route=198.51.100.0/24,hold=2s")
@@ -231,7 +231,7 @@ def launch(root, number, evidence=None, *, quorum=False, interval=None, track=Fa
             "--node",
             str(number),
             *(["--quorum"] if quorum else []),
-            *(["--track-test"] if track else []),
+            *(["--track-test", str(track)] if track else []),
             *(["--interval-ms", str(interval)] if interval is not None else []),
             *(["--evidence-dir", evidence] if evidence else []),
         ],
@@ -510,7 +510,8 @@ def main():
     parser.add_argument("--node", type=int, choices=(2, 3))
     parser.add_argument("--quorum", action="store_true")
     parser.add_argument("--impair", action="store_true", help="add 25 ms delay and 2%% netem loss on majority links")
-    parser.add_argument("--track-test", action="store_true")
+    parser.add_argument("--track-test", type=int, nargs="?", const=100, choices=(50, 100),
+                        metavar="BFD_MS", help="exercise link, route and BFD failures (50 or 100 ms BFD)")
     parser.add_argument("--hold", type=int, default=5)
     parser.add_argument("--interval-ms", type=int, help="VRRPv3 advertisement interval")
     parser.add_argument("--etcd", type=Path, default=Path("/usr/bin/etcd"))
@@ -575,8 +576,8 @@ def main():
         peers = lab["start_frr"]("bfdd")
         for node in (2, 3):
             run("vtysh", "-c", "configure terminal", "-c", "bfd",
-                "-c", f"peer 10.99.0.{node}", "-c", "receive-interval 100",
-                "-c", "transmit-interval 100", "-c", "detect-multiplier 3",
+                "-c", f"peer 10.99.0.{node}", "-c", f"receive-interval {args.track_test}",
+                "-c", f"transmit-interval {args.track_test}", "-c", "detect-multiplier 3",
                 "-c", "no shutdown")
         assert all(p.poll() is None for p in peers)
     nodes = {

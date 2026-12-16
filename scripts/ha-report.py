@@ -94,14 +94,14 @@ def check_metrics(record, phase, node):
         raise ValueError(f"node {node} {phase}: missing {sorted(missing)}")
 
 
-def check_package(directory, old, new, package_dir, *, quorum=False, interval=None):
+def check_package(directory, old, new, package_dir, *, quorum=False, interval=None, track=None):
     expected = {}
     for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
         with (package_dir / relative).open("rb") as binary:
             expected[relative] = hashlib.file_digest(binary, "sha256").hexdigest()
     root = None
     nodes = [(old, ""), (new, "")]
-    if not quorum:
+    if not quorum and not track:
         nodes.append((old, "-rejoin"))
     for node, suffix in nodes:
         name = f"node{node}{suffix}"
@@ -110,6 +110,8 @@ def check_package(directory, old, new, package_dir, *, quorum=False, interval=No
         flags = ["--node", str(node)]
         if quorum:
             flags.append("--quorum")
+        if track:
+            flags.extend(["--track-test", str(track)])
         if interval is not None:
             flags.extend(["--interval-ms", str(interval)])
         if args[1:-1] != [*flags, "--evidence-dir"] or Path(args[-1]).name != name:
@@ -316,6 +318,49 @@ def check_log(log, result):
         )
 
 
+def tracking_report(directory, package_dir, bfd_ms, require_500ms):
+    events = json.loads((directory / "events.json").read_text())
+    interval = events["interval_ms"]
+    check_package(directory, 2, 3, package_dir, interval=interval, track=bfd_ms)
+    trials = json.loads((directory / "track.json").read_text())
+    if [r["fault"] for r in trials] != ["link", "route", "bfd"]:
+        raise ValueError("missing or reordered tracking trials")
+    with gzip.open(directory / "udp.csv.gz", "rt", encoding="ascii") as stream:
+        packets = [(float(row["monotonic"]), int(row["sequence"]), int(row["node"]))
+                   for row in csv.DictReader(stream)]
+    results = {}
+    node = trials[0]["from"]
+    last = None
+    for trial in trials:
+        old, new = trial["from"], trial["to"]
+        start, restored, joined = trial["failure"], trial["restored"], trial["joined"]
+        state = trial["shutdown"][0]
+        if (old != node or {old, new} != {2, 3} or not start < restored <= joined - 2
+                or state["shutdown"] is not True or state["vrid"] != 10
+                or state["advertisementInterval"] != interval or state["interface"] != "ge0-0-0"):
+            raise ValueError("inconsistent shutdown, role or hold time")
+        first = None
+        while packets and packets[0][0] <= joined:
+            now, seq, observed = packets.pop(0)
+            if not math.isfinite(now) or (last and (now < last[0] or seq <= last[1])):
+                raise ValueError("invalid packet order")
+            if observed != node:
+                if first or observed != new or not start < now <= restored or not last or last[0] < start - 1:
+                    raise ValueError("unexpected forwarding transition")
+                first = [now, seq, observed]
+                node = new
+            elif last and seq != last[1] + 1:
+                raise ValueError("packet loss outside takeover")
+            last = now, seq
+        if not first or first != trial["first"] or joined - last[0] >= 1:
+            raise ValueError("incomplete tracking evidence")
+        delay = first[0] - start
+        if require_500ms and delay > 0.5:
+            raise ValueError(f"{trial['fault']} takeover exceeded 500 ms: {delay:.6f} s")
+        results[trial["fault"]] = delay * 1000
+    return {"bfd_ms": bfd_ms, "interval_ms": interval, "failover_ms": results}
+
+
 def quorum_report(directory, package_dir):
     from ha_quorum import replay
 
@@ -346,6 +391,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--quorum", action="store_true")
+    parser.add_argument("--track-test", type=int, choices=(50, 100), metavar="BFD_MS")
     parser.add_argument("--require-500ms", action="store_true", help="check the unrounded HA failover target")
     parser.add_argument(
         "--require-one-second", action="store_true",
@@ -368,7 +414,11 @@ if __name__ == "__main__":
     if args.min_hold < 0:
         parser.error("--min-hold cannot be negative")
     try:
-        if args.quorum:
+        if args.track_test:
+            if not args.package_dir or args.quorum or args.min_hold or args.log or args.require_one_second:
+                parser.error("--track-test requires --package-dir and optionally --require-500ms")
+            result = tracking_report(args.directory, args.package_dir, args.track_test, args.require_500ms)
+        elif args.quorum:
             if not args.package_dir or args.min_hold or args.log or args.require_one_second or args.require_500ms:
                 parser.error(
                     "--quorum requires --package-dir without failover options"
