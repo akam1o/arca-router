@@ -33,7 +33,7 @@ set protocols vrrp group 10 priority 110
 """
 
 
-def router(root, number, evidence, quorum=False, interval=None):
+def router(root, number, evidence, quorum=False, interval=None, track=False):
     if os.getpid() != 1 or not __debug__:
         sys.exit("router must be PID 1")
     # Outer namespace already holds the host lock. Each node gets its own /run.
@@ -51,7 +51,7 @@ def router(root, number, evidence, quorum=False, interval=None):
         cli(f"set interface state host-link{i} up")
         cli(f"lcp create host-link{i} host-if ge0-0-{i - 1}")
         cli(f"set interface ip address host-link{i} 10.42.{i}.{number}/24")
-    frr = lab["start_frr"]("vrrpd")
+    frr = lab["start_frr"]("vrrpd", *(["bfdd"] if track else []))
     if evidence:
         lab["record_environment"](evidence, [root])
     run("sysctl", "-qw", "net.ipv4.conf.ge0-0-0.arp_ignore=1")
@@ -66,10 +66,20 @@ def router(root, number, evidence, quorum=False, interval=None):
     )
     if interval is not None:
         text += f"\nset protocols vrrp group 10 advertisement-interval-ms {interval}\n"
+    extra = []
+    if track:
+        run("ip", "link", "add", "wan0", "type", "dummy")
+        run("ip", "link", "set", "wan0", "up")
+        run("ip", "route", "add", "198.51.100.0/24", "dev", "mgmt")
+        text += """set protocols bfd peer 10.99.0.1 receive-interval 100
+set protocols bfd peer 10.99.0.1 transmit-interval 100
+set protocols bfd peer 10.99.0.1 detect-multiplier 3
+"""
+        extra.append("--vrrp-track=group=10,interface=ge0-0-0,bfd=10.99.0.1,link=wan0,route=198.51.100.0/24,hold=2s")
     Path("router.conf").write_text(text)
     try:
         daemon = lab["start_router"](
-            root, "--datastore-backend=etcd", "--etcd-endpoints=" + ",".join(endpoints)
+            root, "--datastore-backend=etcd", "--etcd-endpoints=" + ",".join(endpoints), *extra
         )
         assert "10.42.1.1" in run(
             "tc", "-j", "filter", "show", "dev", "link1", "ingress"
@@ -90,6 +100,14 @@ def router(root, number, evidence, quorum=False, interval=None):
         print("ready", flush=True)
         for command in sys.stdin:
             assert all(p.poll() is None for p in [vpp, daemon, *frr])
+            if track and command.strip() in ("link-down", "link-up", "route-down", "route-up", "tracked"):
+                action = command.strip()
+                if action.startswith("link-"):
+                    run("ip", "link", "set", "wan0", action.split("-")[1])
+                if action.startswith("route-"):
+                    run("ip", "route", "del" if action == "route-down" else "add", "198.51.100.0/24", "dev", "mgmt")
+                print(run("vtysh", "-c", "show vrrp json").replace("\n", " "), flush=True)
+                continue
             if command.strip() == "withdraw":
                 Path("router.conf").write_text(text.split("set protocols vrrp")[0])
                 print(lab["commit"](token, "withdraw"), flush=True)
@@ -196,7 +214,7 @@ def exchange(proc, cmd):
     return line.strip()
 
 
-def launch(root, number, evidence=None, *, quorum=False, interval=None):
+def launch(root, number, evidence=None, *, quorum=False, interval=None, track=False):
     proc = sp.Popen(
         [
             "unshare",
@@ -213,6 +231,7 @@ def launch(root, number, evidence=None, *, quorum=False, interval=None):
             "--node",
             str(number),
             *(["--quorum"] if quorum else []),
+            *(["--track-test"] if track else []),
             *(["--interval-ms", str(interval)] if interval is not None else []),
             *(["--evidence-dir", evidence] if evidence else []),
         ],
@@ -315,7 +334,7 @@ def receive(sock, stop, packets):
             )
 
 
-def verify(ns, root, nodes, hold, evidence=None, interval=None):
+def verify(ns, root, nodes, hold, evidence=None, interval=None, track=False):
     sender = """import socket,struct,time,itertools
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
 for i in itertools.count():
@@ -353,6 +372,9 @@ for i in itertools.count():
             assert converge(nodes) == master
             assert all(p[2] == master for p in packets)
             assert "00:00:5e:00:01:0a" in run(*ns, "ip", "neigh", "show", "10.42.1.1")
+            if track:
+                verify_tracking(nodes, packets, proc, evidence)
+                return
             version = int(exchange(nodes[master], "replicated"))
             assert converge(nodes, version) == master
             failed = nodes.pop(master)
@@ -443,11 +465,52 @@ for i in itertools.count():
                         log.write(f"{timestamp},{sequence},{number}\n")
 
 
+def verify_tracking(nodes, packets, proc, evidence):
+    results = []
+    for fault in ("link", "route", "bfd"):
+        master = converge(nodes)
+        standby = 5 - master
+        assert packets[-1][2] == master
+        port = f"r{master}p0"
+        if fault == "bfd":
+            run("tc", "qdisc", "add", "dev", port, "clsact")
+        start = time.monotonic()
+        if fault == "bfd":
+            run("tc", "filter", "add", "dev", port, "egress", "protocol", "ip",
+                "flower", "ip_proto", "udp", "dst_port", "3784", "action", "drop")
+        else:
+            exchange(nodes[master], fault + "-down")
+        wait(lambda standby=standby: packets[-1][2] == standby, f"{fault} takeover", proc)
+        first = next(p for p in packets if p[0] >= start and p[2] == standby)
+        assert first[0] - start <= 5
+        state = json.loads(exchange(nodes[master], "tracked"))
+        assert state[0]["shutdown"] is True, state
+        if fault == "bfd":
+            run("tc", "qdisc", "del", "dev", port, "clsact")
+        else:
+            exchange(nodes[master], fault + "-up")
+        restored = time.monotonic()
+        time.sleep(1)
+        assert json.loads(exchange(nodes[master], "tracked"))[0]["shutdown"] is True
+        assert converge(nodes) == standby
+        assert time.monotonic() - restored >= 2
+        samples = [p for p in packets if p[0] >= first[0]]
+        assert len(samples) >= 30 and all(p[2] == standby for p in samples)
+        assert all(b[1] == a[1] + 1 for a, b in pairwise(samples))
+        results.append({"fault": fault, "from": master, "to": standby,
+                        "failure": start, "first": first, "ms": (first[0]-start)*1000,
+                        "shutdown": state, "restored": restored, "joined": time.monotonic()})
+        (evidence / "track.json").write_text(json.dumps(results, indent=2))
+        print("PASS", fault, results[-1]["ms"], flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("package", type=Path)
     parser.add_argument("--node", type=int, choices=(2, 3))
     parser.add_argument("--quorum", action="store_true")
+    parser.add_argument("--impair", action="store_true", help="add 25 ms delay and 2%% netem loss on majority links")
+    parser.add_argument("--track-test", action="store_true")
     parser.add_argument("--hold", type=int, default=5)
     parser.add_argument("--interval-ms", type=int, help="VRRPv3 advertisement interval")
     parser.add_argument("--etcd", type=Path, default=Path("/usr/bin/etcd"))
@@ -455,6 +518,10 @@ def main():
         "--evidence-dir", type=Path, help="new private directory outside lab mounts"
     )
     args = parser.parse_args()
+    if args.impair and not args.quorum:
+        parser.error("--impair requires --quorum")
+    if args.track_test and (args.quorum or not args.evidence_dir or not args.interval_ms):
+        parser.error("--track-test requires --evidence-dir and --interval-ms without --quorum")
     if args.interval_ms is not None and (
         args.quorum or not 10 <= args.interval_ms <= 40950 or args.interval_ms % 10
     ):
@@ -464,7 +531,7 @@ def main():
     root = args.package.resolve()
     evidence = args.evidence_dir.absolute() if args.evidence_dir else None
     if args.node:
-        router(root, args.node, evidence, args.quorum, args.interval_ms)
+        router(root, args.node, evidence, args.quorum, args.interval_ms, args.track_test)
         return
     etcd = args.etcd.resolve()
     lock = lab["isolate"]()
@@ -484,7 +551,8 @@ def main():
         from ha_quorum import verify_quorum
 
         verify_quorum(
-            etcd, quorum_endpoints, root, evidence, launch, client, converge, exchange
+            etcd, quorum_endpoints, root, evidence, launch, client, converge, exchange,
+            impair=args.impair,
         )
         os.close(lock)
         return
@@ -503,12 +571,20 @@ def main():
             stderr=sp.STDOUT,
         )
     wait(lambda: "2379" in run("ss", "-ltn"), "etcd", store)
+    if args.track_test:
+        peers = lab["start_frr"]("bfdd")
+        for node in (2, 3):
+            run("vtysh", "-c", "configure terminal", "-c", "bfd",
+                "-c", f"peer 10.99.0.{node}", "-c", "receive-interval 100",
+                "-c", "transmit-interval 100", "-c", "detect-multiplier 3",
+                "-c", "no shutdown")
+        assert all(p.poll() is None for p in peers)
     nodes = {
-        i: launch(root, i, evidence / f"node{i}" if evidence else None, interval=args.interval_ms)
+        i: launch(root, i, evidence / f"node{i}" if evidence else None, interval=args.interval_ms, track=args.track_test)
         for i in (2, 3)
     }
     ce, ns = client()
-    verify(ns, root, nodes, args.hold, evidence, args.interval_ms)
+    verify(ns, root, nodes, args.hold, evidence, args.interval_ms, args.track_test)
     assert ce.poll() is None
     os.close(lock)
 

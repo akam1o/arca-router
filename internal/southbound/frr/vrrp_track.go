@@ -150,7 +150,13 @@ func (s *trackState) observe(now time.Time, up bool, err error, hold time.Durati
 
 func (p *FRRPlugin) runVRRPTrack(ctx context.Context) {
 	t := p.track
-	ticker := time.NewTicker(100 * time.Millisecond)
+	period := 100 * time.Millisecond
+	if t.peer.IsValid() {
+		// Do not add a full 100 ms sampling interval to BFD's negotiated
+		// detection time. This is local observation, not a wire timer.
+		period = 50 * time.Millisecond
+	}
+	ticker := time.NewTicker(period)
 	defer ticker.Stop()
 	var state trackState
 	var previous *pkgfrr.Config

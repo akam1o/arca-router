@@ -18,6 +18,27 @@ import (
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
+func TestRecoveryNeighborScope(t *testing.T) {
+	cfg := &model.RouterConfig{Interfaces: map[string]*model.InterfaceConfig{
+		"ge-0/0/0": {Units: map[int]*model.Unit{0: {Family: map[string]*model.AddressFamily{
+			"inet":  {Addresses: []string{"192.0.2.1/25"}},
+			"inet6": {Addresses: []string{"2001:db8::1/64"}},
+		}}}},
+	}}
+	for addr, want := range map[string]bool{
+		"192.0.2.2": true, "2001:db8::2": true, "192.0.2.0": false, "192.0.2.127": false,
+		"192.0.2.128": false, "2001:db8::1": false, "fe80::1": false,
+	} {
+		if connectedNeighbor(cfg, netip.MustParseAddr(addr)) != want {
+			t.Errorf("unexpected recovery neighbor eligibility: %s", addr)
+		}
+	}
+	cfg.RoutingInstances = map[string]*model.RoutingInstance{"blue": {Interfaces: []string{"ge-0/0/0.0"}}}
+	if connectedNeighbor(cfg, netip.MustParseAddr("192.0.2.2")) {
+		t.Fatal("probed a VRF neighbor in the default table")
+	}
+}
+
 func TestEVPNResumeChecksLinuxOwnership(t *testing.T) {
 	const links = `[
 		{"ifname":"arb10020","ifalias":"owned","linkinfo":{"info_kind":"bridge"}},

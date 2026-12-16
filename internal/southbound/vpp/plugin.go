@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -55,6 +56,7 @@ type VPPPlugin struct {
 	vppPID             uint32
 	recoveryPID        uint32
 	recoveryStarted    time.Time
+	recoveryNeighbors  []netip.Addr
 	replayAccess       map[int]*evpnAccess
 	replayPairs        map[uint32]string
 	resumeEVPN         bool

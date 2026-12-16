@@ -2,8 +2,11 @@ package vpp
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
+	"net/netip"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/akam1o/arca-router/internal/engine"
@@ -13,6 +16,75 @@ import (
 
 type processProbe interface {
 	ProcessID(context.Context) (uint32, error)
+}
+
+// SetRecoveryNeighbors configures optional default-table targets before Init.
+func (p *VPPPlugin) SetRecoveryNeighbors(targets []netip.Addr) {
+	p.recoveryNeighbors = slices.Clone(targets)
+}
+
+func connectedNeighbor(cfg *model.RouterConfig, target netip.Addr) bool {
+	if cfg == nil || !target.IsGlobalUnicast() || target.Is4In6() || target.Zone() != "" {
+		return false
+	}
+	connected := false
+	for name, iface := range cfg.Interfaces {
+		if iface == nil || iface.Units[0] == nil || iface.Units[0].VLANID != 0 {
+			continue
+		}
+		for _, family := range iface.Units[0].Family {
+			if family == nil {
+				continue
+			}
+			for _, raw := range family.Addresses {
+				prefix, err := netip.ParsePrefix(raw)
+				if err != nil || !prefix.Contains(target) {
+					continue
+				}
+				if target == prefix.Addr() {
+					return false
+				}
+				if target.Is4() && prefix.Bits() < 31 {
+					// Neither the subnet address nor directed broadcast is a peer.
+					octets := target.As4()
+					mask := ^uint32(0) >> prefix.Bits()
+					host := binary.BigEndian.Uint32(octets[:]) & mask
+					if host == 0 || host == mask {
+						return false
+					}
+				}
+				for _, vrf := range cfg.RoutingInstances {
+					if vrf != nil && (slices.Contains(vrf.Interfaces, name) || slices.Contains(vrf.Interfaces, name+".0")) {
+						return false
+					}
+				}
+				connected = true
+			}
+		}
+	}
+	return connected
+}
+
+func (p *VPPPlugin) warmNeighbors(ctx context.Context, cfg *model.RouterConfig) {
+	probe, ok := p.client.(interface {
+		ProbeNeighbor(context.Context, netip.Addr) error
+	})
+	if !ok || len(p.recoveryNeighbors) == 0 {
+		return
+	}
+	// Submit a single asynchronous ping per configured neighbor. Neither
+	// the peer's response nor the optional ping plugin gates recovery.
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer cancel()
+	for _, target := range p.recoveryNeighbors {
+		if !connectedNeighbor(cfg, target) {
+			p.log.Warn("Skipping non-local recovery neighbor", "target", target)
+			continue
+		}
+		if err := probe.ProbeNeighbor(ctx, target); err != nil {
+			p.log.Warn("VPP neighbor probe failed", "target", target, "error", err)
+		}
+	}
 }
 
 // A new socket is a hint, never authority to replay configuration. Keep
@@ -217,6 +289,7 @@ func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid 
 		"pid_to_restore_ms", time.Since(p.recoveryStarted).Seconds()*1000)
 	p.recoveryPID = 0
 	p.vppPID = pid
+	p.warmNeighbors(ctx, cfg)
 	p.restoreCounters()
 	p.checkpointCounters(ctx)
 	return nil

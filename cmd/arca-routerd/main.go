@@ -60,26 +60,27 @@ const (
 var grpcSocketUmaskMu sync.Mutex
 
 type daemonFlags struct {
-	configPath       string
-	hardwarePath     string
-	datastorePath    string
-	datastoreMode    string
-	etcdEndpoints    string
-	etcdPrefix       string
-	etcdTimeout      time.Duration
-	etcdUsername     string
-	etcdPassword     string
-	etcdPasswordFile string
-	etcdCertFile     string
-	etcdKeyFile      string
-	etcdCAFile       string
-	logLevel         string
-	version          bool
-	mockVPP          bool
-	vppAPISocket     string
-	vppStatsSocket   string
-	routeWatch       []netip.Addr
-	vrrpTrack        *sbfrr.VRRPTrack
+	configPath        string
+	hardwarePath      string
+	datastorePath     string
+	datastoreMode     string
+	etcdEndpoints     string
+	etcdPrefix        string
+	etcdTimeout       time.Duration
+	etcdUsername      string
+	etcdPassword      string
+	etcdPasswordFile  string
+	etcdCertFile      string
+	etcdKeyFile       string
+	etcdCAFile        string
+	logLevel          string
+	version           bool
+	mockVPP           bool
+	vppAPISocket      string
+	vppStatsSocket    string
+	routeWatch        []netip.Addr
+	vrrpTrack         *sbfrr.VRRPTrack
+	recoveryNeighbors []netip.Addr
 
 	// NETCONF settings.
 	netconfListen   string
@@ -231,6 +232,14 @@ func parseFlags() *daemonFlags {
 }
 
 func registerVPPFlags(flags *flag.FlagSet, f *daemonFlags) {
+	flags.Func("recovery-neighbors", "Probe up to eight directly connected IPs once after VPP replay to warm ARP/NDP", func(raw string) error {
+		targets, err := parseRouteWatch(raw)
+		if err != nil {
+			return fmt.Errorf("recovery-neighbors requires 1–8 distinct unicast IP addresses")
+		}
+		f.recoveryNeighbors = targets
+		return nil
+	})
 	flags.Func("route-watch", "Compare default-table prefixes for up to eight comma-separated destination IPs", func(raw string) error {
 		targets, err := parseRouteWatch(raw)
 		if err == nil {
@@ -464,6 +473,7 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 
 	clusterPlugin := newClusterSyncPlugin(datastoreConfig)
 	vppPlugin := sbvpp.NewVPPPlugin(vppClient, hwConfig, slog.Default())
+	vppPlugin.SetRecoveryNeighbors(f.recoveryNeighbors)
 	frrPlugin := sbfrr.NewFRRPlugin(slog.Default())
 	frrPlugin.SetVRRPTrack(f.vrrpTrack)
 

@@ -72,3 +72,16 @@ class RecoveryTargets(unittest.TestCase):
             else:
                 with self.assertRaisesRegex(ValueError, "exceeded 500 ms"):
                     check("vpp", trace, timing, require_vpp_500ms=True)
+
+    def test_vrrp_500ms_uses_raw_times(self):
+        events = {"failure": 1, "failed_node": 2, "survivor": 3, "rejoin_end": 2}
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for first in ("1.500000", "1.500001"):
+                with gzip.open(directory / "udp.csv.gz", "wt") as stream:
+                    stream.write(f"monotonic,sequence,node\n0.95,1,2\n{first},12,3\n")
+                if first == "1.500000":
+                    ha["check_packets"](directory, events, require_500ms=True)
+                else:
+                    with self.assertRaisesRegex(ValueError, "exceeded 500 ms"):
+                        ha["check_packets"](directory, events, require_500ms=True)
