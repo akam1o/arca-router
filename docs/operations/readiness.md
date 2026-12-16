@@ -38,6 +38,12 @@ On each VM we ran two ten-minute trials with 1,200-byte IPv4 UDP payloads. Each 
 
 Normal samples exclude any one-second bucket overlapping the pause through one second after the restoration log. The monitor checks every 40 ms with a 35 ms deadline and skips probes while the plugin write lock is busy. A timeout alone does not authorize replay. SIGSTOP simulates API unresponsiveness, not a forwarding-only hang. These VM trials do not measure physical link capacity or day-long stability.
 
+### Staged socket backoff (`033ca01`)
+
+The fixed 25 ms setting above was an intermediate build. After a failed socket connection, GoVPP now retries at 25 ms × 10, 50 ms × 5, 100 ms × 5 and 500 ms × 1. Success resets the schedule. One connection loop allows 21 retries instead of 60; the scheduled waits total 1.5 s, excluding socket readiness, I/O and outer retries. A simulated unavailable listener verified all 22 dial times including the initial attempt.
+
+Two more ten-minute runs per OS at 93.2–93.6 Mbit/s passed all 40 restart and stall timing checks. Maximum receive gaps were 690/822 ms on Debian 12 and 959/699 ms on Debian 13. **The zero-loss check outside fault windows did not consistently pass**: 38/2 missing sequences on Debian 12 and 2/0 on Debian 13. Only the second run recorded receiver socket drops. Its two missing sequences coincided with two kernel socket drops in the same Debian 12 sample. The first run's losses remain unattributed.
+
 Run each lab inside a fresh `sudo unshare -nm --propagation private -pf --kill-child --mount-proc` using `python3 -u scripts/` followed by the script name and arguments below. Use a new private evidence directory for each run.
 
 ```text
