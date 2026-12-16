@@ -13,15 +13,23 @@ Debian 12・13 amd64 VM の隔離名前空間で VPP 26.10 と展開した開発
 - `8df28f7`：VRRP 広告 100 ms で主系停止後の転送再開は全 6 回 382～443 ms（丸め値、UDP 50 ms 周期、7～8 パケット欠損）。状態表示は別計測で 507～1,017 ms。BFD 100 ms × 3 では 6 回中 1 回が 500 ms 超過（509.31 ms）。
 - `378566d`：vtysh での BFD 監視を 50 ms 周期にしても Debian 12 は全 3 回が 500 ms 超過（548～662 ms）、13 は 391～430 ms。VPP 再起動 4 回の最大応答間隔は 736～904.06 ms。routerd・FRR 個別再起動時は連番欠損なし。
 - `378566d` で別途 `--recovery-neighbors=10.42.1.2,2001:db8:2::2` を指定し強制停止。API 利用可能から設定復元までの**上限**は全 6 回 246.68～497.38 ms。新 API ソケットがまだない最後の観測から復元ログ確認までを測ったため、API 利用可能前の時間を含みます。障害検出時間は別です。CLI 検出から動的 ARP・NDP 学習確認までは 253.09～512.37 ms。オプション指定時はタグなし unit 0 のデフォルトテーブル直結先を最大 8 件、VPP ping で解決します。
-- FRR 単体では両 OS で対向 bgpd 強制終了時に Linux FIB に経路を保持し、BGP の stale 状態から復帰。IPv6 VRRP の主系交代と NDP による仮想 MAC 再解決も確認しました。VPP 経由の IPv6 VRRP 転送は未検証です。
+- FRR 単体では両 OS で対向 bgpd 強制終了時に Linux FIB に経路を保持し、BGP の stale 状態から復帰。IPv6 VRRP の主系交代と NDP による仮想 MAC 再解決も確認しました。
 - `8df28f7`：両 OS の etcd 3 メンバー構成で多数側リンクに遅延 25 ms・ランダム損失 2% を加え、その後の過半数喪失・再参加を確認。別途ローカルの etcd 3.6.7 で `ARCA_TEST_ETCD=/path/to/etcd go test -race ./pkg/datastore -run TestEtcdLeaderFailover -count=1` に合格。実リーダー停止、再選出、同時コミットでロック所有者のみ成功、少数側で失敗、復帰後 3 台の設定一致を確認しました。
+
+同じ VM で直接ビルドしたバイナリによる追加試験：
+
+- `d4d9368`：SIGKILL 指示から routerd の検出ログ確認まで 6 回で 2.57～27.19 ms（ログ観測遅延を含む）。カーネルでの終了完了は 187～265 ms。Linux の終了処理フラグで早期に検出し、pidfd・ソケット・API の確認も維持します。ハングは対象外です。API 利用可能後の設定復元上限は 245.11～437.80 ms でした。
+- `--rollback`：2 本目の LCP 名を占有して再適用を途中で失敗させました。両 OS とも 1 本目の TAP を撤去し、別の装置を残して競合解消後に自動復旧。競合時間込みのソケット出現から復元までの上限は 12 で 459.12 ms、13 で 357.20 ms でした。
+- `486c293`：両 OS で主系停止前後に VPP 経由で IPv6 UDP を各 49/50 件受信し、ホップリミット 63 を確認。マルチキャストでの NDP 再解決、ユニキャスト到達確認、設定撤去も合格。切替中は送信していないため IPv6 切替時間は未測定です。IPv4 回帰試験は 12 で 394 ms、13 で 348 ms でした。
 
 各行の前に `sudo unshare -nm --propagation private -pf --kill-child --mount-proc python3 -u scripts/` を付け、試験ごとに新しい非公開の証跡ディレクトリを指定します。
 
 ```text
 ha-lab.py ROOT --etcd ETCD --interval-ms 100 --track-test 50 --evidence-dir DIR
 ha-lab.py ROOT --etcd ETCD --quorum --impair --evidence-dir DIR
+ha-lab.py ROOT --etcd ETCD --ipv6 --interval-ms 100 --evidence-dir DIR
 neighbor-lab.py ROOT --evidence-dir DIR
+neighbor-lab.py ROOT --rollback --evidence-dir DIR
 frr-ha-lab.py --evidence-dir DIR
 ```
 

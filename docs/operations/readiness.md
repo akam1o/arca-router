@@ -13,15 +13,23 @@ Debian 12 and 13 amd64 VMs, private namespaces, VPP 26.10, extracted development
 - `8df28f7`: with 100 ms VRRP advertisements, all six primary failures resumed forwarding within 382–443 ms (rounded, 50 ms UDP sampling, 7–8 missing packets). Status converged separately in 507–1,017 ms. With 100 ms BFD × 3, one of six BFD failures exceeded 500 ms (509.31 ms).
 - `378566d`: polling BFD every 50 ms via vtysh still missed the 500 ms target in all three Debian 12 trials (548–662 ms), versus 391–430 ms on Debian 13. Across four VPP restarts the maximum reply gaps were 736–904.06 ms; separate routerd and FRR restarts lost no sequence numbers.
 - `378566d`, separate forced restarts with `--recovery-neighbors=10.42.1.2,2001:db8:2::2`: all six **upper bounds** on API-ready to configuration restoration were 246.68–497.38 ms. We timed from the last observation without the replacement API socket to observing the restoration log. This includes time before readiness; it does not measure failure detection. Dynamic ARP and NDP entries appeared 253.09–512.37 ms after CLI observation. The optional probes use VPP ping for up to eight directly connected default-table neighbors on untagged unit 0.
-- FRR alone on both OSes retained a stale BGP path in the Linux FIB during a peer bgpd crash and refreshed it after restart. IPv6 VRRP elected a new master and NDP resolved the virtual MAC again. End-to-end IPv6 forwarding through VPP remains unverified.
+- FRR alone on both OSes retained a stale BGP path in the Linux FIB during a peer bgpd crash and refreshed it after restart. IPv6 VRRP elected a new master and NDP resolved the virtual MAC again.
 - `8df28f7`: both three-member etcd labs exercised 25 ms delay and 2% random loss on majority links, then quorum loss and rejoin. Separately, `ARCA_TEST_ETCD=/path/to/etcd go test -race ./pkg/datastore -run TestEtcdLeaderFailover -count=1` passed locally with etcd 3.6.7: actual leader paused, replacement elected, only the lock owner committed, minority commit failed and all three running configurations agreed after rejoin.
+
+Follow-up trials used locally built binaries in the same VM labs:
+
+- `d4d9368`: SIGKILL request to routerd detection log took 2.57–27.19 ms in six runs, including log sampling. Kernel exit took 187–265 ms. Linux task exit flags provide an early hint; pidfd, socket and API checks remain available. These results do not cover a hung process. API restoration upper bounds were 245.11–437.80 ms.
+- `--rollback`: reserving the second LCP name forced a partial replay. Both OSes removed the first TAP, preserved the unrelated device and retried after the conflict cleared. Socket-to-restore upper bounds including the conflict were 459.12 ms (12) and 357.20 ms (13).
+- `486c293`: before and after master failure on both OSes, the receiver got 49/50 IPv6 UDP probes per window via VPP with hop limit 63. Fresh multicast NDP, unicast reachability probes and withdrawal passed. The windows exclude the transition, so IPv6 failover time remains unmeasured. IPv4 regression: 394 ms (12), 348 ms (13).
 
 Run each lab inside a fresh `sudo unshare -nm --propagation private -pf --kill-child --mount-proc` using `python3 -u scripts/` followed by the script name and arguments below. Use a new private evidence directory for each run.
 
 ```text
 ha-lab.py ROOT --etcd ETCD --interval-ms 100 --track-test 50 --evidence-dir DIR
 ha-lab.py ROOT --etcd ETCD --quorum --impair --evidence-dir DIR
+ha-lab.py ROOT --etcd ETCD --ipv6 --interval-ms 100 --evidence-dir DIR
 neighbor-lab.py ROOT --evidence-dir DIR
+neighbor-lab.py ROOT --rollback --evidence-dir DIR
 frr-ha-lab.py --evidence-dir DIR
 ```
 
