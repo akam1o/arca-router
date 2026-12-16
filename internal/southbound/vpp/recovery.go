@@ -122,15 +122,47 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 		defer ticker.Stop()
 		var watch apiSocketWatch
 		var fast <-chan time.Time
+		var exitTick <-chan time.Time
+		var watched uint32
+		var exited func() bool
+		var release func()
+		defer func() {
+			if release != nil {
+				release()
+			}
+		}()
 		if client, ok := p.client.(interface{ APISocketPath() string }); ok && eng != nil {
 			watch.path = client.APISocketPath()
 			watch.replaced()
 			probe := time.NewTicker(100 * time.Millisecond)
 			defer probe.Stop()
 			fast = probe.C
+			exitProbe := time.NewTicker(25 * time.Millisecond)
+			defer exitProbe.Stop()
+			exitTick = exitProbe.C
 		}
+		armExitWatch := func() {
+			if fast != nil {
+				p.mu.RLock()
+				pid := p.vppPID
+				p.mu.RUnlock()
+				if pid != watched {
+					if release != nil {
+						release()
+					}
+					watched = pid
+					var err error
+					exited, release, err = watchVPPExit(pid)
+					if err != nil {
+						p.log.Debug("VPP exit watch unavailable; using socket checks", "error", err)
+					}
+				}
+			}
+		}
+		armExitWatch()
 		retries := 0
 		replaced := false
+		exitSeen := false
 		for {
 			err := p.reconcileProcess(ctx, eng, replaced)
 			replaced = false
@@ -139,6 +171,8 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 					p.log.Warn("VPP unavailable; retrying recovery", "error", err)
 				}
 			} else {
+				armExitWatch()
+				exitSeen = false
 				retries = 0
 				p.syncEVPN(ctx, read)
 				if err := p.syncVPN(ctx, eng); err != nil && ctx.Err() == nil {
@@ -158,6 +192,19 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 					return
 				case <-ticker.C:
 					break wait
+				case <-exitTick:
+					if exited != nil && exited() {
+						p.log.Warn("VPP process exit detected", "pid", watched)
+						release()
+						exited, release = nil, nil
+						exitSeen = true
+					}
+					// Only accelerate socket checks after a confirmed exit.
+					// Reconnect still requires a live API and a verified PID.
+					if exitSeen && watch.replaced() {
+						replaced, retries = true, 3
+						break wait
+					}
 				case <-fast:
 					if watch.replaced() {
 						replaced = true

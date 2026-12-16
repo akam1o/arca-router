@@ -12,7 +12,7 @@ lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 run, wait, cli = (lab[k] for k in ("run", "wait", "cli"))
 
 
-def main(root, evidence):
+def main(root, evidence, rollback):
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     lab["map_lab_ports"](nodes)
@@ -52,12 +52,39 @@ def main(root, evidence):
                 return
             time.sleep(0.002)
 
+    log = Path("router.log")
+    def detect():
+        wait(lambda: "VPP process exit detected" in log.read_text(), "exit detection", daemon,
+             interval=0.001)
+        samples["detected"] = time.monotonic_ns()
+
+    detector = threading.Thread(target=detect, daemon=True)
+    detector.start()
+    samples["signal"] = time.monotonic_ns()
     lab["stop_lab_vpp"](vpp, True)
+    samples["exit"] = time.monotonic_ns()
+    detector.join()
+    print("signal to kernel exit (ms)", (samples["exit"] - samples["signal"]) / 1e6)
+    print("signal to detection (ms)", (samples["detected"] - samples["signal"]) / 1e6)
+    if rollback:
+        run("ip", "link", "add", "ge0-0-1", "type", "dummy")
+        dummy = json.loads(run("ip", "-j", "link", "show", "ge0-0-1"))[0]
     Path("/run/vpp/cli").unlink(missing_ok=True)
     observer = threading.Thread(target=observe, daemon=True)
     observer.start()
     vpp = lab["start_vpp"](router_links=True)
     start = time.monotonic()
+    if rollback:
+        wait(lambda: "restore LCP pair ge-0/0/1" in log.read_text(), "failed second pair", daemon,
+             interval=0.005)
+        assert "VPP configuration restored" not in log.read_text()
+        assert "Rollback operation failed" not in log.read_text()
+        wait(lambda: "ge0-0-0" not in run("ip", "-o", "link", "show"), "first pair removed",
+             daemon, interval=0.005)
+        current = json.loads(run("ip", "-j", "link", "show", "ge0-0-1"))[0]
+        assert current["ifindex"] == dummy["ifindex"] and current["address"] == dummy["address"]
+        (evidence / "rollback.txt").write_text(cli("show lcp") + "\n" + run("ip", "-o", "link"))
+        run("ip", "link", "del", "ge0-0-1")
 
     def learned():
         table = cli("show ip neighbors")
@@ -78,7 +105,12 @@ def main(root, evidence):
     assert samples["before_socket"] < samples["new_socket_seen"] < samples["restore_seen"]
     (evidence / "api-bound.json").write_text(json.dumps(samples))
     bound = (samples["restore_seen"] - samples["before_socket"]) / 1e6
-    print("API restore upper bound (ms)", bound, "PASS" if bound <= 500 else "inconclusive")
+    if rollback:
+        assert "Rollback operation failed" not in log.read_text()
+        assert all(f"ge0-0-{i}" in cli("show lcp") for i in (0, 1))
+        print("PASS rollback and retry (ms)", bound)
+    else:
+        print("API restore upper bound (ms)", bound, "PASS" if bound <= 500 else "inconclusive")
     assert all(p.poll() is None for p in [vpp, daemon, *frr])
     print("PASS ARP/NDP from CLI observation (ms)", elapsed)
     os.close(lock)
@@ -87,6 +119,7 @@ def main(root, evidence):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
+    parser.add_argument("--rollback", action="store_true", help="occupy the second LCP name during replay")
     parser.add_argument("--evidence-dir", required=True, type=Path)
     args = parser.parse_args()
-    main(args.root.absolute(), args.evidence_dir.absolute())
+    main(args.root.absolute(), args.evidence_dir.absolute(), args.rollback)
