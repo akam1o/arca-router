@@ -8,6 +8,26 @@ Only Debian 12 and 13 (amd64) are supported for v1.0. AlmaLinux measurements bel
 
 ## v1.3 development: HA and recovery
 
+### v1.3.0~rc2 (`61baa21`) package regression
+
+For each OS, we installed the candidate DEB in a disposable KVM guest for the upgrade test and extracted the same package into isolated namespaces for fault injection. These are not final release artifacts.
+
+| Measurement | Debian 12 | Debian 13 |
+|---|---:|---:|
+| Official v1.2.1 → RC2 → v1.2.1 replies / maximum gap | 1,500 / 36.82 ms | 1,500 / 29.49 ms |
+| VRRP master failure to standby delivery (IPv4 / IPv6, 100 ms advertisements, one trial each) | 447 / 292 ms | 358 / 308 ms |
+| Maximum reply gap on standalone VPP restart | 696.08 ms | 752.00 ms |
+| API availability to configuration restore upper bound after 60 s offline | 236.01 ms | 225.11 ms |
+| Restore upper bound including LCP name conflict, rollback and retry | 354.32 ms | 339.81 ms |
+
+Online backup, reloading the old configuration, adding and withdrawing 10,000 static routes and 25,000 BGP prefixes per family passed. There were no gaps between reply sequence numbers during separate routerd and FRR restarts or etcd quorum loss with delay and loss. One outbound request was outstanding at shutdown in the Debian 12 quorum test. Both OSes returned HTTP 504 for writes without quorum and reached configuration version 3 after recovery.
+
+RC1 retried the stale socket during extended outages. On Debian 12, replay finished about 2.1 s after the CLI appeared. After detecting local exit, RC2 waits for socket replacement or an API response before deciding whether to reconnect. The extended outage test used `--cycles 1 --period 80 --downtime 60 --receive-buffer 4194304`. The one-second receive gap target excludes this intentional 60-second outage.
+
+Each OS ran two ten-minute trials at about 93 Mbit/s, comparing the default receiver buffer (212,992 bytes) with `--receive-buffer 4194304` (8 MiB effective). Across 40 cycles, pause detection took 39.9–74.0 ms, restore upper bounds were 179.1–259.6 ms and the maximum receive gap was under 662 ms. The bound runs from the last observation without the new socket to observation of the restore log. No sequence gaps occurred outside fault windows in any of the four trials. Receiver socket drops including faults were 1,163 / 728 (12 / 13) at the default and zero on both with the larger buffer. Sequence gaps during faults persisted even with the larger buffer. The cause of earlier losses outside fault windows remains unconfirmed.
+
+### Earlier development measurements
+
 Debian 12 and 13 amd64 VMs, private namespaces, VPP 26.10, extracted development packages. Measurements below are not release guarantees.
 
 - `8df28f7`: with 100 ms VRRP advertisements, all six primary failures resumed forwarding within 382–443 ms (rounded, 50 ms UDP sampling, 7–8 missing packets). Status converged separately in 507–1,017 ms. With 100 ms BFD × 3, one of six BFD failures exceeded 500 ms (509.31 ms).
