@@ -1,6 +1,7 @@
 """Inject API stalls and VPP exits during continuous routed UDP traffic."""
 
 import argparse
+import itertools
 import json
 import math
 import os
@@ -8,6 +9,7 @@ import runpy
 import signal
 import subprocess as sp
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -27,8 +29,12 @@ while True:
 """
 
 receiver = """
-import json,socket,struct,time
+import json,socket,struct,sys,time
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+if int(sys.argv[1]):
+    # Linux SO_RCVBUFFORCE applies only to this disposable receiver.
+    s.setsockopt(socket.SOL_SOCKET,33,int(sys.argv[1]))
+buffer_bytes=s.getsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF)
 s.bind(('10.42.2.2',49001))
 def socket_drops():
     # This receiver runs in a private CE network namespace. Report the
@@ -54,7 +60,8 @@ while True:
     last,previous=now,seq
     if now-start>=1:
         print(json.dumps(dict(start=start,end=now,count=count,missing=missing,
-                              max_gap_ms=gap*1000,sequence=seq,rx_drops=socket_drops())),flush=True)
+                              max_gap_ms=gap*1000,sequence=seq,rx_drops=socket_drops(),
+                              buffer_bytes=buffer_bytes)),flush=True)
         start=now
         count=missing=0
         gap=0
@@ -102,13 +109,38 @@ def report(evidence, *, require_targets=False):
                "stall_ms": [(e["timeout"] - e["stop"]) * 1000 for e in events]}
     if "rx_drops" in rows[-1]:
         summary["receiver_socket_drops"] = rows[-1]["rx_drops"]
+    if any("before_socket" in e for e in events):
+        for e in events:
+            if not e["kill"] < e["exited"] <= e["before_socket"] < e["socket_seen"] < e["restored"]:
+                raise ValueError("invalid socket replacement timeline")
+        summary["restore_upper_ms"] = [(e["restored"] - e["before_socket"]) * 1000 for e in events]
+    if "buffer_bytes" in rows[0]:
+        summary["receiver_buffer_bytes"] = rows[0]["buffer_bytes"]
+        drops = [0] + [r["rx_drops"] for r in rows]
+        if any(a > b for a, b in itertools.pairwise(drops)):
+            raise ValueError("receiver drop counter decreased")
+        summary["normal_socket_drops"] = sum(
+            drops[i+1] - drops[i] for i, r in enumerate(rows) if r in normal)
     if require_targets and (not normal or summary["normal_missing"] or summary["max_gap_ms"] > 1000
-                            or max(summary["stall_ms"]) > 100):
+                            or max(summary["stall_ms"]) > 100 or max(summary.get("restore_upper_ms", [0])) > 500):
         raise ValueError(f"recovery targets missed: {summary}")
     return summary
 
 
-def main(root, evidence, cycles, period):
+def observe_socket(path, inode, event, done):
+    while not done.is_set():
+        before = time.monotonic()
+        try:
+            if path.stat().st_ino != inode:
+                event["socket_seen"] = time.monotonic()
+                return
+        except FileNotFoundError:
+            pass
+        event["before_socket"] = before
+        done.wait(0.001)
+
+
+def main(root, evidence, cycles, period, receive_buffer, downtime):
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     lab["map_lab_ports"](nodes)
@@ -121,8 +153,8 @@ def main(root, evidence, cycles, period):
     trace = evidence / "traffic.jsonl"
     events = []
 
-    def spawn(node, code, output):
-        return sp.Popen(["nsenter", "-t", str(node.pid), "-n", sys.executable, "-c", code],
+    def spawn(node, code, output, *args):
+        return sp.Popen(["nsenter", "-t", str(node.pid), "-n", sys.executable, "-c", code, *args],
                         stdout=output)
 
     def await_message(marker, offset):
@@ -133,7 +165,7 @@ def main(root, evidence, cycles, period):
         return [json.loads(line) for line in trace.read_text().splitlines()]
 
     with trace.open("w") as output:
-        rx = spawn(nodes[1], receiver, output)
+        rx = spawn(nodes[1], receiver, output, str(receive_buffer))
         wait(lambda: "49001" in run("nsenter", "-t", str(nodes[1].pid), "-n", "ss", "-lun"),
              "receiver", rx)
         tx = spawn(nodes[0], sender, sp.DEVNULL)
@@ -158,14 +190,30 @@ def main(root, evidence, cycles, period):
             assert b"VPP configuration restored" not in log.read_bytes()[offset:]
             time.sleep(1)
             offset = log.stat().st_size
+            api = Path("/run/vpp/api.sock")
+            fd = os.open(api, os.O_PATH)
             event["kill"] = time.monotonic()
             lab["stop_lab_vpp"](vpp, True)
             event["exited"] = time.monotonic()
+            if downtime:
+                time.sleep(downtime)
+                assert daemon.poll() is None
+                assert b"VPP configuration restored" not in log.read_bytes()[offset:]
             Path("/run/vpp/cli").unlink(missing_ok=True)
-            vpp = lab["start_vpp"](router_links=True)
-            event["cli"] = time.monotonic()
-            event["replacement"] = vpp.pid
-            event["restored"] = await_message(b"VPP configuration restored", offset)
+            done = threading.Event()
+            observer = threading.Thread(target=observe_socket, args=(api, os.fstat(fd).st_ino, event, done))
+            observer.start()
+            try:
+                event["launch"] = time.monotonic()
+                vpp = lab["start_vpp"](router_links=True)
+                event["cli"] = time.monotonic()
+                event["replacement"] = vpp.pid
+                event["restored"] = await_message(b"VPP configuration restored", offset)
+            finally:
+                done.set()
+                observer.join()
+                os.close(fd)
+            assert event["before_socket"] < event["socket_seen"] < event["restored"]
             assert b"VPP process exit detected" in log.read_bytes()[offset:]
             assert f"VPP replacement verified plugin=vpp pid={vpp.pid} ".encode() in log.read_bytes()[offset:]
             assert all(f"ge0-0-{n}" in lab["cli"]("show lcp") for n in (0, 1))
@@ -200,6 +248,8 @@ if __name__ == "__main__":
     parser.add_argument("--evidence-dir", required=True, type=Path)
     parser.add_argument("--cycles", type=int, default=10)
     parser.add_argument("--period", type=int, default=60)
+    parser.add_argument("--receive-buffer", type=int, default=0, help="receiver buffer request in bytes (0: OS default)")
+    parser.add_argument("--downtime", type=int, default=0, help="extra seconds without VPP after each exit")
     args = parser.parse_args()
     if args.replay:
         if args.root:
@@ -208,6 +258,6 @@ if __name__ == "__main__":
         sys.exit(0)
     if not args.root or args.require_targets:
         parser.error("specify a package root or use --replay with optional --require-targets")
-    if args.period < 8 or args.cycles < 1:
-        parser.error("require at least one cycle and eight seconds per cycle")
-    main(args.root.resolve(), args.evidence_dir.resolve(), args.cycles, args.period)
+    if args.period < 8 + args.downtime or args.cycles < 1 or args.downtime < 0 or args.receive_buffer < 0:
+        parser.error("require nonnegative buffer and downtime, at least one cycle and downtime + 8 seconds per cycle")
+    main(args.root.resolve(), args.evidence_dir.resolve(), args.cycles, args.period, args.receive_buffer, args.downtime)

@@ -206,7 +206,7 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 		armExitWatch()
 		retries := 0
 		replaced := false
-		var exitSeen time.Time
+		waitingForSocket := false
 		for {
 			err := p.reconcileProcess(ctx, eng, replaced)
 			replaced = false
@@ -216,7 +216,7 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 				}
 			} else {
 				armExitWatch()
-				exitSeen = time.Time{}
+				waitingForSocket = false
 				retries = 0
 				p.syncEVPN(ctx, read)
 				if err := p.syncVPN(ctx, eng); err != nil && ctx.Err() == nil {
@@ -235,10 +235,20 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					// Let the socket watcher initiate reconnect during a
-					// restart rather than dialing the dead listener.
-					if !exitSeen.IsZero() && time.Since(exitSeen) < time.Second {
-						continue
+					// After a local exit, dialing the dead listener can hold
+					// the engine lock through several seconds of backoff.
+					// Keep a fallback for an already reconnected API even
+					// if the socket metadata did not change.
+					if waitingForSocket {
+						p.mu.RLock()
+						probe, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+						pid, _ := p.probeProcess(probe)
+						cancel()
+						p.mu.RUnlock()
+						if pid == 0 {
+							continue
+						}
+						waitingForSocket = false
 					}
 					break wait
 				case <-exitTick:
@@ -246,16 +256,20 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 						p.log.Warn("VPP process exit detected", "pid", watched)
 						release()
 						exited, release = nil, nil
-						exitSeen = time.Now()
+						// A fast socket tick may have already observed the
+						// replacement and scheduled a failed replay retry.
+						waitingForSocket = retries == 0
 					}
 					// Only accelerate socket checks after a confirmed exit.
 					// Reconnect still requires a live API and a verified PID.
-					if !exitSeen.IsZero() && watch.replaced() {
+					if waitingForSocket && watch.replaced() {
+						waitingForSocket = false
 						replaced, retries = true, 3
 						break wait
 					}
 				case <-fast:
 					if watch.replaced() {
+						waitingForSocket = false
 						replaced = true
 						// Interfaces may not exist yet when VPP binds the socket.
 						retries = 3
