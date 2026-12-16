@@ -2,92 +2,134 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-[v1.0.0](CHANGELOG.md) prioritizes forwarding during configuration changes
-and reversible upgrades. The v1.1 and v1.2 milestones below reflect the
-original plan. Route diagnostics, IPv6 punt checks and the HA and BGP
-tests shipped together in v1.0.0.
+**Latest stable release: [v1.3.0](https://github.com/akam1o/arca-router/releases/tag/v1.3.0) (2026-12-17 JST)**
 
-## v1.2.1 — Revised recovery targets
+Supported platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 2. The [v1.x compatibility policy](docs/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
 
-The maximum reply gap during a single-instance restart includes both VPP shutdown and startup and recovery by arca-router. The old 500 ms restart target is no longer a P0 criterion for arca-router. Instead, prioritize failover to a standby through BFD and VRRP integration.
+## Milestones
+
+Route diagnostics, IPv6 punt order checks and some HA and BGP tests originally planned for v1.1 and v1.2 shipped in v1.0.0. Subsequent work prioritizes production reliability, larger networks and operations automation.
+
+| Version | Focus | Priority | Original target | Status |
+| --- | --- | --- | --- | --- |
+| v1.0.1 | Stability and fixes | P0 | Dec 2026 | Released 2026-12-16 |
+| v1.1.0 | High availability and recovery | P0 | Jan 2027 | Released 2026-12-16. Single-instance and HA targets revised after release |
+| v1.2.0 | Routing scale | P0 | Feb 2027 | Released 2026-12-16. Staged growth to 100,000 per family passed |
+| v1.2.1 | VPP recovery after API socket replacement | P1 | Additional patch | Released 2026-12-16. The 500 ms configuration recovery goal awaits live validation |
+| v1.3.0 | HA, recovery and configuration integrity | P0 | Mar 2027 | Released 2026-12-17. [RC2 tested on Debian 12/13](docs/operations/readiness.md); BFD timing remains open |
+| v1.4.0 | Automation and observability | P1 | Apr 2027 | Proposed |
+| v1.5.0 | Security and hardening | P1 | May 2027 | Proposed |
+| v1.6.0 | Service provider networking | P2 | Jun 2027 | Proposed |
+| v2.0.0 | Next-generation architecture and large deployments | P2 | Second half of 2027 | Design exploration |
+
+Release dates use JST. Future versions, dates and performance targets are proposals subject to test results and hardware availability.
+
+## Near-term priorities after v1.3.0
+
+Use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes. Focus v1.3.x on fixes and regression tests, reserving features for later minor releases.
+
+| Priority | Objective | How to measure it |
+| --- | --- | --- |
+| P0 | Accelerate HA failover | Prioritize BFD and VRRP integration. Target **500 ms or less** from failure to forwarding on the standby. Measure primary status reporting separately. |
+| P1 | Improve single-instance VPP recovery | Target a maximum reply gap of **one second or less** during planned restarts and abrupt stops on both OSes. Time shutdown, startup, link recreation and configuration recovery separately. Investigate startup improvements with upstream VPP. |
+| P1 | Confirm repeatability at 100,000 BGP prefixes per family | Repeat staged growth and full withdrawal. Investigate earlier gaps over one second on Debian 12. Require matching routes, uninterrupted sessions, no Netlink drops or socket replacements, no reply sequence gaps and a maximum reply gap of one second. |
+| P1 | Measure single-burst BGP capacity | Test a single addition of 100,000 IPv4 and 100,000 IPv6 prefixes separately from staged growth. Publish the largest passing increment, convergence time, reply gaps and memory use per OS. |
+| P1 | Expand etcd and HA fault tests | Combine leader failure, delay, packet loss, partition and rejoin. Check forwarding, write availability and recovered configuration. |
+| Originally P0, separate trial | 24-hour stability | Check for sustained abnormal memory growth and forwarding impact on both OSes. Outside the previous test scope and still unscheduled. |
+
+## Releases and validation results
+
+| Release | Changes | Isolated lab results |
+| --- | --- | --- |
+| v1.2.1 | Bound the old connection probe to 50 ms after socket replacement and remove a duplicate QoS capability query | Pending live measurements. `pid_to_restore_ms` includes retries from first observing the new PID through recovery, excluding the delay from API availability to that first observation. |
+| v1.2.0 | Large BGP trials, evidence replay and upgrade preflight from v1.1.x | Both OSes passed staged growth to **100,000 prefixes per family** and full withdrawal. Maximum reply gaps: 446.690 ms on Debian 12 and 560.044 ms on Debian 13. Three repeated changes of 15,000 prefixes per family also passed on each OS. |
+| v1.1.0 | Configurable VRRPv3 advertisement intervals and recovery on VPP API socket replacement | VRRP forwarding resumed in **399–798 ms** across six trials. Separately, **all 24 VPP restarts missed 500 ms**: 640–812 ms with the standard lab plugins and 524–860 ms with ten plugins. |
+| v1.0.1 | Raise the VPP startup floor for `net.core.rmem_max` to 8 MiB and correct HTTP responses to etcd timeouts | Three trials per OS passed upgrades from v1.0.0, 10,000 static routes and restoration of the previous package, SQLite and VPP startup files. VPP kept its invocation ID through upgrade and rollback, with 9,000/9,000 replies overall. |
+| v1.0.0 | Route synchronization diagnostics, IPv6 punt order checks and three-member etcd partition and recovery tests | Three trials per OS passed upgrade and rollback from v0.20.0 and 10,000 static routes. Staged BGP growth reached 25,000 prefixes per family. |
+
+The v1.0.0 measurements used candidate `0931548`. The v1.0.1–v1.2.0 rows report tests of integrated candidate `fbdddd3` (`1.2.0~dev`), not independent runs of each released DEB. The 100,000-prefix trials used virtual interfaces and a 16 MiB effective Netlink socket. Above 10,000 prefixes, each step added 5,000 per family. Physical NICs and 24-hour operation remain untested.
+
+## Original goals and follow-up work for v1.0.1–v1.2.0
+
+### Stability and reversible upgrades (v1.0.1)
+
+- **Regression tests:** Keep Netlink drops and reply sequence gaps at zero during single-batch addition and withdrawal of 10,000 static routes with dynamic ARP. Recheck effective receive buffers after VPP restarts and timeouts during large HTTP commits.
+- **Upgrades:** Exercise upgrades between released packages and rollback of the package and SQLite three times per OS. Update installation and recovery instructions. Record maximum reply gaps separately from missing replies during upgrades.
+- **Quality:** The original plan listed 40 Ruff findings. `ruff check scripts tests` passed before v1.2.0. Keep required CI checks passing.
+
+### High availability and recovery (v1.1.0)
+
+Forwarding stops while the only VPP instance restarts. The maximum reply gap includes both VPP shutdown and startup and recovery by arca-router. The previous 500 ms threshold is therefore no longer a P0 criterion for arca-router alone. The targets below apply to future trials. Published results retain their original criteria.
 
 The 100 ms advertisement interval used in earlier lab trials was an explicit VRRPv3 setting, not a BGP route advertisement timer. Keep the default intervals and evaluate using BFD path failure detection to trigger VRRP failover.
 
-| Scenario | Measurement | Future target |
+| Failure or operation | Measurement | New target |
 | --- | --- | --- |
-| P0 · HA failover | Failure to forwarding on the standby. Measure primary status reporting separately | Within 500 ms (previously one second) |
-| P1 · Single-instance VPP restart | Maximum reply gap during planned restarts and abrupt stops | Within one second (previously 500 ms) |
+| HA failover | Failure to forwarding on the standby | Within 500 ms (previously one second) |
 | VPP failure detection | Failure to detection by arca-routerd | Within 100 ms |
 | Configuration recovery | New VPP API availability to completion of configuration replay | Within 500 ms |
+| Single-instance VPP restart | Maximum gap between consecutive probe replies | Within one second (previously 500 ms) |
 | Individual arca-routerd and FRR restarts, etcd quorum loss | Continuous probes during each failure | Maintain zero reply sequence gaps |
 
-Measure shutdown, startup, link recreation and configuration recovery separately. Investigate startup improvements with upstream VPP. Recovery logs report `pid_to_restore_ms` from the first observation of the new PID through configuration recovery, including retries. This excludes the delay between API availability and that observation, so it cannot establish compliance on its own. Historical results retain their original criteria.
+- **VRRP:** Test BFD integration, failover on interface or upstream route loss, recovery hold-down to prevent flapping, and IPv6 VRRP.
+- **VPP and FRR:** Shorten configuration replay, LCP resynchronization and ARP/NDP relearning. Validate FRR Graceful Restart in real deployments. Detect and repair configuration drift automatically and roll back safely if recovery fails.
+- **Configuration management:** Verify that partitions cannot produce conflicting writes. Exercise concurrent commits from multiple management clients and automate backup and restore.
 
-## Original targets and results for v1.0.1–v1.2.0
+### BGP scale and performance (v1.2.0)
 
-`1.2.0~dev` identifies test builds. See the [per-OS results and failures](docs/operations/readiness.md).
+| Stage | IPv4 prefixes | IPv6 prefixes | Status |
+| --- | ---: | ---: | --- |
+| 1 | 10,000 | 10,000 | Passed |
+| 2 | 25,000 | 25,000 | Passed in stages |
+| 3 | 50,000 | 50,000 | Passed in stages |
+| 4 | 100,000 | 100,000 | Staged growth and full withdrawal passed. Single burst untested |
+| 5 | 250,000 | 250,000 | Untested. Estimate resources first |
+| 6 | 1,000,000+ | 250,000+ | Long-term full-table workload target |
 
-| Order | Goal | Criteria and progress |
-| --- | --- | --- |
-| 1 · v1.0.1 | Bulk changes and reversible upgrades | `fbdddd3` passed three runs per OS from v1.0.0, including static 10k, restored packages, SQLite, VPP startup files, unchanged VPP invocation and 9,000/9,000 replies in total. |
-| 2 · v1.1.0 | Shorter interruptions | VRRP resumed in 399–798 ms across all six `fbdddd3` trials on both OSes. All 24 VPP restarts missed 500 ms: 640–812 ms with the standard lab plugins and 524–860 ms with ten plugins. |
-| 3 · v1.2.0 | 100,000 BGP prefixes per family | At 16 MiB effective, `fbdddd3` passed staged growth to 100k and full withdrawal on both OSes. Maximum gaps: Debian 12 446.690 ms, Debian 13 560.044 ms. Three repeated 15k changes per OS also passed. Earlier Debian 12 gap failures remain documented. |
+- **Convergence and resource use:** Verify all routes across zebra, Linux and VPP. Optimize addition, withdrawal and Netlink processing. Measure memory during updates and recovery after churn. Publish CPU and memory sizing guidance.
+- **Route churn:** Extend the repeated 15,000-prefix changes to simultaneous reconnects from many peers, multipath ECMP and distribution across VRFs. The two next hops per family in the existing trial did not use ECMP.
 
-## Original milestones through v1.0.0
+## v1.3.0 — HA, recovery and configuration integrity
 
-**Development snapshot `0931548` (2026-12-15).** See the
-[Debian test results and package hashes](docs/operations/readiness.md)
-and [replay and recovery procedures](docs/operations/maintenance.md).
-On each OS, three fresh guests passed upgrade and rollback and the
-10,000-route static test using package defaults. Isolated tests reproduced
-both types of route synchronization incidents and exercised a three-member
-etcd partition. The largest passing staged BGP run was 25,000 routes per
-address family on both systems. The results apply to virtual interfaces
-and the measured batch sizes; physical NIC validation is still open.
+- Test 100 ms VRRP advertisements with link, route and BFD failures, delayed re-entry and IPv6. Keep BGP advertisement timers unchanged.
+- Verify LCP replay and rollback, ARP/NDP learning and FRR Graceful Restart. Measure API readiness separately from the first observed VPP PID.
+- Exercise etcd leader election, impaired links, quorum loss and concurrent commits. Restore SQLite snapshots to new paths after integrity checks.
 
-## v1.0.0 — Production readiness
+## Parallel work — Physical NICs, forwarding performance and QoS
 
-Target Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 2.
-Preserve documented `set` syntax and NETCONF configuration XML across
-v1.x under the [compatibility policy](docs/compatibility.md#compatibility-guarantees).
+Start hardware tests alongside VM work as soon as equipment is available.
 
-### P0 — Keep existing traffic flowing during route changes
+- [NIC-01 and NIC-02](docs/physical-nic-lab.md): compare IPFIX accounting with per-class forwarding under congestion and evaluate native VPP hardware traffic management on supported drivers.
+- Compare DPDK NICs, PCI passthrough, SR-IOV VFs, RSS and multiple queues. Tune NUMA placement, CPU pinning and huge pages. Record link failure and recovery results with NIC models, firmware and drivers.
+- Publish a repeatable procedure based on RFC 2544. Cover 1/10/25/100 Gbit/s, 64–1,518-byte and jumbo frames, IPv4 and IPv6, and combinations of ACL, NAT, QoS and IPFIX. Report throughput (Gbit/s and Mpps), latency (mean, p95, p99), CPU and memory.
 
-On Debian 12, all six dynamic ARP runs in the paired neighbor test
-converged, yet all six lost replies between successful probes.
-Splitting changes into five batches also failed to eliminate Netlink loss.
+## v1.4.0 — Automation and observability
 
-1. Compare the default receive buffer with a persistent configuration
-   targeting an effective 8 MiB. Check the actual size after restart.
-2. Repeat the [10,000-route test](docs/operations/maintenance.md#test-static-route-scale)
-   on both systems using the proposed package defaults, dynamic ARP and
-   one batch each for addition and withdrawal.
-3. Require matching zebra, Linux and VPP tables, `--require-clean-netlink`
-   and no sequence gaps on the continuous probe to an existing destination
-   in every run. Record initial ARP resolution separately.
+- **Fleet management:** Develop an Ansible Collection and evaluate a Terraform Provider. Expand gNMI, OpenConfig and NETCONF interoperability. Preview configuration diffs and impact, apply changes across routers with GitOps and automate versioned backups.
+- **Monitoring:** Expand Grafana dashboards and ship Prometheus alert rules. Flag anomalous BGP sessions and route counts, Netlink drops and VPP synchronization failures. Show HA events on a timeline, expand Syslog and webhook notifications and generate diagnostic support bundles automatically.
 
-### P0 — Verify the release candidate
+## v1.5.0 — Security and hardening
 
-- On both systems, rehearse the v0.20.0 upgrade and restore the old
-  packages and SQLite backup. Verify the saved commit ID and forwarding.
-- Compare the candidate with the [validation results](docs/operations/readiness.md).
-  Recheck affected restart, VRRP and management tests. The nine-hour
-  Debian 13 run meets the duration target.
-- Publish the candidate revision, package hashes, results by OS, known
-  limitations and rollback instructions before tagging.
+- Protect the management plane and strengthen API authentication and authorization. Refine RBAC permissions, TACACS+ and RADIUS integration, and TLS certificate renewal and rotation.
+- Encrypt configuration backups, detect audit log tampering and expand BGP security and RPKI validation.
+- Distribute SBOMs, sign release artifacts and continuously scan dependencies for vulnerabilities. Ship critical fixes in patch releases without waiting for v1.5.0.
 
-## Work brought forward into v1.0.0
+## v1.6.0 — Service provider networking
 
-| Priority | Deliverable | Completion criteria |
-| --- | --- | --- |
-| P1 · v1.1 | Diagnose route synchronization from the CLI and Prometheus | Reproduce a notification loss and a persistent table mismatch separately. Show when each occurred and verify recovery against the lab logs. |
-| P1 · v1.1 | Automate upgrade checks | Check live VPP IPv6 punt feature order locally. Distinguish valid, invalid and unavailable results in fixture tests. |
-| P2 · v1.2 | Extend HA coverage beyond one etcd member and one-way traffic | Test quorum loss, network partition and rejoin with three members. Record both traffic directions, write availability and configuration versions after recovery. |
-| P2 · v1.2 | Establish routing scale limits | Increase IPv4 and IPv6 BGP workloads in steps with multiple next hops. Publish the largest passing workload per OS with convergence time, loss and memory use. |
+- Test large MPLS L3VPN deployments, BGP route reflectors, many VRFs and tenant isolation.
+- Exercise EVPN/VXLAN multihoming failures and SR-MPLS and SRv6 interoperability with other vendors' routers.
+- Improve BGP FlowSpec operations and TWAMP quality monitoring. Measure NAT44 and NAT64 session scale.
 
-## In parallel — Physical NIC validation
+## v2.0.0 — Next-generation architecture and large deployments
 
-Run [NIC-01 and NIC-02](docs/physical-nic-lab.md) when hardware is available.
-Start with IPFIX accounting and per-class forwarding under congestion.
-Evaluate native VPP traffic management only on a supported driver and
-record the NIC, firmware and recovery results before claiming support.
+Preserve v1.x compatibility while exploring these designs and their feasibility:
+
+- Stronger control and data plane separation, centralized management of multiple data planes, distributed configuration and router clusters
+- Hitless upgrades, stateful HA and NAT session synchronization
+- Large multitenant deployments, a plugin architecture and migration paths for redesigned APIs and configuration schemas
+
+## Development and release policy
+
+Maintain configuration and API compatibility within v1.x. Evaluate feature completion, required CI checks, regression tests and upgrade and rollback trials before release. Update English and Japanese documentation together, identifying tested builds, conditions, measurements, missed targets and untested scenarios.
+
+[Changelog](CHANGELOG.md) · [Results and failures by OS](docs/operations/readiness.md) · [Upgrade, rollback and replay procedures](docs/operations/maintenance.md)
