@@ -1,13 +1,17 @@
 package frr
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net"
 	"net/netip"
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 )
 
 var trackInterface = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,14}$`)
@@ -27,11 +31,47 @@ func SetVRRPShutdown(ctx context.Context, iface string, id int, down bool) error
 
 // BFDPathUp reads one snapshot without the per-session counter queries.
 func BFDPathUp(ctx context.Context, peer netip.Addr) (bool, error) {
-	data, err := runVtyshCommand(ctx, "show bfd peers json")
+	data, err := readBFDPeers(ctx)
 	if err != nil {
 		return false, err
 	}
 	return bfdPathState(data, peer)
+}
+
+// Avoid launching vtysh and connecting to every FRR daemon on each tick.
+// Only this fixed read uses the local FRR VTY protocol. Keep vtysh for
+// installations with nonstandard socket locations or permissions.
+func readBFDPeers(ctx context.Context) ([]byte, error) {
+	const command = "show bfd peers json"
+	ctx, cancel := context.WithTimeout(ctx, 400*time.Millisecond)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", "/run/frr/bfdd.vty")
+	if err != nil {
+		return runVtyshCommand(ctx, command)
+	}
+	defer conn.Close()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, err
+	}
+	if _, err := io.WriteString(conn, command+"\x00"); err != nil {
+		return nil, err
+	}
+	return readBFDReply(conn)
+}
+
+func readBFDReply(r io.Reader) ([]byte, error) {
+	// FRR terminates the JSON with three NULs followed by the command status.
+	reader := bufio.NewReader(io.LimitReader(r, 4<<20))
+	data, err := reader.ReadBytes(0)
+	if err != nil {
+		return nil, err
+	}
+	var tail [3]byte
+	if _, err := io.ReadFull(reader, tail[:]); err != nil || tail != [3]byte{} {
+		return nil, fmt.Errorf("incomplete or failed bfdd reply")
+	}
+	return data[:len(data)-1], nil
 }
 
 func bfdPathState(data []byte, peer netip.Addr) (bool, error) {

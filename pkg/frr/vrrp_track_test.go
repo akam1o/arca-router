@@ -2,8 +2,22 @@ package frr
 
 import (
 	"net/netip"
+	"strings"
 	"testing"
 )
+
+func TestBFDReplyRequiresCompleteSuccess(t *testing.T) {
+	for _, suffix := range []string{"", "\x00", "\x00\x00\x00", "\x00\x00\x00\x01", "\x00\x00\x00\x00"} {
+		got, err := readBFDReply(strings.NewReader("[]"+suffix))
+		if suffix == "\x00\x00\x00\x00" {
+			if err != nil || string(got) != "[]" {
+				t.Fatalf("unexpected reply: %s %v", got, err)
+			}
+		} else if err == nil {
+			t.Errorf("accepted suffix %q", suffix)
+		}
+	}
+}
 
 func TestTrackedPathRequiresPositiveEvidence(t *testing.T) {
 	peer := netip.MustParseAddr("2001:db8::1")

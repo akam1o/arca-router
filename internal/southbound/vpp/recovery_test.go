@@ -270,6 +270,42 @@ func TestStaticToDynamicVXLAN(t *testing.T) {
 	}
 }
 
+func TestLCPReplayFailureDoesNotPublishNewPID(t *testing.T) {
+	ctx := t.Context()
+	client := &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}
+	const port = "ge-0/0/0"
+	p := NewVPPPlugin(client, &device.HardwareConfig{Interfaces: []device.PhysicalInterface{
+		{Name: port, PCI: "0000:03:00.0", Driver: "avf"},
+	}}, testLogger())
+	if err := p.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	cfg := model.NewRouterConfig()
+	cfg.Interfaces[port] = &model.InterfaceConfig{}
+	eng := engine.NewEngine([]engine.Plugin{p}, testLogger())
+	if err := eng.ApplyInitial(ctx, cfg, 17); err != nil {
+		t.Fatal(err)
+	}
+	old := p.lcpManager
+	client.Reset()
+	client.pid++
+	if err := client.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client.CreateLCPInterfaceError = errors.New("pair creation unavailable")
+	if err := p.ensureProcess(ctx, eng); err == nil || p.vppPID != 101 || p.lcpManager != old {
+		t.Fatalf("published failed LCP replay: %v", err)
+	}
+	client.CreateLCPInterfaceError = nil
+	if err := p.ensureProcess(ctx, eng); err != nil {
+		t.Fatal(err)
+	}
+	if pairs := p.lcpManager.List(); len(pairs) != 1 || pairs[0].LinuxIfName != "ge0-0-0" || p.vppPID != 102 {
+		t.Fatalf("incomplete retry: PID=%d pairs=%v", p.vppPID, pairs)
+	}
+}
+
 func TestEVPNRecoveryRetriesIncompleteReplay(t *testing.T) {
 	ctx := t.Context()
 	client := &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}
