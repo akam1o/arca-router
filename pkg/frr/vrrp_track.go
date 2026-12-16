@@ -49,7 +49,7 @@ func readBFDPeers(ctx context.Context) ([]byte, error) {
 	if err != nil {
 		return runVtyshCommand(ctx, command)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	deadline, _ := ctx.Deadline()
 	if err := conn.SetDeadline(deadline); err != nil {
 		return nil, err

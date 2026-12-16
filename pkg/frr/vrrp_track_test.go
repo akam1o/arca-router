@@ -8,7 +8,7 @@ import (
 
 func TestBFDReplyRequiresCompleteSuccess(t *testing.T) {
 	for _, suffix := range []string{"", "\x00", "\x00\x00\x00", "\x00\x00\x00\x01", "\x00\x00\x00\x00"} {
-		got, err := readBFDReply(strings.NewReader("[]"+suffix))
+		got, err := readBFDReply(strings.NewReader("[]" + suffix))
 		if suffix == "\x00\x00\x00\x00" {
 			if err != nil || string(got) != "[]" {
 				t.Fatalf("unexpected reply: %s %v", got, err)
