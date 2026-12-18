@@ -141,6 +141,74 @@ def records(stream, package):
         yield record
 
 
+def role_metrics(record):
+    prefix = "arca_router_frr_vrrp_"
+    fields = ("master_transitions_total", "backup_transitions_total",
+              "last_master_transition_timestamp_seconds", "last_backup_transition_timestamp_seconds")
+    values = {}
+    for line in record["metrics"].splitlines():
+        name, _, value = line.partition(" ")
+        if not name.startswith(prefix) or name[len(prefix):] not in fields:
+            continue
+        if name in values or not re.fullmatch(r"[0-9]+", value):
+            raise ValueError(f"invalid or duplicate {name}")
+        values[name] = int(value)
+    if len(values) != len(fields):
+        raise ValueError("missing VRRP transition metrics")
+    master, backup, tm, tb = (values[prefix + field] for field in fields)
+    if bool(master) != bool(tm) or bool(backup) != bool(tb) or max(tm, tb) > record["unix"]:
+        raise ValueError("inconsistent VRRP transition timestamps")
+    return master, backup, tm, tb
+
+
+def check_role_change(before, after, role):
+    master, backup, tm, tb = role_metrics(before)
+    new_master, new_backup, new_tm, new_tb = role_metrics(after)
+    if role == "master":
+        valid = (new_master, new_backup, new_tb) == (master + 1, backup, tb)
+        stamp = new_tm
+    else:
+        valid = (new_master, new_backup, new_tm) == (master, backup + 1, tm)
+        stamp = new_tb
+    if (not valid or before["status"]["role"] != ("backup" if role == "master" else "master")
+            or after["status"]["role"] != role or stamp < int(before["unix"])):
+        raise ValueError(f"unexpected VRRP transition to {role}")
+    return stamp
+
+
+def check_role_metrics(directory, events, *, ipv6=False):
+    new, old = events["survivor"], events["failed_node"]
+
+    def samples(node, suffix=""):
+        with gzip.open(directory / f"node{node}{suffix}/metrics.jsonl.gz", "rt") as stream:
+            rows = list(map(json.loads, stream))
+        if not rows or any(r["status"]["id"] != node for r in rows):
+            raise ValueError(f"invalid VRRP samples on node {node}")
+        return rows
+
+    def last(rows, start, end):
+        selected = [r for r in rows if start < r["monotonic"] <= end]
+        if not selected:
+            raise ValueError("missing VRRP observation window")
+        return selected[-1]
+
+    rows = samples(new)
+    before = last(rows, 0, events["failure"])
+    promoted = rows[-1] if ipv6 else last(rows, events["failure"], events["rejoin_end"])
+    if promoted["monotonic"] <= events["failure"]:
+        raise ValueError("missing post-failure VRRP sample")
+    result = {"survivor_master_unix": check_role_change(before, promoted, "master")}
+    if "preempt" in events:
+        start, end = events["preempt"], events["preempt_end"]
+        if not events["rejoin_end"] <= start < end <= events["withdrawn"]:
+            raise ValueError("invalid preemption timeline")
+        rejoined = samples(old, "-rejoin")
+        baseline = last(rejoined, events["rejoin"], start)
+        result["survivor_backup_unix"] = check_role_change(promoted, last(rows, start, end), "backup")
+        result["rejoined_master_unix"] = check_role_change(baseline, last(rejoined, start, end), "master")
+    return result
+
+
 def check_transition(directory, events, package=None):
     old, new = events["failed_node"], events["survivor"]
     failure, healthy = events["failure"], events["healthy"]
@@ -240,7 +308,8 @@ def check_window(records, events, phase, node, role):
     return version, revision, count
 
 
-def report(directory, min_hold=0, package_dir=None, *, require_one_second=False, require_500ms=False):
+def report(directory, min_hold=0, package_dir=None, *, require_one_second=False, require_500ms=False,
+           require_roles=False):
     events = json.loads((directory / "events.json").read_text())
     hold = events["hold_seconds"]
     old, new = events["failed_node"], events["survivor"]
@@ -273,6 +342,8 @@ def report(directory, min_hold=0, package_dir=None, *, require_one_second=False,
         if package_dir else None
     )
     previous_version, previous_revision = check_transition(directory, events, package)
+    if require_roles or "preempt" in events:
+        result["role_metrics"] = check_role_metrics(directory, events)
     revisions = set()
     samples = {}
     for phase, node, role, suffix in (
@@ -324,7 +395,7 @@ def check_log(log, result):
         )
 
 
-def ipv6_report(directory, package_dir, require_500ms):
+def ipv6_report(directory, package_dir, require_500ms, *, require_roles=False):
     events = json.loads((directory / "ipv6-events.json").read_text())
     old, new = events["failed_node"], events["survivor"]
     if {old, new} != {2, 3} or not events["failure"] < events["first"] <= events["end"] - 1:
@@ -339,7 +410,10 @@ def ipv6_report(directory, package_dir, require_500ms):
         args = json.loads((directory / f"node{old}/environment.json").read_text())["arguments"]
         interval = int(args[args.index("--interval-ms") + 1]) if "--interval-ms" in args else None
         check_package(directory, old, new, package_dir, ipv6=True, interval=interval)
-    return check_packets(directory, {**events, "rejoin_end": events["end"]}, require_500ms=require_500ms)
+    result = check_packets(directory, {**events, "rejoin_end": events["end"]}, require_500ms=require_500ms)
+    if require_roles:
+        result["role_metrics"] = check_role_metrics(directory, events, ipv6=True)
+    return result
 
 
 def tracking_report(directory, package_dir, bfd_ms, require_500ms):
@@ -416,6 +490,7 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("--quorum", action="store_true")
     parser.add_argument("--ipv6", action="store_true")
+    parser.add_argument("--check-role-metrics", action="store_true", help="verify VRRP role counters and timestamps")
     parser.add_argument("--track-test", type=int, choices=(50, 100), metavar="BFD_MS")
     parser.add_argument("--require-500ms", action="store_true", help="check the unrounded HA failover target")
     parser.add_argument(
@@ -436,13 +511,16 @@ if __name__ == "__main__":
         help="compare timings and packet counts with the console log",
     )
     args = parser.parse_args()
+    if args.check_role_metrics and (args.quorum or args.track_test):
+        parser.error("--check-role-metrics requires IPv4 or IPv6 takeover evidence")
     if args.min_hold < 0:
         parser.error("--min-hold cannot be negative")
     try:
         if args.ipv6:
             if args.track_test or args.quorum or args.min_hold or args.log or args.require_one_second:
-                parser.error("--ipv6 accepts --package-dir and --require-500ms")
-            result = ipv6_report(args.directory, args.package_dir, args.require_500ms)
+                parser.error("--ipv6 accepts --package-dir, --require-500ms and --check-role-metrics")
+            result = ipv6_report(args.directory, args.package_dir, args.require_500ms,
+                                 require_roles=args.check_role_metrics)
         elif args.track_test:
             if not args.package_dir or args.quorum or args.min_hold or args.log or args.require_one_second:
                 parser.error("--track-test requires --package-dir and optionally --require-500ms")
@@ -458,6 +536,7 @@ if __name__ == "__main__":
                 args.directory, args.min_hold, args.package_dir,
                 require_one_second=args.require_one_second,
                 require_500ms=args.require_500ms,
+                require_roles=args.check_role_metrics,
             )
         if args.log:
             with args.log.open() as log:

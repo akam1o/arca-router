@@ -105,6 +105,7 @@ type routerMetrics struct {
 	HAVRPGroups                            int
 	HAIssues                               []string
 	FRRVRRPLastRun                         time.Time
+	FRRVRRPTransitions                     sbfrr.VRRPTransitions
 	FRRVRRPConfiguredGroups                int
 	FRRVRRPObservedGroups                  int
 	FRRVRRPActiveGroups                    int
@@ -208,6 +209,7 @@ func (s metricsSource) snapshot(now time.Time) routerMetrics {
 	if s.frr != nil {
 		vrrp := s.frr.VRRPOperationalStatus()
 		metrics.FRRVRRPLastRun = vrrp.LastRun
+		metrics.FRRVRRPTransitions = vrrp.Transitions
 		metrics.FRRVRRPConfiguredGroups = vrrp.ConfiguredGroups
 		metrics.FRRVRRPObservedGroups = vrrp.ObservedGroups
 		metrics.FRRVRRPActiveGroups = vrrp.ActiveGroups
@@ -617,6 +619,24 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetricValue(&b, "arca_router_frr_vrrp_issues", float64(len(metrics.FRRVRRPIssues)))
 	writeMetricBool(&b, "arca_router_frr_vrrp_error", metrics.FRRVRRPError != "")
 	writeMetricValue(&b, "arca_router_frr_vrrp_last_check_timestamp_seconds", unixTimestampSeconds(metrics.FRRVRRPLastRun))
+	changes := metrics.FRRVRRPTransitions
+	for _, role := range []struct {
+		name  string
+		count uint64
+		last  time.Time
+	}{
+		{"master", changes.ToMaster, changes.LastMaster},
+		{"backup", changes.ToBackup, changes.LastBackup},
+	} {
+		count := "arca_router_frr_vrrp_" + role.name + "_transitions_total"
+		stamp := "arca_router_frr_vrrp_last_" + role.name + "_transition_timestamp_seconds"
+		writeMetricHelp(&b, count, "Observed local VRRP group transitions to "+role.name+".")
+		writeMetricType(&b, count, "counter")
+		writeMetricValue(&b, count, float64(role.count))
+		writeMetricHelp(&b, stamp, "Unix sample time of the last observed transition to "+role.name+", or zero.")
+		writeMetricType(&b, stamp, "gauge")
+		writeMetricValue(&b, stamp, unixTimestampSeconds(role.last))
+	}
 
 	writeMetricHelp(&b, "arca_router_frr_bfd_configured_peers", "Number of BFD peers configured for FRR.")
 	writeMetricType(&b, "arca_router_frr_bfd_configured_peers", "gauge")

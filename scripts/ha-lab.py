@@ -118,6 +118,13 @@ set protocols bfd peer 10.99.0.1 detect-multiplier 3
                     run("ip", "route", "del" if action == "route-down" else "add", "198.51.100.0/24", "dev", "mgmt")
                 print(run("vtysh", "-c", "show vrrp json").replace("\n", " "), flush=True)
                 continue
+            if command.strip() == "preempt":
+                # Temporary priority override on the disposable rejoined node.
+                run("vtysh", "-d", "vrrpd", "-c", "configure terminal",
+                    "-c", "interface ge0-0-0", "-c", "vrrp 10 preempt",
+                    "-c", "vrrp 10 priority 150")
+                print("preempting", flush=True)
+                continue
             if command.strip() == "withdraw":
                 Path("router.conf").write_text(text.split("set protocols vrrp")[0])
                 print(lab["commit"](token, "withdraw"), flush=True)
@@ -343,7 +350,7 @@ def receive(sock, stop, packets):
             )
 
 
-def verify(ns, root, nodes, hold, evidence=None, interval=None, track=False):
+def verify(ns, root, nodes, hold, evidence=None, interval=None, track=False, preempt=False):
     sender = """import socket,struct,time,itertools
 s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
 for i in itertools.count():
@@ -446,6 +453,14 @@ for i in itertools.count():
                     assert right[1] > left[1], (left, right)
                 else:
                     assert right[1] == left[1] + 1, (left, right)
+            if preempt:
+                # After the UDP window, observe both directions without killing
+                # the current master or applying a new shared configuration.
+                events["preempt"] = time.monotonic()
+                assert exchange(nodes[master], "preempt") == "preempting"
+                wait(lambda: converge(nodes, updated) == master, "VRRP preemption")
+                assert converge(nodes, updated, stable=True) == master
+                events["preempt_end"] = time.monotonic()
             assert int(exchange(nodes[backup], "withdraw")) > updated
             for node in nodes.values():
                 assert exchange(node, "removed") == "removed"
@@ -641,6 +656,7 @@ def main():
     parser.add_argument("--node", type=int, choices=(2, 3))
     parser.add_argument("--quorum", action="store_true")
     parser.add_argument("--ipv6", action="store_true")
+    parser.add_argument("--preempt", action="store_true", help="exercise a live role reversal after IPv4 rejoin")
     parser.add_argument("--impair", action="store_true", help="add 25 ms delay and 2%% netem loss on majority links")
     parser.add_argument("--track-test", type=int, nargs="?", const=100, choices=(50, 100),
                         metavar="BFD_MS", help="exercise link, route and BFD failures (50 or 100 ms BFD)")
@@ -651,6 +667,8 @@ def main():
         "--evidence-dir", type=Path, help="new private directory outside lab mounts"
     )
     args = parser.parse_args()
+    if args.preempt and (args.node or args.ipv6 or args.quorum or args.track_test or not args.evidence_dir):
+        parser.error("--preempt requires the IPv4 failover lab with --evidence-dir")
     if args.ipv6 and (args.quorum or args.track_test or not args.evidence_dir):
         parser.error("--ipv6 requires --evidence-dir without --quorum or --track-test")
     if args.impair and not args.quorum:
@@ -723,7 +741,7 @@ def main():
     if args.ipv6:
         verify_ipv6(ns, nodes, evidence)
     else:
-        verify(ns, root, nodes, args.hold, evidence, args.interval_ms, args.track_test)
+        verify(ns, root, nodes, args.hold, evidence, args.interval_ms, args.track_test, args.preempt)
     assert ce.poll() is None
     os.close(lock)
 

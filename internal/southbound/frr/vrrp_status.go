@@ -18,6 +18,7 @@ const (
 
 // VRRPOperationalStatus is the latest FRR VRRP runtime state observed by arca-routerd.
 type VRRPOperationalStatus struct {
+	Transitions      VRRPTransitions
 	LastRun          time.Time
 	ConfiguredGroups int
 	ObservedGroups   int
@@ -25,6 +26,43 @@ type VRRPOperationalStatus struct {
 	Groups           []VRRPGroupOperationalStatus
 	Issues           []string
 	LastError        string
+}
+
+// VRRPTransitions aggregates observed role changes across local groups.
+// Times refer to FRR samples, not the forwarding cutover.
+type VRRPTransitions struct {
+	ToMaster   uint64
+	ToBackup   uint64
+	LastMaster time.Time
+	LastBackup time.Time
+}
+
+// publishVRRPLocked is shared by health checks and the periodic sampler.
+// Apply and rollback establish a new baseline but retain process totals.
+func (p *FRRPlugin) publishVRRPLocked(next VRRPOperationalStatus, reset bool) {
+	prev := p.vrrpStatus
+	next.Transitions = prev.Transitions
+	if !reset && prev.LastError == "" && next.LastError == "" {
+		// fillVRRPConvergenceStatus emits one row per configured group in
+		// configuration order, including missing groups. The configuration
+		// is immutable between resets, so each slot also identifies the AF.
+		for i, group := range next.Groups {
+			if i >= len(prev.Groups) || !group.Active || !prev.Groups[i].Active {
+				continue
+			}
+			before := strings.TrimSpace(prev.Groups[i].State)
+			after := strings.TrimSpace(group.State)
+			switch {
+			case strings.EqualFold(before, "backup") && strings.EqualFold(after, "master"):
+				next.Transitions.ToMaster++
+				next.Transitions.LastMaster = next.LastRun
+			case strings.EqualFold(before, "master") && strings.EqualFold(after, "backup"):
+				next.Transitions.ToBackup++
+				next.Transitions.LastBackup = next.LastRun
+			}
+		}
+	}
+	p.vrrpStatus = next
 }
 
 // VRRPGroupOperationalStatus is the observed state for one configured VRRP group.
@@ -78,7 +116,7 @@ func (p *FRRPlugin) refreshVRRPStatus(ctx context.Context, regular bool) {
 		p.mu.Unlock()
 		return
 	}
-	p.vrrpStatus = status
+	p.publishVRRPLocked(status, false)
 	p.mu.Unlock()
 	if regular {
 		p.logVRRPStatus(status)

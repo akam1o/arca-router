@@ -106,6 +106,27 @@ The packaged Grafana dashboard is installed at:
 
 The dashboard includes EVPN/VXLAN overlay configured, total VNI, L2 VNI, L3 VNI, multicast VNI, class-of-service capability, and VPP LCP reconciliation panels backed by the Prometheus metrics endpoint.
 
+### VRRP role changes (v1.4 development)
+
+These series aggregate local group transitions across IPv4 and IPv6:
+
+| Metric | Type |
+|---|---|
+| `arca_router_frr_vrrp_master_transitions_total` | Counter, Backup → Master |
+| `arca_router_frr_vrrp_backup_transitions_total` | Counter, Master → Backup |
+| `arca_router_frr_vrrp_last_master_transition_timestamp_seconds` | Gauge, last observation of a change to Master |
+| `arca_router_frr_vrrp_last_backup_transition_timestamp_seconds` | Gauge, last observation of a change to Backup |
+
+Timestamps are Unix seconds, zero until observed. Counters reset on daemon
+restart. Initial samples, FRR configuration apply or rollback and the first
+valid sample after a missing, inactive or failed observation establish a
+baseline. Only consecutive active roles count. An initial election can
+include a Backup → Master transition. A killed master cannot report demotion.
+
+Use `increase(arca_router_frr_vrrp_master_transitions_total[10m])` per instance
+to investigate elections. A role change between FRR samples can be missed.
+Use UDP probes to time forwarding recovery.
+
 ### VPP recovery (v1.4 development)
 
 With the VPP plugin active, `/metrics` reads these observations from memory.

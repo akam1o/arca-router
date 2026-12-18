@@ -233,6 +233,10 @@ func TestMetricsEndpointExportsRouterMetrics(t *testing.T) {
 		}},
 		frr: fakeFRRVRRPSource{
 			vrrpStatus: sbfrr.VRRPOperationalStatus{
+				Transitions: sbfrr.VRRPTransitions{
+					ToMaster: 3, ToBackup: 2,
+					LastMaster: time.Unix(1700000290, 0), LastBackup: time.Unix(1700000280, 0),
+				},
 				LastRun:          time.Unix(1700000300, 0),
 				ConfiguredGroups: 1,
 				ObservedGroups:   1,
@@ -300,6 +304,10 @@ func TestMetricsEndpointExportsRouterMetrics(t *testing.T) {
 		"arca_router_frr_vrrp_issues 0",
 		"arca_router_frr_vrrp_error 0",
 		"arca_router_frr_vrrp_last_check_timestamp_seconds 1700000300",
+		"arca_router_frr_vrrp_master_transitions_total 3",
+		"arca_router_frr_vrrp_backup_transitions_total 2",
+		"arca_router_frr_vrrp_last_master_transition_timestamp_seconds 1700000290",
+		"arca_router_frr_vrrp_last_backup_transition_timestamp_seconds 1700000280",
 		"arca_router_frr_bfd_configured_peers 1",
 		"arca_router_frr_bfd_observed_peers 1",
 		"arca_router_frr_bfd_up_peers 1",

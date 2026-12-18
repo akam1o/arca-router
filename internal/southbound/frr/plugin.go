@@ -121,7 +121,7 @@ func (p *FRRPlugin) HealthCheck(ctx context.Context) error {
 	p.mu.Lock()
 	if cfg == p.currentFRRConfig {
 		if !vrrpStatus.LastRun.Before(p.vrrpStatus.LastRun) {
-			p.vrrpStatus = vrrpStatus
+			p.publishVRRPLocked(vrrpStatus, false)
 		}
 		if !bfdStatus.LastRun.Before(p.bfdStatus.LastRun) {
 			p.bfdStatus = bfdStatus
@@ -214,7 +214,7 @@ func (p *FRRPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 
 	p.currentConfig = configContent
 	p.currentFRRConfig = frrConfig
-	p.vrrpStatus = p.checkVRRPOperationalStatus(ctx, frrConfig)
+	p.publishVRRPLocked(p.checkVRRPOperationalStatus(ctx, frrConfig), true)
 	p.bfdStatus = p.checkBFDOperationalStatus(ctx, frrConfig)
 
 	p.log.Info("FRR configuration applied",
@@ -284,7 +284,7 @@ func (p *FRRPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 	}
 	p.currentConfig = rollbackConfig
 	p.currentFRRConfig = rollbackFRRConfig
-	p.vrrpStatus = p.checkVRRPOperationalStatus(ctx, rollbackFRRConfig)
+	p.publishVRRPLocked(p.checkVRRPOperationalStatus(ctx, rollbackFRRConfig), true)
 	p.bfdStatus = p.checkBFDOperationalStatus(ctx, rollbackFRRConfig)
 
 	p.log.Info("FRR configuration rolled back")
