@@ -105,6 +105,8 @@
 
 ## v1.4.0 — 運用自動化・可観測性
 
+[監視機能の棚卸し・追加メトリクス案・合格条件](docs/v1.4-monitoring.ja.md)
+
 - **複数台管理：** Ansible Collection を整備し、Terraform Provider を検討する。gNMI・OpenConfig と NETCONF 相互運用性を拡充し、設定差分・影響の事前確認、GitOps による一括設定、自動バックアップと世代管理を可能にする。
 - **監視：** Grafana ダッシュボードと Prometheus アラートルールを整備する。BGP セッション・経路数の異常、Netlink 欠落・VPP 同期異常を通知し、HA 切り替えを時系列で表示する。Syslog・Webhook 通知を拡充し、障害解析用資料を自動収集する。
 

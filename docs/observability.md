@@ -1,5 +1,7 @@
 # Observability
 
+[v1.4 monitoring plan](v1.4-monitoring.md) · [v1.4 監視計画](v1.4-monitoring.ja.md)
+
 arca-routerd exposes optional read-only observability endpoints. They are disabled by default.
 
 ## Prometheus
@@ -74,6 +76,10 @@ Exported metrics:
 - `arca_router_vpp_netlink_socket_drops`, `arca_router_vpp_netlink_observed_drops_total`
 - `arca_router_vpp_netlink_replacements_total`, `arca_router_vpp_netlink_last_replacement_timestamp_seconds`
 - `arca_router_vpp_netlink_last_drop_timestamp_seconds`
+- `arca_router_route_watch_state{destination,state}` (only with `--route-watch`; one of `ok`, `pending`, `mismatch`, `unavailable` is 1)
+- `arca_router_route_watch_checked_timestamp_seconds{destination}`
+- `arca_router_route_watch_last_mismatch_timestamp_seconds{destination}`
+- `arca_router_route_watch_last_recovery_timestamp_seconds{destination}`
 - `arca_router_class_of_service_configured`
 - `arca_router_class_of_service_forwarding_classes`
 - `arca_router_class_of_service_traffic_control_profiles`

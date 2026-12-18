@@ -105,6 +105,8 @@ Start hardware tests alongside VM work as soon as equipment is available.
 
 ## v1.4.0 — Automation and observability
 
+[Monitoring inventory, proposed metrics and acceptance tests](docs/v1.4-monitoring.md)
+
 - **Fleet management:** Develop an Ansible Collection and evaluate a Terraform Provider. Expand gNMI, OpenConfig and NETCONF interoperability. Preview configuration diffs and impact, apply changes across routers with GitOps and automate versioned backups.
 - **Monitoring:** Expand Grafana dashboards and ship Prometheus alert rules. Flag anomalous BGP sessions and route counts, Netlink drops and VPP synchronization failures. Show HA events on a timeline, expand Syslog and webhook notifications and generate diagnostic support bundles automatically.
 
