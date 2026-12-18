@@ -61,6 +61,11 @@ type frrVRRPSource interface {
 	BFDOperationalStatus() sbfrr.BFDOperationalStatus
 }
 
+type bgpMonitorSource interface {
+	RunBGPMonitor(context.Context)
+	BGPStatus() sbfrr.BGPStatus
+}
+
 type vppReconciliationSource interface {
 	LCPReconciliationStatus() sbvpp.LCPReconciliationStatus
 	RecoveryStatus() sbvpp.RecoveryStatus
@@ -446,10 +451,18 @@ func startMetricsServerWithShutdown(ctx context.Context, listenAddr string, sour
 	mux.HandleFunc("/healthz", source.handleHealthz)
 
 	srv := newObservabilityHTTPServer(mux)
-	shutdown := srv.Shutdown
+	sampling, cancelSampling := context.WithCancel(ctx)
+	shutdown := func(stop context.Context) error {
+		cancelSampling()
+		return srv.Shutdown(stop)
+	}
+	if monitor, ok := source.frr.(bgpMonitorSource); ok {
+		go monitor.RunBGPMonitor(sampling)
+	}
 
 	errCh := make(chan error, 1)
 	go func() {
+		defer cancelSampling()
 		log.Info("Metrics endpoint started", slog.String("listen", lis.Addr().String()))
 		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -459,7 +472,10 @@ func startMetricsServerWithShutdown(ctx context.Context, listenAddr string, sour
 	}()
 
 	go func() {
-		<-ctx.Done()
+		<-sampling.Done()
+		if ctx.Err() == nil {
+			return
+		}
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := shutdown(shutdownCtx); err != nil {
@@ -682,6 +698,9 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		writeRecoveryMetrics(&b, s.vpp.RecoveryStatus())
 	}
 	writeRouteSocketMetrics(&b, s.netlink.snapshot())
+	if monitor, ok := s.frr.(bgpMonitorSource); ok {
+		writeBGPMetrics(&b, monitor.BGPStatus())
+	}
 	writeRouteWatchMetrics(&b, s.netlink.routes())
 
 	writeMetricHelp(&b, "arca_router_class_of_service_configured", "Whether class-of-service is configured in the running configuration.")
@@ -739,6 +758,35 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetricBool(&b, "arca_router_netconf_listening", metrics.NETCONFListening)
 
 	_, _ = w.Write([]byte(b.String()))
+}
+
+func writeBGPMetrics(b *strings.Builder, status sbfrr.BGPStatus) {
+	for _, m := range []struct {
+		name, help string
+		live       bool
+		value      func(sbfrr.BGPFamilyStatus) float64
+	}{
+		{"configured_peers", "Configured default VRF unicast peers.", false, func(s sbfrr.BGPFamilyStatus) float64 { return float64(s.Configured) }},
+		{"available", "Whether the latest configured peer summary is complete.", false, func(s sbfrr.BGPFamilyStatus) float64 {
+			if s.Available {
+				return 1
+			}
+			return 0
+		}},
+		{"last_success_timestamp_seconds", "Unix time of the latest successful BGP summary, or zero.", false, func(s sbfrr.BGPFamilyStatus) float64 { return unixTimestampSeconds(s.LastSuccess) }},
+		{"established_peers", "Configured unicast peers in Established state.", true, func(s sbfrr.BGPFamilyStatus) float64 { return float64(s.Established) }},
+		{"received_prefixes", "Sum of FRR pfxRcd across configured unicast peers, including duplicates.", true, func(s sbfrr.BGPFamilyStatus) float64 { return float64(s.Received) }},
+	} {
+		key := "arca_router_frr_bgp_" + m.name
+		writeMetricHelp(b, key, m.help)
+		writeMetricType(b, key, "gauge")
+		for i, family := range []string{"ipv4", "ipv6"} {
+			if m.live && !status[i].Available {
+				continue
+			}
+			writeMetricValue(b, key+`{family="`+family+`"}`, m.value(status[i]))
+		}
+	}
 }
 
 func writeRecoveryMetrics(b *strings.Builder, status sbvpp.RecoveryStatus) {

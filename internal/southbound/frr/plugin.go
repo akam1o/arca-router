@@ -27,6 +27,8 @@ type FRRPlugin struct {
 	statusCancel    context.CancelFunc
 	vrrpStatus      VRRPOperationalStatus
 	bfdStatus       BFDOperationalStatus
+	bgpPeers        unicastPeers
+	bgpStatus       BGPStatus
 	track           *VRRPTrack
 
 	currentConfig     string
@@ -214,6 +216,7 @@ func (p *FRRPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 
 	p.currentConfig = configContent
 	p.currentFRRConfig = frrConfig
+	p.resetBGPMonitor()
 	p.publishVRRPLocked(p.checkVRRPOperationalStatus(ctx, frrConfig), true)
 	p.bfdStatus = p.checkBFDOperationalStatus(ctx, frrConfig)
 
@@ -284,6 +287,7 @@ func (p *FRRPlugin) RollbackChanges(ctx context.Context, diff *engine.ConfigDiff
 	}
 	p.currentConfig = rollbackConfig
 	p.currentFRRConfig = rollbackFRRConfig
+	p.resetBGPMonitor()
 	p.publishVRRPLocked(p.checkVRRPOperationalStatus(ctx, rollbackFRRConfig), true)
 	p.bfdStatus = p.checkBFDOperationalStatus(ctx, rollbackFRRConfig)
 

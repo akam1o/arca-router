@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"net/http"
@@ -88,6 +89,68 @@ func (s fakeConfigSyncRuntimeSource) ConfigSyncStatus() configSyncStatus {
 type fakeFRRVRRPSource struct {
 	vrrpStatus sbfrr.VRRPOperationalStatus
 	bfdStatus  sbfrr.BFDOperationalStatus
+}
+
+type fakeBGPMonitor struct {
+	fakeFRRVRRPSource
+	started, stopped chan struct{}
+}
+
+func (m fakeBGPMonitor) RunBGPMonitor(ctx context.Context) {
+	close(m.started)
+	<-ctx.Done()
+	close(m.stopped)
+}
+
+func (m fakeBGPMonitor) BGPStatus() sbfrr.BGPStatus {
+	return sbfrr.BGPStatus{
+		{Configured: 1, Available: true, Established: 1, LastSuccess: time.Unix(123, 0)},
+		{Configured: 2, LastSuccess: time.Unix(111, 0)},
+	}
+}
+
+func TestBGPMonitorListenerLifecycle(t *testing.T) {
+	monitor := fakeBGPMonitor{started: make(chan struct{}), stopped: make(chan struct{})}
+	source := metricsSource{frr: monitor}
+	errs, stop, err := startMetricsServerWithShutdown(t.Context(), "127.0.0.1:0", source, testDaemonLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-monitor.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("sampler did not start")
+	}
+	for range 2 {
+		rec := httptest.NewRecorder()
+		source.handleMetrics(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		body := rec.Body.String()
+		for _, sample := range []string{
+			`configured_peers{family="ipv6"} 2`, `available{family="ipv6"} 0`,
+			`last_success_timestamp_seconds{family="ipv6"} 111`,
+			`established_peers{family="ipv4"} 1`, `received_prefixes{family="ipv4"} 0`,
+		} {
+			if !strings.Contains(body, "arca_router_frr_bgp_"+sample+"\n") {
+				t.Errorf("missing %s", sample)
+			}
+		}
+		for _, name := range []string{"received_prefixes", "established_peers"} {
+			if strings.Contains(body, "arca_router_frr_bgp_"+name+`{family="ipv6"}`) {
+				t.Errorf("reported unavailable series %s", name)
+			}
+		}
+	}
+	if err := stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-monitor.stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("sampler outlived listener")
+	}
+	if err := <-errs; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (s fakeFRRVRRPSource) VRRPOperationalStatus() sbfrr.VRRPOperationalStatus {

@@ -106,6 +106,41 @@ The packaged Grafana dashboard is installed at:
 
 The dashboard includes EVPN/VXLAN overlay configured, total VNI, L2 VNI, L3 VNI, multicast VNI, class-of-service capability, and VPP LCP reconciliation panels backed by the Prometheus metrics endpoint.
 
+### BGP unicast summaries (v1.4 development)
+
+While the Prometheus endpoint is enabled and unicast peers are configured,
+routerd runs `show bgp summary json` every five seconds with a two-second
+deadline. Scrapes read cached values. Only configured default VRF unicast
+peers count. The five gauges below use the prefix `arca_router_frr_bgp_`
+and a single `family` label (`ipv4` or `ipv6`).
+
+| Name | Meaning |
+|---|---|
+| `configured_peers` | Number of configured peers in this family |
+| `available` | 1 for a complete sample, 0 when disabled, pending or unavailable |
+| `last_success_timestamp_seconds` | Unix time of the last complete sample, initially zero; resets when the configured peer set changes |
+| `established_peers` | Peers whose FRR state is Established |
+| `received_prefixes` | Sum of FRR `pfxRcd` across peers; duplicate prefixes count once per peer |
+
+The last two series are omitted for an unavailable family. A missing configured
+peer or an Established peer without `pfxRcd` makes that family unavailable.
+A reported Idle peer counts as configured and down. A complete withdrawal
+can produce zero prefixes while all sessions remain established. The sum
+does not measure unique routes or FIB installation.
+
+For example, to check for fewer established peers than expected using a
+recent sample:
+
+```promql
+(arca_router_frr_bgp_established_peers < arca_router_frr_bgp_configured_peers)
+and (arca_router_frr_bgp_available == 1)
+and (time() - arca_router_frr_bgp_last_success_timestamp_seconds < 15)
+```
+
+Monitor missing or stale summaries separately for families with
+`arca_router_frr_bgp_configured_peers > 0`. Check the Prometheus target's
+`up` series for scrape failures.
+
 ### VRRP role changes (v1.4 development)
 
 These series aggregate local group transitions across IPv4 and IPv6:
