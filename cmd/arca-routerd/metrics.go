@@ -63,6 +63,7 @@ type frrVRRPSource interface {
 
 type vppReconciliationSource interface {
 	LCPReconciliationStatus() sbvpp.LCPReconciliationStatus
+	RecoveryStatus() sbvpp.RecoveryStatus
 }
 
 type vppQoSCapabilitySource interface {
@@ -657,6 +658,9 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetricValue(&b, "arca_router_vpp_lcp_inconsistencies", float64(len(metrics.VPPLCPInconsistencies)))
 	writeMetricBool(&b, "arca_router_vpp_lcp_reconcile_error", metrics.VPPLCPReconcileError != "")
 	writeMetricValue(&b, "arca_router_vpp_lcp_last_reconcile_timestamp_seconds", unixTimestampSeconds(metrics.VPPLCPReconcileLastRun))
+	if s.vpp != nil {
+		writeRecoveryMetrics(&b, s.vpp.RecoveryStatus())
+	}
 	writeRouteSocketMetrics(&b, s.netlink.snapshot())
 	writeRouteWatchMetrics(&b, s.netlink.routes())
 
@@ -715,6 +719,23 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetricBool(&b, "arca_router_netconf_listening", metrics.NETCONFListening)
 
 	_, _ = w.Write([]byte(b.String()))
+}
+
+func writeRecoveryMetrics(b *strings.Builder, status sbvpp.RecoveryStatus) {
+	write := func(name, kind, help string, value float64) {
+		key := "arca_router_vpp_" + name
+		writeMetricHelp(b, key, help)
+		writeMetricType(b, key, kind)
+		writeMetricValue(b, key, value)
+	}
+	write("process_exits_total", "counter", "Local VPP process exits detected.", float64(status.ProcessExits))
+	write("api_timeouts_total", "counter", "VPP API timeout episodes, which may overlap process exits.", float64(status.APITimeouts))
+	write("replay_failures_total", "counter", "Failed configuration replay attempts after PID verification.", float64(status.ReplayFailures))
+	write("replay_successes_total", "counter", "Successful configuration replays on replacement VPP processes.", float64(status.ReplaySuccesses))
+	write("last_restore_timestamp_seconds", "gauge", "Unix timestamp of the last successful replay, or zero before the first.", unixTimestampSeconds(status.LastRestore))
+	if !status.LastRestore.IsZero() {
+		write("last_pid_to_restore_seconds", "gauge", "Seconds from first observation of the replacement PID to successful replay, including retries.", status.LastPIDToRestore.Seconds())
+	}
 }
 
 func writeMetricHelp(b *strings.Builder, name, help string) {

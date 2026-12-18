@@ -56,6 +56,8 @@ type VPPPlugin struct {
 	vppPID             uint32
 	recoveryPID        uint32
 	recoveryStarted    time.Time
+	recoveryMu         sync.Mutex
+	recoveryStatus     RecoveryStatus
 	recoveryNeighbors  []netip.Addr
 	replayAccess       map[int]*evpnAccess
 	replayPairs        map[uint32]string

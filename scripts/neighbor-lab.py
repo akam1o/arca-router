@@ -12,7 +12,7 @@ lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 run, wait, cli = (lab[k] for k in ("run", "wait", "cli"))
 
 
-def main(root, evidence, rollback):
+def main(root, evidence, rollback, check_metrics=False):
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     lab["map_lab_ports"](nodes)
@@ -112,6 +112,8 @@ def main(root, evidence, rollback):
     else:
         print("API restore upper bound (ms)", bound, "PASS" if bound <= 500 else "inconclusive")
     assert all(p.poll() is None for p in [vpp, daemon, *frr])
+    if check_metrics:
+        lab["check_recovery_metrics"](evidence, "restored", 1, rollback=rollback)
     print("PASS ARP/NDP from CLI observation (ms)", elapsed)
     os.close(lock)
 
@@ -121,5 +123,6 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("--rollback", action="store_true", help="occupy the second LCP name during replay")
     parser.add_argument("--evidence-dir", required=True, type=Path)
+    parser.add_argument("--check-recovery-metrics", action="store_true")
     args = parser.parse_args()
-    main(args.root.absolute(), args.evidence_dir.absolute(), args.rollback)
+    main(args.root.absolute(), args.evidence_dir.absolute(), args.rollback, args.check_recovery_metrics)

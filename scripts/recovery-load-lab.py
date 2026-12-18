@@ -140,7 +140,7 @@ def observe_socket(path, inode, event, done):
         done.wait(0.001)
 
 
-def main(root, evidence, cycles, period, receive_buffer, downtime):
+def main(root, evidence, cycles, period, receive_buffer, downtime, check_metrics=False):
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     lab["map_lab_ports"](nodes)
@@ -188,6 +188,8 @@ def main(root, evidence, cycles, period, receive_buffer, downtime):
             event["responsive"] = await_message(b"VPP API responsive again", offset)
             assert vpp.poll() is None
             assert b"VPP configuration restored" not in log.read_bytes()[offset:]
+            if check_metrics:
+                lab["check_recovery_metrics"](evidence, f"resumed-{i}", i)
             time.sleep(1)
             offset = log.stat().st_size
             api = Path("/run/vpp/api.sock")
@@ -218,6 +220,8 @@ def main(root, evidence, cycles, period, receive_buffer, downtime):
             assert f"VPP replacement verified plugin=vpp pid={vpp.pid} ".encode() in log.read_bytes()[offset:]
             assert all(f"ge0-0-{n}" in lab["cli"]("show lcp") for n in (0, 1))
             lab["exercise"](root, token, current, marker)
+            if check_metrics:
+                lab["check_recovery_metrics"](evidence, f"restored-{i}", i + 1)
             until = start + (i + 1) * period
             while time.monotonic() < until:
                 assert all(p.poll() is None for p in [rx, tx, daemon, vpp, *frr])
@@ -250,9 +254,10 @@ if __name__ == "__main__":
     parser.add_argument("--period", type=int, default=60)
     parser.add_argument("--receive-buffer", type=int, default=0, help="receiver buffer request in bytes (0: OS default)")
     parser.add_argument("--downtime", type=int, default=0, help="extra seconds without VPP after each exit")
+    parser.add_argument("--check-recovery-metrics", action="store_true")
     args = parser.parse_args()
     if args.replay:
-        if args.root:
+        if args.root or args.check_recovery_metrics:
             parser.error("--replay reads evidence without a package root")
         print(json.dumps(report(args.evidence_dir, require_targets=args.require_targets), indent=2))
         sys.exit(0)
@@ -260,4 +265,5 @@ if __name__ == "__main__":
         parser.error("specify a package root or use --replay with optional --require-targets")
     if args.period < 8 + args.downtime or args.cycles < 1 or args.downtime < 0 or args.receive_buffer < 0:
         parser.error("require nonnegative buffer and downtime, at least one cycle and downtime + 8 seconds per cycle")
-    main(args.root.resolve(), args.evidence_dir.resolve(), args.cycles, args.period, args.receive_buffer, args.downtime)
+    main(args.root.resolve(), args.evidence_dir.resolve(), args.cycles, args.period,
+         args.receive_buffer, args.downtime, args.check_recovery_metrics)

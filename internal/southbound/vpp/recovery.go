@@ -18,6 +18,25 @@ type processProbe interface {
 	ProcessID(context.Context) (uint32, error)
 }
 
+// RecoveryStatus records events since plugin creation. LastPIDToRestore
+// starts at the first observation of the replacement PID, including retries.
+type RecoveryStatus struct {
+	ProcessExits     uint64
+	APITimeouts      uint64
+	ReplayFailures   uint64
+	ReplaySuccesses  uint64
+	LastPIDToRestore time.Duration
+	LastRestore      time.Time
+}
+
+// RecoveryStatus reads a coherent snapshot without acquiring the apply lock
+// or contacting VPP. Never hold recoveryMu across I/O or while acquiring mu.
+func (p *VPPPlugin) RecoveryStatus() RecoveryStatus {
+	p.recoveryMu.Lock()
+	defer p.recoveryMu.Unlock()
+	return p.recoveryStatus
+}
+
 // SetRecoveryNeighbors configures optional default-table targets before Init.
 func (p *VPPPlugin) SetRecoveryNeighbors(targets []netip.Addr) {
 	p.recoveryNeighbors = slices.Clone(targets)
@@ -138,6 +157,9 @@ func (p *VPPPlugin) monitorAPI(ctx context.Context) {
 			stalled = 0
 		}
 		if err != nil && timedOut && stalled == 0 {
+			p.recoveryMu.Lock()
+			p.recoveryStatus.APITimeouts++
+			p.recoveryMu.Unlock()
 			p.log.Warn("VPP API response timeout", "pid", pid, "timeout_ms", 35)
 			stalled = pid
 		} else if stalled != 0 && err == nil && observed == stalled {
@@ -253,6 +275,9 @@ func (p *VPPPlugin) startReconciliation(parent context.Context, eng *engine.Engi
 					break wait
 				case <-exitTick:
 					if exited != nil && exited() {
+						p.recoveryMu.Lock()
+						p.recoveryStatus.ProcessExits++
+						p.recoveryMu.Unlock()
 						p.log.Warn("VPP process exit detected", "pid", watched)
 						release()
 						exited, release = nil, nil
@@ -362,7 +387,13 @@ func (p *VPPPlugin) reconcileProcess(ctx context.Context, eng *engine.Engine, re
 		p.log.Info("VPP replacement verified", "pid", pid, "socket_changed", replaced,
 			"probe_ms", observedAt.Sub(start).Milliseconds(), "lock_ms", locked.Sub(observedAt).Milliseconds(),
 			"close_ms", closed.Sub(locked).Milliseconds(), "connect_ms", time.Since(closed).Milliseconds())
-		return p.replayVPP(ctx, cfg, pid)
+		if err := p.replayVPP(ctx, cfg, pid); err != nil {
+			p.recoveryMu.Lock()
+			p.recoveryStatus.ReplayFailures++
+			p.recoveryMu.Unlock()
+			return err
+		}
+		return nil
 	})
 }
 
@@ -401,8 +432,15 @@ func (p *VPPPlugin) replayVPP(ctx context.Context, cfg *model.RouterConfig, pid 
 	p.removedInterfaces = next.removedInterfaces
 	p.applyFailureRolledBack = false
 	p.evpnSync = next.evpnSync
+	restored := time.Now()
+	elapsed := restored.Sub(p.recoveryStarted)
+	p.recoveryMu.Lock()
+	p.recoveryStatus.ReplaySuccesses++
+	p.recoveryStatus.LastRestore = restored
+	p.recoveryStatus.LastPIDToRestore = elapsed
+	p.recoveryMu.Unlock()
 	p.log.Info("VPP configuration restored", "old_pid", p.vppPID, "pid", pid, "vnis", len(p.evpnSync),
-		"pid_to_restore_ms", time.Since(p.recoveryStarted).Seconds()*1000)
+		"pid_to_restore_ms", elapsed.Seconds()*1000)
 	p.recoveryPID = 0
 	p.vppPID = pid
 	p.warmNeighbors(ctx, cfg)

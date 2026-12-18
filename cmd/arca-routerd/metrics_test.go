@@ -18,8 +18,55 @@ import (
 )
 
 type fakeVPPReconciliationSource struct {
-	status sbvpp.LCPReconciliationStatus
-	qos    sbvpp.QoSCapabilityStatus
+	status   sbvpp.LCPReconciliationStatus
+	qos      sbvpp.QoSCapabilityStatus
+	recovery sbvpp.RecoveryStatus
+}
+
+func (s fakeVPPReconciliationSource) RecoveryStatus() sbvpp.RecoveryStatus {
+	return s.recovery
+}
+
+func TestRecoveryMetrics(t *testing.T) {
+	scrape := func(source metricsSource) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		source.handleMetrics(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatal(rec.Code)
+		}
+		return rec.Body.String()
+	}
+	const prefix = "arca_router_vpp_"
+	if strings.Contains(scrape(metricsSource{}), prefix+"process_exits_total") {
+		t.Fatal("reported recovery without a VPP source")
+	}
+	initial := scrape(metricsSource{vpp: fakeVPPReconciliationSource{}})
+	if strings.Contains(initial, prefix+"last_pid_to_restore_seconds") ||
+		!strings.Contains(initial, prefix+"last_restore_timestamp_seconds 0\n") {
+		t.Fatal("incorrect initial restore measurements")
+	}
+	source := metricsSource{vpp: fakeVPPReconciliationSource{recovery: sbvpp.RecoveryStatus{
+		ProcessExits: 2, APITimeouts: 3, ReplayFailures: 4, ReplaySuccesses: 1,
+		LastRestore: time.Unix(1700000300, 0), LastPIDToRestore: 123456 * time.Microsecond,
+	}}}
+	for range 2 {
+		body := scrape(source)
+		for name, value := range map[string]string{
+			"process_exits_total": "2", "api_timeouts_total": "3",
+			"replay_failures_total": "4", "replay_successes_total": "1",
+			"last_restore_timestamp_seconds": "1700000300", "last_pid_to_restore_seconds": "0.123456",
+		} {
+			kind := "gauge"
+			if strings.HasSuffix(name, "_total") {
+				kind = "counter"
+			}
+			if strings.Count(body, "# TYPE "+prefix+name+" "+kind+"\n") != 1 ||
+				strings.Count(body, "\n"+prefix+name+" "+value+"\n") != 1 {
+				t.Errorf("unexpected type or sample for %s", name)
+			}
+		}
+	}
 }
 
 func (s fakeVPPReconciliationSource) LCPReconciliationStatus() sbvpp.LCPReconciliationStatus {

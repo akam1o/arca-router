@@ -106,6 +106,31 @@ The packaged Grafana dashboard is installed at:
 
 The dashboard includes EVPN/VXLAN overlay configured, total VNI, L2 VNI, L3 VNI, multicast VNI, class-of-service capability, and VPP LCP reconciliation panels backed by the Prometheus metrics endpoint.
 
+### VPP recovery (v1.4 development)
+
+With the VPP plugin active, `/metrics` reads these observations from memory.
+Counters start at zero when routerd starts. The names below share the
+`arca_router_vpp_` prefix.
+
+| Name | Type | Interpretation |
+|---|---|---|
+| `process_exits_total` | counter | Detected local VPP exits |
+| `api_timeouts_total` | counter | First warning in each API timeout episode |
+| `replay_failures_total` | counter | Failed replay attempts after replacement PID verification |
+| `replay_successes_total` | counter | Successful configuration replays on a replacement PID |
+| `last_restore_timestamp_seconds` | gauge | Unix time of last successful replay; initially zero |
+| `last_pid_to_restore_seconds` | gauge | First observed replacement PID to successful replay, including retries; absent before first success |
+
+An exit can also trigger an API timeout. Do not sum these counters to
+count outages. Same-PID reconnection and initial configuration do not count
+as replays. Failed attempts leave the last successful measurements intact.
+The duration matches `pid_to_restore_ms` in seconds and excludes time before
+the first PID observation. Use independent probes for forwarding downtime.
+
+For example, `increase(arca_router_vpp_replay_failures_total[5m]) > 0`
+shows recent failed attempts, including those followed by a successful retry.
+Check `arca_router_vpp_last_restore_timestamp_seconds` alongside the duration.
+
 ### Route notifications
 
 `arca show lcp` and Prometheus share a one-second daemon sampler. It matches
