@@ -104,7 +104,23 @@ The packaged Grafana dashboard is installed at:
 /usr/share/arca-router/grafana/arca-routerd-dashboard.json
 ```
 
-The dashboard includes EVPN/VXLAN overlay configured, total VNI, L2 VNI, L3 VNI, multicast VNI, class-of-service capability, and VPP LCP reconciliation panels backed by the Prometheus metrics endpoint.
+Import the JSON in Grafana and select the Prometheus data source. Version 4
+retains UID `arca-routerd` and the original 36 panels. Export local edits
+before replacing an existing dashboard with the same UID.
+
+The 12 additional panels cover VPP recovery, VRRP role changes, Netlink
+events, BGP sessions and prefixes, sample age and availability. Read the
+step charts by instance: a rise records an observed event count increase,
+and restarting routerd resets the counters. API timeouts and process exits
+can overlap. Restore duration is measured in milliseconds from replacement
+PID observation through successful replay. Use separate probes for packet
+forwarding recovery.
+
+The four event time panels use instant queries and exclude zero timestamps.
+Check sample availability and age before interpreting a gap. BGP data is
+split by family; a complete withdrawal shows zero, while an unavailable
+summary omits the received prefix series. VRRP age measures time since
+the last check attempt; BGP and Netlink use the last successful sample.
 
 ### Prometheus alerts (v1.4 development)
 

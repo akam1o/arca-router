@@ -2,10 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +20,48 @@ import (
 	"github.com/akam1o/arca-router/pkg/datastore"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
+
+func TestGrafanaQueriesUseExportedMetrics(t *testing.T) {
+	data, err := os.ReadFile("../../observability/grafana/arca-routerd-dashboard.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dash struct {
+		Panels []struct {
+			Title   string
+			Targets []struct{ Expr string }
+		}
+	}
+	if err := json.Unmarshal(data, &dash); err != nil {
+		t.Fatal(err)
+	}
+	source := metricsSource{
+		frr: fakeBGPMonitor{},
+		vpp: fakeVPPReconciliationSource{recovery: sbvpp.RecoveryStatus{
+			LastRestore: time.Now(), LastPIDToRestore: time.Second,
+		}},
+	}
+	rec := httptest.NewRecorder()
+	source.handleMetrics(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	exported := map[string]bool{}
+	for line := range strings.SplitSeq(rec.Body.String(), "\n") {
+		if strings.HasPrefix(line, "arca_router") {
+			key, _, _ := strings.Cut(line, " ")
+			name, _, _ := strings.Cut(key, "{")
+			exported[name] = true
+		}
+	}
+	metric := regexp.MustCompile(`\barca_router\w+`)
+	for _, panel := range dash.Panels {
+		for _, target := range panel.Targets {
+			for _, name := range metric.FindAllString(target.Expr, -1) {
+				if !exported[name] {
+					t.Errorf("%s: no sample for %s in /metrics", panel.Title, name)
+				}
+			}
+		}
+	}
+}
 
 type fakeVPPReconciliationSource struct {
 	status   sbvpp.LCPReconciliationStatus

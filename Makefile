@@ -140,6 +140,7 @@ deb-package: package-lint package-binary-arch-check ## Build DEB package (assume
 prometheus-test: ## Validate alert syntax and behavior with promtool
 	cd observability/prometheus && promtool check rules arca-routerd.rules.yml
 	cd observability/prometheus && promtool test rules arca-routerd.test.yml
+	$(PYTHON) scripts/check-dashboard.py
 
 deb-test: deb ## Build and test DEB package metadata
 	@echo "Testing DEB package..."
@@ -149,7 +150,7 @@ deb-test: deb ## Build and test DEB package metadata
 	@echo "DEB contents:"
 	@dpkg-deb -c $(DIST_DIR)/arca-router_*.deb
 	@dpkg-deb --fsys-tarfile $(DIST_DIR)/arca-router_*.deb | tar -xOf - ./usr/share/arca-router/prometheus/arca-routerd.rules.yml | cmp - observability/prometheus/arca-routerd.rules.yml
-	@dpkg-deb -c $(DIST_DIR)/arca-router_*.deb | awk '{p=$$NF; sub(/^\.\//, "", p); if (p !~ /^\//) p="/" p; print p}' | grep -q '^/usr/share/arca-router/grafana/arca-routerd-dashboard.json$$'
+	@dpkg-deb --fsys-tarfile $(DIST_DIR)/arca-router_*.deb | tar -xOf - ./usr/share/arca-router/grafana/arca-routerd-dashboard.json | cmp - observability/grafana/arca-routerd-dashboard.json
 
 deb-verify: ## Verify DEB package reproducibility (requires clean dist/)
 	@echo "Verifying reproducible build..."
