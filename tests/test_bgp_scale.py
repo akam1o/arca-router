@@ -40,6 +40,35 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_both_speakers_must_finish_clearing(self):
+        peers = [{"state": "Active", "connectionsEstablished": 1, "connectionsDropped": 1}
+                 for _ in (4, 6)]
+        summary = {f"ipv{family}Unicast": {"peers": {lab["edge"](family, 2): peer}}
+                   for family, peer in zip((4, 6), peers, strict=True)}
+        self.assertTrue(lab["ready_to_reconnect"](summary))
+        peers[1]["state"] = "Clearing"
+        self.assertFalse(lab["ready_to_reconnect"](summary))
+        peers[1]["state"] = "Connect"
+        peers[0]["connectionsDropped"] = 2
+        self.assertFalse(lab["ready_to_reconnect"](summary))
+
+    def test_reconnect_requires_exactly_one_reset(self):
+        for family in (4, 6):
+            data = snapshot(family)
+            with self.assertRaisesRegex(ValueError, "missing BGP session"):
+                lab["verify"](data, family, 2, reconnected=True)
+            for established, dropped in ((1, 0), (2, 0), (2, 1), (3, 2), (2, None)):
+                peer = {"state": "Established", "pfxRcd": 2, "connectionsEstablished": established,
+                        "connectionsDropped": dropped}
+                data["session"] = json.dumps({f"ipv{family}Unicast": {"peers": {lab["edge"](family, 2): peer}}})
+                if (established, dropped) == (2, 1):
+                    lab["verify"](data, family, 2, reconnected=True)
+                    with self.assertRaisesRegex(ValueError, "unexpected BGP session"):
+                        lab["verify"](data, family, 2, uninterrupted=True)
+                else:
+                    with self.assertRaisesRegex(ValueError, "unexpected BGP session"):
+                        lab["verify"](data, family, 2, reconnected=True)
+
     def test_summary_waits_for_both_families(self):
         peers = [{"state": "Established", "pfxRcd": 100000} for _ in (4, 6)]
         summary = {f"ipv{family}Unicast": {"peers": {lab["edge"](family, 2): peer}}

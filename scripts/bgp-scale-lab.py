@@ -268,8 +268,10 @@ def tables(family, count, *, complete=False, spool=None):
     return data
 
 
-def verify(data, family, count, *, uninterrupted=False):
-    if uninterrupted and "session" not in data:
+def verify(data, family, count, *, uninterrupted=False, reconnected=False):
+    if uninterrupted and reconnected:
+        raise ValueError("incompatible BGP session expectations")
+    if (uninterrupted or reconnected) and "session" not in data:
         raise ValueError("missing BGP session evidence")
     if "session" in data:
         summary = json.loads(data["session"])
@@ -277,7 +279,8 @@ def verify(data, family, count, *, uninterrupted=False):
         if (
             peer.get("state") != "Established"
             or peer.get("pfxRcd") != count
-            or peer.get("connectionsDropped", 0) != 0
+            or peer.get("connectionsDropped", 0) != int(reconnected)
+            or (reconnected and peer.get("connectionsEstablished") != 2)
             or (uninterrupted and (
                 peer.get("connectionsEstablished") != 1 or peer.get("connectionsDropped") != 0
             ))
@@ -376,10 +379,36 @@ def rss(procs):
     return {name: lab["resources"](proc)["rss_kib"] for name, proc in procs.items()}
 
 
-def stage(count, peers, procs, evidence, *, split_cpu=False):
+def ready_to_reconnect(summary):
+    for family in (4, 6):
+        peer = summary[f"ipv{family}Unicast"]["peers"][edge(family, 2)]
+        if (peer.get("state") not in ("Active", "Connect") or peer.get("connectionsDropped") != 1
+                or peer.get("connectionsEstablished") != 1):
+            return False
+    return True
+
+
+def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, restart=None):
     initial = rss(procs)
     started = time.time()
     start = time.monotonic()
+    if restart:
+        for peer in peers:
+            peer.terminate()
+        for peer in peers:
+            peer.wait(timeout=5)
+            peer.stdin.close()
+            peer.stdout.close()
+        # A new OPEN while FRR is clearing the old peer can be reset.
+        while True:
+            summary = json.loads(run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"))
+            if ready_to_reconnect(summary):
+                (evidence / "disconnected.json").write_text(json.dumps(summary))
+                break
+            if time.monotonic() - start > 30:
+                raise TimeoutError(f"peers did not return to Active/Connect: {summary}")
+            time.sleep(0.2)
+        peers[:] = [restart(family) for family in (4, 6)]
     for peer in peers:
         print(count, file=peer.stdin, flush=True)
     for peer in peers:
@@ -397,7 +426,7 @@ def stage(count, peers, procs, evidence, *, split_cpu=False):
             data = tables(family, count, spool=evidence)
             try:
                 with measure("verify", family, count):
-                    verify(data, family, count)
+                    verify(data, family, count, reconnected=reconnected)
                 break
             except (ValueError, KeyError) as exc:
                 if time.monotonic() - start > 45:
@@ -524,7 +553,7 @@ def capture_bgp_metrics(directory, result):
         return
 
 
-def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False):
+def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False, reconnect=False):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -532,6 +561,8 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     from ha_quorum import ping_trace
 
     env = json.loads((evidence / "environment.json").read_text())
+    if reconnect != ("--reconnect" in env.get("arguments", [])) or (reconnect and (require_sessions or flap_cycles)):
+        raise ValueError("replay reconnect trials separately with --reconnect")
     for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
         with (root / relative).open("rb") as binary:
             digest = hashlib.file_digest(binary, "sha256").hexdigest()
@@ -550,7 +581,11 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         raise ValueError("BGP CPU affinity differs from the recorded profile")
     counts = [stage["per_family"] for stage in stages]
     plan_path = evidence / "flap-plan.json"
-    if plan_path.exists():
+    if reconnect:
+        expected_counts = stage_plan(counts[:1], 0) * 2
+        if not ready_to_reconnect(json.loads((evidence / "step-1/disconnected.json").read_text())):
+            raise ValueError("missing BGP disconnect")
+    elif plan_path.exists():
         plan = json.loads(plan_path.read_text())
         if not flap_cycles or plan["cycles"] != flap_cycles:
             raise ValueError("specify the recorded --flap-cycles for replay")
@@ -564,7 +599,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     last = 0
     sessions = []
     for index, stage in enumerate(stages):
-        directory = evidence / f"step-{index}" if flap_cycles else evidence
+        directory = evidence / f"step-{index}" if flap_cycles or reconnect else evidence
         count = stage["per_family"]
         elapsed = 1000 * (stage["ended"] - stage["started"])
         if not (
@@ -591,7 +626,8 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
             with gzip.open(directory / f"{count}-v{family}.json.gz", "rt") as f:
                 data = json.load(f)
                 sessions.append("session" in data)
-                verify(data, family, count, uninterrupted=require_sessions or bool(flap_cycles))
+                verify(data, family, count, uninterrupted=require_sessions or bool(flap_cycles) or
+                       (reconnect and index == 0), reconnected=reconnect and index > 0)
             if count:
                 for n in sorted({0, 1, count - 1}):
                     path = directory / f"{count}-v{family}-{n}.probe"
@@ -641,6 +677,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         "peak_sampled_netlink_bytes": max(s[1] for s in samples),
         "max_netlink_sample_gap_ms": round(max(gaps) * 1000, 3),
         "verified_sessions": all(sessions),
+        "verified_reconnect": reconnect,
         **({"verified_bgp_metrics": True} if require_metrics else {}),
         "buffer_mode": mode,
         **({"split_cpu": True} if split_cpu else {}),
@@ -667,6 +704,8 @@ def main():
         help="withdraw and restore the last increment N times; repeat this option on replay",
     )
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--reconnect", action="store_true",
+                        help="drop both speakers at a single level, verify removal, restore and withdraw")
     parser.add_argument("--check-bgp-metrics", action="store_true", help="compare Prometheus with every BGP stage")
     parser.add_argument(
         "--split-cpu", action="store_true",
@@ -684,6 +723,8 @@ def main():
         help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
+    if args.reconnect and (args.require_sessions or args.flap_cycles or (not args.replay and len(args.levels) != 1)):
+        parser.error("--reconnect requires one level and excludes --require-sessions and --flap-cycles")
     try:
         counts = stage_plan(args.levels, args.flap_cycles)
     except ValueError as exc:
@@ -693,7 +734,7 @@ def main():
         print(
             json.dumps(
                 report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
-                       flap_cycles=args.flap_cycles), indent=2
+                       flap_cycles=args.flap_cycles, reconnect=args.reconnect), indent=2
             )
         )
         return
@@ -707,6 +748,15 @@ def main():
     ce = ["nsenter", "-t", str(nodes[1].pid), "-n"]
     client = ["nsenter", "-t", str(nodes[0].pid), "-n"]
     peers, pings, results = [], [], []
+
+    def connect(family):
+        peer = sp.Popen([*ce, sys.executable, "-u", Path(__file__).resolve(), "--speaker", str(family)],
+                        stdin=sp.PIPE, stdout=sp.PIPE, text=True)
+        assert peer.stdout.readline().strip() == "ready"
+        return peer
+
+    if args.reconnect:
+        counts *= 2
     with ExitStack() as stack:
         for family in (4, 6):
             for n in {0, 1, *(level - 1 for level in args.levels)}:
@@ -723,21 +773,7 @@ def main():
             print(
                 run(*client, "ping", "-c", "3", "-i", "0.2", "-W", "1", edge(family, 2))
             )
-            peer = sp.Popen(
-                [
-                    *ce,
-                    sys.executable,
-                    "-u",
-                    Path(__file__).resolve(),
-                    "--speaker",
-                    str(family),
-                ],
-                stdin=sp.PIPE,
-                stdout=sp.PIPE,
-                text=True,
-            )
-            assert peer.stdout.readline().strip() == "ready"
-            peers.append(peer)
+            peers.append(connect(family))
         before = lab["netlink_sample"](procs["vpp"], args.netlink_buffer)
         print(before)
         for family in (4, 6):
@@ -755,10 +791,12 @@ def main():
             with lab["watch_netlink"](procs["vpp"], before, True) as samples:
                 for index, count in enumerate(counts):
                     directory = evidence
-                    if args.flap_cycles:
+                    if args.flap_cycles or args.reconnect:
                         directory = evidence / f"step-{index}"
                         directory.mkdir()
-                    results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu))
+                    results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu,
+                                         reconnected=args.reconnect and index > 0,
+                                         restart=connect if args.reconnect and index == 1 else None))
                     if args.check_bgp_metrics:
                         capture_bgp_metrics(directory, results[-1])
                     if count:
@@ -802,7 +840,8 @@ def main():
                 )
         assert all(peer.poll() is None for peer in peers)
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
-    result = report(evidence, root, require_sessions=True, flap_cycles=args.flap_cycles)
+    result = report(evidence, root, require_sessions=not args.reconnect, flap_cycles=args.flap_cycles,
+                    reconnect=args.reconnect)
     print(json.dumps(result["traffic"]))
     os.close(lock)
 
