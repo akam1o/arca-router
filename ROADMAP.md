@@ -18,7 +18,7 @@ Route diagnostics, IPv6 punt order checks and some HA and BGP tests originally p
 | v1.2.1 | VPP recovery after API socket replacement | P1 | Additional patch | Released 2026-12-16. The 500 ms configuration recovery goal awaits live validation |
 | v1.3.0 | HA, recovery and configuration integrity | P0 | Mar 2027 | Released 2026-12-17. [RC2 tested on Debian 12/13](docs/operations/readiness.md); BFD timing remains open |
 | v1.4.0 | Automation and observability | P1 | Apr 2027 | Released 2026-12-19. [Monitoring and diagnostics](docs/v1.4-monitoring.md) |
-| v1.5.0 | Security and hardening | P1 | May 2027 | Proposed |
+| v1.5.0 | Configuration backups and certificate management | P1 | May 2027 | In development |
 | v1.6.0 | Service provider networking | P2 | Jun 2027 | Proposed |
 | v2.0.0 | Next-generation architecture and large deployments | P2 | Second half of 2027 | Design exploration |
 
@@ -110,13 +110,12 @@ Start hardware tests alongside VM work as soon as equipment is available.
 - **Shipped:** VPP recovery, VRRP and BGP metrics, Prometheus alerts, Grafana panels and local diagnostic reports.
 - **Follow-up:** Ansible Collection, versioned backups, Syslog and webhooks. Evaluate Terraform, gNMI and OpenConfig separately.
 
-## v1.5.0 — Security and hardening
+## v1.5.0 — Configuration backups and certificate management
 
-[Existing controls and proposed acceptance checks](docs/v1.5-security.md)
+- [Manage local backup generations and rotate gRPC server certificates](docs/operations/backup-certificates.md). Keep scheduling and rotation opt-in.
+- Verify restore into a candidate, retention, expiry alerts and continued service during a failed certificate update.
 
-- Protect the management plane and strengthen API authentication and authorization. Refine RBAC permissions, TACACS+ and RADIUS integration, and TLS certificate renewal and rotation.
-- Encrypt configuration backups, detect audit log tampering and expand BGP security and RPKI validation.
-- Distribute SBOMs, sign release artifacts and continuously scan dependencies for vulnerabilities. Ship critical fixes in patch releases without waiting for v1.5.0.
+The [security inventory](docs/v1.5-security.md) tracks later work including AAA, extended RBAC, audit, routing security, SBOMs and signing.
 
 ## v1.6.0 — Service provider networking
 

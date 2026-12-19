@@ -53,6 +53,7 @@ nav:
   - Operations:
       - operations/readiness.md
       - operations/maintenance.md
+      - operations/backup-certificates.md
       - operations/troubleshooting.md
       - compatibility.md
       - observability.md
