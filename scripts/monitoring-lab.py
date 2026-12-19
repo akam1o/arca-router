@@ -20,7 +20,7 @@ bgp = runpy.run_path(str(speaker))
 lab = bgp["lab"]
 
 
-def prepare(root, evidence, enabled, count):
+def prepare(root, evidence, enabled, count, *, buffer_mode="default"):
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     procs = bgp["setup"](nodes, root, evidence, metrics=enabled)
@@ -35,7 +35,12 @@ def prepare(root, evidence, enabled, count):
                         stdin=sp.PIPE, stdout=sp.PIPE, text=True)
         assert peer.stdout.readline().strip() == "ready"
         peers.append(peer)
+    before = lab["netlink_sample"](procs["vpp"], buffer_mode)
     stage = bgp["stage"](count, peers, procs, evidence)
+    after = lab["netlink_sample"](procs["vpp"])
+    (evidence / "route-socket.json").write_text(json.dumps({"before": before, "after": after}))
+    if buffer_mode != "default" and (before["inode"] != after["inode"] or after["drops"]):
+        raise RuntimeError("route socket replaced or dropped messages during setup")
     if enabled:
         bgp["capture_bgp_metrics"](evidence, stage)
     else:
