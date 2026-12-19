@@ -3,6 +3,31 @@ rule_files:
 evaluation_interval: 15s
 
 tests:
+  - interval: 15s
+    input_series:
+      - series: 'arca_router_grpc_certificate_not_after_seconds{instance="a"}'
+        values: '2592000+0x4 6000000'
+      - series: 'arca_router_grpc_certificate_not_after_seconds{instance="b"}'
+        values: '6000000+0x5'
+      - series: 'arca_router_grpc_certificate_reload_failed{instance="a"}'
+        values: '1+0x4 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: ArcaRouterGRPCCertificateExpiring
+        exp_alerts:
+          - exp_labels: {instance: a, severity: warning}
+            exp_annotations: {summary: 'Renew gRPC server certificate on a'}
+      - eval_time: 1m
+        alertname: ArcaRouterGRPCCertificateReloadFailed
+        exp_alerts:
+          - exp_labels: {instance: a, severity: critical}
+            exp_annotations: {summary: 'Check gRPC certificate rotation on a'}
+      - eval_time: 75s
+        alertname: ArcaRouterGRPCCertificateExpiring
+        exp_alerts: []
+      - eval_time: 75s
+        alertname: ArcaRouterGRPCCertificateReloadFailed
+        exp_alerts: []
   # Sustained failures, followed by recovery. Ignore other jobs, disabled
   # sync, and pending routes even while the other instance is failing.
   - interval: 15s

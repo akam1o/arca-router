@@ -28,6 +28,7 @@ type daemonManagementPlane struct {
 	grpcListener net.Listener
 	grpcErr      <-chan error
 	stopMonitor  context.CancelFunc
+	stopRotation context.CancelFunc
 
 	// endpointErr receives failures of running management services.
 	endpointErr chan error
@@ -92,6 +93,7 @@ func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *da
 	}
 
 	observabilitySource := metricsSource{
+		identity:         f.serverIdentity,
 		netlink:          monitor,
 		startedAt:        time.Now(),
 		engine:           runtime.engine,
@@ -128,6 +130,11 @@ func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *da
 		if len(f.routeWatch) > 0 {
 			go monitor.watchRoutes(monitorCtx, f.routeWatch, runtime.vppPlugin)
 		}
+	}
+	if f.serverIdentity != nil && f.grpcServerCA != "" {
+		rotationCtx, cancel := context.WithCancel(ctx)
+		plane.stopRotation = cancel
+		go f.serverIdentity.watch(rotationCtx)
 	}
 	go plane.runReconcileLoop(ctx)
 	return plane, nil
@@ -315,6 +322,9 @@ func (p *daemonManagementPlane) Stop(log *logger.Logger) {
 	}
 	p.reconcileMu.Lock()
 	p.stopped = true
+	if p.stopRotation != nil {
+		p.stopRotation()
+	}
 	if p.stopMonitor != nil {
 		p.stopMonitor()
 	}

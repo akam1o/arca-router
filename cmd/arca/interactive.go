@@ -232,6 +232,9 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 
 	cmd := parts[0]
 	args := parts[1:]
+	if handled, err := certificateCommand(parts); handled {
+		return err
+	}
 
 	switch cmd {
 	case "help", "?":

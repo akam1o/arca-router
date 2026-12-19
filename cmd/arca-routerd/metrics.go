@@ -33,6 +33,7 @@ const (
 )
 
 type metricsSource struct {
+	identity         *serverIdentity
 	netlink          *routeMonitor
 	startedAt        time.Time
 	engine           *engine.Engine
@@ -543,6 +544,7 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetricHelp(&b, "arca_routerd_up", "Whether arca-routerd is serving metrics.")
 	writeMetricType(&b, "arca_routerd_up", "gauge")
 	writeMetricValue(&b, "arca_routerd_up", 1)
+	s.identity.writeMetrics(&b)
 
 	writeMetricHelp(&b, "arca_routerd_uptime_seconds", "Seconds since arca-routerd started.")
 	writeMetricType(&b, "arca_routerd_uptime_seconds", "counter")

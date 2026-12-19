@@ -105,6 +105,9 @@ Commands:
   collect diagnostics <path> [metrics-port <port>]
                     Save a private local JSON status report (optional loopback metrics)
   show <subcommand> Show configuration or status
+  show security certificates <pem> [detail]
+  request security certificate import <chain> <key> <ca> <name> <new-bundle>
+                    Verify and stage a new local gRPC server identity
   check upgrade [backup <path>]
                     Run upgrade preflight checks
   backup configuration <path>
@@ -220,6 +223,9 @@ func parseRollbackNumber(raw string) (int, error) {
 // --- One-shot command ---
 
 func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
+	if handled, err := certificateCommand(args); handled {
+		return operationResult(err)
+	}
 	if isBackupListing(args) && (len(args) < 6 || args[5] != "diff") {
 		return operationResult(showBackups(ctx, nil, args[4:]))
 	}

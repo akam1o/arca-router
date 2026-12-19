@@ -2,6 +2,20 @@ groups:
   - name: arca-routerd
     interval: 15s
     rules:
+      - alert: ArcaRouterGRPCCertificateExpiring
+        expr: arca_router_grpc_certificate_not_after_seconds - time() <= 30 * 86400
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Renew gRPC server certificate on {{ $labels.instance }}'
+
+      - alert: ArcaRouterGRPCCertificateReloadFailed
+        expr: arca_router_grpc_certificate_reload_failed == 1
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Check gRPC certificate rotation on {{ $labels.instance }}'
+
       - alert: ArcaRouterScrapeFailed
         expr: up{job="arca-routerd"} == 0
         for: 1m

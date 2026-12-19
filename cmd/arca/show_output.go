@@ -60,6 +60,8 @@ func (sh *interactiveShell) showHelp() {
 		fmt.Println("  backup configuration <path>   Save running configuration to a file")
 		fmt.Println("  backup configuration managed <dir> retain <count> Save a running generation")
 		fmt.Println("  show system configuration backups <dir> [verify|diff <id>]")
+		fmt.Println("  show security certificates <pem> [detail]")
+		fmt.Println("  request security certificate import <chain> <key> <ca> <name> <new-bundle>")
 		fmt.Println("  backup configuration rollback <N> <path> Save archived config to a file")
 		fmt.Println("  check upgrade [backup <path>] Run upgrade preflight checks")
 		fmt.Println("  configure                     Enter configuration mode")
