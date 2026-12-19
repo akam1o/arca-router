@@ -78,10 +78,11 @@ def main(root):
     assert "valid" in run(cli, *listing, "verify", ids[-1])
     assert not run(*remote, *listing, "diff", ids[-1])
     print("PASS retention, verification and diff")
-    session = run(*remote, input="configure\nset system host-name pending\n"
+    session = run(*remote, input="configure\nset system host-name pending\nrun show configuration\nshow\n"
                   f"restore configuration managed backups {ids[-1]}\ncommit check\ndiscard-changes\n")
+    assert 0 <= session.find("set system host-name readiness") < session.find("set system host-name pending")
     assert "candidate replaced" in session and "configuration check succeeds" in session
-    print("PASS candidate restore and commit check")
+    print("PASS run show configuration, candidate restore and commit check")
     assert identity() == ssl.PEM_cert_to_DER_cert(Path("first.crt").read_text())
     Path("bad.pem").write_text("bad")
     Path("bad.pem").chmod(0o600)
