@@ -14,6 +14,8 @@ import (
 	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 	configcli "github.com/akam1o/arca-router/pkg/cli"
 	"github.com/chzyer/readline"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 // --- Interactive mode ---
@@ -199,7 +201,7 @@ func (sh *interactiveShell) ensureConfigurationSession(ctx context.Context) erro
 	if username == "" {
 		username = currentUsername()
 	}
-	sessionID, err := sh.client.CreateSession(ctx, username)
+	sessionID, err := sh.client.CreateSession(grpcclient.WithConnectionLifetime(ctx), username)
 	if err != nil {
 		return fmt.Errorf("failed to create configuration session: %w", err)
 	}
@@ -211,6 +213,20 @@ func (sh *interactiveShell) ensureConfigurationSession(ctx context.Context) erro
 }
 
 func (sh *interactiveShell) processCommand(ctx context.Context, line string) error {
+	err := sh.dispatchCommand(ctx, line)
+	if sh.sessionID != "" && status.Code(err) == codes.NotFound && strings.Contains(err.Error(), "configuration session not found") {
+		// A reconnect can lose the candidate. Never replay a write or a
+		// confirmation against a fresh session.
+		sh.sessionID = ""
+		sh.hasLock = false
+		sh.editPath = nil
+		sh.mode = modeOperational
+		return fmt.Errorf("configuration session ended; check 'show system commit' and running configuration before entering 'configure' again: %w", err)
+	}
+	return err
+}
+
+func (sh *interactiveShell) dispatchCommand(ctx context.Context, line string) error {
 	if stages := splitPipeline(line); len(stages) > 1 {
 		return sh.configurationPipeline(ctx, stages)
 	}
