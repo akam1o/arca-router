@@ -91,6 +91,9 @@ type daemonFlags struct {
 	grpcListen      string
 	grpcTLSCert     string
 	grpcTLSKey      string
+	grpcServerCA    string
+	grpcServerName  string
+	serverIdentity  *serverIdentity
 	grpcClientCA    string
 	grpcClientID    string
 	grpcClientRole  string
@@ -198,6 +201,8 @@ func parseFlags() *daemonFlags {
 		"gRPC server TLS certificate path for --grpc-listen")
 	flag.StringVar(&f.grpcTLSKey, "grpc-tls-key", "",
 		"gRPC server TLS private key path for --grpc-listen")
+	flag.StringVar(&f.grpcServerCA, "grpc-server-ca", "", "Server trust roots for verified gRPC certificate rotation (requires --grpc-server-name)")
+	flag.StringVar(&f.grpcServerName, "grpc-server-name", "", "Expected DNS name or IP for verified gRPC certificate rotation (requires --grpc-server-ca)")
 	flag.StringVar(&f.grpcClientCA, "grpc-client-ca", "",
 		"CA certificate path for verifying gRPC client certificates (enables mTLS)")
 	flag.StringVar(&f.grpcClientID, "grpc-client-identity", "",
@@ -648,6 +653,9 @@ func listenGRPCAPI(f *daemonFlags) (net.Listener, []googlegrpc.ServerOption, str
 }
 
 func buildGRPCServerOptions(f *daemonFlags) ([]googlegrpc.ServerOption, error) {
+	if (f.grpcServerCA != "" || f.grpcServerName != "") && (f.grpcListen == "" || f.grpcServerCA == "" || f.grpcServerName == "") {
+		return nil, fmt.Errorf("certificate rotation requires --grpc-listen, --grpc-server-ca and --grpc-server-name")
+	}
 	if strings.TrimSpace(f.grpcListen) == "" {
 		if f.grpcTLSCert != "" || f.grpcTLSKey != "" || f.grpcClientCA != "" || f.grpcClientID != "" || f.grpcClientRole != "" {
 			return nil, fmt.Errorf("gRPC TLS flags require --grpc-listen")
@@ -688,16 +696,15 @@ func buildGRPCServerTLSConfig(f *daemonFlags) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	cert, err := auth.LoadX509KeyPair(f.grpcTLSCert, f.grpcTLSKey)
-	if err != nil {
-		return nil, fmt.Errorf("load gRPC server cert/key: %w", err)
-	}
 	if f.grpcClientCA == "" {
 		return nil, fmt.Errorf("gRPC TCP listener requires --grpc-client-ca for mutual TLS")
 	}
-	cfg := &tls.Config{
-		Certificates: []tls.Certificate{cert},
+	identity, err := newServerIdentity(f)
+	if err != nil {
+		return nil, fmt.Errorf("load gRPC server cert/key: %w", err)
 	}
+	f.serverIdentity = identity
+	cfg := &tls.Config{GetCertificate: identity.get}
 	clientCAPEM, err := os.ReadFile(f.grpcClientCA)
 	if err != nil {
 		return nil, fmt.Errorf("read gRPC client CA: %w", err)

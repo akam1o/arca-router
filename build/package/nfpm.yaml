@@ -130,6 +130,20 @@ contents:
       owner: root
       group: root
 
+  # Examples only: do not install or activate units on upgrade.
+  - src: build/examples/arca-backup.service
+    dst: /usr/share/arca-router/examples/arca-backup.service
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+  - src: build/examples/arca-backup.timer
+    dst: /usr/share/arca-router/examples/arca-backup.timer
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+
   # Opt-in rules: never modify a local Prometheus configuration.
   - src: observability/prometheus/arca-routerd.rules.yml
     dst: /usr/share/arca-router/prometheus/arca-routerd.rules.yml

@@ -499,7 +499,7 @@ func (s *Server) Diff(ctx context.Context, sessionID string) (string, bool, erro
 	session.mu.RLock()
 	candidate := session.CandidateText
 	session.mu.RUnlock()
-	diff := lineDiff(running, candidate)
+	diff := ConfigurationDiff(running, candidate)
 	return diff, diff != "", nil
 }
 
@@ -1921,7 +1921,8 @@ func normalizeConfigLines(text string) []string {
 	return lines
 }
 
-func lineDiff(oldText, newText string) string {
+// ConfigurationDiff compares two already-redacted set-command listings.
+func ConfigurationDiff(oldText, newText string) string {
 	oldSet := make(map[string]struct{})
 	for _, line := range normalizeConfigLines(oldText) {
 		oldSet[line] = struct{}{}

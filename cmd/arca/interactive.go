@@ -232,6 +232,9 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 
 	cmd := parts[0]
 	args := parts[1:]
+	if handled, err := certificateCommand(parts); handled {
+		return err
+	}
 
 	switch cmd {
 	case "help", "?":
@@ -255,6 +258,14 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 		return fmt.Errorf("exit")
 	case "configure":
 		return sh.cmdConfigure(ctx)
+	case "run":
+		if sh.mode != modeConfiguration {
+			return fmt.Errorf("use 'show configuration' in operational mode")
+		}
+		if len(args) != 2 || args[0] != "show" || args[1] != "configuration" {
+			return fmt.Errorf("usage: run show configuration")
+		}
+		return sh.showRunningConfiguration(ctx)
 	case "monitor":
 		if sh.mode != modeOperational || len(args) == 0 || args[0] != "twamp" {
 			return fmt.Errorf("use 'monitor twamp <ip:port>' in operational mode")
@@ -358,45 +369,36 @@ func (sh *interactiveShell) cmdCheck(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
-	if len(args) == 0 {
-		if sh.mode == modeConfiguration {
-			// Show candidate config
-			text, err := sh.client.GetCandidate(ctx, sh.sessionID)
-			if err != nil {
-				return err
-			}
-			fmt.Println(text)
-		} else {
-			// Show running config
-			text, _, err := sh.client.GetRunning(ctx)
-			if err != nil {
-				return err
-			}
-			fmt.Println(text)
-		}
-		return nil
+func (sh *interactiveShell) showRunningConfiguration(ctx context.Context) error {
+	text, _, err := sh.client.GetRunning(ctx)
+	if err != nil {
+		return err
 	}
+	fmt.Println(text)
+	return nil
+}
 
-	subcmd := args[0]
-	switch subcmd {
-	case "configuration":
+func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
+	if isBackupListing(append([]string{"show"}, args...)) {
+		return showBackups(ctx, sh.client, args[3:])
+	}
+	if len(args) == 0 || args[0] == "configuration" {
 		if len(args) > 1 {
 			return sh.cmdShowArchivedConfiguration(ctx, args[1:])
 		}
-		var text string
-		var err error
-		if sh.mode == modeConfiguration {
-			text, err = sh.client.GetCandidate(ctx, sh.sessionID)
-		} else {
-			text, _, err = sh.client.GetRunning(ctx)
+		if sh.mode != modeConfiguration {
+			return sh.showRunningConfiguration(ctx)
 		}
+		text, err := sh.client.GetCandidate(ctx, sh.sessionID)
 		if err != nil {
 			return err
 		}
 		fmt.Println(text)
 		return nil
+	}
 
+	subcmd := args[0]
+	switch subcmd {
 	case "compare":
 		return sh.cmdCompare(ctx)
 

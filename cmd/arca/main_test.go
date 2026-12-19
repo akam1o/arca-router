@@ -1408,8 +1408,8 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	got := strings.Join(upgradeCompatibilityPreflightLines(), "\n")
 	for _, want := range []string{
-		"compatibility phase: v1.4.x VPP 26.10",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x, v0.20.x, v1.0.x, v1.1.x, v1.2.x, v1.3.x, v1.4.0",
+		"compatibility phase: v1.5.x VPP 26.10",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x, v0.20.x, v1.0.x, v1.1.x, v1.2.x, v1.3.x, v1.4.x",
 		"unsupported direct upgrades: v0.9.x and older",
 		"API compatibility: arca.router.v1, arca.telemetry.v1",
 		"datastore schema guard: SQLite schema 1-2 accepted",
@@ -2282,6 +2282,40 @@ func TestOneShotBackupConfigurationRejectsInvalidRollbackNumber(t *testing.T) {
 	}
 	if client.listHistoryCalls != 0 {
 		t.Fatalf("ListHistory calls = %d, want 0", client.listHistoryCalls)
+	}
+}
+
+func TestRunShowConfiguration(t *testing.T) {
+	client := &fakeInteractiveClient{runningText: "set system host-name running", candidateText: "set system host-name pending"}
+	sh := &interactiveShell{client: client, mode: modeConfiguration, sessionID: "s1", hasLock: true, editPath: []string{"system"}}
+	if err := sh.processCommand(t.Context(), "run show configuration"); err != nil {
+		t.Fatal(err)
+	}
+	if client.getRunningCalls != 1 || client.getRunningUnredactedCalls != 0 || client.getCandidateCalls != 0 {
+		t.Fatal("expected only the redacted running configuration")
+	}
+	if sh.mode != modeConfiguration || sh.sessionID != "s1" || !sh.hasLock || strings.Join(sh.editPath, " ") != "system" {
+		t.Fatal("run changed the configuration session")
+	}
+	for _, cmd := range []string{"show", "show configuration"} {
+		if err := sh.processCommand(t.Context(), cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if client.getCandidateCalls != 2 {
+		t.Fatal("show must still read the candidate")
+	}
+	for _, cmd := range []string{"run", "run show", "run show configuration rollback 1", "run commit"} {
+		if err := sh.processCommand(t.Context(), cmd); err == nil {
+			t.Fatalf("accepted %q", cmd)
+		}
+	}
+	sh.mode = modeOperational
+	if err := sh.processCommand(t.Context(), "run show configuration"); err == nil {
+		t.Fatal("accepted run in operational mode")
+	}
+	if err := sh.processCommand(t.Context(), "show configuration"); err != nil || client.getRunningCalls != 2 {
+		t.Fatalf("operational show configuration: %v", err)
 	}
 }
 

@@ -12,6 +12,9 @@ import (
 )
 
 func (sh *interactiveShell) cmdBackup(ctx context.Context, args []string) error {
+	if len(args) > 2 && args[0] == "configuration" && args[1] == "managed" {
+		return managedBackup(ctx, sh.client, args[2:])
+	}
 	if len(args) == 2 && args[0] == "configuration" {
 		var text string
 		var err error
@@ -44,6 +47,17 @@ func (sh *interactiveShell) cmdBackup(ctx context.Context, args []string) error 
 func (sh *interactiveShell) cmdRestore(ctx context.Context, args []string) error {
 	if sh.mode != modeConfiguration {
 		return fmt.Errorf("'restore' command only available in configuration mode")
+	}
+	if len(args) == 4 && args[0] == "configuration" && args[1] == "managed" {
+		text, err := verifiedGeneration(args[2], args[3])
+		if err != nil {
+			return err
+		}
+		if err := sh.client.ReplaceCandidate(ctx, sh.sessionID, text); err != nil {
+			return err
+		}
+		fmt.Println("candidate replaced; review with compare and commit check before commit")
+		return nil
 	}
 	if len(args) == 2 && args[0] == "configuration" {
 		data, err := os.ReadFile(args[1])
