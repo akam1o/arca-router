@@ -136,6 +136,11 @@ deb-package: package-lint package-binary-arch-check ## Build DEB package (assume
 	@echo "DEB package created:"
 	@ls -lh $(DIST_DIR)/*.deb
 
+.PHONY: prometheus-test
+prometheus-test: ## Validate alert syntax and behavior with promtool
+	cd observability/prometheus && promtool check rules arca-routerd.rules.yml
+	cd observability/prometheus && promtool test rules arca-routerd.test.yml
+
 deb-test: deb ## Build and test DEB package metadata
 	@echo "Testing DEB package..."
 	@dpkg-deb -I $(DIST_DIR)/arca-router_*.deb
@@ -143,6 +148,7 @@ deb-test: deb ## Build and test DEB package metadata
 	@echo ""
 	@echo "DEB contents:"
 	@dpkg-deb -c $(DIST_DIR)/arca-router_*.deb
+	@dpkg-deb --fsys-tarfile $(DIST_DIR)/arca-router_*.deb | tar -xOf - ./usr/share/arca-router/prometheus/arca-routerd.rules.yml | cmp - observability/prometheus/arca-routerd.rules.yml
 	@dpkg-deb -c $(DIST_DIR)/arca-router_*.deb | awk '{p=$$NF; sub(/^\.\//, "", p); if (p !~ /^\//) p="/" p; print p}' | grep -q '^/usr/share/arca-router/grafana/arca-routerd-dashboard.json$$'
 
 deb-verify: ## Verify DEB package reproducibility (requires clean dist/)
@@ -216,6 +222,8 @@ security-audit: ## Audit installed service users, capabilities, and file/socket 
 
 package-lint: ## Validate package metadata and current service expectations
 	@echo "Linting package metadata..."
+	@test -s observability/prometheus/arca-routerd.rules.yml
+	@grep -Fq 'dst: /usr/share/arca-router/prometheus/arca-routerd.rules.yml' $(NFPM_CONFIG)
 	@sh -n build/package/scripts/netlink-buffer-floor
 	@grep -Fq 'dst: /usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf' $(NFPM_CONFIG)
 	@grep -Fq 'dst: /usr/lib/arca-router/netlink-buffer-floor' $(NFPM_CONFIG)

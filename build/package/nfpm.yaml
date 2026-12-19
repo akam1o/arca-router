@@ -130,6 +130,14 @@ contents:
       owner: root
       group: root
 
+  # Opt-in rules: never modify a local Prometheus configuration.
+  - src: observability/prometheus/arca-routerd.rules.yml
+    dst: /usr/share/arca-router/prometheus/arca-routerd.rules.yml
+    file_info:
+      mode: 0644
+      owner: root
+      group: root
+
   # Grafana dashboard for the optional Prometheus endpoint
   - src: observability/grafana/arca-routerd-dashboard.json
     dst: /usr/share/arca-router/grafana/arca-routerd-dashboard.json

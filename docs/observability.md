@@ -106,6 +106,44 @@ The packaged Grafana dashboard is installed at:
 
 The dashboard includes EVPN/VXLAN overlay configured, total VNI, L2 VNI, L3 VNI, multicast VNI, class-of-service capability, and VPP LCP reconciliation panels backed by the Prometheus metrics endpoint.
 
+### Prometheus alerts (v1.4 development)
+
+The DEB ships an optional rule file. Copy it to the Prometheus host if
+needed. Merge these entries into the existing Prometheus configuration.
+This example uses a local routerd listener on port **9091** to leave port
+9090 free for Prometheus. Set the routerd listener accordingly.
+
+```yaml
+rule_files:
+  - /usr/share/arca-router/prometheus/arca-routerd.rules.yml
+scrape_configs:
+  - job_name: arca-routerd
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['127.0.0.1:9091']
+```
+
+Run `promtool check config /etc/prometheus/prometheus.yml` before reloading
+Prometheus. Check the Rules page and configure notification routing separately
+in Alertmanager. If using another job name, edit the `up` selector in a
+site-managed copy. A target removed from discovery no longer produces `up`.
+
+| Alert (prefix `ArcaRouter`) | Severity | Condition |
+|---|---|---|
+| `ScrapeFailed` | critical | Scrapes fail for 1 minute |
+| `EtcdSyncFailed` | critical | Enabled sync lacks a healthy, error-free status for 1 minute |
+| `BGPSummaryUnavailable` | warning | A configured family has incomplete data or a sample at least 45 seconds old for 1 minute |
+| `BGPPeerDown` | critical | A fresh, complete family has fewer established than configured peers for 1 minute |
+| `VPPReplayFailed` | critical | Replay failure counter increased in the last 5 minutes |
+| `NetlinkDrops` | warning | Observed drop counter increased in the last 5 minutes |
+| `RouteMismatch` | warning | A `--route-watch` destination remains in mismatch for 1 minute |
+
+Rules run every 15 seconds. Keep the router and Prometheus clocks synchronized.
+Adjust the freshness threshold for slower scrapes. Event alerts can remain
+active after recovery until the increase leaves the window. VRRP changes
+and zero BGP prefixes alone do not trigger alerts. Run `make prometheus-test`
+in the source tree to check the rules against synthetic samples.
+
 ### BGP unicast summaries (v1.4 development)
 
 While the Prometheus endpoint is enabled and unicast peers are configured,

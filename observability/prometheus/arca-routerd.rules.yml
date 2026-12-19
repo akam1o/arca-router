@@ -1,0 +1,65 @@
+groups:
+  - name: arca-routerd
+    interval: 15s
+    rules:
+      - alert: ArcaRouterScrapeFailed
+        expr: up{job="arca-routerd"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Cannot scrape {{ $labels.instance }}'
+
+      - alert: ArcaRouterEtcdSyncFailed
+        expr: |
+          (arca_router_config_sync_etcd_enabled == 1)
+          unless ((arca_router_config_sync_etcd_healthy == 1) and (arca_router_config_sync_error == 0))
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Check etcd configuration sync on {{ $labels.instance }}'
+
+      - alert: ArcaRouterBGPSummaryUnavailable
+        expr: |
+          (arca_router_frr_bgp_configured_peers > 0)
+          unless (
+            (arca_router_frr_bgp_available == 1)
+            and (arca_router_frr_bgp_last_success_timestamp_seconds > 0)
+            and (time() - arca_router_frr_bgp_last_success_timestamp_seconds < 45)
+            and arca_router_frr_bgp_established_peers
+            and arca_router_frr_bgp_received_prefixes
+          )
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Check {{ $labels.family }} BGP summary collection on {{ $labels.instance }}'
+
+      - alert: ArcaRouterBGPPeerDown
+        expr: |
+          (arca_router_frr_bgp_established_peers < arca_router_frr_bgp_configured_peers)
+          and (arca_router_frr_bgp_available == 1)
+          and (arca_router_frr_bgp_last_success_timestamp_seconds > 0)
+          and (time() - arca_router_frr_bgp_last_success_timestamp_seconds < 45)
+          and arca_router_frr_bgp_received_prefixes
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 'Check {{ $labels.family }} BGP sessions on {{ $labels.instance }}'
+
+      - alert: ArcaRouterVPPReplayFailed
+        expr: increase(arca_router_vpp_replay_failures_total[5m]) > 0
+        labels: {severity: critical}
+        annotations:
+          summary: 'VPP configuration replay failed on {{ $labels.instance }}; check subsequent retries'
+
+      - alert: ArcaRouterNetlinkDrops
+        expr: increase(arca_router_vpp_netlink_observed_drops_total[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'VPP Netlink drops on {{ $labels.instance }}; verify route installation'
+
+      - alert: ArcaRouterRouteMismatch
+        expr: arca_router_route_watch_state{state="mismatch"} == 1
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 'Check watched route {{ $labels.destination }} on {{ $labels.instance }}'
