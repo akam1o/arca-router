@@ -112,6 +112,8 @@ Start hardware tests alongside VM work as soon as equipment is available.
 
 ## v1.5.0 — Security and hardening
 
+[Existing controls and proposed acceptance checks](docs/v1.5-security.md)
+
 - Protect the management plane and strengthen API authentication and authorization. Refine RBAC permissions, TACACS+ and RADIUS integration, and TLS certificate renewal and rotation.
 - Encrypt configuration backups, detect audit log tampering and expand BGP security and RPKI validation.
 - Distribute SBOMs, sign release artifacts and continuously scan dependencies for vulnerabilities. Ship critical fixes in patch releases without waiting for v1.5.0.
