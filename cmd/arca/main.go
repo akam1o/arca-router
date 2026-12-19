@@ -109,6 +109,10 @@ Commands:
                     Run upgrade preflight checks
   backup configuration <path>
                     Save running configuration to a new file
+  backup configuration managed <dir> retain <count>
+                    Save a verified running configuration and prune older generations
+  show system configuration backups <dir> [verify|diff <id>]
+                    List, verify or compare local backups
   backup configuration rollback <N> <path>
                     Save archived configuration to a new file
 
@@ -216,6 +220,9 @@ func parseRollbackNumber(raw string) (int, error) {
 // --- One-shot command ---
 
 func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
+	if isBackupListing(args) && (len(args) < 6 || args[5] != "diff") {
+		return operationResult(showBackups(ctx, nil, args[4:]))
+	}
 	if args[0] == "collect" {
 		return oneShotDiagnostics(ctx, f, args[1:])
 	}
@@ -247,6 +254,9 @@ func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
 	command := args[0]
 	switch command {
 	case "show":
+		if isBackupListing(args) {
+			return operationResult(showBackups(ctx, client, args[4:]))
+		}
 		if len(args) < 2 {
 			fmt.Fprintf(os.Stderr, "Error: 'show' requires a subcommand\n\n")
 			showUsage()
@@ -282,6 +292,9 @@ func oneShotCheck(ctx context.Context, client showClient, flags *cliFlags, args 
 }
 
 func oneShotBackup(ctx context.Context, client showClient, args []string) int {
+	if len(args) > 2 && args[0] == "configuration" && args[1] == "managed" {
+		return operationResult(managedBackup(ctx, client, args[2:]))
+	}
 	var text, path string
 	var err error
 	if len(args) == 2 && args[0] == "configuration" {

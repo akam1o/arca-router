@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily arca-router configuration backup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+Unit=arca-backup.service
+
+[Install]
+WantedBy=timers.target

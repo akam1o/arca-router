@@ -359,6 +359,9 @@ func (sh *interactiveShell) cmdCheck(ctx context.Context, args []string) error {
 }
 
 func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
+	if isBackupListing(append([]string{"show"}, args...)) {
+		return showBackups(ctx, sh.client, args[3:])
+	}
 	if len(args) == 0 {
 		if sh.mode == modeConfiguration {
 			// Show candidate config
