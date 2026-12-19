@@ -26,7 +26,7 @@ Release dates use JST. Future versions, dates and performance targets are propos
 
 ## Near-term priorities after v1.5.0
 
-Use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes. Focus v1.5.x on fixes and regression tests, reserving features for later minor releases.
+Use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes. v1.5.1 also completes the interactive CLI workflow with configuration filters, operational commands during editing and timed rollback on SQLite. Keep subsequent v1.5.x work focused on fixes and regression tests.
 
 | Priority | Objective | How to measure it |
 | --- | --- | --- |
