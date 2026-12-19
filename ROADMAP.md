@@ -28,7 +28,7 @@ Release dates use JST. Future versions, dates and performance targets are propos
 
 ## Near-term priorities after v1.5.2
 
-Investigate the difference in [management recovery times after FRR restart](docs/operations/backup-certificates.md) between Debian 12 and 13. Continue to use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes.
+For v1.5.3, correct the [FRR startup race in the recovery lab](docs/operations/backup-certificates.md) and measure VPP exit detection separately from configuration replay. Continue to use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes.
 
 | Priority | Objective | How to measure it |
 | --- | --- | --- |

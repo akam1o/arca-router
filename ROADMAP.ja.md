@@ -28,7 +28,7 @@
 
 ## v1.5.2 公開後の優先課題
 
-Debian 12・13 で観測した [FRR 再起動後の管理経路復旧時間の差](docs/operations/backup-certificates.ja.md)を調査します。引き続き既存の Debian 検証 VM で、通信断の短縮と大量経路変更への耐性を優先します。
+v1.5.3 では[復旧試験での FRR 起動順序の問題](docs/operations/backup-certificates.ja.md)を修正し、VPP 終了検出と設定復元を個別に計測します。引き続き既存の Debian 検証 VM で、通信断の短縮と大量経路変更への耐性を優先します。
 
 | 優先度 | 課題 | 判定方法 |
 | --- | --- | --- |
