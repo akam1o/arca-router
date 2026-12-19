@@ -1,6 +1,18 @@
 # Changelog
 
-## v1.5.1 - CLI filters and confirmed commits (current)
+## v1.5.2 - Candidate locks and management recovery (current)
+
+- Upgrade both the CLI and daemon to release interactive candidate locks when the gRPC connection closes. Pending confirmation timers survive disconnects.
+- `rollback load 1` replaces the candidate with the previous revision for review. **`rollback 1` still applies immediately.** `rollback 0` discards edits. `commit check` warns about management access risks, rollback archive issues and pending confirmation.
+- Direct upgrades include v1.5.1. Debian 12/13 amd64, VPP 26.10 and SQLite schema 2 remain supported. In the development package test, NETCONF and route verification completed 10.88 s after FRR restart began on Debian 12 and 2.23 s on Debian 13. The cause of the difference remains open. [Recovery tests and procedures](docs/operations/backup-certificates.md)
+
+### v1.5.2 日本語
+
+- CLI とデーモンの両方を更新すると、gRPC 接続終了時に対話セッションの候補設定ロックを解放します。確定待ちのタイマーは切断後も維持します。
+- `rollback load 1` で前の世代を候補に読み込んで確認できます。**従来の `rollback 1` は即時適用です。** `rollback 0` は編集を破棄します。`commit check` に管理経路への影響、復元履歴の問題、確定待ちの警告を追加しました。
+- v1.5.1 から直接更新できます。Debian 12・13 amd64、VPP 26.10、SQLite スキーマ 2 を維持します。開発版での FRR 再起動開始から NETCONF と経路の照合完了までは Debian 12 で 10.88 秒、13 で 2.23 秒でした。差の原因は未特定です。[復旧試験と運用手順](docs/operations/backup-certificates.ja.md)
+
+## v1.5.1 - CLI filters and confirmed commits
 
 - Use `commit confirmed [minutes]` on persistent SQLite to roll back automatically unless you enter `commit` (default 10 minutes). Check the deadline with `show system commit`. The deadline survives disconnects and daemon restarts. **Confirm or let rollback finish before downgrading.** etcd and NETCONF confirmed-commit are unsupported.
 - Filter interactive configuration output with `display set`, `match`, `except` and `count`. Use `run show` while editing. `run ping` and `run traceroute` execute on the CLI host.

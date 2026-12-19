@@ -4,7 +4,7 @@ This document records the v1.5.x compatibility policy for VPP 26.10 exposed by `
 
 ## Upgrade Sources
 
-The v1.5.1 release supports direct, preflighted upgrades from:
+The v1.5.2 release supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
@@ -23,6 +23,7 @@ The v1.5.1 release supports direct, preflighted upgrades from:
 - v1.3.x
 - v1.4.x
 - v1.5.0
+- v1.5.1
 
 Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v1.x. Before any package upgrade, run:
 
@@ -33,8 +34,9 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v1.5.1 retains SQLite schema 2 and VPP 26.10. Before downgrading, verify
-with `arca show system commit` that no confirmation is pending. Older
+v1.5.2 retains SQLite schema 2 and VPP 26.10. Upgrade both CLI and daemon
+for automatic interactive lock cleanup on disconnect. Before downgrading, verify
+with `arca show system commit` that no confirmation is pending. Pre-v1.5.1
 daemons discard the pending deadline on startup. Restore
 the pre-upgrade snapshot when reverting to v1.0.x: it cannot parse
 the new `advertisement-interval-ms` VRRP setting. Install matching CLI and

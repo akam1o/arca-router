@@ -17,7 +17,7 @@ With the `arca` CLI, you can configure VPP and FRR using the same Junos-like `se
 - [Upgrade an existing router](docs/operations/maintenance.md)
 - [Browse the manuals](docs/README.md)
 
-> **v1.5.1** — Debian 12/13 amd64, VPP **26.10** only. Review [backups, confirmed commits and certificates](docs/operations/backup-certificates.md), [forwarding limitations](docs/operations/readiness.md) and [upgrade and rollback procedures](docs/operations/maintenance.md) before upgrading.
+> **v1.5.2** — Debian 12/13 amd64, VPP **26.10** only. Review [backups, confirmed commits and certificates](docs/operations/backup-certificates.md), [forwarding limitations](docs/operations/readiness.md) and [upgrade and rollback procedures](docs/operations/maintenance.md) before upgrading.
 
 Use [RPKI and IPv4 FlowSpec](docs/configuration/bgp.md) to validate route origins and control inbound traffic.
 For address translation, see [NAT44 and NAT64](docs/configuration/advanced.md).
