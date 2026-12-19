@@ -1,6 +1,18 @@
 # Changelog
 
-## v1.5.0 - Configuration backups and certificate management (current)
+## v1.5.1 - CLI filters and confirmed commits (current)
+
+- Use `commit confirmed [minutes]` on persistent SQLite to roll back automatically unless you enter `commit` (default 10 minutes). Check the deadline with `show system commit`. The deadline survives disconnects and daemon restarts. **Confirm or let rollback finish before downgrading.** etcd and NETCONF confirmed-commit are unsupported.
+- Filter interactive configuration output with `display set`, `match`, `except` and `count`. Use `run show` while editing. `run ping` and `run traceroute` execute on the CLI host.
+- Direct upgrades include v1.5.0. Debian 12/13 amd64, VPP 26.10 and SQLite schema 2 remain supported. [Operations guide](docs/operations/backup-certificates.md)
+
+### v1.5.1 日本語
+
+- 永続 SQLite で `commit confirmed [分]` に対応しました。期限内に `commit` で確定しなければ自動で切り戻します（既定 10 分）。`show system commit` で期限を確認できます。切断・デーモン再起動後も期限を保持します。**旧版に戻す前に確定または切り戻しを完了してください。** etcd と NETCONF の confirmed-commit は未対応です。
+- 対話 CLI で `display set`、`match`、`except`、`count` が使えます。編集中の `run show` を拡張しました。`run ping` と `run traceroute` は CLI ホストで実行します。
+- 直接更新元に v1.5.0 を追加しました。Debian 12・13 amd64、VPP 26.10、SQLite スキーマ 2 を維持します。[運用手順](docs/operations/backup-certificates.ja.md)
+
+## v1.5.0 - Configuration backups and certificate management
 
 - Save, verify, compare and retain running configuration backups. Restore into the candidate and review before committing. **Backups contain plaintext secrets.** The daily systemd timer is opt-in.
 - Use `run show configuration` in configuration mode to inspect the running configuration without leaving your edit session.
