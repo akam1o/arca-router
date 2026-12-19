@@ -256,7 +256,7 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 		return sh.cmdConfigure(ctx)
 	case "run":
 		if sh.mode != modeConfiguration {
-			return fmt.Errorf("use 'show configuration' in operational mode")
+			return fmt.Errorf("'run' is available in configuration mode; use 'show' directly in operational mode")
 		}
 		return sh.runOperational(ctx, args)
 	case "monitor":
@@ -395,6 +395,11 @@ func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
 	case "compare":
 		return sh.cmdCompare(ctx)
 
+	case "system":
+		if len(args) < 2 || args[1] != "commit" {
+			return fmt.Errorf("usage: show system commit [limit] | show system configuration backups <dir>")
+		}
+		return showSystemCommit(ctx, sh.client, args[2:])
 	case "history":
 		limit := 10
 		if len(args) > 1 {
@@ -404,18 +409,7 @@ func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
 				return err
 			}
 		}
-		entries, err := sh.client.ListHistory(ctx, limit, 0)
-		if err != nil {
-			return err
-		}
-		for _, e := range entries {
-			rb := ""
-			if e.IsRollback {
-				rb = " (rollback)"
-			}
-			fmt.Printf("  %s  %s  by %s%s  %s\n", shortCommitID(e.CommitID), e.Timestamp, e.User, rb, e.Message)
-		}
-		return nil
+		return printHistory(ctx, sh.client, limit)
 
 	case "compatibility":
 		if len(args) > 1 {

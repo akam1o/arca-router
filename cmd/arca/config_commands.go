@@ -185,6 +185,14 @@ func (sh *interactiveShell) cmdCommit(ctx context.Context, args []string) error 
 	if sh.mode != modeConfiguration {
 		return fmt.Errorf("'commit' command only available in configuration mode")
 	}
+	if len(args) > 0 && args[0] == "confirmed" {
+		return sh.commitConfirmed(ctx, args[1:])
+	}
+	if len(args) == 0 {
+		if done, err := sh.confirmPending(ctx); done || err != nil {
+			return err
+		}
+	}
 
 	message := ""
 	check := false

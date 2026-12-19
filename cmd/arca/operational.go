@@ -23,13 +23,28 @@ func configurationPipeCompletion() *readline.PrefixCompleter {
 }
 
 func (sh *interactiveShell) contextHelp(words []string) error {
+	if len(words) > 0 && (words[0] == "run" || words[0] == "commit") && sh.mode != modeConfiguration {
+		return fmt.Errorf("enter configuration mode with 'configure' to use %s", words[0])
+	}
 	switch strings.Join(words, " ") {
 	case "":
 		sh.showHelp()
 	case "run", "run show":
 		fmt.Println(runHelp)
 	case "show":
+		if sh.mode == modeConfiguration {
+			fmt.Println("<enter> | configuration | compare | system commit | history (use 'run show ?' for operational commands)")
+			return nil
+		}
 		fmt.Println("configuration | system commit | history | interfaces | route | bgp | ospf | ospf3 | vrrp | bfd | ha | lcp")
+	case "run show bgp":
+		fmt.Println("summary")
+	case "run show ospf", "run show ospf3":
+		fmt.Println("neighbor")
+	case "run ping", "run traceroute":
+		fmt.Println("<IPv4 or IPv6 address> (source: CLI host)")
+	case "run show system":
+		fmt.Println("commit [limit]")
 	case "show configuration", "run show configuration":
 		fmt.Println("<enter> or |", pipeHelp)
 	case "show system":
