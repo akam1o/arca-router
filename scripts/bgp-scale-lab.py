@@ -310,7 +310,9 @@ def verify(data, family, count, *, uninterrupted=False):
         raise ValueError(f"linux v{family}: {len(linux)}/{count}")
     seen = set()
     for row in linux:
-        key = str(ipaddress.ip_network(row["dst"]))
+        # iproute2 emits canonical host addresses, usually without a mask.
+        dst = row["dst"]
+        key = dst if "/" in dst else f"{dst}/{bits}"
         if (
             key in seen
             or key not in expected
@@ -361,13 +363,35 @@ def save_tables(path, data):
         f.write("}")
 
 
+def received_both(text, count):
+    summary = json.loads(text)
+    for family in (4, 6):
+        peer = summary[f"ipv{family}Unicast"]["peers"][edge(family, 2)]
+        if peer.get("state") != "Established" or peer.get("pfxRcd") != count:
+            return False
+    return True
+
+
+def rss(procs):
+    return {name: lab["resources"](proc)["rss_kib"] for name, proc in procs.items()}
+
+
 def stage(count, peers, procs, evidence, *, split_cpu=False):
+    initial = rss(procs)
     started = time.time()
     start = time.monotonic()
     for peer in peers:
         print(count, file=peer.stdin, flush=True)
     for peer in peers:
         assert peer.stdout.readline().strip() == str(count)
+    # A full zebra dump competes with route installation. Check cheap
+    # summaries first, but retain the full path checks and failure capture.
+    received_ms = None
+    while peers and time.monotonic() - start < 40:
+        if received_both(run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"), count):
+            received_ms = round((time.monotonic() - start) * 1000, 3)
+            break
+        time.sleep(0.2)
     for family in (4, 6):
         while True:
             data = tables(family, count, spool=evidence)
@@ -412,9 +436,9 @@ def stage(count, peers, procs, evidence, *, split_cpu=False):
         "ended": time.time(),
         "per_family": count,
         "verified_ms": round((time.monotonic() - start) * 1000, 3),
-        "rss_kib": {
-            name: lab["resources"](proc)["rss_kib"] for name, proc in procs.items()
-        },
+        "received_ms": received_ms,
+        "before_rss_kib": initial,
+        "rss_kib": rss(procs),
     }
     if split_cpu:
         result["cpu_affinity"] = {
@@ -556,8 +580,12 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
                 raise ValueError("invalid BGP metrics timestamp")
             check_bgp_metrics((directory / f"{count}.metrics").read_text(), count, stage["started"], observed)
             last = observed
+        if stage.get("received_ms") is not None and not 0 < stage["received_ms"] <= stage["verified_ms"]:
+            raise ValueError("invalid BGP receipt timing")
         for name in ("vpp", "routerd", "zebra", "bgpd"):
-            if not stage["rss_kib"][name] > 0:
+            if not stage["rss_kib"][name] > 0 or (
+                "before_rss_kib" in stage and not stage["before_rss_kib"][name] > 0
+            ):
                 raise ValueError(f"invalid RSS: {name}")
         for family in (4, 6):
             with gzip.open(directory / f"{count}-v{family}.json.gz", "rt") as f:
@@ -610,6 +638,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         "stages": stages,
         "traffic": traffic,
         "netlink": before,
+        "peak_sampled_netlink_bytes": max(s[1] for s in samples),
         "max_netlink_sample_gap_ms": round(max(gaps) * 1000, 3),
         "verified_sessions": all(sessions),
         **({"verified_bgp_metrics": True} if require_metrics else {}),

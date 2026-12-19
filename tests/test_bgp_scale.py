@@ -40,6 +40,27 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_summary_waits_for_both_families(self):
+        peers = [{"state": "Established", "pfxRcd": 100000} for _ in (4, 6)]
+        summary = {f"ipv{family}Unicast": {"peers": {lab["edge"](family, 2): peer}}
+                   for family, peer in zip((4, 6), peers, strict=True)}
+        self.assertTrue(lab["received_both"](json.dumps(summary), 100000))
+        peers[1]["pfxRcd"] = 99999
+        self.assertFalse(lab["received_both"](json.dumps(summary), 100000))
+        peers[0]["pfxRcd"] = peers[1]["pfxRcd"] = 0
+        peers[0]["state"] = "Idle"
+        self.assertFalse(lab["received_both"](json.dumps(summary), 0))
+
+    def test_kernel_explicit_masks(self):
+        for family, bits in ((4, 32), (6, 128)):
+            data = snapshot(family)
+            rows = json.loads(data["linux"])
+            rows[0]["dst"] += f"/{bits}"
+            lab["verify"]({**data, "linux": json.dumps(rows)}, family, 2)
+            rows[0]["dst"] = rows[0]["dst"].split("/")[0] + f"/{bits-1}"
+            with self.assertRaisesRegex(ValueError, "bad kernel path"):
+                lab["verify"]({**data, "linux": json.dumps(rows)}, family, 2)
+
     def test_bgp_metrics_require_complete_fresh_families(self):
         text = "".join(
             f'arca_router_frr_bgp_{key}{{family="{family}"}} {value}\n'
