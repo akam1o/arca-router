@@ -70,6 +70,7 @@ nav:
   - Development:
       - development.md
       - v1.4-monitoring.md
+      - v1.5-security.md
       - vxlan-lab.md
       - physical-nic-lab.md
       - govpp-compatibility.md

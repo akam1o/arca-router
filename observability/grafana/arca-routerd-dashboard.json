@@ -382,6 +382,10 @@
                 "1": {
                   "color": "green",
                   "text": "Healthy"
+                },
+                "-1": {
+                  "color": "gray",
+                  "text": "Disabled"
                 }
               },
               "type": "value"
@@ -431,8 +435,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "arca_router_config_sync_etcd_healthy",
-          "refId": "A"
+          "expr": "(arca_router_config_sync_etcd_healthy and (arca_router_config_sync_etcd_enabled == 1)) or ((arca_router_config_sync_etcd_enabled == 0) - 1)",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{instance}}"
         }
       ],
       "title": "Config Sync",
@@ -501,6 +508,10 @@
                 "1": {
                   "color": "green",
                   "text": "Converged"
+                },
+                "-1": {
+                  "color": "gray",
+                  "text": "Not configured"
                 }
               },
               "type": "value"
@@ -550,8 +561,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "arca_router_ha_converged",
-          "refId": "A"
+          "expr": "(arca_router_ha_converged and (arca_router_ha_configured == 1)) or ((arca_router_ha_configured == 0) - 1)",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{instance}}"
         }
       ],
       "title": "HA Convergence",
@@ -785,6 +799,10 @@
                 "1": {
                   "color": "orange",
                   "text": "Intent only"
+                },
+                "-1": {
+                  "color": "gray",
+                  "text": "Not configured"
                 }
               },
               "type": "value"
@@ -834,8 +852,11 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "arca_router_class_of_service_intent_only",
-          "refId": "A"
+          "expr": "(arca_router_class_of_service_intent_only and (arca_router_class_of_service_configured == 1)) or ((arca_router_class_of_service_configured == 0) - 1)",
+          "refId": "A",
+          "instant": true,
+          "range": false,
+          "legendFormat": "{{instance}}"
         }
       ],
       "title": "CoS Enforcement",
@@ -854,7 +875,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 8,
         "x": 0,
         "y": 20
       },
@@ -900,8 +921,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 8,
+        "x": 8,
         "y": 20
       },
       "id": 16,
@@ -946,8 +967,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
+        "w": 8,
+        "x": 16,
         "y": 20
       },
       "id": 17,
@@ -1203,7 +1224,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 8,
         "x": 0,
         "y": 28
       },
@@ -1249,8 +1270,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 8,
+        "x": 8,
         "y": 28
       },
       "id": 23,
@@ -1295,8 +1316,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 12,
+        "w": 8,
+        "x": 16,
         "y": 28
       },
       "id": 24,
@@ -1341,9 +1362,9 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 18,
-        "y": 28
+        "w": 12,
+        "x": 0,
+        "y": 32
       },
       "id": 25,
       "options": {
@@ -1387,8 +1408,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 0,
+        "w": 12,
+        "x": 12,
         "y": 32
       },
       "id": 26,
@@ -1801,7 +1822,7 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
+        "w": 12,
         "x": 0,
         "y": 44
       },
@@ -1847,8 +1868,8 @@
       },
       "gridPos": {
         "h": 4,
-        "w": 6,
-        "x": 6,
+        "w": 12,
+        "x": 12,
         "y": 44
       },
       "id": 36,
@@ -2694,6 +2715,6 @@
   "timezone": "",
   "title": "ARCA Router Daemon",
   "uid": "arca-routerd",
-  "version": 4,
+  "version": 5,
   "weekStart": ""
 }

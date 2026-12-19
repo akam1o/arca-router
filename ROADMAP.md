@@ -2,7 +2,7 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-**Latest stable release: [v1.4.0](https://github.com/akam1o/arca-router/releases/tag/v1.4.0) (2026-12-19 JST)**
+**Latest stable release: [v1.4.1](https://github.com/akam1o/arca-router/releases/tag/v1.4.1) (2026-12-19 JST)**
 
 Supported platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 2. The [v1.x compatibility policy](docs/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
 
@@ -111,6 +111,8 @@ Start hardware tests alongside VM work as soon as equipment is available.
 - **Follow-up:** Ansible Collection, versioned backups, Syslog and webhooks. Evaluate Terraform, gNMI and OpenConfig separately.
 
 ## v1.5.0 — Security and hardening
+
+[Existing controls and proposed acceptance checks](docs/v1.5-security.md)
 
 - Protect the management plane and strengthen API authentication and authorization. Refine RBAC permissions, TACACS+ and RADIUS integration, and TLS certificate renewal and rotation.
 - Encrypt configuration backups, detect audit log tampering and expand BGP security and RPKI validation.

@@ -1,6 +1,16 @@
 # Changelog
 
-## v1.4.0 - Observability and diagnostics (current)
+## v1.4.1 - Grafana status corrections (current)
+
+- Dashboard revision 5 displays `Disabled` for inactive etcd sync and `Not configured` for inactive HA and CoS. Related panels stay together. Export local edits before reimporting `/usr/share/arca-router/grafana/arca-routerd-dashboard.json` with the same UID.
+- Include v1.4.0 in upgrade preflight. No changes to forwarding, metric names or types, APIs or SQLite schema 2. [Monitoring overhead, dashboard and webhook tests](docs/v1.4-monitoring.md).
+
+### v1.4.1 日本語
+
+- Grafana 第 5 版で etcd 同期無効時は `Disabled`、HA・CoS 未設定時は `Not configured` と表示し、関連パネルの配置を修正しました。独自の変更を保存してから、同じ UID の `/usr/share/arca-router/grafana/arca-routerd-dashboard.json` を再インポートしてください。
+- 更新元に v1.4.0 を追加しました。転送処理、メトリクス名・型、API、SQLite スキーマ 2 に変更はありません。[監視負荷・実画面・通知配送の検証結果](docs/v1.4-monitoring.ja.md)
+
+## v1.4.0 - Observability and diagnostics
 
 - Track VPP failures and configuration replay, VRRP role changes and BGP unicast peers and received prefixes by family. Prometheus remains opt-in. Scrapes use cached observations.
 - Ship seven optional Prometheus alerts and 12 additional Grafana panels. See the [monitoring guide](docs/observability.md).

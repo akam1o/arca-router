@@ -98,17 +98,24 @@ Exported metrics:
 - `arca_router_netconf_failed_handshakes`
 - `arca_router_netconf_listening`
 
+The two handshake metrics are counters. Prometheus 2.53.3 can warn that
+their names lack a conventional counter suffix when Grafana computes `rate()`.
+Check `# TYPE` in `/metrics` to confirm the type. The v1 names are preserved.
+
 The packaged Grafana dashboard is installed at:
 
 ```text
 /usr/share/arca-router/grafana/arca-routerd-dashboard.json
 ```
 
-Import the JSON in Grafana and select the Prometheus data source. Version 4
-retains UID `arca-routerd` and the original 36 panels. Export local edits
-before replacing an existing dashboard with the same UID.
+Import the JSON in Grafana and select the Prometheus data source. Export
+local edits before replacing an existing dashboard with UID `arca-routerd`.
+The v1.4.0 DEBs ship dashboard revision 4. Revision 5 in v1.4.1
+uses **Disabled** for inactive etcd sync and **Not configured** for inactive
+HA and CoS. On revision 4, check the corresponding enablement gauges before
+interpreting `Unhealthy`, `Issues` or `Enforced`.
 
-The 12 additional panels cover VPP recovery, VRRP role changes, Netlink
+The 12 panels added in revision 4 cover VPP recovery, VRRP role changes, Netlink
 events, BGP sessions and prefixes, sample age and availability. Read the
 step charts by instance: a rise records an observed event count increase,
 and restarting routerd resets the counters. API timeouts and process exits

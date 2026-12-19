@@ -2,7 +2,7 @@
 
 [English](ROADMAP.md) | 日本語
 
-**最新安定版：[v1.4.0](https://github.com/akam1o/arca-router/releases/tag/v1.4.0)（2026-12-19 JST）**
+**最新安定版：[v1.4.1](https://github.com/akam1o/arca-router/releases/tag/v1.4.1)（2026-12-19 JST）**
 
 対象は Debian 12・13（amd64）、VPP 26.10、SQLite スキーマ 2 です。v1.x では[互換性ポリシー](docs/compatibility.md#compatibility-guarantees)に従い、文書化された `set` 構文と NETCONF 設定 XML の互換性を維持します。
 
@@ -111,6 +111,8 @@
 - **後続課題：** Ansible Collection、バックアップ世代管理、Syslog・Webhook 連携。Terraform、gNMI、OpenConfig は別途検討します。
 
 ## v1.5.0 — セキュリティ強化
+
+[既存機能の棚卸しと検証案](docs/v1.5-security.ja.md)
 
 - 管理プレーンと API の認証・認可を強化し、RBAC の権限細分化、TACACS+・RADIUS 連携、TLS 証明書の更新・ローテーションを進める。
 - 設定バックアップを暗号化し、監査ログの改ざんを検知する。BGP セキュリティと RPKI の検証を拡充する。
