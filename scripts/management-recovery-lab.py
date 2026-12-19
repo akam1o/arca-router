@@ -1,17 +1,47 @@
 #!/usr/bin/env python3
 """Exercise management route loss in the private readiness-lab namespaces."""
 
+import argparse
 import json
 import runpy
 import sqlite3
 import subprocess as sp
-import sys
 import time
 from contextlib import closing
 from pathlib import Path
 
 
-def main(root):
+def measure_route(lab, prefix, start):
+    """First positive observations, relative to the start of FRR launch."""
+    run = lab["run"]
+    observed = {}
+    end = start + 25
+
+    def mark(name, condition):
+        if condition and name not in observed:
+            observed[name] = round((time.monotonic() - start) * 1000, 1)
+
+    while time.monotonic() < end:
+        mark("static_config", prefix in run("vtysh", "-c", "show running-config"))
+        clients = run("vtysh", "-d", "zebra", "-c", "show zebra client")
+        mark("static_zapi", "Client: static" in clients)
+        routes = json.loads(run("vtysh", "-d", "zebra", "-c", "show ip route json"))
+        mark("connected", "10.42.2.0/24" in routes)
+        mark("zebra", prefix in routes)
+        mark("installed", any(r.get("installed") for r in routes.get(prefix, [])))
+        mark("kernel", "via 10.42.2.2" in run("ip", "-4", "route", "show", prefix))
+        fib = lab["cli"]("show ip fib")
+        mark("vpp", prefix in fib)
+        mark("adjacency", lab["routes_match"](
+            {prefix: routes[prefix]} if prefix in routes else {}, fib, {prefix}
+        ))
+        if len(observed) == 8:
+            return observed
+        time.sleep(0.05)
+    raise TimeoutError(f"incomplete route recovery: {observed}")
+
+
+def main(root, cycles):
     lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
     lock = lab["isolate"]()
     run, wait = lab["run"], lab["wait"]
@@ -91,6 +121,26 @@ def main(root):
     output = session("rollback load 1\nshow | compare\nrollback 0\nshow | compare")
     assert prefix in output and "No changes" in output and consistent(True)
     print("PASS candidate-only rollback and discard; NETCONF reachable via static route")
+    if cycles:
+        for cycle in range(cycles):
+            session(f"delete {route}\ncommit")
+            wait(lambda: consistent(False), "withdrawal", daemon)
+            for proc in reversed(frr):
+                proc.terminate()
+                proc.wait(timeout=6)
+            stale = sorted(p.name for p in Path("/run/frr").glob("*.vty"))
+            start = time.monotonic()
+            frr = lab["start_frr"]()
+            phases = {"cycle": cycle, "leftover_vty": stale,
+                      "frr_started": round((time.monotonic()-start)*1000, 1)}
+            session(f"set {route}\ncommit")
+            phases["committed"] = round((time.monotonic()-start)*1000, 1)
+            phases.update(measure_route(lab, prefix, start))
+            wait(management, "management", daemon)
+            phases["netconf"] = round((time.monotonic()-start)*1000, 1)
+            assert consistent(True)
+            print(json.dumps(phases), flush=True)
+        return
     check = session(f"delete {route}\ncommit check\ncommit confirmed 1")
     assert "management access may be interrupted" in check and pending()
     assert "'commit check' leaves" in session("commit check") and pending()
@@ -159,4 +209,11 @@ def main(root):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("root", type=Path)
+    parser.add_argument("--route-cycles", type=int, default=0,
+                        help="profile regular route commits after FRR restart instead of expiry tests")
+    args = parser.parse_args()
+    if args.route_cycles < 0:
+        parser.error("negative cycle count")
+    main(args.root.resolve(), args.route_cycles)
