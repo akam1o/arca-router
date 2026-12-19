@@ -103,6 +103,7 @@ func (sh *interactiveShell) showHelp() {
 		fmt.Println("  restore configuration managed <dir> <id> Verify and replace candidate")
 		fmt.Println("  restore configuration rollback <N> Replace candidate from archived config")
 		fmt.Println("  show                      Show candidate configuration")
+		fmt.Println("  run show configuration    Show running configuration without leaving configuration mode")
 		fmt.Println("  show configuration rollback <N> Show archived config N commits back")
 		fmt.Println("  show | compare            Show differences from running config")
 		fmt.Println("  commit                    Commit candidate configuration")

@@ -2285,6 +2285,40 @@ func TestOneShotBackupConfigurationRejectsInvalidRollbackNumber(t *testing.T) {
 	}
 }
 
+func TestRunShowConfiguration(t *testing.T) {
+	client := &fakeInteractiveClient{runningText: "set system host-name running", candidateText: "set system host-name pending"}
+	sh := &interactiveShell{client: client, mode: modeConfiguration, sessionID: "s1", hasLock: true, editPath: []string{"system"}}
+	if err := sh.processCommand(t.Context(), "run show configuration"); err != nil {
+		t.Fatal(err)
+	}
+	if client.getRunningCalls != 1 || client.getRunningUnredactedCalls != 0 || client.getCandidateCalls != 0 {
+		t.Fatal("expected only the redacted running configuration")
+	}
+	if sh.mode != modeConfiguration || sh.sessionID != "s1" || !sh.hasLock || strings.Join(sh.editPath, " ") != "system" {
+		t.Fatal("run changed the configuration session")
+	}
+	for _, cmd := range []string{"show", "show configuration"} {
+		if err := sh.processCommand(t.Context(), cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if client.getCandidateCalls != 2 {
+		t.Fatal("show must still read the candidate")
+	}
+	for _, cmd := range []string{"run", "run show", "run show configuration rollback 1", "run commit"} {
+		if err := sh.processCommand(t.Context(), cmd); err == nil {
+			t.Fatalf("accepted %q", cmd)
+		}
+	}
+	sh.mode = modeOperational
+	if err := sh.processCommand(t.Context(), "run show configuration"); err == nil {
+		t.Fatal("accepted run in operational mode")
+	}
+	if err := sh.processCommand(t.Context(), "show configuration"); err != nil || client.getRunningCalls != 2 {
+		t.Fatalf("operational show configuration: %v", err)
+	}
+}
+
 func TestCmdShowOSPFNeighborReturnsOutput(t *testing.T) {
 	ctx := context.Background()
 	client := &fakeInteractiveClient{ospfNeighbors: []grpcclient.OSPFNeighborInfo{{RouterID: "10.0.0.2", State: "Full"}}}

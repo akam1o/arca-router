@@ -32,6 +32,7 @@ In an interactive `arca` session, use an absolute directory path:
 ```text
 configure
 restore configuration managed <dir> <id>
+run show configuration
 compare
 commit check
 ```
@@ -40,7 +41,8 @@ Restore replaces the entire candidate, including pending edits. Use `commit`
 only after checking management reachability and arranging console access.
 Use `discard-changes` to abandon the candidate. There is no automatic
 rollback timer. `arca show configuration` displays the running configuration;
-`show configuration` inside configuration mode displays the candidate.
+in configuration mode, use `run show configuration` to see the running
+configuration and `show` or `show configuration` to see the candidate.
 
 ### Optional daily schedule
 

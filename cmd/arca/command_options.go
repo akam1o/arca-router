@@ -214,6 +214,7 @@ func createCompleter() *readline.PrefixCompleter {
 	return readline.NewPrefixCompleter(
 		readline.PcItem("help"),
 		readline.PcItem("configure"),
+		readline.PcItem("run", readline.PcItem("show", readline.PcItem("configuration"))),
 		readline.PcItem("exit"),
 		readline.PcItem("quit"),
 		readline.PcItem("request", readline.PcItem("security", readline.PcItem("certificate", readline.PcItem("import")))),

@@ -21,11 +21,14 @@ arca show system configuration backups "$HOME/router-backups" diff <id>
 ```text
 configure
 restore configuration managed <dir> <id>
+run show configuration
 compare
 commit check
 ```
 
-未反映の編集を含む候補設定全体が置き換わります。管理経路を確認し、コンソールを確保した上で `commit` してください。中止する場合は `discard-changes` を使います。自動切り戻しタイマーはありません。`arca show configuration` は稼働設定、設定モード内の `show configuration` は候補設定を表示します。
+未反映の編集を含む候補設定全体が置き換わります。管理経路を確認し、コンソールを確保した上で `commit` してください。中止する場合は `discard-changes` を使います。自動切り戻しタイマーはありません。
+
+設定モードでは `run show configuration` で稼働設定を、`show` または `show configuration` で候補設定を表示します。シェルから稼働設定を確認する場合は `arca show configuration` を使います。
 
 ### 日次バックアップ（任意）
 
