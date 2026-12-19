@@ -132,6 +132,9 @@ func (a *configServiceAdapter) Diff(ctx context.Context, req *apiv1.DiffRequest)
 }
 
 func configEditStatusError(err error) error {
+	if errors.Is(err, errAwaitingConfirmation) || errors.Is(err, errUnsupportedConfirmation) {
+		return status.Error(codes.FailedPrecondition, err.Error())
+	}
 	switch {
 	case errors.Is(err, ErrConfigInput), errors.Is(err, engine.ErrConfigValidation):
 		return status.Error(codes.InvalidArgument, err.Error())

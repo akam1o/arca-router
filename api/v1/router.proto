@@ -26,6 +26,11 @@ service ConfigService {
   // Commit promotes the candidate to running, applying changes.
   rpc Commit(CommitRequest) returns (CommitResponse);
 
+  // Separate method so older servers cannot silently apply a permanent commit.
+  rpc CommitConfirmed(CommitConfirmedRequest) returns (CommitResponse);
+  rpc ConfirmCommit(ConfirmCommitRequest) returns (CommitResponse);
+  rpc GetPendingCommit(GetPendingCommitRequest) returns (GetPendingCommitResponse);
+
   // ValidateCandidate validates the candidate configuration without committing it.
   rpc ValidateCandidate(ValidateCandidateRequest) returns (ValidateCandidateResponse);
 
@@ -742,4 +747,22 @@ message RouteWatchStatus {
   int64 checked_unix = 6;
   int64 last_mismatch_unix = 7;
   int64 last_recovery_unix = 8;
+}
+
+message CommitConfirmedRequest {
+  string session_id = 1;
+  string user = 2;
+  uint32 minutes = 3;
+}
+
+message ConfirmCommitRequest {
+  string session_id = 1;
+  string user = 2;
+  string commit_id = 3;
+}
+
+message GetPendingCommitRequest {}
+message GetPendingCommitResponse {
+  string commit_id = 1;
+  int64 deadline_unix = 2;
 }

@@ -32,20 +32,23 @@ import (
 // Server is the internal gRPC server that exposes configuration,
 // session, and operational state services over a Unix socket.
 type Server struct {
-	engine         *engine.Engine
-	store          store.ConfigStore
-	sessions       *SessionManager
-	log            *slog.Logger
-	server         *googlegrpc.Server
-	configParser   ConfigTextParserFunc
-	stateCollector interfaceStateCollector
-	lcpSource      lcpReconciliationSource
-	haSource       haStatusSource
-	bfdSource      bfdOperationalSource
-	qosSource      qosCapabilitySource
-	routeReader    pkgfrr.RouteStatusReader
-	bgpReader      pkgfrr.BGPSummaryStatusReader
-	ospfReader     pkgfrr.OSPFNeighborStatusReader
+	confirmationMu      sync.Mutex
+	confirmationTimer   *time.Timer
+	confirmationStopped bool
+	engine              *engine.Engine
+	store               store.ConfigStore
+	sessions            *SessionManager
+	log                 *slog.Logger
+	server              *googlegrpc.Server
+	configParser        ConfigTextParserFunc
+	stateCollector      interfaceStateCollector
+	lcpSource           lcpReconciliationSource
+	haSource            haStatusSource
+	bfdSource           bfdOperationalSource
+	qosSource           qosCapabilitySource
+	routeReader         pkgfrr.RouteStatusReader
+	bgpReader           pkgfrr.BGPSummaryStatusReader
+	ospfReader          pkgfrr.OSPFNeighborStatusReader
 }
 
 var (
@@ -109,6 +112,9 @@ func (s *Server) Serve(lis net.Listener) error {
 // ServeWithOptions starts the gRPC server on the given listener with explicit
 // transport options.
 func (s *Server) ServeWithOptions(lis net.Listener, opts ...googlegrpc.ServerOption) error {
+	if err := s.resumeConfirmation(); err != nil {
+		return err
+	}
 	lis = wrapPeerCredentialListener(lis)
 	s.server = googlegrpc.NewServer(opts...)
 	apiv1.RegisterConfigServiceServer(s.server, &configServiceAdapter{server: s})
@@ -126,6 +132,12 @@ func (s *Server) Stop() {
 	if s.server != nil {
 		s.server.GracefulStop()
 	}
+	s.confirmationMu.Lock()
+	s.confirmationStopped = true
+	if s.confirmationTimer != nil {
+		s.confirmationTimer.Stop()
+	}
+	s.confirmationMu.Unlock()
 }
 
 // SetInterfaceStateCollector installs a managed interface state source.
@@ -267,6 +279,18 @@ func (s *Server) ReplaceCandidateWithBase(ctx context.Context, sessionID, config
 
 // Commit promotes the candidate configuration to running.
 func (s *Server) Commit(ctx context.Context, sessionID, user, message string) (string, uint64, error) {
+	return s.commit(ctx, sessionID, user, message, 0)
+}
+
+func (s *Server) commit(ctx context.Context, sessionID, user, message string, minutes uint32) (string, uint64, error) {
+	s.confirmationMu.Lock()
+	defer s.confirmationMu.Unlock()
+	if s.confirmationTimer != nil {
+		return "", 0, errAwaitingConfirmation
+	}
+	if minutes != 0 && s.confirmations() == nil {
+		return "", 0, errUnsupportedConfirmation
+	}
 	session, err := s.sessions.Get(sessionID)
 	if err != nil {
 		return "", 0, err
@@ -307,7 +331,12 @@ func (s *Server) Commit(ctx context.Context, sessionID, user, message string) (s
 		if current := s.engine.RunningSnapshot(); current != nil {
 			version = current.Version + 1
 		}
-		prepared, err = s.store.PrepareCommit(ctx, model.NewSnapshot(newCfg, version, user, message))
+		snapshot := model.NewSnapshot(newCfg, version, user, message)
+		if minutes != 0 {
+			prepared, err = s.store.(confirmationBackend).PrepareConfirmed(ctx, snapshot, minutes)
+		} else {
+			prepared, err = s.store.PrepareCommit(ctx, snapshot)
+		}
 		if err != nil {
 			return "", 0, fmt.Errorf("prepare commit persistence: %w", err)
 		}
@@ -352,6 +381,11 @@ func (s *Server) Commit(ctx context.Context, sessionID, user, message string) (s
 			return "", 0, fmt.Errorf("persist commit after apply: %w", err)
 		}
 	}
+	if minutes != 0 {
+		// The RPC may be cancelled after persistence. Schedule independently
+		// of its context and before any fallible session maintenance.
+		s.scheduleConfirmationLocked(0)
+	}
 	if err := s.resetSessionCandidateLocked(session); err != nil {
 		return "", 0, err
 	}
@@ -393,6 +427,11 @@ func (s *Server) Discard(ctx context.Context, sessionID string) error {
 
 // Rollback reverts running configuration to a previous commit.
 func (s *Server) Rollback(ctx context.Context, sessionID, commitID, user, message string) (string, uint64, error) {
+	s.confirmationMu.Lock()
+	defer s.confirmationMu.Unlock()
+	if s.confirmationTimer != nil {
+		return "", 0, errAwaitingConfirmation
+	}
 	if s.store == nil {
 		return "", 0, fmt.Errorf("%w: commit history is unavailable", ErrCommitHistoryUnavailable)
 	}
