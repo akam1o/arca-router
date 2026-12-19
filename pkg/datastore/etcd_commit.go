@@ -37,6 +37,9 @@ func (ds *etcdDatastore) Commit(ctx context.Context, req *CommitRequest) (string
 	if err := validateCommitRequest(req); err != nil {
 		return "", err
 	}
+	if req.ConfirmMinutes != 0 {
+		return "", NewError(ErrCodeValidation, "confirmed commit requires SQLite", nil)
+	}
 
 	ctx, cancel := ds.withTimeout(ctx)
 	defer cancel()

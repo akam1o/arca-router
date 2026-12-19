@@ -19,6 +19,11 @@ func (ds *sqliteDatastore) AcquireLock(ctx context.Context, req *LockRequest) er
 	}
 
 	return ds.withTx(ctx, false, func(tx *sql.Tx) error {
+		if req.Target == LockTargetCandidate {
+			if err := rejectPending(ctx, tx); err != nil {
+				return err
+			}
+		}
 		now := time.Now()
 		nowUnix := now.Unix()
 		expiresAt := now.Add(timeout)

@@ -79,6 +79,8 @@ type CommitRequest struct {
 	// KeepLock leaves the candidate lock with the session after the commit.
 	// NETCONF requires it: a <commit> does not end the session's <lock>.
 	KeepLock bool
+	// ConfirmMinutes arms a durable SQLite rollback deadline when nonzero.
+	ConfirmMinutes uint32
 }
 
 // RollbackRequest contains parameters for a rollback operation.
