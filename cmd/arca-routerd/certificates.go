@@ -53,7 +53,8 @@ func (s *serverIdentity) refresh() error {
 	if err != nil {
 		return err
 	}
-	if !s.failed.Load() && s.observed != nil && os.SameFile(info, s.observed) && info.ModTime() == s.observed.ModTime() && info.Mode() == s.observed.Mode() && info.Size() == s.observed.Size() {
+	if !s.failed.Load() && s.observed != nil && os.SameFile(info, s.observed) &&
+		info.ModTime().Equal(s.observed.ModTime()) && info.Mode() == s.observed.Mode() && info.Size() == s.observed.Size() {
 		return nil
 	}
 	data, err := auth.ReadSecretFile(s.path)
