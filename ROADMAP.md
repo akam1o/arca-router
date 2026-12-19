@@ -2,7 +2,7 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-**Latest stable release: [v1.4.0](https://github.com/akam1o/arca-router/releases/tag/v1.4.0) (2026-12-19 JST)**
+**Latest stable release: [v1.4.1](https://github.com/akam1o/arca-router/releases/tag/v1.4.1) (2026-12-19 JST)**
 
 Supported platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 2. The [v1.x compatibility policy](docs/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
 

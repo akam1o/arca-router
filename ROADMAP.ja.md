@@ -2,7 +2,7 @@
 
 [English](ROADMAP.md) | 日本語
 
-**最新安定版：[v1.4.0](https://github.com/akam1o/arca-router/releases/tag/v1.4.0)（2026-12-19 JST）**
+**最新安定版：[v1.4.1](https://github.com/akam1o/arca-router/releases/tag/v1.4.1)（2026-12-19 JST）**
 
 対象は Debian 12・13（amd64）、VPP 26.10、SQLite スキーマ 2 です。v1.x では[互換性ポリシー](docs/compatibility.md#compatibility-guarantees)に従い、文書化された `set` 構文と NETCONF 設定 XML の互換性を維持します。
 

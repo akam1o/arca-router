@@ -4,7 +4,7 @@ This document records the v1.4.x compatibility policy for VPP 26.10 exposed by `
 
 ## Upgrade Sources
 
-The v1.3 line supports direct, preflighted upgrades from:
+The v1.4.1 release supports direct, preflighted upgrades from:
 
 - v0.10.x
 - v0.11.x
@@ -21,6 +21,7 @@ The v1.3 line supports direct, preflighted upgrades from:
 - v1.1.x
 - v1.2.x
 - v1.3.x
+- v1.4.0
 
 Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v1.x. Before any package upgrade, run:
 
@@ -31,7 +32,7 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v1.3 retains SQLite schema 2 and VPP 26.10. Restore
+v1.4.1 retains SQLite schema 2 and VPP 26.10. Restore
 the pre-upgrade snapshot when reverting to v1.0.x: it cannot parse
 the new `advertisement-interval-ms` VRRP setting. Install matching CLI and
 daemon versions for `DiagnosticService.GetForwardingPath`. TWAMP Light

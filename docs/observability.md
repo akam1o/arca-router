@@ -110,7 +110,7 @@ The packaged Grafana dashboard is installed at:
 
 Import the JSON in Grafana and select the Prometheus data source. Export
 local edits before replacing an existing dashboard with UID `arca-routerd`.
-The v1.4.0 DEBs ship dashboard revision 4. Revision 5 in the source tree
+The v1.4.0 DEBs ship dashboard revision 4. Revision 5 in v1.4.1
 uses **Disabled** for inactive etcd sync and **Not configured** for inactive
 HA and CoS. On revision 4, check the corresponding enablement gauges before
 interpreting `Unhealthy`, `Issues` or `Enforced`.
