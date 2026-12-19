@@ -310,7 +310,7 @@ func createCompleter() *readline.PrefixCompleter {
 				readline.PcItem("rollback"),
 			),
 		),
-		readline.PcItem("rollback"),
+		readline.PcItem("rollback", readline.PcItem("0"), readline.PcItem("load")),
 		readline.PcItem("discard-changes"),
 		readline.PcItem("compare"),
 		readline.PcItem("edit",

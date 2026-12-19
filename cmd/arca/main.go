@@ -215,8 +215,8 @@ func parseHistoryLimit(raw string) (int, error) {
 
 func parseRollbackNumber(raw string) (int, error) {
 	rollbackNum, err := strconv.Atoi(raw)
-	if err != nil || rollbackNum < 0 {
-		return 0, fmt.Errorf("invalid rollback number: %s", raw)
+	if err != nil || rollbackNum < 0 || rollbackNum >= 1000 {
+		return 0, fmt.Errorf("invalid rollback number: %s (expected 0..999)", raw)
 	}
 	return rollbackNum, nil
 }

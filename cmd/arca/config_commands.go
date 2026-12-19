@@ -227,6 +227,7 @@ func (sh *interactiveShell) cmdCommit(ctx context.Context, args []string) error 
 		if err := sh.client.ValidateCandidate(ctx, sh.sessionID); err != nil {
 			return fmt.Errorf("configuration check failed: %w", err)
 		}
+		sh.printPendingCheck(ctx)
 		fmt.Println("configuration check succeeds")
 		if err := sh.printChangeImpactPreview(ctx); err != nil {
 			return fmt.Errorf("change impact preview failed: %w", err)
@@ -264,6 +265,13 @@ func (sh *interactiveShell) cmdRollback(ctx context.Context, args []string) erro
 	if sh.mode != modeConfiguration {
 		return fmt.Errorf("'rollback' command only available in configuration mode")
 	}
+	load := len(args) > 0 && args[0] == "load"
+	if load {
+		args = args[1:]
+	}
+	if len(args) > 1 || (load && len(args) != 1) {
+		return fmt.Errorf("usage: rollback 0 (discard edits) | rollback load <N> (candidate only) | rollback <N> (apply immediately)")
+	}
 	rollbackNum := 0
 	if len(args) > 0 {
 		var err error
@@ -274,6 +282,13 @@ func (sh *interactiveShell) cmdRollback(ctx context.Context, args []string) erro
 	}
 	if rollbackNum == 0 {
 		return sh.cmdDiscardChanges(ctx)
+	}
+	if load {
+		if err := sh.cmdRestore(ctx, []string{"configuration", "rollback", args[0]}); err != nil {
+			return err
+		}
+		fmt.Println("running configuration unchanged; review with 'show | compare' and 'commit check'")
+		return nil
 	}
 
 	history, err := sh.client.ListHistory(ctx, rollbackNum+1, 0)
@@ -331,6 +346,11 @@ func (sh *interactiveShell) printChangeImpactPreview(ctx context.Context) error 
 	}
 	for _, line := range formatChangeImpactPreview(diffText, hasChanges) {
 		fmt.Println(line)
+	}
+	if hasChanges {
+		for _, warning := range commitRollbackArchiveWarnings(ctx, sh.client) {
+			fmt.Println(warning)
+		}
 	}
 	for _, line := range sh.classOfServicePreflightLines(ctx, diffText, hasChanges) {
 		fmt.Println(line)

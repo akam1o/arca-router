@@ -23,7 +23,7 @@ func configurationPipeCompletion() *readline.PrefixCompleter {
 }
 
 func (sh *interactiveShell) contextHelp(words []string) error {
-	if len(words) > 0 && (words[0] == "run" || words[0] == "commit") && sh.mode != modeConfiguration {
+	if len(words) > 0 && (words[0] == "run" || words[0] == "commit" || words[0] == "rollback") && sh.mode != modeConfiguration {
 		return fmt.Errorf("enter configuration mode with 'configure' to use %s", words[0])
 	}
 	switch strings.Join(words, " ") {
@@ -53,6 +53,10 @@ func (sh *interactiveShell) contextHelp(words []string) error {
 		fmt.Println("<enter> | confirmed [minutes] | check | and-quit | comment <text>")
 	case "commit confirmed":
 		fmt.Println("1..65535 minutes (default 10)")
+	case "rollback":
+		fmt.Println("0 (discard edits) | load <N> (replace candidate only) | <N> (N > 0 applies immediately)")
+	case "rollback load":
+		fmt.Println("<N> commits back; replaces all candidate edits without changing running configuration")
 	default:
 		return fmt.Errorf("no context help for this command; type help")
 	}
