@@ -109,6 +109,13 @@ def report(evidence, *, require_targets=False):
                "stall_ms": [(e["timeout"] - e["stop"]) * 1000 for e in events]}
     if "rx_drops" in rows[-1]:
         summary["receiver_socket_drops"] = rows[-1]["rx_drops"]
+    if any("exit_detected" in e for e in events):
+        for e in events:
+            if not e["kill"] < e.get("exit_detected", 0) <= e["restored"]:
+                raise ValueError("invalid exit detection timeline")
+            if f"VPP process exit detected plugin=vpp pid={e['pid']}\n" not in log:
+                raise ValueError("missing exit detection log")
+        summary["exit_detection_upper_ms"] = [(e["exit_detected"] - e["kill"]) * 1000 for e in events]
     if any("before_socket" in e for e in events):
         for e in events:
             if not e["kill"] < e["exited"] <= e["before_socket"] < e["socket_seen"] < e["restored"]:
@@ -122,9 +129,25 @@ def report(evidence, *, require_targets=False):
         summary["normal_socket_drops"] = sum(
             drops[i+1] - drops[i] for i, r in enumerate(rows) if r in normal)
     if require_targets and (not normal or summary["normal_missing"] or summary["max_gap_ms"] > 1000
-                            or max(summary["stall_ms"]) > 100 or max(summary.get("restore_upper_ms", [0])) > 500):
+                            or max(summary["stall_ms"]) > 100
+                            or max(summary.get("exit_detection_upper_ms", [0])) > 100
+                            or max(summary.get("restore_upper_ms", [0])) > 500):
         raise ValueError(f"recovery targets missed: {summary}")
     return summary
+
+
+def observe_exit(log, offset, event, stop):
+    marker = f"VPP process exit detected plugin=vpp pid={event['pid']}\n".encode()
+    with log.open("rb") as stream:
+        stream.seek(offset)
+        data = b""
+        while not stop.is_set():
+            data += stream.read()
+            if marker in data:
+                event["exit_detected"] = time.monotonic()
+                return
+            data = data[-len(marker):]
+            stop.wait(0.002)
 
 
 def observe_socket(path, inode, event, done):
@@ -194,28 +217,38 @@ def main(root, evidence, cycles, period, receive_buffer, downtime, check_metrics
             offset = log.stat().st_size
             api = Path("/run/vpp/api.sock")
             fd = os.open(api, os.O_PATH)
-            event["kill"] = time.monotonic()
-            lab["stop_lab_vpp"](vpp, True)
-            event["exited"] = time.monotonic()
-            if downtime:
-                time.sleep(downtime)
-                assert daemon.poll() is None
-                assert b"VPP configuration restored" not in log.read_bytes()[offset:]
-            Path("/run/vpp/cli").unlink(missing_ok=True)
+            # Observe the log concurrently: waiting for the next VPP launch
+            # before reading it would include startup in the detection time.
+            stop = threading.Event()
+
+            watcher = threading.Thread(target=observe_exit, args=(log, offset, event, stop))
             done = threading.Event()
             observer = threading.Thread(target=observe_socket, args=(api, os.fstat(fd).st_ino, event, done))
-            observer.start()
+            watcher.start()
             try:
+                event["kill"] = time.monotonic()
+                lab["stop_lab_vpp"](vpp, True)
+                event["exited"] = time.monotonic()
+                if downtime:
+                    time.sleep(downtime)
+                    assert daemon.poll() is None
+                    assert b"VPP configuration restored" not in log.read_bytes()[offset:]
+                Path("/run/vpp/cli").unlink(missing_ok=True)
+                observer.start()
                 event["launch"] = time.monotonic()
                 vpp = lab["start_vpp"](router_links=True)
                 event["cli"] = time.monotonic()
                 event["replacement"] = vpp.pid
                 event["restored"] = await_message(b"VPP configuration restored", offset)
             finally:
+                stop.set()
+                watcher.join()
                 done.set()
-                observer.join()
+                if observer.ident is not None:
+                    observer.join()
                 os.close(fd)
             assert event["before_socket"] < event["socket_seen"] < event["restored"]
+            assert "exit_detected" in event
             assert b"VPP process exit detected" in log.read_bytes()[offset:]
             assert f"VPP replacement verified plugin=vpp pid={vpp.pid} ".encode() in log.read_bytes()[offset:]
             assert all(f"ge0-0-{n}" in lab["cli"]("show lcp") for n in (0, 1))
