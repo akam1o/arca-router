@@ -17,6 +17,27 @@ load = runpy.run_path(str(scripts / "recovery-load-lab.py"))
 
 
 class RecoveryTargets(unittest.TestCase):
+    def test_restart_relative_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            binaries = {}
+            for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+                binary = base / relative
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(relative.encode())
+                binaries["/capture/pkg/" + relative] = {"sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+            env = base / "environment.json"
+            capture = {"arguments": ["pkg", "--restarts"], "binaries": binaries}
+            env.write_text(json.dumps(capture))
+            restart["check_package"](base, base)
+            (base / "usr/bin/arca").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "package mismatch"):
+                restart["check_package"](base, base)
+            binaries["/other/usr/bin/arca"] = binaries["/capture/pkg/usr/bin/arca"]
+            env.write_text(json.dumps(capture))
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                restart["check_package"](base, base)
+
     def test_vty_requires_listener(self):
         ready = load["lab"]["vty_ready"]
         with tempfile.TemporaryDirectory() as tmp:

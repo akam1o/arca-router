@@ -16,10 +16,23 @@ def check_package(directory, package_dir):
     args = env["arguments"]
     if not args or not args[0] or "--restarts" not in args:
         raise ValueError("expected restart capture with package root")
-    for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+    root = Path(args[0])
+    binaries = env["binaries"]
+    paths = ("usr/bin/arca", "usr/sbin/arca-routerd")
+    if not root.is_absolute():
+        # Capture resolves the package before entering /run/lab. Replay can
+        # run elsewhere, so the original working directory is unavailable.
+        roots = {Path(name).parents[2] for name in binaries if Path(name).is_absolute()
+                 and Path(name).match("usr/bin/arca")}
+        if len(roots) != 1:
+            raise ValueError("ambiguous restart package")
+        root = roots.pop()
+        if set(binaries) != {str(root / p) for p in paths}:
+            raise ValueError("ambiguous restart package")
+    for relative in paths:
         with (package_dir / relative).open("rb") as binary:
             digest = hashlib.file_digest(binary, "sha256").hexdigest()
-        recorded = env["binaries"].get(str(Path(args[0]) / relative))
+        recorded = binaries.get(str(root / relative))
         if not recorded or recorded.get("sha256") != digest:
             raise ValueError(f"restart package mismatch: {relative}")
 
