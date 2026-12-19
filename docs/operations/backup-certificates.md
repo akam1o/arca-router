@@ -1,4 +1,4 @@
-# Configuration backups and certificates (v1.5 development)
+# Configuration backups and certificates (v1.5)
 
 English | [日本語](backup-certificates.ja.md)
 

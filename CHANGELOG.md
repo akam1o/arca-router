@@ -1,6 +1,20 @@
 # Changelog
 
-## v1.4.1 - Grafana status corrections (current)
+## v1.5.0 - Configuration backups and certificate management (current)
+
+- Save, verify, compare and retain running configuration backups. Restore into the candidate and review before committing. **Backups contain plaintext secrets.** The daily systemd timer is opt-in.
+- Use `run show configuration` in configuration mode to inspect the running configuration without leaving your edit session.
+- Inspect PEM certificates and stage verified gRPC server identities. Opt-in rotation keeps the active identity on reload failure. Two optional Prometheus alerts cover expiry and reload failures.
+- Debian 12/13 amd64, VPP 26.10 and SQLite schema 2 remain supported. Direct upgrade preflight includes v1.4.x. [Setup and recovery](docs/operations/backup-certificates.md).
+
+### v1.5.0 日本語
+
+- 稼働設定の世代管理、整合性検証、差分表示、候補設定への復元に対応しました。**バックアップは秘密情報を含む平文です。** 日次 systemd タイマーは任意で有効化できます。
+- 設定モードのまま `run show configuration` で稼働設定を確認できます。
+- PEM 証明書の表示、gRPC サーバー証明書の検証と更新に対応しました。自動再読込は任意で、更新失敗時は直前の証明書を維持します。期限と再読込失敗の Prometheus アラートを追加しました。
+- Debian 12・13 amd64、VPP 26.10、SQLite スキーマ 2 を維持し、直接更新元に v1.4.x を含めました。[設定・復旧手順](docs/operations/backup-certificates.ja.md)
+
+## v1.4.1 - Grafana status corrections
 
 - Dashboard revision 5 displays `Disabled` for inactive etcd sync and `Not configured` for inactive HA and CoS. Related panels stay together. Export local edits before reimporting `/usr/share/arca-router/grafana/arca-routerd-dashboard.json` with the same UID.
 - Include v1.4.0 in upgrade preflight. No changes to forwarding, metric names or types, APIs or SQLite schema 2. [Monitoring overhead, dashboard and webhook tests](docs/v1.4-monitoring.md).

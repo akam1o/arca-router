@@ -2,7 +2,7 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-**Latest stable release: [v1.4.1](https://github.com/akam1o/arca-router/releases/tag/v1.4.1) (2026-12-19 JST)**
+**Latest stable release: [v1.5.0](https://github.com/akam1o/arca-router/releases/tag/v1.5.0) (2026-12-20 JST)**
 
 Supported platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 2. The [v1.x compatibility policy](docs/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
 
@@ -18,15 +18,15 @@ Route diagnostics, IPv6 punt order checks and some HA and BGP tests originally p
 | v1.2.1 | VPP recovery after API socket replacement | P1 | Additional patch | Released 2026-12-16. The 500 ms configuration recovery goal awaits live validation |
 | v1.3.0 | HA, recovery and configuration integrity | P0 | Mar 2027 | Released 2026-12-17. [RC2 tested on Debian 12/13](docs/operations/readiness.md); BFD timing remains open |
 | v1.4.0 | Automation and observability | P1 | Apr 2027 | Released 2026-12-19. [Monitoring and diagnostics](docs/v1.4-monitoring.md) |
-| v1.5.0 | Configuration backups and certificate management | P1 | May 2027 | In development |
+| v1.5.0 | Configuration backups and certificate management | P1 | May 2027 | Released 2026-12-20 |
 | v1.6.0 | Service provider networking | P2 | Jun 2027 | Proposed |
 | v2.0.0 | Next-generation architecture and large deployments | P2 | Second half of 2027 | Design exploration |
 
 Release dates use JST. Future versions, dates and performance targets are proposals subject to test results and hardware availability.
 
-## Near-term priorities after v1.4.0
+## Near-term priorities after v1.5.0
 
-Use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes. Focus v1.4.x on fixes and regression tests, reserving features for later minor releases.
+Use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes. Focus v1.5.x on fixes and regression tests, reserving features for later minor releases.
 
 | Priority | Objective | How to measure it |
 | --- | --- | --- |

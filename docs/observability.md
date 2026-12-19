@@ -154,8 +154,8 @@ site-managed copy. A target removed from discovery no longer produces `up`.
 | Alert (prefix `ArcaRouter`) | Severity | Condition |
 |---|---|---|
 | `ScrapeFailed` | critical | Scrapes fail for 1 minute |
-| `GRPCCertificateExpiring` | warning | Active gRPC server leaf has at most 30 days left for 1 minute (v1.5 development) |
-| `GRPCCertificateReloadFailed` | critical | [Verified rotation](operations/backup-certificates.md) fails for 1 minute (v1.5 development) |
+| `GRPCCertificateExpiring` | warning | Active gRPC server leaf has at most 30 days left for 1 minute (v1.5) |
+| `GRPCCertificateReloadFailed` | critical | [Verified rotation](operations/backup-certificates.md) fails for 1 minute (v1.5) |
 | `EtcdSyncFailed` | critical | Enabled sync lacks a healthy, error-free status for 1 minute |
 | `BGPSummaryUnavailable` | warning | A configured family has incomplete data or a sample at least 45 seconds old for 1 minute |
 | `BGPPeerDown` | critical | A fresh, complete family has fewer established than configured peers for 1 minute |
