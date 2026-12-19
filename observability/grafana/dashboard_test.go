@@ -3,7 +3,6 @@ package grafana_test
 import (
 	"encoding/json"
 	"os"
-	"strings"
 	"testing"
 )
 
@@ -24,11 +23,18 @@ type templateVariable struct {
 }
 
 type panel struct {
-	ID      int      `json:"id"`
-	Title   string   `json:"title"`
-	Type    string   `json:"type"`
-	GridPos gridPos  `json:"gridPos"`
-	Targets []target `json:"targets"`
+	ID          int      `json:"id"`
+	Title       string   `json:"title"`
+	Type        string   `json:"type"`
+	GridPos     gridPos  `json:"gridPos"`
+	Targets     []target `json:"targets"`
+	FieldConfig struct {
+		Defaults struct {
+			Mappings []struct {
+				Options map[string]struct{ Text string } `json:"options"`
+			} `json:"mappings"`
+		} `json:"defaults"`
+	} `json:"fieldConfig"`
 }
 
 type gridPos struct {
@@ -39,8 +45,9 @@ type gridPos struct {
 }
 
 type target struct {
-	Expr  string `json:"expr"`
-	RefID string `json:"refId"`
+	Expr    string `json:"expr"`
+	RefID   string `json:"refId"`
+	Instant bool   `json:"instant"`
 }
 
 func TestDashboardJSONIsValid(t *testing.T) {
@@ -63,6 +70,7 @@ func TestDashboardJSONIsValid(t *testing.T) {
 
 	ids := make(map[int]string, len(dash.Panels))
 	occupied := map[[2]int]string{}
+	bottom := 0
 	for _, panel := range dash.Panels {
 		if panel.ID <= 0 {
 			t.Fatalf("panel %q has invalid id %d", panel.Title, panel.ID)
@@ -83,6 +91,7 @@ func TestDashboardJSONIsValid(t *testing.T) {
 		if panel.GridPos.X < 0 || panel.GridPos.X+panel.GridPos.W > 24 {
 			t.Fatalf("panel %q is outside 24-column grid: %#v", panel.Title, panel.GridPos)
 		}
+		bottom = max(bottom, panel.GridPos.Y+panel.GridPos.H)
 		for x := panel.GridPos.X; x < panel.GridPos.X+panel.GridPos.W; x++ {
 			for y := panel.GridPos.Y; y < panel.GridPos.Y+panel.GridPos.H; y++ {
 				cell := [2]int{x, y}
@@ -98,6 +107,14 @@ func TestDashboardJSONIsValid(t *testing.T) {
 			}
 			if target.RefID == "" {
 				t.Fatalf("panel %q has empty target refId", panel.Title)
+			}
+		}
+	}
+	// Grafana compacts panels upward into gaps, splitting logical rows.
+	for y := 0; y < bottom; y++ {
+		for x := range 24 {
+			if occupied[[2]int{x, y}] == "" {
+				t.Fatalf("dashboard has an empty grid cell at (%d, %d)", x, y)
 			}
 		}
 	}
@@ -120,7 +137,7 @@ func TestDashboardOperationsHistory(t *testing.T) {
 			t.Errorf("missing query: %s", expr)
 		}
 	}
-	for _, name := range strings.Fields("vpp_last_restore frr_vrrp_last_master_transition frr_vrrp_last_backup_transition vpp_netlink_last_drop") {
+	for _, name := range []string{"vpp_last_restore", "frr_vrrp_last_master_transition", "frr_vrrp_last_backup_transition", "vpp_netlink_last_drop"} {
 		if expressions["(arca_router_"+name+"_timestamp_seconds > 0) * 1000"] == "" {
 			t.Errorf("missing filtered event time: %s", name)
 		}
@@ -132,11 +149,28 @@ func TestDashboardOperationsHistory(t *testing.T) {
 	}
 }
 
+func TestDashboardInactiveFeatures(t *testing.T) {
+	want := map[string]string{"Config Sync": "Disabled", "HA Convergence": "Not configured", "CoS Enforcement": "Not configured"}
+	for _, p := range loadDashboard(t).Panels {
+		label, ok := want[p.Title]
+		if !ok {
+			continue
+		}
+		mappings := p.FieldConfig.Defaults.Mappings
+		if len(p.Targets) != 1 || !p.Targets[0].Instant || len(mappings) != 1 || mappings[0].Options["-1"].Text != label {
+			t.Errorf("%s must display %q for inactive features", p.Title, label)
+		}
+		delete(want, p.Title)
+	}
+	if len(want) > 0 {
+		t.Fatalf("missing status panels: %v", want)
+	}
+}
+
 func TestDashboardIncludesClassOfServicePanels(t *testing.T) {
 	dash := loadDashboard(t)
 	want := map[string]string{
 		"arca_router_class_of_service_configured":               "Class of Service",
-		"arca_router_class_of_service_intent_only":              "CoS Enforcement",
 		"arca_router_class_of_service_forwarding_classes":       "CoS Forwarding Classes",
 		"arca_router_class_of_service_traffic_control_profiles": "CoS Traffic Profiles",
 		"arca_router_class_of_service_interface_bindings":       "CoS Interface Bindings",
