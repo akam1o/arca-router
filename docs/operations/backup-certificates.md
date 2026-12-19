@@ -84,6 +84,70 @@ on the CLI host (Debian `iputils-ping` and `traceroute`, 35-second limit).
 Substitute a real destination IP. Use Tab for completion or enter `run ?` or
 `commit ?` followed by Enter for help.
 
+### Stage a previous revision (v1.5.2)
+
+`rollback load 1` replaces the entire candidate with the previous revision.
+Save any outstanding edits first. **The existing `rollback 1` applies immediately.**
+History offsets start at 0 for the current revision and go up to 999.
+
+```text
+configure
+show system commit
+rollback load 1
+show | compare
+commit check
+```
+
+Use `rollback 0` to discard edits and reload the running configuration. It
+leaves any confirmation timer active. To apply the candidate, follow the
+deadline procedure above. For a changed candidate, `commit check` checks the
+latest rollback archive and warns about risks such as address changes,
+disabling an interface or removing a static route. Verify access independently
+from the management host.
+
+With both CLI and daemon at v1.5.2 or later, the daemon discards interactive
+candidates and releases their locks when it detects the end of the associated
+gRPC connection. A broken SSH path can leave the CLI process running. Pending
+confirmations survive disconnects. Check `show system commit` and the running
+configuration on reconnect. The CLI does not automatically repeat failed commands.
+
+#### Management recovery test
+
+On a disposable Debian lab VM with the readiness test dependencies, extract
+the matching development DEB into `pkg`. Run from the source tree:
+
+```bash
+sudo timeout 250 unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/management-recovery-lab.py pkg
+```
+
+The test uses private VPP and FRR processes and an isolated NETCONF listener.
+It removes the return route to the SSH client using `commit confirmed 1`,
+checks the loss of access, restarts VPP during the confirmation window and
+holds FRR offline until the first rollback attempt fails. After restarting
+FRR, verify a new NETCONF `get-config` and compare the test route in running
+configuration, SQLite, zebra, Linux and VPP. A recorded rollback alone cannot
+establish reachability. The probe includes SSH negotiation and retries.
+
+The second test adds a temporary IPv4 address and holds VPP offline through
+the deadline. Confirmation stays pending after the first failure. After VPP
+restarts, the temporary address must disappear from running configuration,
+Linux and VPP, and management access must recover.
+
+Both tests passed on the `1.5.2~dev-1` amd64 packages on 2026-12-20 JST.
+Times below are observations from the final run on each OS, measured from
+the start of the FRR restart. They do not establish a recovery time guarantee.
+
+| OS | Pending state cleared | NETCONF and route verification complete |
+|---|---:|---:|
+| Debian 12 | 1.24 s | 10.88 s |
+| Debian 13 | 1.00 s | 2.23 s |
+
+An earlier Debian 12 SSH attempt immediately after rollback timed out.
+The cause of the difference between OSes remains open. The lock test killed
+the CLI process. It did not measure release time when SSH traffic stops but
+the CLI process stays alive.
+
 ### Optional daily schedule
 
 The package provides examples for the default Unix socket. Inspect the
