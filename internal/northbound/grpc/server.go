@@ -116,6 +116,7 @@ func (s *Server) ServeWithOptions(lis net.Listener, opts ...googlegrpc.ServerOpt
 		return err
 	}
 	lis = wrapPeerCredentialListener(lis)
+	opts = append(opts, googlegrpc.StatsHandler(sessionConnections{s.sessions}))
 	s.server = googlegrpc.NewServer(opts...)
 	apiv1.RegisterConfigServiceServer(s.server, &configServiceAdapter{server: s})
 	apiv1.RegisterSessionServiceServer(s.server, &sessionServiceAdapter{server: s})
@@ -677,7 +678,7 @@ func boundedListLimit(name string, limit, max int) (int, error) {
 
 // CreateSession creates a new configuration session.
 func (s *Server) CreateSession(ctx context.Context, user string) (string, error) {
-	return s.sessions.Create(user)
+	return s.sessions.create(user, sessionOwner(ctx))
 }
 
 // CloseSession closes a configuration session.
@@ -2014,6 +2015,7 @@ const defaultSessionTTL = 30 * time.Minute
 // Session represents an active configuration session.
 type Session struct {
 	mu                   sync.RWMutex
+	owner                *sessionConnection
 	ID                   string
 	User                 string
 	HasLock              bool
@@ -2052,13 +2054,21 @@ func newSessionManager(ttl time.Duration, now func() time.Time) *SessionManager 
 
 // Create creates a new session.
 func (m *SessionManager) Create(user string) (string, error) {
+	return m.create(user, nil)
+}
+
+func (m *SessionManager) create(user string, owner *sessionConnection) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if owner != nil && owner.closed {
+		return "", context.Canceled
+	}
 	now := m.now()
 	m.expireLocked(now)
 	id := uuid.New().String()
 	m.sessions[id] = &Session{
+		owner:        owner,
 		ID:           id,
 		User:         user,
 		CreatedAt:    now,
@@ -2093,14 +2103,18 @@ func (m *SessionManager) Close(id string) error {
 	if !ok {
 		return newSessionNotFoundErrorf("session %s not found", id)
 	}
+	m.closeLocked(id, s)
+	return nil
+}
+
+func (m *SessionManager) closeLocked(id string, s *Session) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.HasLock {
-		s.HasLock = false
+	s.HasLock = false
+	if m.lockHeld == id {
 		m.lockHeld = ""
 	}
 	delete(m.sessions, id)
-	return nil
 }
 
 // AcquireLock acquires the exclusive candidate lock for a session.
@@ -2159,14 +2173,6 @@ func (m *SessionManager) expireLocked(now time.Time) {
 		if !lastActive.IsZero() && now.Sub(lastActive) <= m.ttl {
 			continue
 		}
-		session.mu.Lock()
-		if session.HasLock {
-			session.HasLock = false
-			if m.lockHeld == id {
-				m.lockHeld = ""
-			}
-		}
-		session.mu.Unlock()
-		delete(m.sessions, id)
+		m.closeLocked(id, session)
 	}
 }

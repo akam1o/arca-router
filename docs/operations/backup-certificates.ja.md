@@ -50,6 +50,44 @@ CLI を終了してもデーモンが UTC の期限を管理します。再起�
 
 設定モードでは `run show bgp summary`、`run show ospf neighbor`、`run show vrrp` も使えます。`run ping 192.0.2.1` と `run traceroute 192.0.2.1` は CLI ホストで実行します（Debian の `iputils-ping` と `traceroute`、上限 35 秒）。宛先は実際の IP アドレスに置き換えます。Tab で補完し、`run ?` や `commit ?` を入力して Enter で候補を確認します。
 
+### 過去の設定を候補に読み込む（v1.5.2）
+
+`rollback load 1` は 1 世代前の設定で候補全体を置き換えます。未反映の編集は失われます。**従来の `rollback 1` は即時適用です。** 履歴番号は最新を 0 として数え、最大 999 です。
+
+```text
+configure
+show system commit
+rollback load 1
+show | compare
+commit check
+```
+
+中止する場合は `rollback 0` で候補を稼働設定に戻します。確定待ちのタイマーは解除されません。適用する場合は、上記の期限付き適用手順を使えます。`commit check` は変更がある場合に最新の復元用履歴を検査し、アドレス変更、インターフェース無効化、静的経路の削除などを警告します。管理端末からの到達性は別途確認してください。
+
+対話 CLI とデーモンがともに v1.5.2 以降の場合、デーモンは gRPC 接続の終了を検知すると、その接続で作成した対話セッションの候補を破棄し、ロックを解放します。SSH の通信断だけでは CLI プロセスが残る場合があります。確定待ちの変更は残るため、再接続時は最初に `show system commit` と稼働設定を確認します。CLI は失敗した操作を自動再送しません。
+
+#### 管理経路の復旧試験
+
+既存の readiness 試験に必要なツールを備えた使い捨ての Debian 検証 VM で、対象 OS 用の開発版 DEB を `pkg` に展開し、ソースツリーから実行します。
+
+```bash
+sudo timeout 250 unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/management-recovery-lab.py pkg
+```
+
+隔離した VPP・FRR と NETCONF リスナーを使い、`commit confirmed 1` で SSH クライアントへの戻り経路を削除します。接続不能を確認してから確定待ちの間に VPP を再起動し、最初の切り戻しが失敗するまで FRR を停止します。FRR の再起動後に NETCONF で再接続して `get-config` を実行し、稼働設定、SQLite、zebra、Linux、VPP の対象経路を照合します。切り戻し履歴が記録されても管理経路の復旧には時間がかかる場合があります。確認時間には SSH 接続処理と再試行を含みます。
+
+次に、一時的な IPv4 アドレスを追加し、VPP を停止したまま期限を迎えます。初回の失敗後も確定待ちが維持され、VPP 再起動後に一時アドレスが稼働設定・Linux・VPP から消え、管理接続が復旧することを確認します。
+
+2026-12-20 JST に `1.5.2~dev-1`（amd64）で両試験に合格しました。以下は最終試行各 1 回の観測値で、起点は FRR の再起動開始です。正式版の性能保証値ではありません。
+
+| OS | 確定待ちの解消を確認 | NETCONF と経路の照合完了 |
+|---|---:|---:|
+| Debian 12 | 1.24 秒 | 10.88 秒 |
+| Debian 13 | 1.00 秒 | 2.23 秒 |
+
+Debian 12 では切り戻し直後の SSH 接続がタイムアウトした試行もありました。OS 間の差の原因は未特定です。ロック解放は CLI プロセスの強制終了で検証しました。SSH 通信断後も CLI が動き続ける場合の解放時間は未測定です。
+
 ### 日次バックアップ（任意）
 
 既定の Unix ソケット用の例を同梱します。内容を確認してから有効化してください。`arca-router` ユーザーで `/var/lib/arca-router-backups` に 30 世代保存します。閲覧・復元も同じユーザーで行います。TCP/mTLS を使用する場合は接続オプションとサービスの通信制限を先に調整してください。

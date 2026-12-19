@@ -24,6 +24,7 @@ type changeImpactPreview struct {
 	routingInstances       changeImpactLineCount
 	classOfService         changeImpactLineCount
 	interfaceAddressChange bool
+	interfaceDisabled      bool
 	defaultRouteChange     bool
 }
 
@@ -84,6 +85,9 @@ func formatChangeImpactPreview(diffText string, hasChanges bool) []string {
 	lines = appendChangeImpactLine(lines, "evpn", preview.evpn)
 	lines = appendChangeImpactLine(lines, "routing-instances", preview.routingInstances)
 	lines = appendChangeImpactLine(lines, "class-of-service", preview.classOfService)
+	if preview.interfaceAddressChange || preview.interfaceDisabled || preview.defaultRouteChange || preview.staticRoutes.removed > 0 || preview.routingInstances.hasChanges() {
+		lines = append(lines, "  warning: management access may be interrupted; verify console access and consider 'commit confirmed' on persistent SQLite")
+	}
 	if preview.defaultRouteChange {
 		lines = append(lines, "  warning: default route changes can affect all unmatched traffic")
 	}
@@ -381,6 +385,9 @@ func analyzeChangeImpact(diffText string) changeImpactPreview {
 				preview.interfaceChanges = append(preview.interfaceChanges, change)
 				if change.operation == "address" {
 					preview.interfaceAddressChange = true
+				}
+				if change.operation == "disable" && sign == '+' {
+					preview.interfaceDisabled = true
 				}
 			}
 		}

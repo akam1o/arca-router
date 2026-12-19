@@ -59,6 +59,22 @@ func (sh *interactiveShell) confirmPending(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+func (sh *interactiveShell) printPendingCheck(ctx context.Context) {
+	client, ok := sh.client.(confirmationClient)
+	if !ok {
+		return
+	}
+	id, deadline, err := client.PendingCommit(ctx)
+	if status.Code(err) == codes.Unimplemented {
+		return
+	}
+	if err != nil {
+		fmt.Println("commit safety warning: could not verify pending confirmation; check 'show system commit'")
+	} else if id != "" {
+		fmt.Printf("commit safety warning: 'commit check' leaves %s pending (rollback deadline %s); only a clean candidate can confirm it\n", shortCommitID(id), deadline.UTC().Format(time.RFC3339))
+	}
+}
+
 func showSystemCommit(ctx context.Context, c showClient, args []string) error {
 	if len(args) > 1 {
 		return fmt.Errorf("usage: show system commit [limit]")

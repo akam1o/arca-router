@@ -2,7 +2,7 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-**Latest stable release: [v1.5.1](https://github.com/akam1o/arca-router/releases/tag/v1.5.1) (2026-12-20 JST)**
+**Latest stable release: [v1.5.2](https://github.com/akam1o/arca-router/releases/tag/v1.5.2) (2026-12-20 JST)**
 
 Supported platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 2. The [v1.x compatibility policy](docs/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
 
@@ -20,14 +20,15 @@ Route diagnostics, IPv6 punt order checks and some HA and BGP tests originally p
 | v1.4.0 | Automation and observability | P1 | Apr 2027 | Released 2026-12-19. [Monitoring and diagnostics](docs/v1.4-monitoring.md) |
 | v1.5.0 | Configuration backups and certificate management | P1 | May 2027 | Released 2026-12-20 |
 | v1.5.1 | CLI filters and confirmed commits | P1 | — | Released 2026-12-20 |
+| v1.5.2 | Management recovery, candidate locks and rollback staging | P1 | — | Released 2026-12-20 |
 | v1.6.0 | Service provider networking | P2 | Jun 2027 | Proposed |
 | v2.0.0 | Next-generation architecture and large deployments | P2 | Second half of 2027 | Design exploration |
 
 Release dates use JST. Future versions, dates and performance targets are proposals subject to test results and hardware availability.
 
-## Near-term priorities after v1.5.1
+## Near-term priorities after v1.5.2
 
-Use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes. v1.5.1 also completes the interactive CLI workflow with configuration filters, operational commands during editing and timed rollback on SQLite. Keep subsequent v1.5.x work focused on fixes and regression tests.
+Investigate the difference in [management recovery times after FRR restart](docs/operations/backup-certificates.md) between Debian 12 and 13. Continue to use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes.
 
 | Priority | Objective | How to measure it |
 | --- | --- | --- |
