@@ -25,6 +25,7 @@ from pathlib import Path
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 run, cli = lab["run"], lab["cli"]
 MAX_PREFIXES = 100_000  # IPv4 destinations stay inside 198.18.0.0/15.
+RSS_PROCESSES = ("vpp", "routerd", "zebra", "bgpd")
 BUFFER_MODES = ("default", "4m", "8m", "16m", "32m", "64m")
 
 
@@ -421,6 +422,7 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
             received_ms = round((time.monotonic() - start) * 1000, 3)
             break
         time.sleep(0.2)
+    before_dump = rss(procs)
     for family in (4, 6):
         while True:
             data = tables(family, count, spool=evidence)
@@ -467,6 +469,7 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
         "verified_ms": round((time.monotonic() - start) * 1000, 3),
         "received_ms": received_ms,
         "before_rss_kib": initial,
+        "before_dump_rss_kib": before_dump,
         "rss_kib": rss(procs),
     }
     if split_cpu:
@@ -553,7 +556,57 @@ def capture_bgp_metrics(directory, result):
         return
 
 
-def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False, reconnect=False):
+def full_plan(levels, cycles):
+    if len(levels) != 1 or type(cycles) is not int or not 2 <= cycles <= 20:
+        raise ValueError("full withdrawals require one level and 2-20 cycles")
+    return stage_plan(levels, 0) * cycles
+
+
+def memory_summary(stages, scrapes):
+    """Compare equivalent empty-table checkpoints, keeping warm-up separate."""
+    result = {}
+    for name in RSS_PROCESSES:
+        idle = []
+        for stage in stages:
+            keys = ["before_rss_kib", "before_dump_rss_kib", "rss_kib"]
+            if not stage["per_family"]:
+                keys.append("idle_rss_kib")
+            for key in keys:
+                value = stage.get(key, {}).get(name)
+                if type(value) is not int or value <= 0:
+                    raise ValueError(f"invalid {key}: {name}")
+            if not stage["per_family"]:
+                idle.append(stage["idle_rss_kib"][name])
+        result[name] = {
+            "initial_kib": stages[0]["before_rss_kib"][name],
+            "idle_kib": idle,
+            "first_to_last_idle_delta_kib": idle[-1] - idle[0],
+        }
+    if scrapes:
+        if len(scrapes) != len(stages):
+            raise ValueError("incomplete Go metrics")
+        previous = None
+        collections = []
+        for index, text in enumerate(scrapes):
+            values = []
+            for metric in ("gc_cycles_total", "heap_live_bytes"):
+                matches = re.findall(rf"^arca_routerd_go_{metric} ([0-9]+)$", text, re.MULTILINE)
+                if len(matches) != 1:
+                    raise ValueError(f"missing or duplicate {metric}")
+                values.append(int(matches[0]))
+            gc, heap = values
+            if previous is not None and (gc < previous[0] or (gc == previous[0] and heap != previous[1])):
+                raise ValueError("inconsistent Go collection samples")
+            # A repeated scrape of the same collection adds no new heap data.
+            if gc and (previous is None or gc > previous[0]):
+                collections.append({"step": index, "gc_cycles": gc, "heap_live_bytes": heap})
+            previous = gc, heap
+        result["observed_collections"] = collections
+    return result
+
+
+def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False, reconnect=False,
+           full_cycles=0):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -581,7 +634,15 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         raise ValueError("BGP CPU affinity differs from the recorded profile")
     counts = [stage["per_family"] for stage in stages]
     plan_path = evidence / "flap-plan.json"
-    if reconnect:
+    if full_cycles:
+        plan = json.loads((evidence / "full-plan.json").read_text())
+        if plan["cycles"] != full_cycles or flap_cycles or reconnect:
+            raise ValueError("wrong full withdrawal plan")
+        expected_counts = full_plan(plan["levels"], full_cycles)
+        require_sessions = True
+    elif (evidence / "full-plan.json").exists():
+        raise ValueError("specify the recorded --full-cycles for replay")
+    elif reconnect:
         expected_counts = stage_plan(counts[:1], 0) * 2
         if not ready_to_reconnect(json.loads((evidence / "step-1/disconnected.json").read_text())):
             raise ValueError("missing BGP disconnect")
@@ -598,8 +659,9 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         raise ValueError("invalid levels or missing withdrawal")
     last = 0
     sessions = []
+    scrapes = []
     for index, stage in enumerate(stages):
-        directory = evidence / f"step-{index}" if flap_cycles or reconnect else evidence
+        directory = evidence / f"step-{index}" if flap_cycles or reconnect or full_cycles else evidence
         count = stage["per_family"]
         elapsed = 1000 * (stage["ended"] - stage["started"])
         if not (
@@ -613,11 +675,18 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
             observed = stage["metrics_observed"]
             if not last <= observed <= last + 21:
                 raise ValueError("invalid BGP metrics timestamp")
-            check_bgp_metrics((directory / f"{count}.metrics").read_text(), count, stage["started"], observed)
+            text = (directory / f"{count}.metrics").read_text()
+            check_bgp_metrics(text, count, stage["started"], observed)
+            if full_cycles:
+                scrapes.append(text)
             last = observed
+        if full_cycles and not count:
+            if not last + 10 <= stage["idle_at"] <= last + 15:
+                raise ValueError("invalid withdrawal observation time")
+            last = stage["idle_at"]
         if stage.get("received_ms") is not None and not 0 < stage["received_ms"] <= stage["verified_ms"]:
             raise ValueError("invalid BGP receipt timing")
-        for name in ("vpp", "routerd", "zebra", "bgpd"):
+        for name in RSS_PROCESSES:
             if not stage["rss_kib"][name] > 0 or (
                 "before_rss_kib" in stage and not stage["before_rss_kib"][name] > 0
             ):
@@ -672,6 +741,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         "os": env["os"],
         "max_per_family": counts[-2],
         "stages": stages,
+        **({"memory": memory_summary(stages, scrapes)} if full_cycles else {}),
         "traffic": traffic,
         "netlink": before,
         "peak_sampled_netlink_bytes": max(s[1] for s in samples),
@@ -704,6 +774,8 @@ def main():
         help="withdraw and restore the last increment N times; repeat this option on replay",
     )
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--full-cycles", type=int, default=0,
+                        help="repeat a single burst and complete withdrawal with 10 s idle RSS samples")
     parser.add_argument("--reconnect", action="store_true",
                         help="drop both speakers at a single level, verify removal, restore and withdraw")
     parser.add_argument("--check-bgp-metrics", action="store_true", help="compare Prometheus with every BGP stage")
@@ -727,6 +799,11 @@ def main():
         parser.error("--reconnect requires one level and excludes --require-sessions and --flap-cycles")
     try:
         counts = stage_plan(args.levels, args.flap_cycles)
+        if args.full_cycles:
+            if args.reconnect or args.flap_cycles:
+                parser.error("--full-cycles excludes --reconnect and --flap-cycles")
+            if not args.replay:
+                counts = full_plan(args.levels, args.full_cycles)
     except ValueError as exc:
         parser.error(str(exc))
     root, evidence = args.package.resolve(), args.evidence_dir.resolve()
@@ -734,13 +811,17 @@ def main():
         print(
             json.dumps(
                 report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
-                       flap_cycles=args.flap_cycles, reconnect=args.reconnect), indent=2
+                       flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles), indent=2
             )
         )
         return
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     procs = setup(nodes, root, evidence, split_cpu=args.split_cpu)
+    if args.full_cycles:
+        (evidence / "full-plan.json").write_text(
+            json.dumps({"cycles": args.full_cycles, "levels": args.levels}) + "\n"
+        )
     if args.flap_cycles:
         (evidence / "flap-plan.json").write_text(
             json.dumps({"cycles": args.flap_cycles, "levels": args.levels}) + "\n"
@@ -791,7 +872,7 @@ def main():
             with lab["watch_netlink"](procs["vpp"], before, True) as samples:
                 for index, count in enumerate(counts):
                     directory = evidence
-                    if args.flap_cycles or args.reconnect:
+                    if args.flap_cycles or args.reconnect or args.full_cycles:
                         directory = evidence / f"step-{index}"
                         directory.mkdir()
                     results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu,
@@ -799,6 +880,11 @@ def main():
                                          restart=connect if args.reconnect and index == 1 else None))
                     if args.check_bgp_metrics:
                         capture_bgp_metrics(directory, results[-1])
+                    if args.full_cycles and not count:
+                        time.sleep(10)
+                        results[-1]["idle_rss_kib"] = rss(procs)
+                        results[-1]["idle_at"] = time.time()
+                        print("idle RSS (KiB)", results[-1]["idle_rss_kib"])
                     if count:
                         for family in (4, 6):
                             for n in sorted({0, 1, count - 1}):
@@ -841,7 +927,7 @@ def main():
         assert all(peer.poll() is None for peer in peers)
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
     result = report(evidence, root, require_sessions=not args.reconnect, flap_cycles=args.flap_cycles,
-                    reconnect=args.reconnect)
+                    reconnect=args.reconnect, full_cycles=args.full_cycles)
     print(json.dumps(result["traffic"]))
     os.close(lock)
 

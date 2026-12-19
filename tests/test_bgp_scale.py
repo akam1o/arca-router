@@ -1,6 +1,7 @@
 """Check that dual-stack replay rejects wrong hops and incomplete withdrawals."""
 
 import gzip
+import hashlib
 import json
 import runpy
 import socket
@@ -40,6 +41,101 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_full_replay_checks_idle_time_and_original_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "sys.modules", ha_quorum=Mock(ping_trace=Mock(return_value={"first": 0, "last": 100}))
+        ):
+            root = Path(tmp)
+            binaries = {}
+            for name in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+                path = root / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"test")
+                binaries[str(path)] = {"sha256": hashlib.sha256(b"test").hexdigest()}
+            (root / "environment.json").write_text(json.dumps({"os": "test", "binaries": binaries}))
+            (root / "full-plan.json").write_text(json.dumps({"levels": [2], "cycles": 2}))
+            stages = []
+            for index, count in enumerate((2, 0, 2, 0)):
+                start = 1 + index * 15
+                values = dict.fromkeys(lab["RSS_PROCESSES"], 100)
+                row = {"started": start, "ended": start + 1, "per_family": count, "verified_ms": 1000,
+                       "before_rss_kib": values, "before_dump_rss_kib": values, "rss_kib": values}
+                if not count:
+                    row.update(idle_at=start + 11, idle_rss_kib=values)
+                stages.append(row)
+                directory = root / f"step-{index}"
+                directory.mkdir()
+                for family in (4, 6):
+                    data = snapshot(family)
+                    if not count:
+                        data.update(linux="[]", zebra="{}", vpp=data["vpp"].splitlines()[0])
+                    peer = {"state": "Established", "pfxRcd": count, "connectionsEstablished": 1,
+                            "connectionsDropped": 0}
+                    data["session"] = json.dumps({f"ipv{family}Unicast": {"peers": {lab["edge"](family, 2): peer}}})
+                    lab["save_tables"](directory / f"{count}-v{family}.json.gz", data)
+                    for n in range(count):
+                        addr = lab["destination"](family, n)
+                        (directory / f"{count}-v{family}-{n}.probe").write_text(
+                            "".join(f"64 bytes from {addr}: icmp_seq={i} ttl=63 time=1\n" for i in (1, 2))
+                            + "2 packets transmitted, 2 received, 0% packet loss\n")
+            sock = {"inode": 1, "drops": 0, "initial_bytes": 100, "effective_bytes": 100}
+            with gzip.open(root / "netlink.json.gz", "wt") as stream:
+                json.dump({"before": sock, "after": sock, "samples": [[t, 0, 0, 1] for t in range(61)]}, stream)
+            path = root / "stages.json"
+            path.write_text(json.dumps(stages))
+            report = lab["report"]
+            self.assertEqual(report(root, root, full_cycles=2)["memory"]["vpp"]["idle_kib"], [100, 100])
+            with self.assertRaisesRegex(ValueError, "full withdrawal plan"):
+                report(root, root, full_cycles=3)
+            stages[-1]["idle_at"] -= 0.01
+            path.write_text(json.dumps(stages))
+            with self.assertRaisesRegex(ValueError, "observation time"):
+                report(root, root, full_cycles=2)
+            stages[-1]["idle_at"] += 0.01
+            path.write_text(json.dumps(stages))
+            final = root / "step-3/0-v6.json.gz"
+            with gzip.open(final, "rt") as stream:
+                data = json.load(stream)
+            session = json.loads(data["session"])
+            session["ipv6Unicast"]["peers"][lab["edge"](6, 2)].update(connectionsEstablished=2, connectionsDropped=1)
+            data["session"] = json.dumps(session)
+            lab["save_tables"](final, data)
+            with self.assertRaisesRegex(ValueError, "unexpected BGP session"):
+                report(root, root, full_cycles=2)
+
+    def test_full_cycles_include_every_withdrawal(self):
+        plan = lab["full_plan"]
+        self.assertEqual(plan([100000], 3), [100000, 0] * 3)
+        for levels, cycles in (([], 2), ([2, 4], 2), ([100001], 2), ([2], 1), ([2], 21), ([2], 2.5)):
+            with self.assertRaises(ValueError):
+                plan(levels, cycles)
+
+    def test_withdrawal_memory_separates_warmup_and_duplicate_scrapes(self):
+        def sample(value):
+            return dict.fromkeys(lab["RSS_PROCESSES"], value)
+
+        def scrape(gc, heap):
+            return f"arca_routerd_go_gc_cycles_total {gc}\narca_routerd_go_heap_live_bytes {heap}\n"
+
+        stages = [{"per_family": n, "before_rss_kib": sample(10), "before_dump_rss_kib": sample(20),
+                   "rss_kib": sample(50)} for n in [100, 0, 100, 0]]
+        stages[1]["idle_rss_kib"] = sample(30)
+        stages[3]["idle_rss_kib"] = sample(25)
+        summarize = lab["memory_summary"]
+        scrapes = [scrape(1, 999)] * 2 + [scrape(3, 990)] * 2
+        result = summarize(stages, scrapes)
+        self.assertEqual(result["routerd"], {"initial_kib": 10, "idle_kib": [30, 25],
+                                             "first_to_last_idle_delta_kib": -5})
+        self.assertEqual([s["step"] for s in result["observed_collections"]], [0, 2])
+        self.assertNotIn("observed_collections", summarize(stages, []))
+        for invalid in (scrapes[:3], [*scrapes[:3], scrape(2, 500)], [*scrapes[:3], scrape(3, 123)],
+                        [*scrapes[:3], ""], [*scrapes[:3], scrapes[-1] * 2]):
+            with self.assertRaises(ValueError):
+                summarize(stages, invalid)
+        stages[3]["idle_rss_kib"]["zebra"] = 0
+        with self.assertRaisesRegex(ValueError, "idle_rss_kib"):
+            summarize(stages, scrapes)
+
     def test_both_speakers_must_finish_clearing(self):
         peers = [{"state": "Active", "connectionsEstablished": 1, "connectionsDropped": 1}
                  for _ in (4, 6)]
