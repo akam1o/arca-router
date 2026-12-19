@@ -192,13 +192,14 @@ func (r *diagnosticReport) readMetrics(ctx context.Context, port uint64) bool {
 	if err != nil {
 		return false
 	}
-	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
+		_ = res.Body.Close()
 		return false
 	}
 	const limit = 2 << 20
 	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	return err == nil && len(data) <= limit && r.parseMetrics(string(data))
+	closeErr := res.Body.Close()
+	return err == nil && closeErr == nil && len(data) <= limit && r.parseMetrics(string(data))
 }
 
 func (r *diagnosticReport) parseMetrics(text string) bool {

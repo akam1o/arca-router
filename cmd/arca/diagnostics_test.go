@@ -111,9 +111,12 @@ func TestDiagnosticsRejectRedirectAndOversize(t *testing.T) {
 				case "redirect":
 					http.Redirect(w, r, "/other", http.StatusFound)
 				case "large":
-					fmt.Fprint(w, "arca_routerd_up 1\n#", strings.Repeat("x", 2<<20))
+					// The client can close early when it reaches the response limit.
+					_, _ = fmt.Fprint(w, "arca_routerd_up 1\n#", strings.Repeat("x", 2<<20))
 				default:
-					fmt.Fprint(w, "arca_routerd_up 1\n")
+					if _, err := fmt.Fprint(w, "arca_routerd_up 1\n"); err != nil {
+						t.Error(err)
+					}
 				}
 			}))
 			defer server.Close()
