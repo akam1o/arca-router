@@ -2,7 +2,7 @@
 
 [English](ROADMAP.md) | 日本語
 
-**最新安定版：[v1.3.0](https://github.com/akam1o/arca-router/releases/tag/v1.3.0)（2026-12-17 JST）**
+**最新安定版：[v1.4.0](https://github.com/akam1o/arca-router/releases/tag/v1.4.0)（2026-12-19 JST）**
 
 対象は Debian 12・13（amd64）、VPP 26.10、SQLite スキーマ 2 です。v1.x では[互換性ポリシー](docs/compatibility.md#compatibility-guarantees)に従い、文書化された `set` 構文と NETCONF 設定 XML の互換性を維持します。
 
@@ -17,16 +17,16 @@
 | v1.2.0 | 大規模ルーティング | P0 | 2027 年 2 月 | 2026-12-16 公開。各 10 万経路は段階追加で合格 |
 | v1.2.1 | VPP API ソケット交換後の復旧改善 | P1 | 追加パッチ | 2026-12-16 公開。設定復元 500 ms 以内は実環境での検証待ち |
 | v1.3.0 | HA・障害復旧・設定整合性 | P0 | 2027 年 3 月 | 2026-12-17 公開。[Debian 12・13 で RC2 を検証](docs/operations/readiness.ja.md)。BFD 切替時間は継続課題 |
-| v1.4.0 | 運用自動化・可観測性 | P1 | 2027 年 4 月 | 提案 |
+| v1.4.0 | 運用自動化・可観測性 | P1 | 2027 年 4 月 | 2026-12-19 公開。[監視・診断機能](docs/v1.4-monitoring.ja.md) |
 | v1.5.0 | セキュリティ強化 | P1 | 2027 年 5 月 | 提案 |
 | v1.6.0 | サービスプロバイダー機能 | P2 | 2027 年 6 月 | 提案 |
 | v2.0.0 | 次世代アーキテクチャ・大規模運用 | P2 | 2027 年下期 | 設計構想 |
 
 公開日は日本時間です。今後の版番号・時期・性能目標は、検証結果と機材の確保状況に応じて見直します。
 
-## v1.3.0 公開後の優先課題
+## v1.4.0 公開後の優先課題
 
-既存の Debian 検証 VM で、通信断の短縮と大量経路変更への耐性を優先します。v1.3.x は不具合修正と回帰試験を中心とし、新機能は後続のマイナー版で扱います。
+既存の Debian 検証 VM で、通信断の短縮と大量経路変更への耐性を優先します。v1.4.x は不具合修正と回帰試験を中心とし、新機能は後続のマイナー版で扱います。
 
 | 優先度 | 課題 | 判定方法 |
 | --- | --- | --- |
@@ -105,10 +105,10 @@
 
 ## v1.4.0 — 運用自動化・可観測性
 
-[監視機能の棚卸し・追加メトリクス案・合格条件](docs/v1.4-monitoring.ja.md)
+[監視機能と検証結果](docs/v1.4-monitoring.ja.md)
 
-- **複数台管理：** Ansible Collection を整備し、Terraform Provider を検討する。gNMI・OpenConfig と NETCONF 相互運用性を拡充し、設定差分・影響の事前確認、GitOps による一括設定、自動バックアップと世代管理を可能にする。
-- **監視：** Grafana ダッシュボードと Prometheus アラートルールを整備する。BGP セッション・経路数の異常、Netlink 欠落・VPP 同期異常を通知し、HA 切り替えを時系列で表示する。Syslog・Webhook 通知を拡充し、障害解析用資料を自動収集する。
+- **公開済み：** VPP 復旧・VRRP・BGP 監視、Prometheus アラート、Grafana パネル、ローカル診断資料の収集。
+- **後続課題：** Ansible Collection、バックアップ世代管理、Syslog・Webhook 連携。Terraform、gNMI、OpenConfig は別途検討します。
 
 ## v1.5.0 — セキュリティ強化
 

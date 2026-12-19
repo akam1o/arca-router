@@ -1,6 +1,20 @@
 # Changelog
 
-## v1.3.0 - HA and recovery (current)
+## v1.4.0 - Observability and diagnostics (current)
+
+- Track VPP failures and configuration replay, VRRP role changes and BGP unicast peers and received prefixes by family. Prometheus remains opt-in. Scrapes use cached observations.
+- Ship seven optional Prometheus alerts and 12 additional Grafana panels. See the [monitoring guide](docs/observability.md).
+- Run `arca collect diagnostics incident.json` locally to save a private report, with `metrics-port <port>` for optional loopback metrics. Partial reports retain successful results.
+- Include v1.3.x in direct upgrade preflight. Debian 12/13 amd64, VPP 26.10 and SQLite schema 2 remain supported. [Validation and limits](docs/v1.4-monitoring.md): monitoring overhead, Grafana rendering and Alertmanager delivery remain unverified.
+
+### v1.4.0 日本語
+
+- VPP 障害と設定復元、VRRP 役割遷移、IPv4・IPv6 別の BGP ユニキャストピア数と受信経路数を監視できます。Prometheus は既定で無効です。収集時はキャッシュを参照します。
+- Prometheus アラート 7 件を同梱し、Grafana に 12 パネルを追加しました。[監視ガイド](docs/observability.md)
+- `arca collect diagnostics incident.json` で権限 `0600` の診断資料を保存できます。`metrics-port <port>` でローカルの監視値を追加でき、一部取得失敗時も取得済みの情報を残します。
+- 直接更新元に v1.3.x を追加しました。Debian 12・13 amd64、VPP 26.10、SQLite スキーマ 2 を維持します。監視の有無による負荷差、Grafana 実画面、Alertmanager の通知配送は未検証です。[検証結果と制約](docs/v1.4-monitoring.ja.md)
+
+## v1.3.0 - HA and recovery
 
 - Track link, BFD and route failures per router with `--vrrp-track`. Delay re-entry after recovery and preserve administrative shutdown. Improve IPv6 VRRP forwarding and neighbor discovery on AF_PACKET. BGP advertisement timers are unchanged.
 - Detect VPP exits and API stalls, use staged reconnect delays, verify the replacement PID and roll back partial LCP replay. `--recovery-neighbors` probes selected directly connected neighbors.

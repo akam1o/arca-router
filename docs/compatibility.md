@@ -1,6 +1,6 @@
 # Compatibility and Upgrade Policy
 
-This document records the v1.3.x development policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v1.4.x compatibility policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
@@ -20,6 +20,7 @@ The v1.3 line supports direct, preflighted upgrades from:
 - v1.0.x
 - v1.1.x
 - v1.2.x
+- v1.3.x
 
 Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v1.x. Before any package upgrade, run:
 
