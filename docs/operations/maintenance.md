@@ -769,6 +769,57 @@ are probed at populated checkpoints only. Across staged, burst and reconnect
 runs, peak sampled Netlink receive memory was 7,517,440 / 5,760,000 bytes.
 All six replays passed, including BGP metrics and socket continuity.
 
+#### Memory after repeated BGP withdrawals
+
+Use one level and `--full-cycles N` (2–20). The same two sessions must
+survive every burst and full withdrawal. Each `step-N` directory holds a
+separate checkpoint. Use a new evidence directory, outside the private
+mounts. The following example limits memory for the disposable lab scope.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 750 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100000 \
+  --full-cycles 6 --netlink-buffer 8m --check-bgp-metrics \
+  --evidence-dir "$lab/full-01" >"$lab/full-01.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --full-cycles 6 \
+  --check-bgp-metrics --evidence-dir "$lab/full-01"
+```
+
+Compare `before_rss_kib` before the UPDATEs, `before_dump_rss_kib`
+after the preliminary bgpd check, and `rss_kib` after table verification.
+Each withdrawal also records `idle_rss_kib` after ten seconds without new
+updates following verification and the optional metrics scrape. Probes
+continue. Replay reports the first-to-last idle change separately from
+the initial allocation. `memory.observed_collections` uses the last completed
+Go GC at each scrape and skips repeated readings of the same GC. Scrapes
+precede the idle period and can miss intermediate collections. No GC is forced.
+
+The v1.5.2 packages passed six cycles of 100,000 prefixes per family per OS
+on 2026-12-20 JST. All three tables, BGP metrics and the original sessions
+passed replay. Netlink recorded zero drops and no socket replacement.
+Maximum connected CE reply gaps were 677.357 ms on Debian 12 and 380.839 ms
+on Debian 13. One IPv4 probe was outstanding at shutdown on Debian 13.
+
+| RSS after withdrawal and ten seconds idle (KiB) | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---:|---:|---:|---:|---:|---:|
+| Debian 12 routerd | 107960 | 112296 | 118440 | 39880 | 39540 | 42292 |
+| Debian 12 VPP | 583192 | 583192 | 585240 | 585240 | 585240 | 585240 |
+| Debian 12 zebra | 333628 | 395008 | 403940 | 362888 | 362884 | 361064 |
+| Debian 12 bgpd | 132320 | 131828 | 147648 | 152240 | 154900 | 154900 |
+| Debian 13 routerd | 107008 | 113252 | 119600 | 123796 | 38212 | 38204 |
+| Debian 13 VPP | 578388 | 582496 | 584552 | 584556 | 584556 | 584556 |
+| Debian 13 zebra | 125200 | 126300 | 126300 | 126564 | 122656 | 126384 |
+| Debian 13 bgpd | 108900 | 160476 | 172088 | 172892 | 172892 | 172892 |
+
+From the first addition to the final withdrawal, routerd's last-GC live
+heap fell from 69,342,552 to 2,625,408 bytes on Debian 12 and from
+69,348,152 to 2,573,944 on Debian 13. No process showed sustained idle
+growth throughout the run. Debian 12 zebra RSS **after addition and table
+verification** rose each time (337724 → 523140 KiB), while idle RSS peaked
+in cycle 3. Installation and table collection overlap; their individual
+costs remain unclear. Six cycles cannot rule out slower leaks.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
