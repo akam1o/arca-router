@@ -102,6 +102,8 @@ Commands:
                 [count <n>] [interval <duration>] [timeout <duration>] [rounds <n>]
                     Run TWAMP Light from this CLI host
   version           Show version information
+  collect diagnostics <path> [metrics-port <port>]
+                    Save a private local JSON status report (optional loopback metrics)
   show <subcommand> Show configuration or status
   check upgrade [backup <path>]
                     Run upgrade preflight checks
@@ -214,6 +216,9 @@ func parseRollbackNumber(raw string) (int, error) {
 // --- One-shot command ---
 
 func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
+	if args[0] == "collect" {
+		return oneShotDiagnostics(ctx, f, args[1:])
+	}
 	if len(args) >= 2 && args[0] == "monitor" && args[1] == "twamp" {
 		opts, err := parseTWAMP(args[2:])
 		if err != nil {
