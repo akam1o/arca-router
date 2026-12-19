@@ -6,6 +6,33 @@ English | [日本語](maintenance.ja.md)
 
 The packaged service reads `/etc/arca-router/hardware.yaml` for port mapping. Its default SQLite datastore is `/var/lib/arca-router/config.db`. If a running configuration exists, startup reapplies it to VPP and FRR. Only an empty datastore bootstraps from `/etc/arca-router/arca-router.conf`. Editing the generated `/etc/frr/frr.conf` is not persistent.
 
+## Collect local diagnostics (v1.4 development)
+
+Run on the router with access to its Unix socket. Choose a new file in a
+private directory. The second example also reads an **already enabled**
+routerd metrics listener on `127.0.0.1:9091`.
+
+```sh
+arca collect diagnostics incident.json
+arca collect diagnostics incident-with-metrics.json metrics-port 9091
+```
+
+The `arca.diagnostics.v1` JSON report includes UTC collection times, the
+CLI build, installed Debian package versions for arca-router, VPP and FRR,
+and aggregate HA, VRRP, BFD, LCP, Netlink and route watch status. Installed
+versions can differ from running builds. A null check time means no sample.
+`metrics-port` adds selected numeric series including VPP replay, VRRP
+transitions, BGP families and configuration sync. These are snapshots of
+current counters and last observations. Use Prometheus for a time series.
+
+The command accepts `-socket` before `collect` and rejects remote gRPC.
+It excludes configuration text, credentials, peer and destination addresses,
+logs and raw error messages. Review operational data before sharing. Files
+are created with mode `0600`; existing paths, including symlinks, are refused.
+Exit 0 means collection succeeded even if a reported service is unhealthy.
+Exit 1 means a collection or write failure: look for a partial report and
+its `failed_sections` list. Exit 2 means invalid arguments.
+
 ## Review a change
 
 Run `arca` from the shell, then enter these commands interactively. Stop if the diff includes unexpected changes or validation fails.

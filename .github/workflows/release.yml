@@ -228,6 +228,7 @@ jobs:
           /usr/lib/systemd/system/arca-routerd.service \
           /etc/arca-router/hardware.yaml.example \
           /usr/share/arca-router/grafana/arca-routerd-dashboard.json \
+          /usr/share/arca-router/prometheus/arca-routerd.rules.yml \
         ; do
           if ! printf '%s\n' "${FILES}" | grep -qx "${expected}"; then
             echo "Missing file in DEB: ${expected}"

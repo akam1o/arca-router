@@ -14,6 +14,30 @@ upgrade = runpy.run_path(str(scripts / "package-upgrade-report.py"))
 
 
 class RecoveryTargets(unittest.TestCase):
+    def test_vrrp_role_metrics(self):
+        def sample(role, now, master, backup, tm, tb):
+            return {"status": {"role": role}, "unix": now, "metrics": (
+                f"arca_router_frr_vrrp_master_transitions_total {master}\n"
+                f"arca_router_frr_vrrp_backup_transitions_total {backup}\n"
+                f"arca_router_frr_vrrp_last_master_transition_timestamp_seconds {tm}\n"
+                f"arca_router_frr_vrrp_last_backup_transition_timestamp_seconds {tb}\n"
+            )}
+        check = ha["check_role_change"]
+        before = sample("backup", 10.8, 0, 0, 0, 0)
+        promoted = sample("master", 11, 1, 0, 10, 0)
+        self.assertEqual(check(before, promoted, "master"), 10)
+        self.assertEqual(check(promoted, sample("backup", 13, 1, 1, 10, 12), "backup"), 12)
+        for bad in (
+            sample("master", 11, 2, 0, 10, 0),
+            sample("master", 11, 1, 1, 10, 10),
+            sample("master", 11, 1, 0, 9, 0),
+            sample("master", 11, 1, 0, 12, 0),
+            {**promoted, "metrics": promoted["metrics"] * 2},
+            {**promoted, "metrics": ""},
+        ):
+            with self.assertRaises(ValueError):
+                check(before, bad, "master")
+
     def test_upgrade_gap_crosses_rollback_boundary(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "upgrade.ping"

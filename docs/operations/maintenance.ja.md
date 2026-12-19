@@ -6,6 +6,19 @@
 
 パッケージ版は `/etc/arca-router/hardware.yaml` からポートの割り当てを読みます。標準の SQLite 保存先は `/var/lib/arca-router/config.db` です。起動時に running 設定があれば VPP と FRR に再適用し、ない場合にだけ `/etc/arca-router/arca-router.conf` を読みます。自動生成される `/etc/frr/frr.conf` を直接編集しても変更は維持されません。
 
+## ローカル診断情報の収集（v1.4 開発版）
+
+ルータ上で Unix ソケットの利用権限があるユーザーとして実行します。出力先には非公開のディレクトリ内の新しいファイル名を指定してください。2 番目の例は `127.0.0.1:9091` で有効化済みの routerd の `/metrics` も読み取ります。
+
+```sh
+arca collect diagnostics incident.json
+arca collect diagnostics incident-with-metrics.json metrics-port 9091
+```
+
+JSON 形式 `arca.diagnostics.v1` で収集開始・終了時刻（UTC）、CLI ビルド、インストール済みの arca-router・VPP・FRR の Debian パッケージ版、HA・VRRP・BFD・LCP・Netlink・経路監視の集計状態を保存します。パッケージ版と実行中のバイナリの版は異なる場合があります。確認時刻が `null` の場合は未観測です。`metrics-port` 指定時は VPP 復元、VRRP 遷移、BGP ファミリー別の状態、設定同期などの数値を追加します。累積値と最終観測値を保存するため、時系列の確認には Prometheus を使用してください。
+
+`collect` の前に `-socket` を指定できます。リモート gRPC は利用できません。設定原文・認証情報・ピアや監視宛先のアドレス・ログ・エラー本文は除外します。共有前に運用情報の内容を確認してください。出力権限は `0600` で、シンボリックリンクを含む既存パスを上書きしません。終了コード 0 は収集成功で、監視対象の正常性とは独立しています。1 は収集または書き込み失敗です。部分的に保存された場合は `failed_sections` で失敗箇所を確認できます。2 は引数エラーです。
+
 ## 設定変更の確認
 
 シェルから `arca` を起動し、対話モードで以下を入力します。意図しない差分や検証エラーがあればコミット前に修正します。

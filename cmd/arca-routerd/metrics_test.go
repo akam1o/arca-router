@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -17,9 +21,98 @@ import (
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
+func TestGrafanaQueriesUseExportedMetrics(t *testing.T) {
+	data, err := os.ReadFile("../../observability/grafana/arca-routerd-dashboard.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dash struct {
+		Panels []struct {
+			Title   string
+			Targets []struct{ Expr string }
+		}
+	}
+	if err := json.Unmarshal(data, &dash); err != nil {
+		t.Fatal(err)
+	}
+	source := metricsSource{
+		frr: fakeBGPMonitor{},
+		vpp: fakeVPPReconciliationSource{recovery: sbvpp.RecoveryStatus{
+			LastRestore: time.Now(), LastPIDToRestore: time.Second,
+		}},
+	}
+	rec := httptest.NewRecorder()
+	source.handleMetrics(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	exported := map[string]bool{}
+	for line := range strings.SplitSeq(rec.Body.String(), "\n") {
+		if strings.HasPrefix(line, "arca_router") {
+			key, _, _ := strings.Cut(line, " ")
+			name, _, _ := strings.Cut(key, "{")
+			exported[name] = true
+		}
+	}
+	metric := regexp.MustCompile(`\barca_router\w+`)
+	for _, panel := range dash.Panels {
+		for _, target := range panel.Targets {
+			for _, name := range metric.FindAllString(target.Expr, -1) {
+				if !exported[name] {
+					t.Errorf("%s: no sample for %s in /metrics", panel.Title, name)
+				}
+			}
+		}
+	}
+}
+
 type fakeVPPReconciliationSource struct {
-	status sbvpp.LCPReconciliationStatus
-	qos    sbvpp.QoSCapabilityStatus
+	status   sbvpp.LCPReconciliationStatus
+	qos      sbvpp.QoSCapabilityStatus
+	recovery sbvpp.RecoveryStatus
+}
+
+func (s fakeVPPReconciliationSource) RecoveryStatus() sbvpp.RecoveryStatus {
+	return s.recovery
+}
+
+func TestRecoveryMetrics(t *testing.T) {
+	scrape := func(source metricsSource) string {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		source.handleMetrics(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		if rec.Code != http.StatusOK {
+			t.Fatal(rec.Code)
+		}
+		return rec.Body.String()
+	}
+	const prefix = "arca_router_vpp_"
+	if strings.Contains(scrape(metricsSource{}), prefix+"process_exits_total") {
+		t.Fatal("reported recovery without a VPP source")
+	}
+	initial := scrape(metricsSource{vpp: fakeVPPReconciliationSource{}})
+	if strings.Contains(initial, prefix+"last_pid_to_restore_seconds") ||
+		!strings.Contains(initial, prefix+"last_restore_timestamp_seconds 0\n") {
+		t.Fatal("incorrect initial restore measurements")
+	}
+	source := metricsSource{vpp: fakeVPPReconciliationSource{recovery: sbvpp.RecoveryStatus{
+		ProcessExits: 2, APITimeouts: 3, ReplayFailures: 4, ReplaySuccesses: 1,
+		LastRestore: time.Unix(1700000300, 0), LastPIDToRestore: 123456 * time.Microsecond,
+	}}}
+	for range 2 {
+		body := scrape(source)
+		for name, value := range map[string]string{
+			"process_exits_total": "2", "api_timeouts_total": "3",
+			"replay_failures_total": "4", "replay_successes_total": "1",
+			"last_restore_timestamp_seconds": "1700000300", "last_pid_to_restore_seconds": "0.123456",
+		} {
+			kind := "gauge"
+			if strings.HasSuffix(name, "_total") {
+				kind = "counter"
+			}
+			if strings.Count(body, "# TYPE "+prefix+name+" "+kind+"\n") != 1 ||
+				strings.Count(body, "\n"+prefix+name+" "+value+"\n") != 1 {
+				t.Errorf("unexpected type or sample for %s", name)
+			}
+		}
+	}
 }
 
 func (s fakeVPPReconciliationSource) LCPReconciliationStatus() sbvpp.LCPReconciliationStatus {
@@ -41,6 +134,68 @@ func (s fakeConfigSyncRuntimeSource) ConfigSyncStatus() configSyncStatus {
 type fakeFRRVRRPSource struct {
 	vrrpStatus sbfrr.VRRPOperationalStatus
 	bfdStatus  sbfrr.BFDOperationalStatus
+}
+
+type fakeBGPMonitor struct {
+	fakeFRRVRRPSource
+	started, stopped chan struct{}
+}
+
+func (m fakeBGPMonitor) RunBGPMonitor(ctx context.Context) {
+	close(m.started)
+	<-ctx.Done()
+	close(m.stopped)
+}
+
+func (m fakeBGPMonitor) BGPStatus() sbfrr.BGPStatus {
+	return sbfrr.BGPStatus{
+		{Configured: 1, Available: true, Established: 1, LastSuccess: time.Unix(123, 0)},
+		{Configured: 2, LastSuccess: time.Unix(111, 0)},
+	}
+}
+
+func TestBGPMonitorListenerLifecycle(t *testing.T) {
+	monitor := fakeBGPMonitor{started: make(chan struct{}), stopped: make(chan struct{})}
+	source := metricsSource{frr: monitor}
+	errs, stop, err := startMetricsServerWithShutdown(t.Context(), "127.0.0.1:0", source, testDaemonLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-monitor.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("sampler did not start")
+	}
+	for range 2 {
+		rec := httptest.NewRecorder()
+		source.handleMetrics(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+		body := rec.Body.String()
+		for _, sample := range []string{
+			`configured_peers{family="ipv6"} 2`, `available{family="ipv6"} 0`,
+			`last_success_timestamp_seconds{family="ipv6"} 111`,
+			`established_peers{family="ipv4"} 1`, `received_prefixes{family="ipv4"} 0`,
+		} {
+			if !strings.Contains(body, "arca_router_frr_bgp_"+sample+"\n") {
+				t.Errorf("missing %s", sample)
+			}
+		}
+		for _, name := range []string{"received_prefixes", "established_peers"} {
+			if strings.Contains(body, "arca_router_frr_bgp_"+name+`{family="ipv6"}`) {
+				t.Errorf("reported unavailable series %s", name)
+			}
+		}
+	}
+	if err := stop(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-monitor.stopped:
+	case <-time.After(3 * time.Second):
+		t.Fatal("sampler outlived listener")
+	}
+	if err := <-errs; err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (s fakeFRRVRRPSource) VRRPOperationalStatus() sbfrr.VRRPOperationalStatus {
@@ -186,6 +341,10 @@ func TestMetricsEndpointExportsRouterMetrics(t *testing.T) {
 		}},
 		frr: fakeFRRVRRPSource{
 			vrrpStatus: sbfrr.VRRPOperationalStatus{
+				Transitions: sbfrr.VRRPTransitions{
+					ToMaster: 3, ToBackup: 2,
+					LastMaster: time.Unix(1700000290, 0), LastBackup: time.Unix(1700000280, 0),
+				},
 				LastRun:          time.Unix(1700000300, 0),
 				ConfiguredGroups: 1,
 				ObservedGroups:   1,
@@ -253,6 +412,10 @@ func TestMetricsEndpointExportsRouterMetrics(t *testing.T) {
 		"arca_router_frr_vrrp_issues 0",
 		"arca_router_frr_vrrp_error 0",
 		"arca_router_frr_vrrp_last_check_timestamp_seconds 1700000300",
+		"arca_router_frr_vrrp_master_transitions_total 3",
+		"arca_router_frr_vrrp_backup_transitions_total 2",
+		"arca_router_frr_vrrp_last_master_transition_timestamp_seconds 1700000290",
+		"arca_router_frr_vrrp_last_backup_transition_timestamp_seconds 1700000280",
 		"arca_router_frr_bfd_configured_peers 1",
 		"arca_router_frr_bfd_observed_peers 1",
 		"arca_router_frr_bfd_up_peers 1",

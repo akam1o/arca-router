@@ -225,6 +225,9 @@ func TestMonitorAPIReportsStallWithoutReplaying(t *testing.T) {
 		time.Sleep(86 * time.Millisecond)
 		cancel()
 		<-done
+		if got := p.RecoveryStatus(); got != (RecoveryStatus{APITimeouts: 1}) {
+			t.Fatalf("unexpected stall counters: %+v", got)
+		}
 		if strings.Count(log.String(), "VPP API response timeout") != 1 ||
 			!strings.Contains(log.String(), "VPP API responsive again") || p.vppPID != 101 || client.qosReads != 0 {
 			t.Fatalf("unexpected same-PID recovery: %s", log.String())
@@ -260,6 +263,9 @@ func TestSocketReplacementBoundsOnlyStaleProbe(t *testing.T) {
 			}
 			if p.vppPID != pid || client.qosReads != wantReads {
 				t.Fatalf("pid=%d, QoS reads=%d", p.vppPID, client.qosReads)
+			}
+			if got := p.RecoveryStatus(); got.ReplaySuccesses != uint64(wantReads) || got.ReplayFailures != 0 {
+				t.Fatalf("unexpected reconnect counters: %+v", got)
 			}
 		}
 	})
@@ -297,6 +303,36 @@ func TestStaticToDynamicVXLAN(t *testing.T) {
 	}
 }
 
+func TestRecoveryStatusConcurrentReplay(t *testing.T) {
+	ctx := t.Context()
+	client := &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}
+	p := NewVPPPlugin(client, nil, testLogger())
+	if err := p.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Close() })
+	eng := engine.NewEngine([]engine.Plugin{p}, testLogger())
+	if err := eng.ApplyInitial(ctx, model.NewRouterConfig(), 17); err != nil {
+		t.Fatal(err)
+	}
+	client.pid++
+	done := make(chan error, 1)
+	go func() { done <- p.ensureProcess(ctx, eng) }()
+	for range 1000 {
+		s := p.RecoveryStatus()
+		if (s.ReplaySuccesses == 0) != s.LastRestore.IsZero() {
+			t.Errorf("inconsistent recovery snapshot: %+v", s)
+			break
+		}
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := p.RecoveryStatus(); got.ReplaySuccesses != 1 {
+		t.Fatalf("expected one successful replay: %+v", got)
+	}
+}
+
 func TestLCPReplayFailureDoesNotPublishNewPID(t *testing.T) {
 	ctx := t.Context()
 	client := &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}
@@ -321,15 +357,46 @@ func TestLCPReplayFailureDoesNotPublishNewPID(t *testing.T) {
 		t.Fatal(err)
 	}
 	client.CreateLCPInterfaceError = errors.New("pair creation unavailable")
+	client.ConnectError = errors.New("not listening")
+	if err := p.ensureProcess(ctx, eng); err == nil || p.RecoveryStatus() != (RecoveryStatus{}) {
+		t.Fatalf("reconnect affected replay metrics: %v, %+v", err, p.RecoveryStatus())
+	}
+	client.ConnectError = nil
+	// Unlike the production client, the mock rejects Close while disconnected.
+	if err := client.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if err := p.ensureProcess(ctx, eng); err == nil || p.vppPID != 101 || p.lcpManager != old {
 		t.Fatalf("published failed LCP replay: %v", err)
 	}
+	if got := p.RecoveryStatus(); got != (RecoveryStatus{ReplayFailures: 1}) {
+		t.Fatalf("unexpected failure counters: %+v", got)
+	}
+	started := p.recoveryStarted
 	client.CreateLCPInterfaceError = nil
 	if err := p.ensureProcess(ctx, eng); err != nil {
 		t.Fatal(err)
 	}
 	if pairs := p.lcpManager.List(); len(pairs) != 1 || pairs[0].LinuxIfName != "ge0-0-0" || p.vppPID != 102 {
 		t.Fatalf("incomplete retry: PID=%d pairs=%v", p.vppPID, pairs)
+	}
+	got := p.RecoveryStatus()
+	if got.ReplaySuccesses != 1 || got.ReplayFailures != 1 || got.LastRestore.IsZero() ||
+		got.LastPIDToRestore != got.LastRestore.Sub(started) {
+		t.Fatalf("unexpected retry measurements: %+v", got)
+	}
+	client.Reset()
+	client.pid++
+	if err := client.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	client.CreateLCPInterfaceError = errors.New("pair creation unavailable")
+	if err := p.ensureProcess(ctx, eng); err == nil {
+		t.Fatal("expected another replay failure")
+	}
+	got.ReplayFailures++
+	if current := p.RecoveryStatus(); current != got {
+		t.Fatalf("failed replay changed last success: %+v", current)
 	}
 }
 

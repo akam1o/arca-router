@@ -17,6 +17,7 @@ import subprocess as sp
 import sys
 import tempfile
 import time
+import urllib.request
 from contextlib import ExitStack, contextmanager
 from itertools import pairwise
 from pathlib import Path
@@ -457,7 +458,48 @@ def netlink_loss_summary(trace):
     )
 
 
-def report(evidence, root, *, require_sessions=False, flap_cycles=0):
+def check_bgp_metrics(text, count, started, observed):
+    samples = {}
+    for line in text.splitlines():
+        if line.startswith("arca_router_frr_bgp_"):
+            key, value = line.split()
+            if key in samples or not value.isdecimal():
+                raise ValueError(f"invalid BGP metric {key}")
+            samples[key] = int(value)
+    for family in ("ipv4", "ipv6"):
+        for name, expected in (("configured_peers", 1), ("available", 1),
+                               ("established_peers", 1), ("received_prefixes", count),
+                               ("last_success_timestamp_seconds", None)):
+            key = f'arca_router_frr_bgp_{name}{{family="{family}"}}'
+            value = samples.get(key)
+            if expected is None:
+                if value is None or not max(int(started), observed - 8) <= value <= observed:
+                    raise ValueError(f"missing or stale {key}: {value}")
+            elif value != expected:
+                raise ValueError(f"{key}: got {value}, expected {expected}")
+
+
+def capture_bgp_metrics(directory, result):
+    deadline = time.monotonic() + 15
+    count = result["per_family"]
+    while True:
+        with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=5) as reply:
+            text = reply.read().decode()
+        observed = time.time()
+        try:
+            check_bgp_metrics(text, count, result["started"], observed)
+        except ValueError:
+            if time.monotonic() < deadline:
+                time.sleep(0.5)
+                continue
+            (directory / f"{count}-failed.metrics").write_text(text)
+            raise
+        (directory / f"{count}.metrics").write_text(text)
+        result["metrics_observed"] = observed
+        return
+
+
+def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -476,6 +518,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0):
         if matches != [digest]:
             raise ValueError(f"package mismatch: {relative}")
     stages = json.loads((evidence / "stages.json").read_text())
+    require_metrics = require_metrics or "--check-bgp-metrics" in env.get("arguments", [])
     split_cpu = "--split-cpu" in env.get("arguments", [])
     expected_affinity = {"vpp": [1], "zebra": [0], "reader": [0]} if split_cpu else None
     if any(stage.get("cpu_affinity") != expected_affinity for stage in stages):
@@ -506,6 +549,12 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0):
         ):
             raise ValueError("invalid timing")
         last = stage["ended"]
+        if require_metrics:
+            observed = stage["metrics_observed"]
+            if not last <= observed <= last + 21:
+                raise ValueError("invalid BGP metrics timestamp")
+            check_bgp_metrics((directory / f"{count}.metrics").read_text(), count, stage["started"], observed)
+            last = observed
         for name in ("vpp", "routerd", "zebra", "bgpd"):
             if not stage["rss_kib"][name] > 0:
                 raise ValueError(f"invalid RSS: {name}")
@@ -562,6 +611,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0):
         "netlink": before,
         "max_netlink_sample_gap_ms": round(max(gaps) * 1000, 3),
         "verified_sessions": all(sessions),
+        **({"verified_bgp_metrics": True} if require_metrics else {}),
         "buffer_mode": mode,
         **({"split_cpu": True} if split_cpu else {}),
     }
@@ -587,6 +637,7 @@ def main():
         help="withdraw and restore the last increment N times; repeat this option on replay",
     )
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--check-bgp-metrics", action="store_true", help="compare Prometheus with every BGP stage")
     parser.add_argument(
         "--split-cpu", action="store_true",
         help="compare VPP on CPU 1 with FRR and the table reader on CPU 0",
@@ -611,7 +662,7 @@ def main():
     if args.replay:
         print(
             json.dumps(
-                report(evidence, root, require_sessions=args.require_sessions,
+                report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
                        flap_cycles=args.flap_cycles), indent=2
             )
         )
@@ -678,6 +729,8 @@ def main():
                         directory = evidence / f"step-{index}"
                         directory.mkdir()
                     results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu))
+                    if args.check_bgp_metrics:
+                        capture_bgp_metrics(directory, results[-1])
                     if count:
                         for family in (4, 6):
                             for n in sorted({0, 1, count - 1}):

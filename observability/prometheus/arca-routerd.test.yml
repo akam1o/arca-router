@@ -1,0 +1,135 @@
+rule_files:
+  - arca-routerd.rules.yml
+evaluation_interval: 15s
+
+tests:
+  # Sustained failures, followed by recovery. Ignore other jobs, disabled
+  # sync, and pending routes even while the other instance is failing.
+  - interval: 15s
+    input_series:
+      - series: 'up{job="arca-routerd",instance="a"}'
+        values: '0+0x4 1'
+      - series: 'up{job="other",instance="b"}'
+        values: '0+0x5'
+      - series: 'arca_router_config_sync_etcd_enabled{instance="b"}'
+        values: '1+0x5'
+      - series: 'arca_router_config_sync_etcd_healthy{instance="b"}'
+        values: '0+0x4 1'
+      - series: 'arca_router_config_sync_error{instance="b"}'
+        values: '1+0x4 0'
+      - series: 'arca_router_config_sync_etcd_enabled{instance="c"}'
+        values: '0+0x5'
+      - series: 'arca_router_route_watch_state{instance="b",destination="192.0.2.1",state="mismatch"}'
+        values: '1+0x4 0'
+      - series: 'arca_router_route_watch_state{instance="c",destination="192.0.2.2",state="pending"}'
+        values: '1+0x5'
+    alert_rule_test:
+      - {eval_time: 45s, alertname: ArcaRouterScrapeFailed, exp_alerts: []}
+      - eval_time: 1m
+        alertname: ArcaRouterScrapeFailed
+        exp_alerts:
+          - exp_labels: {job: arca-routerd, instance: a, severity: critical}
+            exp_annotations: {summary: 'Cannot scrape a'}
+      - eval_time: 1m
+        alertname: ArcaRouterEtcdSyncFailed
+        exp_alerts:
+          - exp_labels: {instance: b, severity: critical}
+            exp_annotations: {summary: 'Check etcd configuration sync on b'}
+      - eval_time: 1m
+        alertname: ArcaRouterRouteMismatch
+        exp_alerts:
+          - exp_labels: {instance: b, destination: 192.0.2.1, state: mismatch, severity: warning}
+            exp_annotations: {summary: 'Check watched route 192.0.2.1 on b'}
+      - {eval_time: 75s, alertname: ArcaRouterScrapeFailed, exp_alerts: []}
+      - {eval_time: 75s, alertname: ArcaRouterEtcdSyncFailed, exp_alerts: []}
+      - {eval_time: 75s, alertname: ArcaRouterRouteMismatch, exp_alerts: []}
+
+  # A zero prefix count is valid. Only a fresh, complete family can page.
+  - interval: 15s
+    input_series:
+      - series: 'arca_router_frr_bgp_configured_peers{instance="a",family="ipv4"}'
+        values: '2+0x8'
+      - series: 'arca_router_frr_bgp_established_peers{instance="a",family="ipv4"}'
+        values: '1+0x5 2+0x2'
+      - series: 'arca_router_frr_bgp_received_prefixes{instance="a",family="ipv4"}'
+        values: '0+0x8'
+      - series: 'arca_router_frr_bgp_available{instance="a",family="ipv4"}'
+        values: '1+0x8'
+      - series: 'arca_router_frr_bgp_last_success_timestamp_seconds{instance="a",family="ipv4"}'
+        values: '0+15x8'
+      - series: 'arca_router_frr_bgp_configured_peers{instance="a",family="ipv6"}'
+        values: '1+0x8'
+      - series: 'arca_router_frr_bgp_available{instance="a",family="ipv6"}'
+        values: '0+0x5 1+0x2'
+      - series: 'arca_router_frr_bgp_last_success_timestamp_seconds{instance="a",family="ipv6"}'
+        values: '0+0x5 90+15x2'
+      - series: 'arca_router_frr_bgp_established_peers{instance="a",family="ipv6"}'
+        values: '_ _ _ _ _ _ 1+0x2'
+      - series: 'arca_router_frr_bgp_received_prefixes{instance="a",family="ipv6"}'
+        values: '_ _ _ _ _ _ 0+0x2'
+      - series: 'arca_router_frr_bgp_configured_peers{instance="b",family="ipv4"}'
+        values: '0+0x8'
+      - series: 'arca_router_frr_bgp_configured_peers{instance="c",family="ipv4"}'
+        values: '1+0x8'
+    alert_rule_test:
+      - eval_time: 75s
+        alertname: ArcaRouterBGPPeerDown
+        exp_alerts:
+          - exp_labels: {instance: a, family: ipv4, severity: critical}
+            exp_annotations: {summary: 'Check ipv4 BGP sessions on a'}
+      - eval_time: 75s
+        alertname: ArcaRouterBGPSummaryUnavailable
+        exp_alerts:
+          - exp_labels: {instance: a, family: ipv6, severity: warning}
+            exp_annotations: {summary: 'Check ipv6 BGP summary collection on a'}
+          - exp_labels: {instance: c, family: ipv4, severity: warning}
+            exp_annotations: {summary: 'Check ipv4 BGP summary collection on c'}
+      - {eval_time: 90s, alertname: ArcaRouterBGPPeerDown, exp_alerts: []}
+      - eval_time: 90s
+        alertname: ArcaRouterBGPSummaryUnavailable
+        exp_alerts:
+          - exp_labels: {instance: c, family: ipv4, severity: warning}
+            exp_annotations: {summary: 'Check ipv4 BGP summary collection on c'}
+
+  - interval: 15s
+    input_series:
+      - series: 'arca_router_frr_bgp_configured_peers{instance="a",family="ipv6"}'
+        values: '1+0x8'
+      - series: 'arca_router_frr_bgp_established_peers{instance="a",family="ipv6"}'
+        values: '0+0x8'
+      - series: 'arca_router_frr_bgp_available{instance="a",family="ipv6"}'
+        values: '1+0x8'
+      - series: 'arca_router_frr_bgp_received_prefixes{instance="a",family="ipv6"}'
+        values: '0+0x8'
+      - series: 'arca_router_frr_bgp_last_success_timestamp_seconds{instance="a",family="ipv6"}'
+        values: '0 15+0x7'
+    alert_rule_test:
+      - {eval_time: 2m, alertname: ArcaRouterBGPPeerDown, exp_alerts: []}
+      - eval_time: 2m
+        alertname: ArcaRouterBGPSummaryUnavailable
+        exp_alerts:
+          - exp_labels: {instance: a, family: ipv6, severity: warning}
+            exp_annotations: {summary: 'Check ipv6 BGP summary collection on a'}
+
+  # Reset alone is silent. A subsequent event ages out of the five-minute window.
+  - interval: 15s
+    input_series:
+      - series: 'arca_router_vpp_replay_failures_total{instance="a"}'
+        values: '8 0 0 1+0x24'
+      - series: 'arca_router_vpp_netlink_observed_drops_total{instance="b"}'
+        values: '9 0 0 3+0x24'
+    alert_rule_test:
+      - {eval_time: 30s, alertname: ArcaRouterVPPReplayFailed, exp_alerts: []}
+      - {eval_time: 30s, alertname: ArcaRouterNetlinkDrops, exp_alerts: []}
+      - eval_time: 1m
+        alertname: ArcaRouterVPPReplayFailed
+        exp_alerts:
+          - exp_labels: {instance: a, severity: critical}
+            exp_annotations: {summary: 'VPP configuration replay failed on a; check subsequent retries'}
+      - eval_time: 1m
+        alertname: ArcaRouterNetlinkDrops
+        exp_alerts:
+          - exp_labels: {instance: b, severity: warning}
+            exp_annotations: {summary: 'VPP Netlink drops on b; verify route installation'}
+      - {eval_time: 6m, alertname: ArcaRouterVPPReplayFailed, exp_alerts: []}
+      - {eval_time: 6m, alertname: ArcaRouterNetlinkDrops, exp_alerts: []}

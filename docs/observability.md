@@ -1,5 +1,7 @@
 # Observability
 
+[v1.4 monitoring plan](v1.4-monitoring.md) · [v1.4 監視計画](v1.4-monitoring.ja.md)
+
 arca-routerd exposes optional read-only observability endpoints. They are disabled by default.
 
 ## Prometheus
@@ -74,6 +76,10 @@ Exported metrics:
 - `arca_router_vpp_netlink_socket_drops`, `arca_router_vpp_netlink_observed_drops_total`
 - `arca_router_vpp_netlink_replacements_total`, `arca_router_vpp_netlink_last_replacement_timestamp_seconds`
 - `arca_router_vpp_netlink_last_drop_timestamp_seconds`
+- `arca_router_route_watch_state{destination,state}` (only with `--route-watch`; one of `ok`, `pending`, `mismatch`, `unavailable` is 1)
+- `arca_router_route_watch_checked_timestamp_seconds{destination}`
+- `arca_router_route_watch_last_mismatch_timestamp_seconds{destination}`
+- `arca_router_route_watch_last_recovery_timestamp_seconds{destination}`
 - `arca_router_class_of_service_configured`
 - `arca_router_class_of_service_forwarding_classes`
 - `arca_router_class_of_service_traffic_control_profiles`
@@ -98,7 +104,142 @@ The packaged Grafana dashboard is installed at:
 /usr/share/arca-router/grafana/arca-routerd-dashboard.json
 ```
 
-The dashboard includes EVPN/VXLAN overlay configured, total VNI, L2 VNI, L3 VNI, multicast VNI, class-of-service capability, and VPP LCP reconciliation panels backed by the Prometheus metrics endpoint.
+Import the JSON in Grafana and select the Prometheus data source. Version 4
+retains UID `arca-routerd` and the original 36 panels. Export local edits
+before replacing an existing dashboard with the same UID.
+
+The 12 additional panels cover VPP recovery, VRRP role changes, Netlink
+events, BGP sessions and prefixes, sample age and availability. Read the
+step charts by instance: a rise records an observed event count increase,
+and restarting routerd resets the counters. API timeouts and process exits
+can overlap. Restore duration is measured in milliseconds from replacement
+PID observation through successful replay. Use separate probes for packet
+forwarding recovery.
+
+The four event time panels use instant queries and exclude zero timestamps.
+Check sample availability and age before interpreting a gap. BGP data is
+split by family; a complete withdrawal shows zero, while an unavailable
+summary omits the received prefix series. VRRP age measures time since
+the last check attempt; BGP and Netlink use the last successful sample.
+
+### Prometheus alerts (v1.4 development)
+
+The DEB ships an optional rule file. Copy it to the Prometheus host if
+needed. Merge these entries into the existing Prometheus configuration.
+This example uses a local routerd listener on port **9091** to leave port
+9090 free for Prometheus. Set the routerd listener accordingly.
+
+```yaml
+rule_files:
+  - /usr/share/arca-router/prometheus/arca-routerd.rules.yml
+scrape_configs:
+  - job_name: arca-routerd
+    scrape_interval: 15s
+    static_configs:
+      - targets: ['127.0.0.1:9091']
+```
+
+Run `promtool check config /etc/prometheus/prometheus.yml` before reloading
+Prometheus. Check the Rules page and configure notification routing separately
+in Alertmanager. If using another job name, edit the `up` selector in a
+site-managed copy. A target removed from discovery no longer produces `up`.
+
+| Alert (prefix `ArcaRouter`) | Severity | Condition |
+|---|---|---|
+| `ScrapeFailed` | critical | Scrapes fail for 1 minute |
+| `EtcdSyncFailed` | critical | Enabled sync lacks a healthy, error-free status for 1 minute |
+| `BGPSummaryUnavailable` | warning | A configured family has incomplete data or a sample at least 45 seconds old for 1 minute |
+| `BGPPeerDown` | critical | A fresh, complete family has fewer established than configured peers for 1 minute |
+| `VPPReplayFailed` | critical | Replay failure counter increased in the last 5 minutes |
+| `NetlinkDrops` | warning | Observed drop counter increased in the last 5 minutes |
+| `RouteMismatch` | warning | A `--route-watch` destination remains in mismatch for 1 minute |
+
+Rules run every 15 seconds. Keep the router and Prometheus clocks synchronized.
+Adjust the freshness threshold for slower scrapes. Event alerts can remain
+active after recovery until the increase leaves the window. VRRP changes
+and zero BGP prefixes alone do not trigger alerts. Run `make prometheus-test`
+in the source tree to check the rules against synthetic samples.
+
+### BGP unicast summaries (v1.4 development)
+
+While the Prometheus endpoint is enabled and unicast peers are configured,
+routerd runs `show bgp summary json` every five seconds with a two-second
+deadline. Scrapes read cached values. Only configured default VRF unicast
+peers count. The five gauges below use the prefix `arca_router_frr_bgp_`
+and a single `family` label (`ipv4` or `ipv6`).
+
+| Name | Meaning |
+|---|---|
+| `configured_peers` | Number of configured peers in this family |
+| `available` | 1 for a complete sample, 0 when disabled, pending or unavailable |
+| `last_success_timestamp_seconds` | Unix time of the last complete sample, initially zero; resets when the configured peer set changes |
+| `established_peers` | Peers whose FRR state is Established |
+| `received_prefixes` | Sum of FRR `pfxRcd` across peers; duplicate prefixes count once per peer |
+
+The last two series are omitted for an unavailable family. A missing configured
+peer or an Established peer without `pfxRcd` makes that family unavailable.
+A reported Idle peer counts as configured and down. A complete withdrawal
+can produce zero prefixes while all sessions remain established. The sum
+does not measure unique routes or FIB installation.
+
+For example, to check for fewer established peers than expected using a
+recent sample:
+
+```promql
+(arca_router_frr_bgp_established_peers < arca_router_frr_bgp_configured_peers)
+and (arca_router_frr_bgp_available == 1)
+and (time() - arca_router_frr_bgp_last_success_timestamp_seconds < 15)
+```
+
+Monitor missing or stale summaries separately for families with
+`arca_router_frr_bgp_configured_peers > 0`. Check the Prometheus target's
+`up` series for scrape failures.
+
+### VRRP role changes (v1.4 development)
+
+These series aggregate local group transitions across IPv4 and IPv6:
+
+| Metric | Type |
+|---|---|
+| `arca_router_frr_vrrp_master_transitions_total` | Counter, Backup → Master |
+| `arca_router_frr_vrrp_backup_transitions_total` | Counter, Master → Backup |
+| `arca_router_frr_vrrp_last_master_transition_timestamp_seconds` | Gauge, last observation of a change to Master |
+| `arca_router_frr_vrrp_last_backup_transition_timestamp_seconds` | Gauge, last observation of a change to Backup |
+
+Timestamps are Unix seconds, zero until observed. Counters reset on daemon
+restart. Initial samples, FRR configuration apply or rollback and the first
+valid sample after a missing, inactive or failed observation establish a
+baseline. Only consecutive active roles count. An initial election can
+include a Backup → Master transition. A killed master cannot report demotion.
+
+Use `increase(arca_router_frr_vrrp_master_transitions_total[10m])` per instance
+to investigate elections. A role change between FRR samples can be missed.
+Use UDP probes to time forwarding recovery.
+
+### VPP recovery (v1.4 development)
+
+With the VPP plugin active, `/metrics` reads these observations from memory.
+Counters start at zero when routerd starts. The names below share the
+`arca_router_vpp_` prefix.
+
+| Name | Type | Interpretation |
+|---|---|---|
+| `process_exits_total` | counter | Detected local VPP exits |
+| `api_timeouts_total` | counter | First warning in each API timeout episode |
+| `replay_failures_total` | counter | Failed replay attempts after replacement PID verification |
+| `replay_successes_total` | counter | Successful configuration replays on a replacement PID |
+| `last_restore_timestamp_seconds` | gauge | Unix time of last successful replay; initially zero |
+| `last_pid_to_restore_seconds` | gauge | First observed replacement PID to successful replay, including retries; absent before first success |
+
+An exit can also trigger an API timeout. Do not sum these counters to
+count outages. Same-PID reconnection and initial configuration do not count
+as replays. Failed attempts leave the last successful measurements intact.
+The duration matches `pid_to_restore_ms` in seconds and excludes time before
+the first PID observation. Use independent probes for forwarding downtime.
+
+For example, `increase(arca_router_vpp_replay_failures_total[5m]) > 0`
+shows recent failed attempts, including those followed by a successful retry.
+Check `arca_router_vpp_last_restore_timestamp_seconds` alongside the duration.
 
 ### Route notifications
 

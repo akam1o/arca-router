@@ -392,6 +392,38 @@ def netconf(marker):
     return result.returncode, check_netconf(response, marker)
 
 
+def check_recovery_metrics(evidence, stage, successes, *, rollback=False):
+    """Compare two scrapes with daemon events after the injected fault settles."""
+    log = Path("router.log").read_text()
+    durations = re.findall(r"pid_to_restore_ms=([0-9.eE+-]+)", log)
+    assert len(durations) == successes
+    previous = None
+    for i in range(2):
+        with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=5) as reply:
+            text = reply.read().decode()
+        (evidence / f"{stage}-{i}.metrics").write_text(text)
+        prefix = "arca_router_vpp_"
+        values = {key.removeprefix(prefix): float(value) for key, value in
+                  (line.split() for line in text.splitlines() if line.startswith(prefix))}
+        assert values["process_exits_total"] == log.count("VPP process exit detected") == successes
+        assert values["api_timeouts_total"] == log.count("VPP API response timeout")
+        assert values["replay_successes_total"] == successes
+        if rollback:
+            assert values["replay_failures_total"] >= 1
+        else:
+            assert values["replay_failures_total"] == 0
+        if successes:
+            assert values["last_restore_timestamp_seconds"] > 0
+            assert math.isclose(values["last_pid_to_restore_seconds"] * 1000, float(durations[-1]))
+        else:
+            assert values["last_restore_timestamp_seconds"] == 0
+            assert "last_pid_to_restore_seconds" not in values
+        current = {k: v for k, v in values.items() if k.startswith(
+            ("process_exits_", "api_timeouts_", "replay_", "last_restore_", "last_pid_to_restore_"))}
+        assert previous is None or current == previous
+        previous = current
+
+
 def record_metrics(root, payload, **extra):
     if not Path("metrics.jsonl.gz").is_symlink():
         return

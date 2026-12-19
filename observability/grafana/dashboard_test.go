@@ -3,6 +3,7 @@ package grafana_test
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -61,6 +62,7 @@ func TestDashboardJSONIsValid(t *testing.T) {
 	}
 
 	ids := make(map[int]string, len(dash.Panels))
+	occupied := map[[2]int]string{}
 	for _, panel := range dash.Panels {
 		if panel.ID <= 0 {
 			t.Fatalf("panel %q has invalid id %d", panel.Title, panel.ID)
@@ -81,6 +83,15 @@ func TestDashboardJSONIsValid(t *testing.T) {
 		if panel.GridPos.X < 0 || panel.GridPos.X+panel.GridPos.W > 24 {
 			t.Fatalf("panel %q is outside 24-column grid: %#v", panel.Title, panel.GridPos)
 		}
+		for x := panel.GridPos.X; x < panel.GridPos.X+panel.GridPos.W; x++ {
+			for y := panel.GridPos.Y; y < panel.GridPos.Y+panel.GridPos.H; y++ {
+				cell := [2]int{x, y}
+				if other := occupied[cell]; other != "" {
+					t.Fatalf("%q overlaps %q", panel.Title, other)
+				}
+				occupied[cell] = panel.Title
+			}
+		}
 		for _, target := range panel.Targets {
 			if target.Expr == "" {
 				t.Fatalf("panel %q has empty Prometheus expression", panel.Title)
@@ -88,6 +99,35 @@ func TestDashboardJSONIsValid(t *testing.T) {
 			if target.RefID == "" {
 				t.Fatalf("panel %q has empty target refId", panel.Title)
 			}
+		}
+	}
+}
+
+func TestDashboardOperationsHistory(t *testing.T) {
+	expressions := panelExpressions(loadDashboard(t).Panels)
+	for _, expr := range []string{
+		"arca_router_vpp_process_exits_total", "arca_router_vpp_api_timeouts_total",
+		"arca_router_vpp_replay_failures_total", "arca_router_vpp_replay_successes_total",
+		"arca_router_vpp_last_pid_to_restore_seconds * 1000",
+		"arca_router_frr_vrrp_master_transitions_total", "arca_router_frr_vrrp_backup_transitions_total",
+		"arca_router_vpp_netlink_observed_drops_total", "arca_router_vpp_netlink_replacements_total",
+		"arca_router_frr_bgp_configured_peers", "arca_router_frr_bgp_established_peers",
+		"arca_router_frr_bgp_received_prefixes",
+		"arca_router_frr_bgp_available and (arca_router_frr_bgp_configured_peers > 0)",
+		"arca_router_vpp_netlink_available",
+	} {
+		if expressions[expr] == "" {
+			t.Errorf("missing query: %s", expr)
+		}
+	}
+	for _, name := range strings.Fields("vpp_last_restore frr_vrrp_last_master_transition frr_vrrp_last_backup_transition vpp_netlink_last_drop") {
+		if expressions["(arca_router_"+name+"_timestamp_seconds > 0) * 1000"] == "" {
+			t.Errorf("missing filtered event time: %s", name)
+		}
+	}
+	for _, name := range []string{"frr_bgp_last_success", "vpp_netlink_last_sample", "frr_vrrp_last_check"} {
+		if expressions["time() - (arca_router_"+name+"_timestamp_seconds > 0)"] == "" {
+			t.Errorf("missing sample age: %s", name)
 		}
 	}
 }

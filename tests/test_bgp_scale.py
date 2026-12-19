@@ -40,6 +40,20 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_bgp_metrics_require_complete_fresh_families(self):
+        text = "".join(
+            f'arca_router_frr_bgp_{key}{{family="{family}"}} {value}\n'
+            for family in ("ipv4", "ipv6")
+            for key, value in (("available", 1), ("configured_peers", 1), ("established_peers", 1),
+                               ("received_prefixes", 0), ("last_success_timestamp_seconds", 100))
+        )
+        check = lab["check_bgp_metrics"]
+        check(text, 0, 99, 101)
+        for invalid in (text * 2, text.replace("ipv6", "other"), text.replace(" 1\n", " 0\n"),
+                        text.replace(" 0\n", " 1\n"), text.replace(" 100\n", " 80\n")):
+            with self.assertRaises(ValueError):
+                check(invalid, 0, 99, 101)
+
     def test_snapshot_preserves_escapes_across_chunks(self):
         data = {"vpp": "x" * 65535 + '\\\"\n経路🚦\t' * 20000, "zebra": "{}", "linux": ""}
         with tempfile.TemporaryDirectory() as tmp:

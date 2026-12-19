@@ -69,6 +69,7 @@ nav:
       - frr-vpp-route-sync.md
   - Development:
       - development.md
+      - v1.4-monitoring.md
       - vxlan-lab.md
       - physical-nic-lab.md
       - govpp-compatibility.md
