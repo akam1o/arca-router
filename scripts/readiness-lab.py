@@ -273,7 +273,7 @@ set interfaces ge-0/0/1 unit 0 family inet address 10.42.2.1/24
     return token
 
 
-def start_router(root, *extra):
+def start_router(root, *extra, ready=None):
     Path("/run/arca-router/routerd.sock").unlink(missing_ok=True)
     args = [
         root / "usr/sbin/arca-routerd",
@@ -299,7 +299,7 @@ def start_router(root, *extra):
     ]
     with open("router.log", "a") as log:
         proc = sp.Popen(args, stdout=log, stderr=sp.STDOUT)
-    wait(Path("/run/arca-router/routerd.sock").exists, "arca-routerd", proc)
+    wait(ready or Path("/run/arca-router/routerd.sock").exists, "arca-routerd", proc)
     return proc
 
 
