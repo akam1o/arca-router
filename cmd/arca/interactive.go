@@ -211,15 +211,8 @@ func (sh *interactiveShell) ensureConfigurationSession(ctx context.Context) erro
 }
 
 func (sh *interactiveShell) processCommand(ctx context.Context, line string) error {
-	// Handle pipe commands
-	if hasPipeOutsideQuotes(line) {
-		parts := strings.SplitN(line, "|", 2)
-		left := strings.TrimSpace(parts[0])
-		right := strings.TrimSpace(parts[1])
-		if left == "show" && right == "compare" {
-			return sh.cmdCompare(ctx)
-		}
-		return fmt.Errorf("unsupported pipe command: %s | %s", left, right)
+	if stages := splitPipeline(line); len(stages) > 1 {
+		return sh.configurationPipeline(ctx, stages)
 	}
 
 	parts, err := configcli.TokenizeCommand(line)
@@ -228,6 +221,9 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 	}
 	if len(parts) == 0 {
 		return nil
+	}
+	if parts[len(parts)-1] == "?" && strings.HasSuffix(strings.TrimSpace(line), "?") {
+		return sh.contextHelp(parts[:len(parts)-1])
 	}
 
 	cmd := parts[0]
@@ -262,10 +258,7 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 		if sh.mode != modeConfiguration {
 			return fmt.Errorf("use 'show configuration' in operational mode")
 		}
-		if len(args) != 2 || args[0] != "show" || args[1] != "configuration" {
-			return fmt.Errorf("usage: run show configuration")
-		}
-		return sh.showRunningConfiguration(ctx)
+		return sh.runOperational(ctx, args)
 	case "monitor":
 		if sh.mode != modeOperational || len(args) == 0 || args[0] != "twamp" {
 			return fmt.Errorf("use 'monitor twamp <ip:port>' in operational mode")
