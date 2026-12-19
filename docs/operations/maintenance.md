@@ -716,6 +716,59 @@ well as additions: a complete final FIB can hide a socket replacement.
 on the private socket only (Linux reports twice the requested size);
 record these comparisons separately and use a fresh directory each time.
 
+#### BGP burst results
+
+On 2026-12-20 JST we tested the released v1.5.2 amd64 packages on isolated
+Debian VMs (4 vCPUs, 8 GiB each, 3,400 MiB lab memory limit). We used
+`--netlink-buffer 8m --check-bgp-metrics` (16 MiB effective, private socket)
+and the default BGP advertisement timers. Each row is one run. Staged
+levels were `100 25000 50000 75000 100000`; `--levels 100000` sends one
+burst per family starting from zero. Both sessions stayed up, all paths
+matched and we observed no Netlink drops, socket changes or gaps in reply
+sequence numbers. One ping per family may still be in flight at shutdown.
+
+| OS | Profile | Last addition / full withdrawal verified (s) | Maximum CE reply gap IPv4 / IPv6 (ms) |
+|---|---|---:|---:|
+| Debian 12 | Staged | 17.834 / 5.766 | 362.318 / 354.426 |
+| Debian 13 | Staged | 14.443 / 4.158 | 345.643 / 345.593 |
+| Debian 12 | Burst | 16.325 / 6.477 | 351.786 / 351.735 |
+| Debian 13 | Burst | 12.836 / 4.308 | 298.508 / 300.640 |
+
+The burst runs used the revised collector. It checks both bgpd counts
+before requesting full tables. `received_ms` includes UPDATE transmission
+and polling (null if the preliminary wait expires). Counts reached 100,000
+in 1.743 / 1.072 s on Debian 12 / 13. This does not establish forwarding
+readiness. `verified_ms` includes sequential dumps, checks and compression.
+The runs use different increments and collectors, so their difference
+cannot quantify a speedup.
+
+| Burst RSS (KiB), VPP / routerd / zebra / bgpd | Before | After addition | After withdrawal |
+|---|---|---|---|
+| Debian 12 | 311604 / 101356 / 13464 / 18300 | 575592 / 103720 / 411480 / 158624 | 575592 / 105768 / 325352 / 100844 |
+| Debian 13 | 468684 / 101780 / 13620 / 17356 | 586648 / 106656 / 131216 / 171448 | 586672 / 106916 / 125960 / 132284 |
+
+RSS remained above baseline. These snapshots include the impact of table
+collection and cannot establish a leak. Before attempting a million routes,
+budget for FRR dumps, VPP memory, kernel routes, queue pressure and the
+collector. The current IPv4 test range and 100,000-prefix limit need revision.
+
+For a separate reconnect test use `--levels 100000 --reconnect` with the
+same buffer and metrics flags. Replay with `--replay --reconnect` in place
+of `--replay --require-sessions`. Do not combine with `--flap-cycles`.
+After verifying 100,000 per family, terminate both speakers. An immediate
+connection attempt was reset on Debian 12. The lab now waits until both
+peers report Active or Connect, then reconnects without advertising routes.
+It checks zero paths, reannounces all routes and finally withdraws them.
+Each peer must show exactly two establishments and one drop after reconnect.
+
+On Debian 12 / 13, disconnect through empty-table verification took
+6.985 / 4.669 s, then reannouncement through verification took
+18.079 / 13.592 s. Maximum CE reply gaps across families were 364.999 /
+377.339 ms. Continuous probes target connected addresses; learned paths
+are probed at populated checkpoints only. Across staged, burst and reconnect
+runs, peak sampled Netlink receive memory was 7,517,440 / 5,760,000 bytes.
+All six replays passed, including BGP metrics and socket continuity.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
