@@ -130,7 +130,7 @@ def speaker(family):
             print(new, flush=True)
 
 
-def setup(nodes, root, evidence, *, split_cpu=False):
+def setup(nodes, root, evidence, *, split_cpu=False, metrics=True):
     for i, node in enumerate(nodes, 1):
         ns = ["nsenter", "-t", str(node.pid), "-n"]
         run(*ns, "sysctl", "-qw", "net.ipv6.conf.edge.disable_ipv6=0")
@@ -173,7 +173,8 @@ set protocols bgp group FEED type external
 set protocols bgp group FEED neighbor 10.42.2.2 peer-as 65002
 set protocols bgp group FEED neighbor 2001:db8:2::2 peer-as 65002
 """)
-    daemon = lab["start_router"](root, "--route-watch=10.42.2.2,2001:db8:2::2")
+    extra = [] if metrics else ["--metrics-listen="]
+    daemon = lab["start_router"](root, "--route-watch=10.42.2.2,2001:db8:2::2", *extra)
     lab["wait"](
         lambda: "Idle" not in run("vtysh", "-c", "show bgp summary"),
         "BGP peers to leave Idle",
