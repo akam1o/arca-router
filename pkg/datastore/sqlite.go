@@ -473,7 +473,7 @@ func (ds *sqliteDatastore) performLockCleanup(ctx context.Context) error {
 // daemon restart safely. Running configuration and commit history are preserved.
 func (ds *sqliteDatastore) CleanupEphemeralState(ctx context.Context) error {
 	return ds.withTx(ctx, false, func(tx *sql.Tx) error {
-		candidateResult, err := tx.ExecContext(ctx, `DELETE FROM candidate_configs`)
+		candidateResult, err := tx.ExecContext(ctx, `DELETE FROM candidate_configs WHERE session_id <> ?`, confirmationSlot)
 		if err != nil {
 			return NewError(ErrCodeInternal, "failed to cleanup candidate configs", err)
 		}

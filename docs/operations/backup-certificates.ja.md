@@ -26,9 +26,29 @@ compare
 commit check
 ```
 
-未反映の編集を含む候補設定全体が置き換わります。管理経路を確認し、コンソールを確保した上で `commit` してください。中止する場合は `discard-changes` を使います。自動切り戻しタイマーはありません。
+未反映の編集を含む候補設定全体が置き換わります。適用前に管理経路とコンソールを確保します。適用前に中止する場合は `discard-changes` を使います。
 
 設定モードでは `run show configuration` で稼働設定を、`show` または `show configuration` で候補設定を表示します。シェルから稼働設定を確認する場合は `arca show configuration` を使います。
+
+### 期限付きで適用する（v1.5.1）
+
+永続 SQLite で直前の稼働設定が履歴にある場合、`commit check` の後に次を実行できます。
+
+```text
+commit confirmed 5
+show system commit
+run show interfaces
+run show route
+run show configuration | match bgp | count
+```
+
+別の端末から管理経路を確認し、変更を残す場合だけ期限内に設定モードで `commit` を単独で実行します。`show system commit` で確定待ちが解消したことを確認してください。分数は 1～65535、省略時は 10 分です。`commit check` は確定しません。確定にはロックと未編集の候補が必要です。確定待ちの間、追加のコミットと手動切り戻しはできません。etcd と NETCONF の confirmed-commit は未対応です。
+
+CLI を終了してもデーモンが UTC の期限を管理します。再起動時も同じ期限を使い、停止中に期限を過ぎた場合は起動時に直前の設定へ戻します。強制切断でセッションのロックが残っても自動切り戻しは動作します。切り戻し後は候補の内容を控えてから `discard-changes` で同期します。期限後も確定待ちならデーモンログを確認してください。適用・保存に失敗すると再試行します。旧版は期限を保持できないため、確定待ちのままダウングレードしないでください。
+
+対話 CLI の `show configuration | display set | except description` は説明行を除外します。`match` と `except` は Go の正規表現を使い、空白や `|` を含む式は二重引用符で囲みます。`display set` は先頭、`count` は末尾に置きます。`show | compare` で差分を確認できます。稼働設定はマスク済みですが、候補には秘密情報が含まれ得ます。
+
+設定モードでは `run show bgp summary`、`run show ospf neighbor`、`run show vrrp` も使えます。`run ping 192.0.2.1` と `run traceroute 192.0.2.1` は CLI ホストで実行します（Debian の `iputils-ping` と `traceroute`、上限 35 秒）。宛先は実際の IP アドレスに置き換えます。Tab で補完し、`run ?` や `commit ?` を入力して Enter で候補を確認します。
 
 ### 日次バックアップ（任意）
 

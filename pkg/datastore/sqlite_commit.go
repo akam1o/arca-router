@@ -23,6 +23,17 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 
 	// Execute commit transaction
 	err := ds.withTx(ctx, false, func(tx *sql.Tx) error {
+		if err := rejectPending(ctx, tx); err != nil {
+			return err
+		}
+		if req.ConfirmMinutes != 0 {
+			if req.ConfirmMinutes > 65535 || req.KeepLock || ds.dbPath == ":memory:" {
+				return NewError(ErrCodeValidation, "invalid confirmed commit options", nil)
+			}
+			if err := armConfirmation(ctx, tx, commitID, now, req.ConfirmMinutes); err != nil {
+				return err
+			}
+		}
 		// 0. Verify the session holds a valid (non-expired) candidate lock (enforces exclusive access)
 		var lockSessionID string
 		var expiresAt sqliteUnixTime
@@ -129,6 +140,10 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 
 // Rollback rolls back to a previous commit.
 func (ds *sqliteDatastore) Rollback(ctx context.Context, req *RollbackRequest) (string, error) {
+	return ds.rollback(ctx, req, "")
+}
+
+func (ds *sqliteDatastore) rollback(ctx context.Context, req *RollbackRequest, expiredID string) (string, error) {
 	if err := validateRollbackRequest(req); err != nil {
 		return "", err
 	}
@@ -145,6 +160,20 @@ func (ds *sqliteDatastore) Rollback(ctx context.Context, req *RollbackRequest) (
 
 	// Execute rollback transaction
 	err = ds.withTx(ctx, false, func(tx *sql.Tx) error {
+		if expiredID != "" {
+			if err := finishConfirmation(ctx, tx, expiredID, req.CommitID); err != nil {
+				return err
+			}
+			// Reserve the candidate lock in this transaction only. Regular
+			// writers cannot acquire one while confirmation is outstanding.
+			_, err := tx.ExecContext(ctx, `INSERT INTO config_locks(target,session_id,user,acquired_at,expires_at,last_activity)
+				VALUES ('candidate',?,?,?, ?,?)`, req.SessionID, req.User, now.Unix(), now.Unix()+60, now.Unix())
+			if err != nil {
+				return err
+			}
+		} else if err := rejectPending(ctx, tx); err != nil {
+			return err
+		}
 		// 0. Verify the session holds a valid candidate lock, same as commit.
 		if req.SessionID == "" {
 			return NewError(ErrCodeConflict,

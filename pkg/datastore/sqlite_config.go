@@ -36,6 +36,9 @@ func (ds *sqliteDatastore) GetRunning(ctx context.Context) (*RunningConfig, erro
 
 // GetCandidate retrieves the candidate configuration for a session.
 func (ds *sqliteDatastore) GetCandidate(ctx context.Context, sessionID string) (*CandidateConfig, error) {
+	if sessionID == confirmationSlot {
+		return nil, NewError(ErrCodeNotFound, "reserved session", nil)
+	}
 	var configText string
 	var createdAt, updatedAt time.Time
 
@@ -63,6 +66,9 @@ func (ds *sqliteDatastore) GetCandidate(ctx context.Context, sessionID string) (
 
 // SaveCandidate saves or updates the candidate configuration for a session.
 func (ds *sqliteDatastore) SaveCandidate(ctx context.Context, sessionID string, configText string) error {
+	if sessionID == confirmationSlot {
+		return NewError(ErrCodeValidation, "reserved session", nil)
+	}
 	protectedText, err := pkgconfig.ProtectSecretsInSetCommands(configText)
 	if err != nil {
 		return NewError(ErrCodeValidation, "failed to protect sensitive candidate config values", err)
@@ -91,6 +97,9 @@ func (ds *sqliteDatastore) SaveCandidate(ctx context.Context, sessionID string, 
 
 // DeleteCandidate deletes the candidate configuration for a session.
 func (ds *sqliteDatastore) DeleteCandidate(ctx context.Context, sessionID string) error {
+	if sessionID == confirmationSlot {
+		return NewError(ErrCodeValidation, "reserved session", nil)
+	}
 	return ds.withTx(ctx, false, func(tx *sql.Tx) error {
 		result, err := tx.ExecContext(ctx, `
 			DELETE FROM candidate_configs

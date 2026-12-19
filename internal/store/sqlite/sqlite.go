@@ -75,7 +75,28 @@ func (s *Store) CleanupEphemeralState(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	return cleaner.CleanupEphemeralState(ctx)
+	if err := cleaner.CleanupEphemeralState(ctx); err != nil {
+		return err
+	}
+	// Never apply an already expired tentative configuration at boot.
+	if c := s.Confirmations(); c != nil {
+		p, err := c.PendingConfirmation(ctx)
+		if err != nil {
+			return err
+		}
+		if p != nil && !time.Now().Before(p.Deadline) {
+			return c.Expire(ctx, *p)
+		}
+	}
+	return nil
+}
+
+func (s *Store) Confirmations() datastore.ConfirmationStore {
+	c, _ := s.ds.(datastore.ConfirmationStore)
+	if c != nil && !c.ConfirmationSupported() {
+		return nil
+	}
+	return c
 }
 
 func (s *Store) GetLatestSnapshot(ctx context.Context) (*model.ConfigSnapshot, error) {
@@ -149,6 +170,17 @@ func (s *Store) latestSnapshotVersionByPaging(ctx context.Context) (uint64, erro
 }
 
 func (s *Store) PrepareCommit(ctx context.Context, snap *model.ConfigSnapshot) (store.PreparedCommit, error) {
+	return s.prepareCommit(ctx, snap, 0)
+}
+
+func (s *Store) PrepareConfirmed(ctx context.Context, snap *model.ConfigSnapshot, minutes uint32) (store.PreparedCommit, error) {
+	if s.Confirmations() == nil || minutes == 0 || minutes > 65535 {
+		return nil, fmt.Errorf("unsupported confirmed commit")
+	}
+	return s.prepareCommit(ctx, snap, minutes)
+}
+
+func (s *Store) prepareCommit(ctx context.Context, snap *model.ConfigSnapshot, minutes uint32) (store.PreparedCommit, error) {
 	if snap == nil || snap.Config == nil {
 		return nil, fmt.Errorf("snapshot is nil")
 	}
@@ -164,10 +196,11 @@ func (s *Store) PrepareCommit(ctx context.Context, snap *model.ConfigSnapshot) (
 	ctx, correlationID := correlation.EnsureID(ctx)
 	sessionID := "engine-" + uuid.NewString()
 	req := &datastore.CommitRequest{
-		SessionID:     sessionID,
-		User:          snap.Author,
-		Message:       snap.Message,
-		CorrelationID: correlationID,
+		ConfirmMinutes: minutes,
+		SessionID:      sessionID,
+		User:           snap.Author,
+		Message:        snap.Message,
+		CorrelationID:  correlationID,
 	}
 
 	if err := s.ds.AcquireLock(ctx, &datastore.LockRequest{
@@ -179,6 +212,13 @@ func (s *Store) PrepareCommit(ctx context.Context, snap *model.ConfigSnapshot) (
 		return nil, fmt.Errorf("acquire commit lock: %w", err)
 	}
 
+	if minutes != 0 {
+		// Check that recovery can read the archive before touching VPP/FRR.
+		if err := s.checkRollbackArchive(ctx); err != nil {
+			_ = s.ds.ReleaseLock(context.Background(), datastore.LockTargetCandidate, sessionID)
+			return nil, err
+		}
+	}
 	if err := s.ds.SaveCandidate(ctx, sessionID, configText); err != nil {
 		_ = s.ds.ReleaseLock(context.Background(), datastore.LockTargetCandidate, sessionID)
 		return nil, fmt.Errorf("save candidate: %w", err)
@@ -189,6 +229,21 @@ func (s *Store) PrepareCommit(ctx context.Context, snap *model.ConfigSnapshot) (
 		sessionID: sessionID,
 		req:       req,
 	}, nil
+}
+
+func (s *Store) checkRollbackArchive(ctx context.Context) error {
+	current, err := s.ds.GetRunning(ctx)
+	if err != nil {
+		return err
+	}
+	archived, err := s.GetCommit(ctx, current.CommitID)
+	if err != nil {
+		return err
+	}
+	if archived == nil || archived.Config == nil || archived.ConfigText != current.ConfigText {
+		return fmt.Errorf("running configuration has no matching rollback archive")
+	}
+	return nil
 }
 
 func (s *Store) SaveCommit(ctx context.Context, snap *model.ConfigSnapshot) (string, error) {

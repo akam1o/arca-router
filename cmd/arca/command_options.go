@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 	configcli "github.com/akam1o/arca-router/pkg/cli"
@@ -180,7 +181,9 @@ func validRouteStateProtocolList() string {
 
 // --- Utilities ---
 
-func hasPipeOutsideQuotes(line string) bool {
+func splitPipeline(line string) []string {
+	var stages []string
+	start := 0
 	inQuote := false
 	for i := 0; i < len(line); i++ {
 		switch line[i] {
@@ -188,11 +191,12 @@ func hasPipeOutsideQuotes(line string) bool {
 			inQuote = !inQuote
 		case '|':
 			if !inQuote {
-				return true
+				stages = append(stages, strings.TrimSpace(line[start:i]))
+				start = i + 1
 			}
 		}
 	}
-	return false
+	return append(stages, strings.TrimSpace(line[start:]))
 }
 
 func tokenize(line string) []string {
@@ -214,14 +218,19 @@ func createCompleter() *readline.PrefixCompleter {
 	return readline.NewPrefixCompleter(
 		readline.PcItem("help"),
 		readline.PcItem("configure"),
-		readline.PcItem("run", readline.PcItem("show", readline.PcItem("configuration"))),
+		readline.PcItem("run", readline.PcItem("ping"), readline.PcItem("traceroute"),
+			readline.PcItem("show", readline.PcItem("configuration", configurationPipeCompletion()), readline.PcItem("interfaces"),
+				readline.PcItem("route"), readline.PcItem("bgp", readline.PcItem("summary")),
+				readline.PcItem("ospf", readline.PcItem("neighbor")), readline.PcItem("ospf3", readline.PcItem("neighbor")), readline.PcItem("vrrp"),
+				readline.PcItem("system", readline.PcItem("commit")))),
 		readline.PcItem("exit"),
 		readline.PcItem("quit"),
 		readline.PcItem("request", readline.PcItem("security", readline.PcItem("certificate", readline.PcItem("import")))),
 		readline.PcItem("show",
 			readline.PcItem("security", readline.PcItem("certificates")),
-			readline.PcItem("system", readline.PcItem("configuration", readline.PcItem("backups"))),
+			readline.PcItem("system", readline.PcItem("commit"), readline.PcItem("configuration", readline.PcItem("backups"))),
 			readline.PcItem("configuration",
+				configurationPipeCompletion(),
 				readline.PcItem("rollback"),
 			),
 			readline.PcItem("compatibility"),
@@ -279,6 +288,7 @@ func createCompleter() *readline.PrefixCompleter {
 			readline.PcItem("protocols"),
 		),
 		readline.PcItem("commit",
+			readline.PcItem("confirmed"),
 			readline.PcItem("check"),
 			readline.PcItem("and-quit"),
 			readline.PcItem("comment"),

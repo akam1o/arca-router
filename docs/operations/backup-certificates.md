@@ -37,12 +37,52 @@ compare
 commit check
 ```
 
-Restore replaces the entire candidate, including pending edits. Use `commit`
-only after checking management reachability and arranging console access.
-Use `discard-changes` to abandon the candidate. There is no automatic
-rollback timer. `arca show configuration` displays the running configuration;
+Restore replaces the entire candidate, including pending edits. Check management
+reachability and arrange console access before applying it.
+Use `discard-changes` to abandon the candidate before applying it.
+`arca show configuration` displays the running configuration;
 in configuration mode, use `run show configuration` to see the running
 configuration and `show` or `show configuration` to see the candidate.
+
+### Apply with a deadline (v1.5.1)
+
+With persistent SQLite and the current configuration in commit history, run
+these commands after `commit check`:
+
+```text
+commit confirmed 5
+show system commit
+run show interfaces
+run show route
+run show configuration | match bgp | count
+```
+
+Verify management access from another terminal. To keep the change, enter
+`commit` alone in configuration mode before the deadline. Check `show system commit`
+again to verify confirmation. The timeout is 1–65535 minutes (default 10).
+`commit check` leaves the timer active. Confirmation requires the lock and a
+clean candidate. Further commits and manual rollback are blocked while pending.
+etcd and NETCONF confirmed-commit are unsupported.
+
+The daemon retains the UTC deadline across CLI disconnects and daemon restarts.
+If the deadline passes during downtime, startup restores the previous configuration.
+A stale session lock after an abrupt disconnect does not block automatic rollback.
+After rollback, save any candidate edits separately before using `discard-changes`
+to resync. If confirmation remains pending past the deadline, check daemon logs;
+the daemon retries failed apply or persistence operations. Wait for confirmation
+or rollback before downgrading: older versions cannot preserve the timer.
+
+In the interactive CLI, `show configuration | display set | except description`
+omits description lines. `match` and `except` accept Go regular expressions;
+double-quote expressions containing spaces or `|`. Put `display set` first and
+`count` last. Use `show | compare` for the diff. Running output masks secrets;
+the candidate may contain sensitive values.
+
+Configuration mode also supports `run show bgp summary`, `run show ospf neighbor`
+and `run show vrrp`. `run ping 192.0.2.1` and `run traceroute 192.0.2.1` execute
+on the CLI host (Debian `iputils-ping` and `traceroute`, 35-second limit).
+Substitute a real destination IP. Use Tab for completion or enter `run ?` or
+`commit ?` followed by Enter for help.
 
 ### Optional daily schedule
 

@@ -25,6 +25,9 @@ const (
 	ConfigService_EditCandidate_FullMethodName        = "/arca.router.v1.ConfigService/EditCandidate"
 	ConfigService_ReplaceCandidate_FullMethodName     = "/arca.router.v1.ConfigService/ReplaceCandidate"
 	ConfigService_Commit_FullMethodName               = "/arca.router.v1.ConfigService/Commit"
+	ConfigService_CommitConfirmed_FullMethodName      = "/arca.router.v1.ConfigService/CommitConfirmed"
+	ConfigService_ConfirmCommit_FullMethodName        = "/arca.router.v1.ConfigService/ConfirmCommit"
+	ConfigService_GetPendingCommit_FullMethodName     = "/arca.router.v1.ConfigService/GetPendingCommit"
 	ConfigService_ValidateCandidate_FullMethodName    = "/arca.router.v1.ConfigService/ValidateCandidate"
 	ConfigService_Discard_FullMethodName              = "/arca.router.v1.ConfigService/Discard"
 	ConfigService_Rollback_FullMethodName             = "/arca.router.v1.ConfigService/Rollback"
@@ -53,6 +56,10 @@ type ConfigServiceClient interface {
 	ReplaceCandidate(ctx context.Context, in *ReplaceCandidateRequest, opts ...grpc.CallOption) (*ReplaceCandidateResponse, error)
 	// Commit promotes the candidate to running, applying changes.
 	Commit(ctx context.Context, in *CommitRequest, opts ...grpc.CallOption) (*CommitResponse, error)
+	// Separate method so older servers cannot silently apply a permanent commit.
+	CommitConfirmed(ctx context.Context, in *CommitConfirmedRequest, opts ...grpc.CallOption) (*CommitResponse, error)
+	ConfirmCommit(ctx context.Context, in *ConfirmCommitRequest, opts ...grpc.CallOption) (*CommitResponse, error)
+	GetPendingCommit(ctx context.Context, in *GetPendingCommitRequest, opts ...grpc.CallOption) (*GetPendingCommitResponse, error)
 	// ValidateCandidate validates the candidate configuration without committing it.
 	ValidateCandidate(ctx context.Context, in *ValidateCandidateRequest, opts ...grpc.CallOption) (*ValidateCandidateResponse, error)
 	// Discard discards candidate changes.
@@ -129,6 +136,36 @@ func (c *configServiceClient) Commit(ctx context.Context, in *CommitRequest, opt
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CommitResponse)
 	err := c.cc.Invoke(ctx, ConfigService_Commit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *configServiceClient) CommitConfirmed(ctx context.Context, in *CommitConfirmedRequest, opts ...grpc.CallOption) (*CommitResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CommitResponse)
+	err := c.cc.Invoke(ctx, ConfigService_CommitConfirmed_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *configServiceClient) ConfirmCommit(ctx context.Context, in *ConfirmCommitRequest, opts ...grpc.CallOption) (*CommitResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CommitResponse)
+	err := c.cc.Invoke(ctx, ConfigService_ConfirmCommit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *configServiceClient) GetPendingCommit(ctx context.Context, in *GetPendingCommitRequest, opts ...grpc.CallOption) (*GetPendingCommitResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPendingCommitResponse)
+	err := c.cc.Invoke(ctx, ConfigService_GetPendingCommit_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +252,10 @@ type ConfigServiceServer interface {
 	ReplaceCandidate(context.Context, *ReplaceCandidateRequest) (*ReplaceCandidateResponse, error)
 	// Commit promotes the candidate to running, applying changes.
 	Commit(context.Context, *CommitRequest) (*CommitResponse, error)
+	// Separate method so older servers cannot silently apply a permanent commit.
+	CommitConfirmed(context.Context, *CommitConfirmedRequest) (*CommitResponse, error)
+	ConfirmCommit(context.Context, *ConfirmCommitRequest) (*CommitResponse, error)
+	GetPendingCommit(context.Context, *GetPendingCommitRequest) (*GetPendingCommitResponse, error)
 	// ValidateCandidate validates the candidate configuration without committing it.
 	ValidateCandidate(context.Context, *ValidateCandidateRequest) (*ValidateCandidateResponse, error)
 	// Discard discards candidate changes.
@@ -254,6 +295,15 @@ func (UnimplementedConfigServiceServer) ReplaceCandidate(context.Context, *Repla
 }
 func (UnimplementedConfigServiceServer) Commit(context.Context, *CommitRequest) (*CommitResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method Commit not implemented")
+}
+func (UnimplementedConfigServiceServer) CommitConfirmed(context.Context, *CommitConfirmedRequest) (*CommitResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CommitConfirmed not implemented")
+}
+func (UnimplementedConfigServiceServer) ConfirmCommit(context.Context, *ConfirmCommitRequest) (*CommitResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ConfirmCommit not implemented")
+}
+func (UnimplementedConfigServiceServer) GetPendingCommit(context.Context, *GetPendingCommitRequest) (*GetPendingCommitResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetPendingCommit not implemented")
 }
 func (UnimplementedConfigServiceServer) ValidateCandidate(context.Context, *ValidateCandidateRequest) (*ValidateCandidateResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method ValidateCandidate not implemented")
@@ -402,6 +452,60 @@ func _ConfigService_Commit_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ConfigService_CommitConfirmed_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CommitConfirmedRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ConfigServiceServer).CommitConfirmed(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ConfigService_CommitConfirmed_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ConfigServiceServer).CommitConfirmed(ctx, req.(*CommitConfirmedRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ConfigService_ConfirmCommit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ConfirmCommitRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ConfigServiceServer).ConfirmCommit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ConfigService_ConfirmCommit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ConfigServiceServer).ConfirmCommit(ctx, req.(*ConfirmCommitRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ConfigService_GetPendingCommit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPendingCommitRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ConfigServiceServer).GetPendingCommit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ConfigService_GetPendingCommit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ConfigServiceServer).GetPendingCommit(ctx, req.(*GetPendingCommitRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ConfigService_ValidateCandidate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ValidateCandidateRequest)
 	if err := dec(in); err != nil {
@@ -540,6 +644,18 @@ var ConfigService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Commit",
 			Handler:    _ConfigService_Commit_Handler,
+		},
+		{
+			MethodName: "CommitConfirmed",
+			Handler:    _ConfigService_CommitConfirmed_Handler,
+		},
+		{
+			MethodName: "ConfirmCommit",
+			Handler:    _ConfigService_ConfirmCommit_Handler,
+		},
+		{
+			MethodName: "GetPendingCommit",
+			Handler:    _ConfigService_GetPendingCommit_Handler,
 		},
 		{
 			MethodName: "ValidateCandidate",
