@@ -319,7 +319,7 @@ func TestSnapshotVersionSurvivesHistoryPruning(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	if _, err := db.Exec(`DELETE FROM commit_history WHERE commit_id <> ?;
 		DELETE FROM running_config WHERE is_current = 0`, target); err != nil {
 		t.Fatal(err)

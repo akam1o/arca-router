@@ -95,7 +95,7 @@ func runSQLiteBaseline(t *testing.T, size, n int) {
 	closed := fileSize(path)
 	db, err := sql.Open("sqlite3", "file:"+path+"?mode=ro")
 	check(err)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	var schema, history int
 	var journal, version string
 	check(db.QueryRow("SELECT sqlite_version()").Scan(&version))

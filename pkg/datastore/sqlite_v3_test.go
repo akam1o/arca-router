@@ -85,7 +85,7 @@ func TestSQLiteV3Connections(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		for key, want := range map[string]string{
 			"foreign_keys": "1", "journal_mode": "wal", "synchronous": "2", "busy_timeout": "5000", "auto_vacuum": "2", "cache_size": "-64000",
 		} {
