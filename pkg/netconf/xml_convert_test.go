@@ -9,6 +9,34 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 )
 
+func TestRetentionXML(t *testing.T) {
+	parse := func(value string) (*config.Config, error) {
+		return XMLToConfig([]byte(`<config><system><configuration-database><max-configurations>`+
+			value+`</max-configurations></configuration-database></system></config>`), DefaultOpMerge)
+	}
+	base, err := parse("10000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit, err := parse("0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merged, err := ApplyConfigEdit(base, edit, DefaultOpMerge)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := ConfigToXML(merged, nil)
+	if err != nil || !bytes.Contains(out, []byte("<max-configurations>0</max-configurations>")) {
+		t.Fatalf("lost unlimited setting: %s %v", out, err)
+	}
+	for _, bad := range []string{"", "-1", "10001", "none"} {
+		if _, err := parse(bad); err == nil {
+			t.Fatalf("accepted %q", bad)
+		}
+	}
+}
+
 func TestVRRPIntervalMergePreservesGateway(t *testing.T) {
 	parse := func(leaves string) *config.Config {
 		t.Helper()

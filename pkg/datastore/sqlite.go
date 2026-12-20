@@ -3,8 +3,11 @@ package datastore
 import (
 	"context"
 	"database/sql"
+	_ "embed"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +25,10 @@ const (
 
 // sqliteDatastore implements the Datastore interface using SQLite.
 type sqliteDatastore struct {
+	v3              bool
+	historyGC       *historyGC
 	db              *sql.DB
+	statusDB        *sql.DB
 	dbPath          string
 	cleanupStopChan chan struct{}
 	cleanupDoneChan chan struct{}
@@ -36,16 +42,33 @@ type ProcessLock struct {
 	closeErr  error
 }
 
-// NewSQLiteDatastore creates a new SQLite-backed datastore.
-func NewSQLiteDatastore(cfg *Config) (Datastore, error) {
+// sqliteStable is the legacy in-place SQL path for fixtures and :memory:.
+type sqliteMode int
+
+const (
+	sqliteStable sqliteMode = iota
+	sqliteCreateV3
+	sqliteReopenV3
+)
+
+//go:embed schema_v3.sql
+var schemaV3 string
+
+func openSQLite(cfg *Config, mode sqliteMode) (Datastore, error) {
 	if cfg == nil {
 		return nil, fmt.Errorf("datastore config cannot be nil")
 	}
 	if cfg.Backend != BackendSQLite {
 		return nil, fmt.Errorf("invalid backend type: %s (expected %s)", cfg.Backend, BackendSQLite)
 	}
+	if n := cfg.SQLiteMaxConfigurations; n != nil && (*n < 0 || *n > 10000) {
+		return nil, fmt.Errorf("invalid SQLite history limit")
+	}
 
 	dbPath := cfg.SQLitePath
+	if mode != sqliteStable && !filepath.IsAbs(dbPath) {
+		return nil, fmt.Errorf("schema 3 requires an explicit file path")
+	}
 	if dbPath == "" {
 		dbPath = "/var/lib/arca-router/config.db"
 	}
@@ -53,8 +76,29 @@ func NewSQLiteDatastore(cfg *Config) (Datastore, error) {
 		return nil, err
 	}
 
-	// Create directory if it doesn't exist
-	if dbPath != ":memory:" {
+	// File databases must live in an existing private directory.
+	if mode != sqliteStable {
+		if err := validateSQLiteDirectoryPermissions(filepath.Dir(dbPath)); err != nil {
+			return nil, err
+		}
+		if mode == sqliteCreateV3 {
+			for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+				if _, err := os.Lstat(dbPath + suffix); !os.IsNotExist(err) {
+					return nil, fmt.Errorf("refusing schema 3 creation with possible SQLite sidecar %s", suffix)
+				}
+			}
+			f, err := os.OpenFile(dbPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, secureSQLiteFilePerms)
+			if err != nil {
+				return nil, err
+			}
+			if err := f.Close(); err != nil {
+				return nil, err
+			}
+		}
+		if err := restrictSQLiteFilePermissions(dbPath); err != nil {
+			return nil, err
+		}
+	} else if dbPath != ":memory:" {
 		if err := prepareSecureSQLiteFile(dbPath); err != nil {
 			return nil, err
 		}
@@ -62,9 +106,14 @@ func NewSQLiteDatastore(cfg *Config) (Datastore, error) {
 
 	// Open SQLite database with _txlock=immediate for write transactions
 	// This ensures write transactions acquire RESERVED lock immediately, preventing lock upgrade races
-	// Read-only transactions (with ReadOnly: true in TxOptions) are unaffected and remain DEFERRED
-	// Note: With WAL mode, read/write locks are independent, so this has minimal impact on read concurrency
 	dsn := dbPath + "?_txlock=immediate"
+	if mode != sqliteStable {
+		uri := url.URL{Scheme: "file", Path: dbPath}
+		dsn = uri.String() + "?mode=rw&_txlock=immediate&_foreign_keys=on&_synchronous=FULL&_busy_timeout=5000&_cache_size=-64000"
+		if mode == sqliteCreateV3 {
+			dsn += "&_auto_vacuum=incremental"
+		}
+	}
 	db, err := sql.Open("sqlite3", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
@@ -81,6 +130,14 @@ func NewSQLiteDatastore(cfg *Config) (Datastore, error) {
 		"PRAGMA mmap_size=268435456", // Memory-map I/O (256MB)
 	}
 
+	if mode != sqliteStable {
+		// WAL persists on disk. Connection-local durability and constraint
+		// settings and the page cache size come from the DSN.
+		pragmas = nil
+		if mode == sqliteCreateV3 {
+			pragmas = []string{"PRAGMA journal_mode=WAL"}
+		}
+	}
 	for _, pragma := range pragmas {
 		if _, err := db.Exec(pragma); err != nil {
 			if closeErr := db.Close(); closeErr != nil {
@@ -93,19 +150,27 @@ func NewSQLiteDatastore(cfg *Config) (Datastore, error) {
 	// Set connection pool limits
 	db.SetMaxOpenConns(25)
 	db.SetMaxIdleConns(5)
+	if mode != sqliteStable {
+		// Bound the aggregate page cache target to 250 MiB.
+		db.SetMaxOpenConns(4)
+	}
 	db.SetConnMaxLifetime(5 * time.Minute)
 	db.SetConnMaxIdleTime(1 * time.Minute)
 
 	ds := &sqliteDatastore{
+		v3:              mode != sqliteStable,
 		db:              db,
 		dbPath:          dbPath,
 		cleanupStopChan: make(chan struct{}),
 		cleanupDoneChan: make(chan struct{}),
 	}
 
-	// Run migrations
-	migrator := NewSQLiteMigrationManager(db, dbPath)
-	if err := migrator.ApplyMigrations(); err != nil {
+	if mode == sqliteStable {
+		err = NewSQLiteMigrationManager(db, dbPath).ApplyMigrations()
+	} else {
+		err = ds.initializeV3(mode)
+	}
+	if err != nil {
 		if closeErr := db.Close(); closeErr != nil {
 			_ = closeErr
 		}
@@ -118,10 +183,69 @@ func NewSQLiteDatastore(cfg *Config) (Datastore, error) {
 		return nil, err
 	}
 
+	if dbPath != ":memory:" {
+		// Keep scrapes out of the writer pool. In particular, opening a
+		// connection with _auto_vacuum may itself need the writer lock.
+		path, err := filepath.Abs(dbPath)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		ds.statusDB, err = sql.Open("sqlite3", sqliteFileURI(path)+"?mode=ro&_busy_timeout=75&_query_only=on")
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		ds.statusDB.SetMaxOpenConns(1)
+	}
+	if ds.v3 {
+		ds.historyGC = newHistoryGC(cfg.SQLiteMaxConfigurations)
+	} else if cfg.SQLiteMaxConfigurations != nil {
+		slog.Warn("SQLite schema 2 retains all revisions; --datastore-max-configurations requires schema 3")
+	}
 	// Start background cleanup goroutine for expired locks
 	go ds.cleanupExpiredLocks()
 
 	return ds, nil
+}
+
+func (ds *sqliteDatastore) initializeV3(mode sqliteMode) error {
+	ctx := context.Background()
+	return ds.withTx(ctx, false, func(tx *sql.Tx) error {
+		if mode == sqliteCreateV3 {
+			if _, err := tx.Exec(schemaV3); err != nil {
+				return err
+			}
+		} else if err := checkV3Layout(ctx, tx); err != nil {
+			return err
+		}
+		var version, vacuum int
+		var journal string
+		if err := tx.QueryRow(`SELECT max(version), (SELECT auto_vacuum FROM pragma_auto_vacuum),
+			(SELECT journal_mode FROM pragma_journal_mode) FROM schema_version`).Scan(&version, &vacuum, &journal); err != nil {
+			return err
+		}
+		if version != 3 || vacuum != 2 || journal != "wal" {
+			return fmt.Errorf("expected SQLite schema 3 with incremental vacuum and WAL")
+		}
+		var valid bool
+		if err := tx.QueryRow(`SELECT
+			(SELECT count(*) FROM schema_version)=1
+			AND NOT EXISTS (SELECT 1 FROM pragma_foreign_key_check)
+			AND NOT EXISTS (SELECT 1 FROM running_config WHERE id<>1)
+			AND COALESCE((SELECT seq FROM sqlite_sequence WHERE name='commit_history'),0)
+				>= COALESCE((SELECT max(seq) FROM commit_history),0)
+			AND NOT EXISTS (SELECT 1 FROM candidate_configs WHERE session_id=?)
+			AND (SELECT commit_id FROM running_config WHERE id=1)
+				IS (SELECT commit_id FROM commit_history ORDER BY seq DESC LIMIT 1)`, confirmationSlot).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("inconsistent SQLite schema 3 references")
+		}
+		_, err := ds.pendingConfirmation(ctx, tx)
+		return err
+	})
 }
 
 // AcquireSQLiteProcessLock acquires an exclusive non-blocking lock beside the
@@ -351,6 +475,9 @@ func (ds *sqliteDatastore) Close() error {
 	var closeErr error
 
 	ds.closeOnce.Do(func() {
+		if ds.historyGC != nil {
+			ds.historyGC.stop()
+		}
 		// Signal cleanup goroutine to stop
 		close(ds.cleanupStopChan)
 
@@ -362,6 +489,9 @@ func (ds *sqliteDatastore) Close() error {
 			// Timeout waiting for cleanup goroutine
 		}
 
+		if ds.statusDB != nil {
+			_ = ds.statusDB.Close()
+		}
 		if ds.db != nil {
 			closeErr = ds.db.Close()
 		}
@@ -473,7 +603,13 @@ func (ds *sqliteDatastore) performLockCleanup(ctx context.Context) error {
 // daemon restart safely. Running configuration and commit history are preserved.
 func (ds *sqliteDatastore) CleanupEphemeralState(ctx context.Context) error {
 	return ds.withTx(ctx, false, func(tx *sql.Tx) error {
-		candidateResult, err := tx.ExecContext(ctx, `DELETE FROM candidate_configs WHERE session_id <> ?`, confirmationSlot)
+		var candidateResult sql.Result
+		var err error
+		if ds.v3 {
+			candidateResult, err = tx.ExecContext(ctx, `DELETE FROM candidate_configs`)
+		} else {
+			candidateResult, err = tx.ExecContext(ctx, `DELETE FROM candidate_configs WHERE session_id <> ?`, confirmationSlot)
+		}
 		if err != nil {
 			return NewError(ErrCodeInternal, "failed to cleanup candidate configs", err)
 		}
@@ -525,6 +661,20 @@ func (ds *sqliteDatastore) beginTx(ctx context.Context, readOnly bool) (*sql.Tx,
 
 // withTx executes a function within a transaction, handling commit/rollback automatically.
 func (ds *sqliteDatastore) withTx(ctx context.Context, readOnly bool, fn func(*sql.Tx) error) error {
+	if g := ds.historyGC; !readOnly && g != nil {
+		// Include time waiting to acquire the writer, so maintenance yields
+		// to queued foreground work as well as an open transaction.
+		g.writers.Add(1)
+		defer func() {
+			g.lastWrite.Store(int64(time.Since(g.started)))
+			if g.writers.Add(-1) == 0 {
+				select {
+				case g.writerIdle <- struct{}{}:
+				default:
+				}
+			}
+		}()
+	}
 	tx, err := ds.beginTx(ctx, readOnly)
 	if err != nil {
 		return err

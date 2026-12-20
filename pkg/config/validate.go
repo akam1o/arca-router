@@ -220,6 +220,9 @@ func (po *PolicyOptions) validatePolicyStatement(name string, statement *PolicyS
 
 // Validate validates system configuration
 func (s *SystemConfig) Validate() error {
+	if err := s.ConfigurationDatabase.Validate(); err != nil {
+		return err
+	}
 	// Hostname should have been set by Config.Validate() if empty
 	// This is a sanity check
 	if s.HostName == "" {

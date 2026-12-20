@@ -20,7 +20,7 @@ func FromLegacyConfig(old *config.Config) *RouterConfig {
 
 	// System
 	if old.System != nil {
-		c.System = &SystemConfig{HostName: old.System.HostName}
+		c.System = &SystemConfig{HostName: old.System.HostName, ConfigurationDatabase: old.System.ConfigurationDatabase.Clone()}
 		if old.System.Services != nil {
 			services := &SystemServicesConfig{}
 			if old.System.Services.WebUI != nil {
@@ -444,7 +444,7 @@ func (c *RouterConfig) ToLegacyConfig() *config.Config {
 
 	// System
 	if c.System != nil {
-		old.System = &config.SystemConfig{HostName: c.System.HostName}
+		old.System = &config.SystemConfig{HostName: c.System.HostName, ConfigurationDatabase: c.System.ConfigurationDatabase.Clone()}
 		if c.System.Services != nil {
 			services := &config.SystemServicesConfig{}
 			if c.System.Services.WebUI != nil {

@@ -33,8 +33,9 @@ type RouterConfig struct {
 
 // SystemConfig holds system-level settings.
 type SystemConfig struct {
-	HostName string                `json:"host-name,omitempty"`
-	Services *SystemServicesConfig `json:"services,omitempty"`
+	ConfigurationDatabase *config.ConfigurationDatabase `json:"configuration-database,omitempty"`
+	HostName              string                        `json:"host-name,omitempty"`
+	Services              *SystemServicesConfig         `json:"services,omitempty"`
 }
 
 // SystemServicesConfig holds system service settings.

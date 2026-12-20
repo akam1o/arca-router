@@ -16,7 +16,7 @@ import (
 )
 
 const pipeHelp = `display set | match <regex> | except <regex> | count`
-const runHelp = `run show <configuration|interfaces|route|bgp summary|ospf neighbor|ospf3 neighbor|vrrp|system commit> | run ping <ip> | run traceroute <ip>`
+const runHelp = `run show <configuration|interfaces|route|bgp summary|ospf neighbor|ospf3 neighbor|vrrp|system commit|system database> | run ping <ip> | run traceroute <ip>`
 
 func configurationPipeCompletion() *readline.PrefixCompleter {
 	return readline.PcItem("|", readline.PcItem("display", readline.PcItem("set")), readline.PcItem("match"), readline.PcItem("except"), readline.PcItem("count"))
@@ -33,10 +33,10 @@ func (sh *interactiveShell) contextHelp(words []string) error {
 		fmt.Println(runHelp)
 	case "show":
 		if sh.mode == modeConfiguration {
-			fmt.Println("<enter> | configuration | compare | system commit | history (use 'run show ?' for operational commands)")
+			fmt.Println("<enter> | configuration | compare | system commit | system database | history (use 'run show ?' for operational commands)")
 			return nil
 		}
-		fmt.Println("configuration | system commit | history | interfaces | route | bgp | ospf | ospf3 | vrrp | bfd | ha | lcp")
+		fmt.Println("configuration | system commit | system database | history | interfaces | route | bgp | ospf | ospf3 | vrrp | bfd | ha | lcp")
 	case "run show bgp":
 		fmt.Println("summary")
 	case "run show ospf", "run show ospf3":
@@ -44,11 +44,11 @@ func (sh *interactiveShell) contextHelp(words []string) error {
 	case "run ping", "run traceroute":
 		fmt.Println("<IPv4 or IPv6 address> (source: CLI host)")
 	case "run show system":
-		fmt.Println("commit [limit]")
+		fmt.Println("database | commit [limit]")
 	case "show configuration", "run show configuration":
 		fmt.Println("<enter> or |", pipeHelp)
 	case "show system":
-		fmt.Println("commit [limit] | configuration backups <dir>")
+		fmt.Println("database | commit [limit] | configuration backups <dir>")
 	case "commit":
 		fmt.Println("<enter> | confirmed [minutes] | check | and-quit | comment <text>")
 	case "commit confirmed":
@@ -85,8 +85,8 @@ func (sh *interactiveShell) runOperational(ctx context.Context, args []string) e
 				return fmt.Errorf("usage: run show bgp summary")
 			}
 		case "system":
-			if len(args) < 3 || args[2] != "commit" {
-				return fmt.Errorf("usage: run show system commit [limit]")
+			if len(args) < 3 || (args[2] != "commit" && args[2] != "database") {
+				return fmt.Errorf("usage: run show system database | run show system commit [limit]")
 			}
 		default:
 			return fmt.Errorf("usage: %s", runHelp)

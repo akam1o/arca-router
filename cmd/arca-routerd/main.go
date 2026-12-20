@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -63,6 +64,7 @@ type daemonFlags struct {
 	configPath        string
 	hardwarePath      string
 	datastorePath     string
+	maxConfigurations *int
 	datastoreMode     string
 	etcdEndpoints     string
 	etcdPrefix        string
@@ -141,6 +143,9 @@ func main() {
 			return
 		}
 		log.Error("Daemon failed", slog.Any("error", err))
+		if errors.Is(err, datastore.ErrSQLiteMigration) {
+			os.Exit(78) // EX_CONFIG: require review before another full backup.
+		}
 		os.Exit(1)
 	}
 
@@ -156,6 +161,13 @@ func parseFlags() *daemonFlags {
 		"Path to hardware configuration file")
 	flag.StringVar(&f.datastorePath, "datastore", "/var/lib/arca-router/config.db",
 		"Path to configuration datastore (SQLite)")
+	flag.Func("datastore-max-configurations", "SQLite schema 3 history limit including current (0 unlimited, 1..10000)", func(value string) error {
+		n, err := config.ParseMaxConfigurations(value)
+		if err == nil {
+			f.maxConfigurations = &n
+		}
+		return err
+	})
 	flag.StringVar(&f.datastoreMode, "datastore-backend", string(datastore.BackendSQLite),
 		"Configuration datastore backend: sqlite or etcd")
 	flag.StringVar(&f.etcdEndpoints, "etcd-endpoints", "",
@@ -278,19 +290,8 @@ func openConfigStore(f *daemonFlags) (*storesqlite.Store, *datastore.ProcessLock
 		return nil, nil, nil, err
 	}
 
-	var processLock *datastore.ProcessLock
-	if cfg.Backend == datastore.BackendSQLite {
-		processLock, err = datastore.AcquireSQLiteProcessLock(cfg.SQLitePath)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("acquire datastore process lock: %w", err)
-		}
-	}
-
-	ds, err := datastore.NewDatastore(cfg)
+	ds, processLock, err := datastore.NewOwnedDatastore(cfg)
 	if err != nil {
-		if processLock != nil {
-			_ = processLock.Close()
-		}
 		return nil, nil, nil, err
 	}
 	return storesqlite.New(ds, storesqlite.WithLegacyTextParser(parseLegacyRouterConfigText)), processLock, cfg, nil
@@ -312,10 +313,14 @@ func buildDatastoreConfig(f *daemonFlags) (*datastore.Config, error) {
 			path = "/var/lib/arca-router/config.db"
 		}
 		return &datastore.Config{
-			Backend:    datastore.BackendSQLite,
-			SQLitePath: path,
+			Backend:                 datastore.BackendSQLite,
+			SQLiteMaxConfigurations: f.maxConfigurations,
+			SQLitePath:              path,
 		}, nil
 	case datastore.BackendEtcd:
+		if f.maxConfigurations != nil {
+			return nil, fmt.Errorf("--datastore-max-configurations requires SQLite")
+		}
 		endpoints := parseCommaList(f.etcdEndpoints)
 		if len(endpoints) == 0 {
 			return nil, fmt.Errorf("etcd datastore requires --etcd-endpoints")
@@ -522,6 +527,9 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 		}
 	}
 	log.Info("Initial configuration applied", slog.String("source", initialSource))
+	if gc, ok := configStore.Legacy().(interface{ StartHistoryGC() }); ok {
+		gc.StartHistoryGC()
+	}
 	vppPlugin.StartReconciliation(ctx, eng)
 
 	if datastoreConfig.Backend == datastore.BackendEtcd {
@@ -596,7 +604,7 @@ func snapshotNETCONFSSHConfig(snapshot *model.ConfigSnapshot) *model.NETCONFSSHC
 func startNETCONFServer(
 	ctx context.Context,
 	f *daemonFlags,
-	datastoreConfig *datastore.Config,
+	runtime *daemonRuntime,
 	eng *engine.Engine,
 	stateProvider netconf.OperationalStateProvider,
 	log *logger.Logger,
@@ -611,7 +619,10 @@ func startNETCONFServer(
 	ncConfig.HostKeyPath = f.hostKeyPath
 	ncConfig.UserDBPath = f.userDBPath
 	ncConfig.DatastorePath = f.datastorePath
-	ncConfig.DatastoreConfig = datastoreConfig
+	ncConfig.DatastoreConfig = runtime.datastoreConfig
+	if runtime.configStore != nil && runtime.datastoreConfig != nil && runtime.datastoreConfig.Backend == datastore.BackendSQLite {
+		ncConfig.SharedDatastore = runtime.configStore.Legacy()
+	}
 	ncConfig.SkipDatastoreStartupCleanup = true
 	ncConfig.AdvertiseStandardXPath = f.netconfXPath
 	ncConfig.DisableStandardXPath = !f.netconfXPath

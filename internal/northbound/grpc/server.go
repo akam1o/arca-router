@@ -1741,6 +1741,9 @@ func replacementPrefixes(path []string) []string {
 	if len(path) >= 3 && path[0] == "system" && path[1] == "host-name" {
 		return prefix(2)
 	}
+	if len(path) >= 4 && path[0] == "system" && path[1] == "configuration-database" && path[2] == "max-configurations" {
+		return prefix(3)
+	}
 	if len(path) >= 5 && path[0] == "system" && path[1] == "services" && path[2] == "web-ui" {
 		switch path[3] {
 		case "enabled", "listen-address", "port":

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/akam1o/arca-router/internal/commitpolicy"
 	"github.com/google/uuid"
 )
 
@@ -20,19 +21,15 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 	// Generate commit ID
 	commitID := uuid.New().String()
 	now := time.Now()
+	var known *historyPolicy
 
 	// Execute commit transaction
 	err := ds.withTx(ctx, false, func(tx *sql.Tx) error {
-		if err := rejectPending(ctx, tx); err != nil {
+		if err := ds.rejectPending(ctx, tx); err != nil {
 			return err
 		}
-		if req.ConfirmMinutes != 0 {
-			if req.ConfirmMinutes > 65535 || req.KeepLock || ds.dbPath == ":memory:" {
-				return NewError(ErrCodeValidation, "invalid confirmed commit options", nil)
-			}
-			if err := armConfirmation(ctx, tx, commitID, now, req.ConfirmMinutes); err != nil {
-				return err
-			}
+		if req.ConfirmMinutes != 0 && (req.ConfirmMinutes > 65535 || req.KeepLock || ds.dbPath == ":memory:") {
+			return NewError(ErrCodeValidation, "invalid confirmed commit options", nil)
 		}
 		// 0. Verify the session holds a valid (non-expired) candidate lock (enforces exclusive access)
 		var lockSessionID string
@@ -73,31 +70,17 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 			return NewError(ErrCodeInternal, "failed to get candidate config", err)
 		}
 		candidate.SessionID = req.SessionID
-
-		// 1. Update all running_config rows to is_current = 0
-		_, err = tx.ExecContext(ctx, `
-			UPDATE running_config SET is_current = 0 WHERE is_current = 1
-		`)
-		if err != nil {
-			return NewError(ErrCodeInternal, "failed to update running config flags", err)
+		if g := ds.historyGC; g != nil && g.override == nil {
+			if limit, ok := commitpolicy.Match(ctx, candidate.ConfigText); ok {
+				known = &historyPolicy{id: commitID, limit: limit}
+			}
 		}
 
-		// 2. Insert new running config with is_current = 1
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO running_config (commit_id, config_text, timestamp, is_current)
-			VALUES (?, ?, ?, 1)
-		`, commitID, candidate.ConfigText, now)
-		if err != nil {
-			return NewError(ErrCodeInternal, "failed to insert new running config", err)
-		}
-
-		// 3. Insert commit history
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO commit_history (commit_id, user, timestamp, message, config_text, is_rollback, source_ip)
-			VALUES (?, ?, ?, ?, ?, 0, ?)
-		`, commitID, req.User, now, req.Message, candidate.ConfigText, req.SourceIP)
-		if err != nil {
-			return NewError(ErrCodeInternal, "failed to insert commit history", err)
+		if err := ds.appendRevision(ctx, tx, CommitHistoryEntry{
+			CommitID: commitID, User: req.User, Timestamp: now, Message: req.Message,
+			ConfigText: candidate.ConfigText, SourceIP: req.SourceIP,
+		}, req.ConfirmMinutes); err != nil {
+			return err
 		}
 
 		// 4. Delete candidate config
@@ -135,7 +118,42 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 		return "", err
 	}
 
+	if known != nil {
+		ds.historyGC.policy.Store(known)
+	}
+	ds.notifyHistoryGC()
 	return commitID, nil
+}
+
+// Insert history before referencing it, but keep the previous running ID
+// available until both sides of a confirmed commit have been recorded.
+func (ds *sqliteDatastore) appendRevision(ctx context.Context, tx *sql.Tx, h CommitHistoryEntry, minutes uint32) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO commit_history
+		(commit_id, user, timestamp, message, config_text, is_rollback, source_ip)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		h.CommitID, h.User, h.Timestamp, h.Message, h.ConfigText, h.IsRollback, h.SourceIP)
+	if err != nil {
+		return NewError(ErrCodeInternal, "failed to insert commit history", err)
+	}
+	if minutes != 0 {
+		if err := ds.armConfirmation(ctx, tx, h.CommitID, h.Timestamp, minutes); err != nil {
+			return err
+		}
+	}
+	if ds.v3 {
+		_, err = tx.ExecContext(ctx, `INSERT INTO running_config(id, commit_id) VALUES (1, ?)
+			ON CONFLICT(id) DO UPDATE SET commit_id=excluded.commit_id`, h.CommitID)
+	} else {
+		if _, err := tx.ExecContext(ctx, `UPDATE running_config SET is_current=0 WHERE is_current=1`); err != nil {
+			return NewError(ErrCodeInternal, "failed to update running config flags", err)
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO running_config (commit_id, config_text, timestamp, is_current)
+			VALUES (?, ?, ?, 1)`, h.CommitID, h.ConfigText, h.Timestamp)
+	}
+	if err != nil {
+		return NewError(ErrCodeInternal, "failed to update running config", err)
+	}
+	return nil
 }
 
 // Rollback rolls back to a previous commit.
@@ -152,16 +170,13 @@ func (ds *sqliteDatastore) rollback(ctx context.Context, req *RollbackRequest, e
 	newCommitID := uuid.New().String()
 	now := time.Now()
 
-	// Load target commit
-	targetCommit, err := ds.GetCommit(ctx, req.CommitID)
-	if err != nil {
-		return "", err // Already wrapped by GetCommit
-	}
-
-	// Execute rollback transaction
-	err = ds.withTx(ctx, false, func(tx *sql.Tx) error {
+	err := ds.withTx(ctx, false, func(tx *sql.Tx) error {
+		targetCommit, err := getCommit(ctx, tx, req.CommitID)
+		if err != nil {
+			return err
+		}
 		if expiredID != "" {
-			if err := finishConfirmation(ctx, tx, expiredID, req.CommitID); err != nil {
+			if err := ds.finishConfirmation(ctx, tx, expiredID, req.CommitID); err != nil {
 				return err
 			}
 			// Reserve the candidate lock in this transaction only. Regular
@@ -171,7 +186,7 @@ func (ds *sqliteDatastore) rollback(ctx context.Context, req *RollbackRequest, e
 			if err != nil {
 				return err
 			}
-		} else if err := rejectPending(ctx, tx); err != nil {
+		} else if err := ds.rejectPending(ctx, tx); err != nil {
 			return err
 		}
 		// 0. Verify the session holds a valid candidate lock, same as commit.
@@ -182,7 +197,7 @@ func (ds *sqliteDatastore) rollback(ctx context.Context, req *RollbackRequest, e
 
 		var lockSessionID string
 		var expiresAt sqliteUnixTime
-		err := tx.QueryRowContext(ctx, `
+		err = tx.QueryRowContext(ctx, `
 					SELECT session_id, expires_at FROM config_locks WHERE target = ?
 				`, LockTargetCandidate).Scan(&lockSessionID, &expiresAt)
 
@@ -202,35 +217,16 @@ func (ds *sqliteDatastore) rollback(ctx context.Context, req *RollbackRequest, e
 				fmt.Sprintf("cannot rollback: config lock is held by another session (%s)", lockSessionID), nil)
 		}
 
-		// 1. Update all running_config rows to is_current = 0
-		_, err = tx.ExecContext(ctx, `
-			UPDATE running_config SET is_current = 0 WHERE is_current = 1
-		`)
-		if err != nil {
-			return NewError(ErrCodeInternal, "failed to update running config flags", err)
-		}
-
-		// 2. Insert new running config with target commit's config_text
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO running_config (commit_id, config_text, timestamp, is_current)
-			VALUES (?, ?, ?, 1)
-		`, newCommitID, targetCommit.ConfigText, now)
-		if err != nil {
-			return NewError(ErrCodeInternal, "failed to insert rollback running config", err)
-		}
-
-		// 3. Insert commit history with is_rollback = 1
 		message := req.Message
 		if message == "" {
 			message = fmt.Sprintf("rollback to commit %s", req.CommitID)
 		}
 
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO commit_history (commit_id, user, timestamp, message, config_text, is_rollback, source_ip)
-			VALUES (?, ?, ?, ?, ?, 1, ?)
-		`, newCommitID, req.User, now, message, targetCommit.ConfigText, req.SourceIP)
-		if err != nil {
-			return NewError(ErrCodeInternal, "failed to insert rollback history", err)
+		if err := ds.appendRevision(ctx, tx, CommitHistoryEntry{
+			CommitID: newCommitID, User: req.User, Timestamp: now, Message: message,
+			ConfigText: targetCommit.ConfigText, SourceIP: req.SourceIP, IsRollback: true,
+		}, 0); err != nil {
+			return err
 		}
 
 		// 4. Release candidate lock.
@@ -257,6 +253,7 @@ func (ds *sqliteDatastore) rollback(ctx context.Context, req *RollbackRequest, e
 		return "", err
 	}
 
+	ds.notifyHistoryGC()
 	return newCommitID, nil
 }
 
@@ -302,8 +299,11 @@ func (ds *sqliteDatastore) ListCommitHistory(ctx context.Context, opts *HistoryO
 		query += " AND is_rollback = 0"
 	}
 
-	// Order by timestamp descending (newest first)
-	query += " ORDER BY timestamp DESC"
+	if ds.v3 {
+		query += " ORDER BY seq DESC"
+	} else {
+		query += " ORDER BY timestamp DESC"
+	}
 
 	// Apply limit and offset
 	query += " LIMIT ?"
@@ -364,11 +364,15 @@ func (ds *sqliteDatastore) ListCommitHistory(ctx context.Context, opts *HistoryO
 
 // GetCommit retrieves a specific commit by ID.
 func (ds *sqliteDatastore) GetCommit(ctx context.Context, commitID string) (*CommitHistoryEntry, error) {
+	return getCommit(ctx, ds.db, commitID)
+}
+
+func getCommit(ctx context.Context, q sqliteRowQuery, commitID string) (*CommitHistoryEntry, error) {
 	var entry CommitHistoryEntry
 	var message sql.NullString
 	var sourceIP sql.NullString
 
-	err := ds.db.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 		SELECT commit_id, user, timestamp, message, config_text, is_rollback, source_ip
 		FROM commit_history
 		WHERE commit_id = ?

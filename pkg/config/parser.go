@@ -13,6 +13,9 @@ type Parser struct {
 	lexer   *Lexer
 	current Token
 	peek    Token
+
+	// Only used while parsing the top-level routing-options statement set.
+	staticPrefixes map[string]struct{}
 }
 
 // NewParser creates a new parser from an io.Reader
@@ -28,6 +31,7 @@ func NewParser(r io.Reader) *Parser {
 
 // Parse parses the entire configuration and returns a Config
 func (p *Parser) Parse() (*Config, error) {
+	defer func() { p.staticPrefixes = nil }()
 	config := NewConfig()
 
 	for p.current.Type != TokenEOF {
@@ -131,6 +135,21 @@ func (p *Parser) parseSystem(config *Config) error {
 	p.nextToken()
 
 	switch param {
+	case "configuration-database":
+		if p.current.Type != TokenWord || p.current.Value != "max-configurations" {
+			return p.error("expected max-configurations")
+		}
+		p.nextToken()
+		n, err := ParseMaxConfigurations(p.current.Value)
+		if err != nil {
+			return p.error(err.Error())
+		}
+		if config.System == nil {
+			config.System = &SystemConfig{}
+		}
+		config.System.ConfigurationDatabase = &ConfigurationDatabase{MaxConfigurations: n}
+		p.nextToken()
+		return nil
 	case "host-name":
 		if p.current.Type != TokenWord && p.current.Type != TokenString {
 			return p.error("expected hostname value")
@@ -706,13 +725,14 @@ func (p *Parser) parseStaticRoute(ro *RoutingOptions) error {
 		}
 	}
 
-	// Check for duplicate prefix
-	for _, sr := range ro.StaticRoutes {
-		if sr.Prefix == prefix {
-			return p.error(fmt.Sprintf("duplicate static route prefix: %s", prefix))
-		}
+	// Preserve literal prefix equality, syntax error precedence and input order.
+	if p.staticPrefixes == nil {
+		p.staticPrefixes = make(map[string]struct{})
 	}
-
+	if _, exists := p.staticPrefixes[prefix]; exists {
+		return p.error(fmt.Sprintf("duplicate static route prefix: %s", prefix))
+	}
+	p.staticPrefixes[prefix] = struct{}{}
 	ro.StaticRoutes = append(ro.StaticRoutes, staticRoute)
 	return nil
 }

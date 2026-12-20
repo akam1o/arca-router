@@ -51,7 +51,7 @@ func (c *SystemConfig) Clone() *SystemConfig {
 	if c == nil {
 		return nil
 	}
-	clone := &SystemConfig{HostName: c.HostName}
+	clone := &SystemConfig{HostName: c.HostName, ConfigurationDatabase: c.ConfigurationDatabase.Clone()}
 	if c.Services != nil {
 		clone.Services = c.Services.Clone()
 	}

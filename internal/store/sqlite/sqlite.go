@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/akam1o/arca-router/internal/commitpolicy"
 	"github.com/akam1o/arca-router/internal/correlation"
 	"github.com/akam1o/arca-router/internal/model"
 	"github.com/akam1o/arca-router/internal/store"
@@ -24,6 +26,10 @@ import (
 type Store struct {
 	ds               datastore.Datastore
 	legacyTextParser LegacyTextParserFunc
+}
+
+type versionedRunningReader interface {
+	GetRunningWithVersion(context.Context) (*datastore.RunningConfig, uint64, error)
 }
 
 type commitHistoryCounter interface {
@@ -100,7 +106,15 @@ func (s *Store) Confirmations() datastore.ConfirmationStore {
 }
 
 func (s *Store) GetLatestSnapshot(ctx context.Context) (*model.ConfigSnapshot, error) {
-	running, err := s.ds.GetRunning(ctx)
+	var running *datastore.RunningConfig
+	var version uint64
+	var err error
+	reader, versioned := s.ds.(versionedRunningReader)
+	if versioned {
+		running, version, err = reader.GetRunningWithVersion(ctx)
+	} else {
+		running, err = s.ds.GetRunning(ctx)
+	}
 	if err != nil {
 		var dsErr *datastore.Error
 		if errors.As(err, &dsErr) && dsErr.Code == datastore.ErrCodeNotFound {
@@ -118,9 +132,12 @@ func (s *Store) GetLatestSnapshot(ctx context.Context) (*model.ConfigSnapshot, e
 		return nil, fmt.Errorf("parse stored config: %w", err)
 	}
 
-	version, err := s.latestSnapshotVersion(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("load snapshot version: %w", err)
+	if !versioned {
+		// Preserve history-based versioning for backends such as etcd.
+		version, err = s.latestSnapshotVersion(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("load snapshot version: %w", err)
+		}
 	}
 
 	snap := model.NewSnapshot(cfg, version, "system", "loaded from datastore")
@@ -187,7 +204,8 @@ func (s *Store) prepareCommit(ctx context.Context, snap *model.ConfigSnapshot, m
 
 	// Store set-command text so the legacy datastore users, including NETCONF,
 	// can continue to read the same running_config rows.
-	configText, err := pkgconfig.ToSetCommandsWithError(snap.Config.ToLegacyConfig())
+	legacy := snap.Config.ToLegacyConfig()
+	configText, err := pkgconfig.ToSetCommandsWithError(legacy)
 	if err != nil {
 		return nil, fmt.Errorf("serialize config: %w", err)
 	}
@@ -224,7 +242,12 @@ func (s *Store) prepareCommit(ctx context.Context, snap *model.ConfigSnapshot, m
 		return nil, fmt.Errorf("save candidate: %w", err)
 	}
 
+	var policy *commitpolicy.Candidate
+	if d, ok := s.ds.(interface{ UsesRunningRetention() bool }); ok && d.UsesRunningRetention() {
+		policy = commitpolicy.New(configText, legacy)
+	}
 	return &preparedCommit{
+		policy:    policy,
 		ds:        s.ds,
 		sessionID: sessionID,
 		req:       req,
@@ -266,7 +289,16 @@ func (s *Store) PrepareRollback(ctx context.Context, snap *model.ConfigSnapshot,
 	if targetCommitID == "" {
 		return nil, fmt.Errorf("target commit ID is required")
 	}
-	if _, err := s.ds.GetCommit(ctx, targetCommitID); err != nil {
+	release := func() {}
+	if ds, ok := s.ds.(interface {
+		ReserveRollback(context.Context, string) (func(), error)
+	}); ok {
+		unpin, err := ds.ReserveRollback(ctx, targetCommitID)
+		if err != nil {
+			return nil, fmt.Errorf("reserve rollback target: %w", err)
+		}
+		release = sync.OnceFunc(unpin)
+	} else if _, err := s.ds.GetCommit(ctx, targetCommitID); err != nil {
 		return nil, fmt.Errorf("load rollback target: %w", err)
 	}
 
@@ -278,10 +310,12 @@ func (s *Store) PrepareRollback(ctx context.Context, snap *model.ConfigSnapshot,
 		User:      snap.Author,
 		Timeout:   30 * time.Minute,
 	}); err != nil {
+		release()
 		return nil, fmt.Errorf("acquire rollback lock: %w", err)
 	}
 
 	return &preparedRollback{
+		release:   release,
 		ds:        s.ds,
 		sessionID: sessionID,
 		req: &datastore.RollbackRequest{
@@ -470,6 +504,12 @@ func (s *Store) parseLegacyText(text string) (*model.RouterConfig, error) {
 var _ store.ConfigStore = (*Store)(nil)
 var _ store.RollbackPreparer = (*Store)(nil)
 
+// DatabaseSource is nil for backends without SQLite status.
+func (s *Store) DatabaseSource() datastore.SQLiteStatusSource {
+	source, _ := s.ds.(datastore.SQLiteStatusSource)
+	return source
+}
+
 // Legacy returns the underlying legacy datastore for components that
 // still need it during the migration period.
 func (s *Store) Legacy() datastore.Datastore {
@@ -480,13 +520,14 @@ func (s *Store) Legacy() datastore.Datastore {
 var TimeNow = time.Now
 
 type preparedCommit struct {
+	policy    *commitpolicy.Candidate
 	ds        datastore.Datastore
 	sessionID string
 	req       *datastore.CommitRequest
 }
 
 func (p *preparedCommit) Commit(ctx context.Context) (string, error) {
-	return p.ds.Commit(ctx, p.req)
+	return p.ds.Commit(p.policy.Bind(ctx), p.req)
 }
 
 func (p *preparedCommit) Abort(ctx context.Context) error {
@@ -499,15 +540,18 @@ func (p *preparedCommit) Abort(ctx context.Context) error {
 }
 
 type preparedRollback struct {
+	release   func()
 	ds        datastore.Datastore
 	sessionID string
 	req       *datastore.RollbackRequest
 }
 
 func (p *preparedRollback) Commit(ctx context.Context) (string, error) {
+	defer p.release()
 	return p.ds.Rollback(ctx, p.req)
 }
 
 func (p *preparedRollback) Abort(ctx context.Context) error {
+	defer p.release()
 	return p.ds.ReleaseLock(ctx, datastore.LockTargetCandidate, p.sessionID)
 }

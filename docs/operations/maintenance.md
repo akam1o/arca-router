@@ -86,6 +86,9 @@ Resolve preflight errors first. Also save `hardware.yaml`, VPP startup settings,
 
 ### Save the SQLite database
 
+**Before upgrading to v1.6.0**, read the [first-start procedure](#sqlite-startup).
+Startup upgrades the file format and enables retention of 100 revisions by default.
+
 For a standalone SQLite router, also save the full database to preserve
 commit history and audit records. This does not back up etcd. Freeze
 configuration changes and finish pending sessions before the final export
@@ -101,12 +104,17 @@ dest=$(sudo mktemp -d /root/arca-backup.XXXXXXXX) &&
 
 The SQLite backup API includes committed data still in the write-ahead log
 (WAL) while the daemon runs. Copying the live main file alone can miss it.
-The script checks the standalone snapshot's integrity, schema (1 or 2)
+The script checks the standalone snapshot's integrity, schema (1, 2 or experimental 3)
 and current commit against its history before publishing a `0600` file
 using a hard link. Use a fresh private directory. An existing file or
 sidecar is rejected. Record the reported commit ID and SHA256 with the
 package version and protect the snapshot as a secret. If the copy times
 out under write load, stop writes before retrying.
+
+For schema 3 the helper checks incremental auto-vacuum, history foreign
+keys, the current sequence and pending confirmation references. It preserves
+the original deadline and retained history, including gaps in sequence
+numbers. Restore keeps the same schema. Keep a matching backup for the previous daemon.
 
 Keep the original JSON manifest in trusted storage. After transferring
 the snapshot, verify the offline copy against that manifest before use:
@@ -1054,6 +1062,478 @@ are point samples, not peaks or total VM memory. Before increasing to
 1,000,000 IPv4 plus 250,000 IPv6 routes, support unequal family counts
 and larger IPv4 pools, and budget separately for transient allocations,
 kernel routes and evidence collection on a dedicated VM.
+
+### Measure SQLite storage and reload time
+
+Use a disposable machine with several GiB free on the filesystem holding
+`TMPDIR`. The test creates temporary databases, writes several GiB and
+deletes them after each profile. It does not connect to a running router.
+Without the environment variable, CI runs only three 4 KiB commits.
+
+```bash
+ARCA_SQLITE_BASELINE=1 go test -count=1 -v -timeout=15m \
+  -run '^TestSQLiteStorageBaseline$' ./internal/store/sqlite
+```
+
+On 2026-12-20 JST we ran the same Linux amd64 Go test binary on Debian
+12.15 and 13.8 VMs (4 vCPUs, 8 GiB each; Go 1.26.12, SQLite 3.50.4,
+schema 2, WAL). The datastore and parser at `73c2520` match v1.5.2.
+Each profile used one sequential writer, a different hostname per commit
+and fixed static `/32` routes. We verified that both `running_config`
+and `commit_history` held identical full text for every generation.
+
+| OS | Text × commits | Closed DB (MiB) | Max sampled WAL (MiB) | Commit p50 / p95 / p99 (ms) | Lock + save + commit p99 (ms) | Rollback (ms) |
+|---|---|---:|---:|---:|---:|---:|
+| 12 | 100 KiB × 1,000 | 197.27 | 4.24 | 1.896 / 6.851 / 8.362 | 12.270 | 2.931 |
+| 13 | 100 KiB × 1,000 | 197.27 | 4.24 | 2.161 / 6.675 / 8.571 | 12.742 | 2.618 |
+| 12 | 1 MiB × 1,000 | 2004.54 | 5.39 | 20.780 / 47.671 / 85.899 | 171.481 | 14.683 |
+| 13 | 1 MiB × 1,000 | 2004.55 | 5.40 | 21.443 / 48.666 / 88.178 | 179.100 | 27.794 |
+| 12 | 10 MiB × 100 | 2012.52 | 20.25 | 130.346 / 217.321 / 282.424 | 556.368 | 116.106 |
+| 13 | 10 MiB × 100 | 2012.52 | 20.25 | 140.862 / 209.143 / 277.442 | 453.606 | 123.142 |
+
+These are single instrumented runs per OS. Both VMs ran concurrently.
+Percentiles use nearest ranks within each run. An earlier run gave
+100 KiB commit p99 of 38.787 / 38.159 ms on Debian 12 / 13; repeat on
+the same storage before using latency as a regression threshold.
+`Commit` excludes locking and candidate persistence. WAL file length
+was sampled after each commit; the closed DB was measured before rollback.
+The test checks the ID, text, hostname, route count and version on reopen,
+then rolls back one generation and reopens again. Versions advanced
+1,000 → 1,001 and 100 → 101. In v1.5.2, restoring a snapshot used the
+history count as its version. Since `5246729`, SQLite reads the current
+`running_config.id` and text together on schema 2. On both VMs, keeping
+only the third revision in a disposable database preserved version 3 on
+reopen. The next commit advanced it to 4 and rollback to 5. This test
+simulates pruning; the daemon still retains all revisions.
+
+| Static routes | Reopen + cleanup + latest snapshot (ms), 12 / 13 | Parser within that time (ms), 12 / 13 | Subsequent warm GetRunning (ms), 12 / 13 |
+|---:|---:|---:|---:|
+| 1,561 | 10.822 / 10.684 | 5.082 / 5.772 | 0.168 / 0.117 |
+| 15,789 | 359.550 / 346.601 | 326.406 / 314.463 | 0.590 / 0.924 |
+| 156,429 | 111814.741 / 111876.793 | 111716.170 / 111789.195 | 8.032 / 6.163 |
+
+The v1.5.2 parser scanned previous static routes for duplicate prefixes
+on every insertion. At `131e0d8`, a temporary set of literal prefixes
+replaces that scan. It uses memory proportional to the number of routes
+while parsing and preserves input order and duplicate errors.
+
+We repeated the same profiles on both VMs with schema 2 unchanged.
+Each cell lists Debian 12 / 13 times in milliseconds, one run per OS.
+
+| Static routes | Reopen + cleanup + latest snapshot | Parser within that time | Reopen + load after rollback |
+|---:|---:|---:|---:|
+| 1,561 | 7.443 / 8.389 | 2.510 / 3.375 | 7.110 / 7.081 |
+| 15,789 | 106.890 / 99.076 | 27.518 / 30.553 | 68.540 / 62.055 |
+| 156,429 | 371.883 / 371.403 | 299.640 / 297.782 | 384.678 / 365.630 |
+
+For 156,429 routes, reload was about 301 times faster on both VMs.
+All six profiles passed the same checks before and after rollback.
+These times exclude VPP/FRR application, daemon startup and crash recovery.
+To measure the parser separately, run
+`go test -run '^$' -bench '^BenchmarkParseStaticRoutes$' -benchmem ./pkg/config`.
+
+#### Compare experimental SQLite schema 3 with schema 2
+
+At `577c195`, only tests can select schema 3. The daemon still creates
+schema 2 and refuses schema 3. There is no upgrade or pruning in this
+experiment. Use a disposable machine with several GiB free in `TMPDIR`:
+
+```bash
+ARCA_SQLITE_BASELINE=1 go test -count=3 -v -timeout=15m \
+  -run '^TestSQLiteV3StorageComparison$' ./pkg/datastore
+```
+
+On the same Debian VMs, each run wrote 1,000 distinct 1 MiB revisions
+sequentially to each fresh database (schema 2 first), closed it, measured
+the main file and verified the latest text and version on reopen. Schema 3
+stores the text once in `commit_history`, uses `seq` for ordering and
+versioning, and keeps one running pointer. Foreign keys protect the current
+revision and both IDs in `pending_confirmation`. All 1,000 revisions were
+retained. Median file size fell **49.9%** on both systems.
+
+| Debian | Schema | Median closed DB (MiB) | Commit p99 per run (ms) | Median p99 (ms) |
+|---|---:|---:|---|---:|
+| 12.15 | 2 | 2004.54 | 54.974 / 52.918 / 65.720 | 54.974 |
+| 12.15 | 3 | 1004.27 | 54.618 / 79.566 / 65.007 | 65.007 |
+| 13.8 | 2 | 2004.54 | 67.636 / 56.247 / 82.796 | 67.636 |
+| 13.8 | 3 | 1004.27 | 49.646 / 59.202 / 75.609 | 59.202 |
+
+Both writers used `cache_size=-64000`. Schema 3 limits the pool to four
+connections and uses driver defaults for temporary storage and mmap.
+`Commit()` excludes locking, candidate storage and device application.
+The median of the three p99 values rose 18.3% on Debian 12 and fell 12.5%
+on Debian 13. Debian 12 missed the provisional +5% limit without GC.
+See the later combined workload results for the tuned build.
+
+<a id="sqlite-startup"></a>
+#### First SQLite startup with v1.6.0
+
+1. Before installing, run `arca check upgrade`, resolve outstanding confirmations,
+   and save a verified SQLite snapshot and manifest outside the data directory.
+   A configuration export alone does not include the history or audit trail.
+2. Stop the daemon and all other SQLite clients, including backup timers. Keep
+   the database and its WAL together. Allow at least three times the source
+   size free for schema 2, four times for schema 1, plus WAL headroom.
+   The service account must own the database and be able to write its directory.
+3. **Default retention is 100 including current.** To keep every revision,
+   append `--datastore-max-configurations=0` to the daemon command before
+   first start. With systemd, clear `ExecStart=` in a service override and
+   repeat the full installed command with this argument. Reload systemd.
+4. Start the daemon. New file databases use schema 3. Existing schema 1/2
+   files are rebuilt under the process lock. Inspect `journalctl -u arca-routerd`
+   for the backup path, then `arca show system database` for schema 3,
+   the running version, effective limit and worker. GC starts after initial
+   recovery and application. Reducing the limit can permanently remove history.
+5. On rebuild failure the packaged service stops with status 78. Preserve
+   all files, check `installed` and the backup path, correct the cause and
+   start manually. For downgrade, stop all clients, archive the whole failed
+   state, restore the verified pre-upgrade snapshot to an empty path with
+   its original ownership and mode `0600`, then start the matching old version.
+   Changes after the snapshot will be absent.
+
+#### Test the offline schema 3 rebuild
+
+The following tests use fresh temporary files:
+
+```bash
+go test -count=1 -run '^TestRebuild' ./pkg/datastore
+ARCA_SQLITE_BASELINE=1 go test -count=1 -v -run '^TestRebuildStorage$' ./pkg/datastore
+```
+
+The procedure requires the database owner and an offline maintenance
+window. Stop all SQLite clients, including backup tools: only cooperating
+processes honor the process lock between close and rename. The rebuild
+checks the embedded v1/v2 layout and history, checkpoints the WAL, and
+saves a complete `0600` snapshot as `.arca-rebuild-*/backup.db` beside
+the source. Only a private copy receives the v1 lock conversion. Each
+attempt uses a new directory. Treat every file there as sensitive.
+After an interruption, preserve the original, its sidecars and backups.
+Do not restore from `backup.partial`, `upgrade.db` or `new.db`.
+
+The rebuilt DB preserves all revisions, running IDs as sequence numbers,
+audit records and the pending confirmation deadline and IDs. Ordinary
+edit sessions and locks expire. The verified DB replaces the source by
+rename, followed by directory sync and reopen. A failure after rename
+can leave schema 3 installed; the caller must check the installed state
+before recovery. There is no automatic downgrade.
+
+With 100 revisions of 1 MiB each, a single v2 rebuild took 1.30 s on
+Debian 12.15 and 1.40 s on Debian 13.8. All IDs and texts matched.
+Each backup used 201.43 MiB and the new DB 100.39 MiB (301.83 MiB
+combined, excluding temporary files). The free-space check estimates
+three source file sizes for v2 and four for v1. Actual peak space may vary.
+Both VMs passed process-exit and uncheckpointed WAL tests. An isolated
+8 MiB tmpfs filled after backup caused SQLite to reject the write; the
+source and backup remained readable and retry succeeded after freeing
+space. Physical power loss was not tested.
+
+#### Inspect SQLite storage
+
+Run `arca show system database` (or `run show system database` in
+configuration mode). This uses `StateService.GetDatabaseStatus` with
+the `get` permission. It reports the durable version, revision count,
+effective limit, pending record, file lengths, reusable space and worker
+activity. Schema 2 reports unlimited retention and a stopped worker.
+The command requires a daemon with this RPC and a SQLite backend.
+
+When Prometheus is enabled, `/metrics` includes these SQLite-only series
+with the prefix `arca_router_sqlite_`:
+
+| Suffix | Meaning |
+|---|---|
+| `status_available` | 0 if collection failed; other SQLite series are omitted on failure |
+| `schema_version`, `history_revisions`, `max_configurations`, `confirmation_pending` | Schema, retained count, effective limit (0 unlimited), confirmation record present |
+| `database_bytes`, `wal_bytes`, `freelist_bytes` | Main file and WAL lengths, and logical free space inside SQLite |
+| `worker_running`, `gc_deleted_total`, `vacuum_reclaimed_bytes_total` | Worker running, deleted revisions and reclaimed freelist bytes |
+| `maintenance_busy_retries_total`, `maintenance_failures_total` | Lock retries and other failures |
+| `checkpoint_busy`, `checkpoint_frames`, `checkpoint_copied` | Last worker checkpoint result, omitted until observed |
+
+`_total` counters reset on restart; other values are gauges. Collection
+does not initiate a checkpoint or cleanup. File lengths and worker
+counters can change between reads. A large WAL may be reusable; compare
+copied and total frames before investigating long-lived readers. No
+configuration text, paths or commit IDs appear in these series.
+
+#### SQLite history retention (schema 3)
+
+The new parser accepts the following example;
+older binaries cannot read this setting. Keep a compatible export before
+testing a downgrade.
+
+```text
+set system configuration-database max-configurations 100
+```
+
+In schema 3, `--datastore-max-configurations` overrides the running
+configuration, which overrides the default of 100. Values 1–10,000 include
+the current revision; 0 disables pruning. With 100 revisions, up to 99
+previous configurations remain. With 1, manual rollback becomes unavailable
+after pruning. CLI warnings compare configured values; a daemon override
+may change the effective limit. A rollback also restores the limit in the
+selected revision. Back up before lowering the limit: raising it later
+cannot recover deleted revisions. Audit records are separate.
+
+The worker starts after startup recovery and initial apply. Commit,
+rollback and confirmation signal it; it also checks every five minutes.
+An outstanding or inconsistent confirmation suspends deletion, as does
+an in-progress prepared rollback. The worker rechecks the running revision
+and confirmation in each write transaction. A batch deletes up to ten
+oldest revisions, targeting 16 MiB of text (one larger revision may run
+alone). Batches are at least 100 ms apart. A busy writer defers maintenance;
+failed cleanup does not undo a successful commit. The limit is eventual.
+Freed pages can be reused; the database file may stay large.
+
+```bash
+ARCA_SQLITE_GC_SCALE=1 go test -count=1 -v -timeout=15m \
+  -run '^TestHistoryWorkerScale$' ./pkg/datastore
+```
+
+On fresh schema 3 databases with 10,000 sequential 4 KiB commits, both
+VMs retained revisions 9,901–10,000 and restored version 10,000. All
+commits succeeded. One run per OS, with a 75 ms maintenance busy timeout
+and a one-second cap on contention backoff:
+
+| Debian | Lock + save + commit p99 | Busy retries | Time from last commit to 100 revisions |
+|---|---:|---:|---:|
+| 12.15 | 67.42 ms | 433 | 105.84 s |
+| 13.8 | 68.56 ms | 438 | 105.45 s |
+
+These timings include candidate persistence. They cannot establish the
+relative `Commit()` p99 overhead without a matched GC-disabled run.
+
+#### Incremental vacuum and WAL checkpoints (schema 3)
+
+The schema 3 history worker checks free pages after pruning and on the
+five-minute sweep. Reclamation starts at 16 MiB free **and** 20% of the
+database, or at 256 MiB free regardless of percentage. It leaves 8 MiB
+for reuse. A step removes at most 4 MiB from the freelist; the worker
+waits at least 100 ms between steps. The 64 MiB budget resets on each
+five-minute sweep, never on a commit notification. These limits describe
+free pages, not device writes. The worker does not run a full `VACUUM`.
+
+`wal_checkpoint(PASSIVE)` may complete only part of the work. With a
+reader holding an old snapshot, both VMs reported `busy=0` but only 29
+of 48 frames copied. The worker deferred vacuum, a new commit succeeded,
+and vacuum resumed on a subsequent check after the reader closed. A
+maintenance write failure also left the running revision intact. No
+operator should manually delete WAL or SHM files.
+
+```bash
+ARCA_SQLITE_BASELINE=1 go test -count=3 -v -timeout=10m \
+  -run '^TestVacuum' ./pkg/datastore
+```
+
+The storage test writes 100 revisions of 1 MiB, then commits a small
+configuration retaining only itself. It explicitly advances two cycles
+without waiting five minutes. All six runs on Debian 12.15 and 13.8
+produced the same main file and freelist sizes. Sizes below are file
+lengths and logical free space in MiB, measured with connections open.
+
+| Stage | Main DB | Free inside DB | WAL (median) |
+|---|---:|---:|---:|
+| Before deletion | 101.39 | 1.00 | 4.43 |
+| After deletion | 101.39 | 101.15 | 4.43 |
+| First cycle | 37.32 | 37.15 | 4.43 |
+| Second cycle | 8.13 | 8.00 | 4.43 |
+
+The main file shrank by 92.0%. The WAL remained allocated for reuse.
+Integrity and the current commit ID and version (101) were verified on
+reopen. This workload keeps a very small current configuration.
+
+The latency test starts with 80 MiB of obsolete data already deleted.
+Each run times 100 individual `Commit()` calls with 4 KiB configurations
+and a 15 ms pause after each commit. Pruning stays disabled in both cases.
+The active worker reclaimed 64 MiB in every run. All commits succeeded.
+
+| Debian | Worker off: p99 per run (ms) | Vacuum active: p99 per run (ms) |
+|---|---|---|
+| 12.15 | 2.916 / 2.343 / 2.057 | 2.228 / 2.193 / 37.083 |
+| 13.8 | 2.593 / 2.342 / 2.149 | 1.981 / 3.160 / 61.616 |
+
+The third run on both VMs showed high tail latency. These samples do
+not establish a production latency bound or isolate the cause. The
+combined workload is measured separately below.
+
+#### Combined SQLite maintenance and recovery tests (before tuning)
+
+These are datastore tests on Debian 12.15 and 13.8 amd64, without device
+application. Use disposable storage:
+
+```bash
+ARCA_SQLITE_COMPARISON=1 go test -v -count=1 -timeout=45m \
+  -run '^TestMaintenanceComparison$' ./pkg/datastore
+ARCA_SQLITE_RUNNING_POLICY=1 go test -v -count=3 -timeout=15m \
+  -run '^TestMaintenance(RunningPolicy|Crash)$' ./pkg/datastore
+ARCA_SQLITE_LARGE=1 ARCA_SQLITE_LARGE_OVERRIDE=1 ARCA_SQLITE_SWEEP=1 \
+  go test -v -count=1 -timeout=15m -run '^TestMaintenance(Large.*|Sweep)$' ./pkg/datastore
+ARCA_SQLITE_TRACE=1 go test -tags sqlite_trace -v -count=5 \
+  -run '^TestMaintenanceTrace$' ./pkg/datastore
+```
+
+Each 1 MiB run commits 1,000 revisions. After 200 seed commits, active
+workers prune to 100 before the measured phase. We time the remaining
+800 `Commit()` calls, pausing 15 ms after each. The first three profiles
+rotate order over three rounds; the default policy runs separately.
+All commits succeeded. Reopen checks cover integrity, latest text, ID,
+version 1,000 and, with maintenance, the final 100 sequence numbers and sizes.
+
+| Profile | Debian 12 p99 (ms), three runs | Debian 13 p99 (ms), three runs |
+|---|---|---|
+| Schema 2 | 54.04 / 62.21 / 58.84 | 56.34 / 57.91 / 57.80 |
+| Schema 3, worker off | 52.89 / 57.60 / 52.58 | 46.91 / 51.60 / 58.02 |
+| Schema 3, startup limit 100 | 57.32 / 54.56 / 50.99 | 47.13 / 54.40 / 58.01 |
+| Schema 3, default 100 | 53.42 / 52.04 / 68.81 | 52.23 / 51.65 / 71.74 |
+
+Median p99 changes from schema 2 were −10.1% / −10.7% with the worker
+off, −7.3% / −5.9% with an override and −9.2% / −9.6% with the default
+(Debian 12 / 13). These medians meet the provisional +5% / +10% targets.
+The third default run exceeded the active target on both systems. This
+paced workload does not replace the earlier unpaced comparison.
+
+At 100 retained revisions the median main file length was 137.62 / 157.00
+MiB with an override and 713.51 / 773.66 MiB with the default. This
+measurement precedes further reclamation. In a separate 10 MiB test
+(200 commits, last 100 timed, one run per condition), the default worker
+deleted only 2 / 1 revisions during writes and took another 11.31 / 11.37 s
+to converge. The override deleted 99 / 97 and took 0.04 / 0.34 s. Without
+an override, the worker parses the running configuration and defers deletion
+if that revision has changed. Allow space for backlog. An override also
+takes precedence over future configuration changes.
+
+With 10 MiB writes every two seconds and a limit of five, both workers
+reclaimed 64 MiB before the real five-minute tick and another 64 MiB after
+it. Both reopened at version 173. This covers one budget renewal.
+
+Tracing the 4 KiB vacuum test showed two sources of delay. Some calls
+spent about 18 ms in `BEGIN IMMEDIATE`. In the fifth active run, p99
+was 91.00 / 86.78 ms, including 90.57 / 86.22 ms in SQL `COMMIT` and
+under 0.02 ms acquiring the writer. The underlying I/O cause remains
+unconfirmed. Traced timings are diagnostic only.
+
+On each VM, three repetitions of abrupt child exit after pending expiry
+was staged, pruning or vacuum preserved the last committed state despite
+an uncommitted pointer deletion. Expiry restored the previous text as
+revision 4. `TestMaintenanceFullFilesystem` and `TestRebuildFullFilesystem`
+require `ARCA_SQLITE_FULL_TEST=1` and a private 8 MiB tmpfs as `TMPDIR`.
+Commit, pruning, expiry rollback and rebuild each returned `SQLITE_FULL`
+and recovered after space was released (three runs per OS). These tests
+do not simulate physical power loss.
+
+#### Retention lookup and vacuum under write load
+
+The configuration store and NETCONF pass the retention setting with the
+candidate. SQLite accepts it only on a byte-for-byte match with the stored
+candidate, publishes it after commit and checks the running UUID again
+before pruning. The worker keeps no configuration text between batches.
+For raw set text of at least 64 KiB it can reuse a previously parsed body
+by SHA256, reparsing the leading unquoted hostname and retention commands.
+Changed bodies, ambiguous boundaries and other retention commands require
+the normal parser. JSON uses the existing decoder.
+
+Vacuum checks for foreground writers before checking pages and again
+after the passive checkpoint. Each wait for the writer queue to clear
+is bounded at 75 ms, outside SQLite transactions. After a write in the
+last 100 ms the worker limits a step to 512 KiB, returning to 4 MiB when
+idle. The five-minute budget and `synchronous=FULL` are unchanged.
+
+On Debian 12.15 / 13.8, we repeated the previous default-limit tests
+with the same static routes and changing hostname. Times to 100 revisions
+start after the final 15 ms pause; file sizes are sampled at convergence.
+
+| Observation | Before | After |
+|---|---|---|
+| 10 MiB × 200, revisions deleted during writes | 2 / 1 | 96 / 98 |
+| 10 MiB, time to 100 revisions | 11.31 / 11.37 s | 0.43 / 0.24 s |
+| 10 MiB, main file (MiB) | 1994.95 / 2004.98 | 1052.70 / 1052.66 |
+| 1 MiB × 1,000, median time to 100 revisions | 6.70 / 7.25 s | 0.032 / 0.166 s |
+| 1 MiB, median main file (MiB) | 713.51 / 773.66 | 137.62 / 143.97 |
+| 1 MiB, median `Commit()` p99 | 53.42 / 52.23 ms | 59.31 / 62.73 ms |
+
+The 10 MiB test ran once per OS, the 1 MiB test three times. In this
+comparison pruning caught up faster while median p99 increased. A separate
+three-round alternating comparison on the same VMs gave these p99s (ms):
+
+| Debian | Schema 2 | Tuned schema 3, default 100 | Median change |
+|---|---|---|---:|
+| 12.15 | 69.54 / 80.58 / 89.87 | 67.91 / 53.66 / 66.89 | −17.0% |
+| 13.8 | 70.78 / 88.79 / 62.17 | 65.47 / 54.98 / 62.04 | −12.3% |
+
+All six active runs reclaimed 64 MiB during writes. In five further
+4 KiB trace runs on each OS, the active worker reclaimed 13.5–14.5 MiB
+during each 100-commit window. With the worker **off**, separate system
+call traces showed `fsync` lasting 84.61 / 121.42 ms within SQL `COMMIT`
+intervals of 86.17 / 122.98 ms. Tracing adds overhead; the storage-layer
+cause and production latency bound remain unknown.
+
+```bash
+ARCA_SQLITE_VALIDATED=1 ARCA_SQLITE_REPEATED_SWEEPS=1 \
+  go test -count=1 -v -timeout=16m \
+  -run '^TestMaintenance(Validated|RepeatedSweeps)$' ./pkg/datastore
+```
+
+The validated-candidate test changes a route on each of 300 commits
+(1 MiB), verifies the policy UUID, and checks version 300 on reopen.
+It reached 100 revisions in 154 / 52 ms after the last commit. In the
+two-renewal test, 30 seed revisions followed by 10 MiB writes every
+two seconds with a limit of five produced cumulative reclamation of
+64, 128 and 192 MiB. Both VMs reopened at version 332 after about 604 s.
+
+#### Offline upgrade and daemon recovery lab
+
+Use a disposable Debian amd64 VM with the readiness lab dependencies
+(including VPP, FRR and OpenSSH), a trusted checkout with the v1.5.2 tag,
+and a private build directory outside `/tmp` and `/run`. The namespace
+mounts temporary filesystems over the runtime and routing service directories.
+The normal candidate daemon automatically rebuilds `/run/lab/router.db`.
+
+```bash
+set -e
+work=$(mktemp -d "$HOME/arca-sqlite.XXXXXXXX")
+mkdir "$work/source"
+git archive v1.5.2 | tar -xf - -C "$work/source"
+go -C "$work/source" build -o "$work/old/usr/sbin/arca-routerd" ./cmd/arca-routerd
+go -C "$work/source" build -o "$work/old/usr/bin/arca" ./cmd/arca
+go build -o "$work/v3/usr/sbin/arca-routerd" ./cmd/arca-routerd
+go build -o "$work/v3/usr/bin/arca" ./cmd/arca
+sudo unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
+  python3 -u scripts/sqlite-upgrade-lab.py "$work/old" "$work/v3"
+```
+
+The lab compares every revision number, UUID and configuration before and
+after migration with a pending confirmation. It exercises CLI/gRPC and
+NETCONF commits, retention, rollback, FRR, the Linux routing table and
+VPP's IPv4 FIB. It restores a live schema 3 snapshot to an empty path
+while the daemon is stopped. For downgrade, it restores the **pre-upgrade
+schema 2 backup**, including its original confirmation deadline. Changes
+made after the backup are absent. Package installation is tested separately.
+
+Debian 12.15 and 13.8 (amd64, VPP 26.10, FRR 8.4.4 and 10.3 respectively)
+passed. Both v1.5.2 daemons refused a direct schema 3 open. With a pending
+route deletion and a temporary limit of one, all four revisions survived
+restart. The one-minute timeout was observed at 60.69 / 60.77 seconds
+from CLI launch. The route returned and GC resumed at the restored limit
+of three. A NETCONF-only commit reduced retention from three to two.
+
+#### Debian package upgrade and recovery
+
+We built the v1.5.2 tag (`bb595f5`) and `1.6.0~dev` (`0f6f197`) for
+amd64. `scripts/package-upgrade-guest.sh` ran one isolated KVM guest
+per OS with VPP 26.10. Both passed `scripts/package-upgrade-report.py`
+with `--require-online --require-netlink --require-diagnostics`.
+
+| Guest | Replies during upgrade and rollback | Maximum reply gap | Development package SHA256 |
+|---|---:|---:|---|
+| Debian 12 | 1,500/1,500 | 52.00 ms | `2b0d0a3761336562d8610d7305b4ea9b2d8b9173375c0ede236eddd0a7809fa4` |
+| Debian 13 | 1,500/1,500 | 33.07 ms | `fa5cc56ac139357d96630d4a94ae13b924a0d70d76f9fc1f6509e378b9c8fb2e` |
+
+VPP kept the same systemd invocation during each traffic window. The
+automatic backup matched the original schema and current commit ID.
+The new service reported schema 3, version 2 and an active worker.
+Rollback restored the online schema 2 snapshot and its SHA256 before
+starting the old binary. After the traffic test, adding an unexpected
+table to a disposable copy caused exit 78 with zero restarts and an
+unchanged file digest. These small-database measurements do not bound
+management downtime for a large archive.
 
 ### Test static route scale
 

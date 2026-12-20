@@ -16,6 +16,49 @@ import (
 	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 )
 
+type databaseClient struct {
+	fakeInteractiveClient
+	calls int
+}
+
+func (c *databaseClient) GetDatabaseStatus(context.Context) (*apiv1.DatabaseStatus, error) {
+	c.calls++
+	return &apiv1.DatabaseStatus{Schema: 2}, nil
+}
+
+func TestShowDatabase(t *testing.T) {
+	c := &databaseClient{}
+	ctx := t.Context()
+	if oneShotShow(ctx, c, []string{"system", "database"}, nil) != ExitSuccess || oneShotShow(ctx, c, []string{"system", "database", "extra"}, nil) != ExitUsageError {
+		t.Fatal("one-shot database dispatch")
+	}
+	sh := interactiveShell{client: c, mode: modeConfiguration, sessionID: "test"}
+	for _, cmd := range []string{"show system database", "run show system database"} {
+		if err := sh.processCommand(ctx, cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.calls != 3 {
+		t.Fatalf("calls: %d", c.calls)
+	}
+}
+
+func TestRetentionWarning(t *testing.T) {
+	for diff, want := range map[string]string{
+		"+ " + retentionPrefix + "1":                              "manual rollback",
+		"- " + retentionPrefix + "0":                              "0 -> 100",
+		"+ " + retentionPrefix + "5\n- " + retentionPrefix + "10": "10 -> 5",
+		"+ " + retentionPrefix + "0":                              "",
+		"- " + retentionPrefix + "5":                              "",
+		"+ set system host-name test":                             "",
+	} {
+		got := retentionWarning(diff)
+		if (want == "" && got != "") || !strings.Contains(got, want) {
+			t.Errorf("diff=%q got=%q want=%q", diff, got, want)
+		}
+	}
+}
+
 func TestDialGRPCRejectsTLSFlagsWithoutAddress(t *testing.T) {
 	_, err := dialGRPC(&cliFlags{grpcCAFile: "/ca.crt"})
 	if err == nil {
@@ -1385,7 +1428,7 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 		"running config: version 7",
 		"running validation: ok",
 		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x, v0.20.x",
-		"datastore schema guard: SQLite schema 1-2 accepted",
+		"datastore schema guard: SQLite schema 1-3 accepted",
 		"rollback archive: latest commit 12345678 available",
 		"rollback archive validation: ok",
 		"telemetry catalog:",
@@ -1408,11 +1451,13 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	got := strings.Join(upgradeCompatibilityPreflightLines(), "\n")
 	for _, want := range []string{
-		"compatibility phase: v1.5.x VPP 26.10",
+		"compatibility phase: v1.6.x VPP 26.10",
 		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x, v0.20.x, v1.0.x, v1.1.x, v1.2.x, v1.3.x, v1.4.x, v1.5.0, v1.5.1",
 		"unsupported direct upgrades: v0.9.x and older",
 		"API compatibility: arca.router.v1, arca.telemetry.v1",
-		"datastore schema guard: SQLite schema 1-2 accepted",
+		"datastore schema guard: SQLite schema 1-3 accepted",
+		"downgrade requires a pre-upgrade backup",
+		"--datastore-max-configurations=0",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("upgradeCompatibilityPreflightLines() = %q, want substring %q", got, want)

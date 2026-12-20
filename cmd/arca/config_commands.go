@@ -236,6 +236,7 @@ func (sh *interactiveShell) cmdCommit(ctx context.Context, args []string) error 
 	}
 
 	diffText, hasChanges, diffErr := sh.client.Diff(ctx, sh.sessionID)
+	printRetentionWarning(diffText)
 	for _, warning := range commitRollbackArchiveWarnings(ctx, sh.client) {
 		fmt.Println(warning)
 	}
@@ -303,6 +304,11 @@ func (sh *interactiveShell) cmdRollback(ctx context.Context, args []string) erro
 		return fmt.Errorf("not enough history for rollback %d (only %d commits available)", rollbackNum, availableCommits)
 	}
 	target := history[rollbackNum]
+	if detail, err := sh.client.GetCommit(ctx, target.CommitID); err == nil {
+		if current, _, err := sh.client.GetRunning(ctx); err == nil {
+			printRetentionWarning("- " + retentionLine(current) + "\n+ " + retentionLine(detail.ConfigText))
+		}
+	}
 	user := currentUsername()
 	newCommitID, version, err := sh.client.Rollback(ctx, sh.sessionID, target.CommitID, user, fmt.Sprintf("CLI rollback %d", rollbackNum))
 	if err != nil {
@@ -348,6 +354,7 @@ func (sh *interactiveShell) printChangeImpactPreview(ctx context.Context) error 
 		fmt.Println(line)
 	}
 	if hasChanges {
+		printRetentionWarning(diffText)
 		for _, warning := range commitRollbackArchiveWarnings(ctx, sh.client) {
 			fmt.Println(warning)
 		}
@@ -356,6 +363,50 @@ func (sh *interactiveShell) printChangeImpactPreview(ctx context.Context) error 
 		fmt.Println(line)
 	}
 	return nil
+}
+
+const retentionPrefix = "set system configuration-database max-configurations "
+
+func retentionLine(text string) string {
+	for line := range strings.SplitSeq(text, "\n") {
+		if strings.HasPrefix(line, retentionPrefix) {
+			return line
+		}
+	}
+	return ""
+}
+
+func printRetentionWarning(diff string) {
+	if warning := retentionWarning(diff); warning != "" {
+		fmt.Println(warning)
+	}
+}
+
+func retentionWarning(diff string) string {
+	old, next := pkgconfig.DefaultMaxConfigurations, pkgconfig.DefaultMaxConfigurations
+	for line := range strings.SplitSeq(diff, "\n") {
+		if len(line) < 2 || !strings.HasPrefix(line[2:], retentionPrefix) {
+			continue
+		}
+		n, err := pkgconfig.ParseMaxConfigurations(strings.TrimPrefix(line[2:], retentionPrefix))
+		if err != nil {
+			continue
+		}
+		switch line[:2] {
+		case "- ":
+			old = n
+		case "+ ":
+			next = n
+		}
+	}
+	if !pkgconfig.RetentionReduced(old, next) {
+		return ""
+	}
+	warning := fmt.Sprintf("warning: SQLite schema 3 may permanently delete older history (limit %d -> %d, 0 = unlimited) unless overridden at startup", old, next)
+	if next == 1 {
+		warning += "\nwarning: only the current configuration will remain; manual rollback will be unavailable"
+	}
+	return warning
 }
 
 func (sh *interactiveShell) printCommitFailureDiagnostics(ctx context.Context, diffText string, hasChanges bool, diffErr error) error {

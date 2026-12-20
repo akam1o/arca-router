@@ -28,11 +28,33 @@ type ConfirmationStore interface {
 
 func (ds *sqliteDatastore) ConfirmationSupported() bool { return ds.dbPath != ":memory:" }
 
-type confirmationQuery interface {
+type sqliteRowQuery interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func pendingConfirmation(ctx context.Context, q confirmationQuery) (*PendingCommit, error) {
+func (ds *sqliteDatastore) pendingConfirmation(ctx context.Context, q sqliteRowQuery) (*PendingCommit, error) {
+	if ds.v3 {
+		var p PendingCommit
+		var ns int64
+		var valid bool
+		err := q.QueryRowContext(ctx, `SELECT p.commit_id, p.previous_id, p.deadline_ns,
+			(r.commit_id IS NOT NULL AND prev.seq=(SELECT max(seq) FROM commit_history WHERE seq<cur.seq))
+			FROM pending_confirmation p
+			LEFT JOIN running_config r ON r.id=1 AND r.commit_id=p.commit_id
+			LEFT JOIN commit_history cur ON cur.commit_id=p.commit_id
+			LEFT JOIN commit_history prev ON prev.commit_id=p.previous_id`).Scan(&p.CommitID, &p.PreviousID, &ns, &valid)
+		if err == sql.ErrNoRows {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read pending confirmation: %w", err)
+		}
+		if !valid || ns <= 0 {
+			return nil, fmt.Errorf("invalid pending confirmation record")
+		}
+		p.Deadline = time.Unix(0, ns).UTC()
+		return &p, nil
+	}
 	var raw string
 	err := q.QueryRowContext(ctx, "SELECT config_text FROM candidate_configs WHERE session_id=?", confirmationSlot).Scan(&raw)
 	if err == sql.ErrNoRows {
@@ -41,6 +63,10 @@ func pendingConfirmation(ctx context.Context, q confirmationQuery) (*PendingComm
 	if err != nil {
 		return nil, err
 	}
+	return decodePending(raw)
+}
+
+func decodePending(raw string) (*PendingCommit, error) {
 	var p PendingCommit
 	if json.Unmarshal([]byte(raw), &p) != nil || p.CommitID == "" || p.PreviousID == "" || p.Deadline.IsZero() {
 		return nil, fmt.Errorf("invalid pending confirmation record")
@@ -49,11 +75,11 @@ func pendingConfirmation(ctx context.Context, q confirmationQuery) (*PendingComm
 }
 
 func (ds *sqliteDatastore) PendingConfirmation(ctx context.Context) (*PendingCommit, error) {
-	return pendingConfirmation(ctx, ds.db)
+	return ds.pendingConfirmation(ctx, ds.db)
 }
 
-func rejectPending(ctx context.Context, tx *sql.Tx) error {
-	p, err := pendingConfirmation(ctx, tx)
+func (ds *sqliteDatastore) rejectPending(ctx context.Context, tx *sql.Tx) error {
+	p, err := ds.pendingConfirmation(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -63,8 +89,16 @@ func rejectPending(ctx context.Context, tx *sql.Tx) error {
 	return nil
 }
 
-func armConfirmation(ctx context.Context, tx *sql.Tx, id string, now time.Time, minutes uint32) error {
+func (ds *sqliteDatastore) armConfirmation(ctx context.Context, tx *sql.Tx, id string, now time.Time, minutes uint32) error {
 	p := PendingCommit{CommitID: id, Deadline: now.Add(time.Duration(minutes) * time.Minute).UTC()}
+	if ds.v3 {
+		if err := tx.QueryRowContext(ctx, `SELECT commit_id FROM running_config WHERE id=1`).Scan(&p.PreviousID); err != nil {
+			return fmt.Errorf("confirmed commit requires an archived running configuration: %w", err)
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO pending_confirmation(id,commit_id,previous_id,deadline_ns)
+			VALUES (1,?,?,?)`, id, p.PreviousID, p.Deadline.UnixNano())
+		return err
+	}
 	if err := tx.QueryRowContext(ctx, `SELECT r.commit_id FROM running_config r JOIN commit_history h ON h.commit_id=r.commit_id WHERE r.is_current=1`).Scan(&p.PreviousID); err != nil {
 		return fmt.Errorf("confirmed commit requires an archived running configuration: %w", err)
 	}
@@ -78,8 +112,8 @@ func armConfirmation(ctx context.Context, tx *sql.Tx, id string, now time.Time, 
 
 // The pending ID, deadline, current running ID and rollback target must
 // agree in the same transaction that confirms or reverts the commit.
-func finishConfirmation(ctx context.Context, tx *sql.Tx, id, rollbackTarget string) error {
-	p, err := pendingConfirmation(ctx, tx)
+func (ds *sqliteDatastore) finishConfirmation(ctx context.Context, tx *sql.Tx, id, rollbackTarget string) error {
+	p, err := ds.pendingConfirmation(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -87,8 +121,14 @@ func finishConfirmation(ctx context.Context, tx *sql.Tx, id, rollbackTarget stri
 		(time.Now().Before(p.Deadline) != (rollbackTarget == "")) {
 		return NewError(ErrCodeConflict, "confirmation no longer applicable", nil)
 	}
-	result, err := tx.ExecContext(ctx, `DELETE FROM candidate_configs WHERE session_id=? AND EXISTS
-		(SELECT 1 FROM running_config WHERE is_current=1 AND commit_id=?)`, confirmationSlot, id)
+	var result sql.Result
+	if ds.v3 {
+		// pendingConfirmation already checked the running ID in this transaction.
+		result, err = tx.ExecContext(ctx, `DELETE FROM pending_confirmation WHERE id=1 AND commit_id=?`, id)
+	} else {
+		result, err = tx.ExecContext(ctx, `DELETE FROM candidate_configs WHERE session_id=? AND EXISTS
+			(SELECT 1 FROM running_config WHERE is_current=1 AND commit_id=?)`, confirmationSlot, id)
+	}
 	if err != nil {
 		return err
 	}
@@ -103,13 +143,17 @@ func finishConfirmation(ctx context.Context, tx *sql.Tx, id, rollbackTarget stri
 }
 
 func (ds *sqliteDatastore) Confirm(ctx context.Context, id, user string) error {
-	return ds.withTx(ctx, false, func(tx *sql.Tx) error {
-		if err := finishConfirmation(ctx, tx, id, ""); err != nil {
+	err := ds.withTx(ctx, false, func(tx *sql.Tx) error {
+		if err := ds.finishConfirmation(ctx, tx, id, ""); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log(user,action,result,details) VALUES (?,'confirm','success',?)`, user, "commit_id: "+id)
 		return err
 	})
+	if err == nil {
+		ds.notifyHistoryGC()
+	}
+	return err
 }
 
 func (ds *sqliteDatastore) Expire(ctx context.Context, p PendingCommit) error {

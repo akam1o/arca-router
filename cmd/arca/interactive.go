@@ -412,8 +412,11 @@ func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
 		return sh.cmdCompare(ctx)
 
 	case "system":
+		if len(args) == 2 && args[1] == "database" {
+			return showDatabase(ctx, sh.client)
+		}
 		if len(args) < 2 || args[1] != "commit" {
-			return fmt.Errorf("usage: show system commit [limit] | show system configuration backups <dir>")
+			return fmt.Errorf("usage: show system database | show system commit [limit] | show system configuration backups <dir>")
 		}
 		return showSystemCommit(ctx, sh.client, args[2:])
 	case "history":

@@ -13,7 +13,8 @@ type SSHConfig struct {
 	UserDBPath                  string // Default: "/var/lib/arca-router/users.db"
 	DatastorePath               string // Default: "/var/lib/arca-router/config.db"
 	DatastoreConfig             *datastore.Config
-	SkipDatastoreStartupCleanup bool // For embedded servers whose parent owns datastore startup
+	SharedDatastore             datastore.Datastore // Parent owns cleanup, maintenance and Close.
+	SkipDatastoreStartupCleanup bool                // For embedded servers whose parent owns datastore startup
 	// AdvertiseStandardXPath controls standard :xpath capability advertisement.
 	// It defaults to true for v0.10; set DisableStandardXPath to suppress it.
 	AdvertiseStandardXPath bool

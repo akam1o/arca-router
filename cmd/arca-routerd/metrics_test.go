@@ -21,6 +21,32 @@ import (
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
 
+type databaseSample struct{ err error }
+
+func (d databaseSample) SQLiteStatus(context.Context) (datastore.SQLiteStatus, error) {
+	return datastore.SQLiteStatus{Schema: 3, Revisions: 7, Deleted: 4, CheckpointObserved: true, CheckpointFrames: 48, CheckpointCopied: 29}, d.err
+}
+
+func TestDatabaseMetrics(t *testing.T) {
+	for _, err := range []error{nil, os.ErrPermission} {
+		source := metricsSource{database: databaseSample{err}}
+		rec := httptest.NewRecorder()
+		source.handleMetrics(rec, httptest.NewRequest("GET", "/metrics", nil))
+		text := rec.Body.String()
+		if err != nil {
+			if !strings.Contains(text, "arca_router_sqlite_status_available 0\n") || strings.Contains(text, "sqlite_history_revisions") || strings.Contains(text, err.Error()) {
+				t.Fatal("failed scrape exposed partial data or error")
+			}
+			continue
+		}
+		for _, want := range []string{"# TYPE arca_router_sqlite_gc_deleted_total counter", "# TYPE arca_router_sqlite_history_revisions gauge", "arca_router_sqlite_history_revisions 7", "arca_router_sqlite_checkpoint_copied 29", "arca_router_sqlite_checkpoint_frames 48"} {
+			if !strings.Contains(text, want+"\n") {
+				t.Errorf("missing %s", want)
+			}
+		}
+	}
+}
+
 func TestGrafanaQueriesUseExportedMetrics(t *testing.T) {
 	data, err := os.ReadFile("../../observability/grafana/arca-routerd-dashboard.json")
 	if err != nil {

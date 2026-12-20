@@ -33,6 +33,7 @@ const (
 )
 
 type metricsSource struct {
+	database         datastore.SQLiteStatusSource
 	identity         *serverIdentity
 	netlink          *routeMonitor
 	startedAt        time.Time
@@ -550,6 +551,7 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetricType(&b, "arca_routerd_uptime_seconds", "counter")
 	writeMetricValue(&b, "arca_routerd_uptime_seconds", metrics.UptimeSeconds)
 	writeRuntimeMetrics(&b)
+	s.writeDatabaseMetrics(r.Context(), &b)
 
 	writeMetricHelp(&b, "arca_router_config_version", "Current running configuration version.")
 	writeMetricType(&b, "arca_router_config_version", "gauge")

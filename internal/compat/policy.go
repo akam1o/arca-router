@@ -3,8 +3,8 @@
 package compat
 
 const (
-	PolicyPhase               = "v1.5.x VPP 26.10"
-	CurrentSQLiteSchema       = 2
+	PolicyPhase               = "v1.6.x VPP 26.10"
+	CurrentSQLiteSchema       = 3
 	TelemetryEventSchema      = "arca.telemetry.v1"
 	NMSOperationalSchema      = "arca.nms.operational.v1"
 	NMSTelemetryCatalogSchema = "arca.nms.telemetry-catalog.v1"
@@ -38,7 +38,7 @@ type ComponentSupport struct {
 func CurrentPolicy() Policy {
 	return Policy{
 		Phase:                         PolicyPhase,
-		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x", "v0.20.x", "v1.0.x", "v1.1.x", "v1.2.x", "v1.3.x", "v1.4.x", "v1.5.0", "v1.5.1"},
+		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x", "v0.20.x", "v1.0.x", "v1.1.x", "v1.2.x", "v1.3.x", "v1.4.x", "v1.5.0", "v1.5.1", "v1.5.2"},
 		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v1.x",
 		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v1.x; check feature prerequisites before upgrading",
 		CLICompatibility:              "documented operational commands remain scriptable; automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available",
@@ -70,9 +70,9 @@ func ComponentMatrix() []ComponentSupport {
 		},
 		{
 			Component: "SQLite datastore",
-			Supported: "schema 1-2",
-			Required:  "current schema 2",
-			Notes:     "newer schemas are rejected so older binaries do not silently open a future datastore",
+			Supported: "schema 1-3",
+			Required:  "current schema 3",
+			Notes:     "startup rebuilds schema 1-2; newer schemas are rejected; restore the matching pre-upgrade backup before downgrade",
 		},
 		{
 			Component: "NETCONF",

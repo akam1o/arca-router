@@ -106,6 +106,7 @@ Commands:
                     Save a private local JSON status report (optional loopback metrics)
   show <subcommand> Show configuration or status
   show system commit [limit]  Show pending confirmation and commit history
+  show system database        Show SQLite storage and maintenance status
   show security certificates <pem> [detail]
   request security certificate import <chain> <key> <ca> <name> <new-bundle>
                     Verify and stage a new local gRPC server identity
@@ -374,6 +375,13 @@ func runLocalOneShotCommand(args []string) (bool, int) {
 }
 
 func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFlags) int {
+	if len(args) >= 2 && args[0] == "system" && args[1] == "database" {
+		if len(args) != 2 {
+			fmt.Fprintln(os.Stderr, "Error: usage: show system database")
+			return ExitUsageError
+		}
+		return operationResult(showDatabase(ctx, client))
+	}
 	if len(args) >= 2 && args[0] == "system" && args[1] == "commit" {
 		return operationResult(showSystemCommit(ctx, client, args[2:]))
 	}

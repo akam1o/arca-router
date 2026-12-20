@@ -1,6 +1,18 @@
 # Changelog
 
-## v1.5.2 - Candidate locks and management recovery (current)
+## v1.6.0 - SQLite migration and configuration history (current)
+
+- **Before first start:** save and verify a full SQLite backup, stop all database clients and allow at least 3× the source size free for schema 2 or 4× for schema 1, plus WAL headroom. Startup automatically rebuilds recognized databases as schema 3. **Downgrade requires the pre-upgrade database.** [Upgrade and recovery](docs/operations/maintenance.md#sqlite-startup)
+- **History defaults to 100 revisions including current.** To keep all revisions, set `--datastore-max-configurations=0` before starting. Otherwise configure `set system configuration-database max-configurations N` (0–10,000). A startup override takes precedence. Confirmed commits suspend pruning.
+- SQLite stores one copy of each revision and reclaims space incrementally. Inspect storage and maintenance with `arca show system database` and Prometheus. Large static-route configurations load faster. Supports direct upgrades from v1.5.2 on Debian 12/13 amd64 with VPP 26.10.
+
+### v1.6.0 日本語
+
+- **初回起動前に** SQLite の完全バックアップを取得・検証し、全 DB クライアントを停止してください。空き容量はスキーマ 2 で元 DB の 3 倍、スキーマ 1 で 4 倍以上を目安に、WAL の分も確保します。起動時にスキーマ 3 へ自動移行します。**旧版への切り戻しには移行前の DB が必要です。** [更新・復旧手順](docs/operations/maintenance.ja.md#sqlite-startup)
+- **既定の保持数は現在を含む 100 世代です。** 全履歴を残す場合は起動前に `--datastore-max-configurations=0` を指定してください。設定コマンドは `set system configuration-database max-configurations N`（0～10,000）で、起動オプションが優先されます。確認待ち中は履歴削除を停止します。
+- 設定本文の二重保存を解消し、空き領域を段階的に回収します。`arca show system database` と Prometheus で稼働状況を確認できます。大量の静的経路を含む設定の読み込みも高速化しました。Debian 12・13 amd64、VPP 26.10 に対応し、v1.5.2 から直接更新できます。
+
+## v1.5.2 - Candidate locks and management recovery
 
 - Upgrade both the CLI and daemon to release interactive candidate locks when the gRPC connection closes. Pending confirmation timers survive disconnects.
 - `rollback load 1` replaces the candidate with the previous revision for review. **`rollback 1` still applies immediately.** `rollback 0` discards edits. `commit check` warns about management access risks, rollback archive issues and pending confirmation.

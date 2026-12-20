@@ -88,29 +88,24 @@ func NewSSHServer(config *SSHConfig) (*SSHServer, error) {
 	datastoreConfig := netconfDatastoreConfig(config)
 
 	var processLock *datastore.ProcessLock
-	if datastoreConfig.Backend == datastore.BackendSQLite && !config.SkipDatastoreStartupCleanup {
-		processLock, err = datastore.AcquireSQLiteProcessLock(datastoreConfig.SQLitePath)
-		if err != nil {
-			_ = userDB.Close()
-			return nil, fmt.Errorf("acquire datastore process lock: %w", err)
-		}
+	var ds datastore.Datastore
+	if config.SharedDatastore != nil {
+		ds = config.SharedDatastore
+	} else if config.SkipDatastoreStartupCleanup {
+		ds, err = datastore.NewDatastore(datastoreConfig)
+	} else {
+		ds, processLock, err = datastore.NewOwnedDatastore(datastoreConfig)
 	}
-
-	// Initialize datastore
-	ds, err := datastore.NewDatastore(datastoreConfig)
 	if err != nil {
-		if processLock != nil {
-			_ = processLock.Close()
-		}
 		_ = userDB.Close()
 		return nil, fmt.Errorf("failed to create datastore: %w", err)
 	}
-	if !config.SkipDatastoreStartupCleanup {
+	if config.SharedDatastore == nil && !config.SkipDatastoreStartupCleanup {
 		if err := cleanupDatastoreEphemeralState(context.Background(), ds); err != nil {
+			_ = ds.Close()
 			if processLock != nil {
 				_ = processLock.Close()
 			}
-			_ = ds.Close()
 			_ = userDB.Close()
 			return nil, fmt.Errorf("failed to cleanup datastore ephemeral state: %w", err)
 		}
@@ -336,7 +331,7 @@ func (s *SSHServer) Stop() error {
 		s.wg.Wait()
 
 		// Close datastore
-		if s.datastore != nil {
+		if s.datastore != nil && s.config.SharedDatastore == nil {
 			if err := s.datastore.Close(); err != nil && s.log != nil {
 				s.log.Error("Failed to close datastore", "error", err)
 			}

@@ -85,11 +85,16 @@ def main(root, cycles):
         expected = {prefix} if present else set()
         running = run(cli, "show", "configuration")
         with closing(sqlite3.connect("file:router.db?mode=ro", uri=True)) as db:
+            schema = db.execute("SELECT max(version) FROM schema_version").fetchone()[0]
+            assert schema in (1, 2, 3)
             rows = db.execute(
-                "SELECT r.config_text, h.config_text FROM running_config r "
+                "SELECT h.config_text, h.seq=(SELECT max(seq) FROM commit_history) "
+                "FROM running_config r JOIN commit_history h USING(commit_id) "
+                "WHERE r.id=1" if schema == 3 else
+                "SELECT r.config_text, r.config_text=h.config_text FROM running_config r "
                 "JOIN commit_history h USING(commit_id) WHERE r.is_current=1"
             ).fetchall()
-        assert len(rows) == 1 and rows[0][0] == rows[0][1]
+        assert len(rows) == 1 and rows[0][1]
         assert (route in running) == (route in rows[0][0]) == present
         rib = json.loads(run("vtysh", "-d", "zebra", "-c", "show ip route static json"))
         kernel = json.loads(run("ip", "-j", "-4", "route", "show", "table", "main"))

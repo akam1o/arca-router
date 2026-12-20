@@ -402,6 +402,8 @@ func upgradeCompatibilityPreflightLines() []string {
 		fmt.Sprintf("  unsupported direct upgrades: %s", policy.UnsupportedDirectUpgradeNote),
 		fmt.Sprintf("  API compatibility: %s, %s", compat.GRPCAPIPackage, compat.TelemetryEventSchema),
 		fmt.Sprintf("  datastore schema guard: SQLite schema 1-%d accepted", compat.CurrentSQLiteSchema),
+		"  SQLite upgrade: stop all clients; allow 3x source size free (4x for schema 1) plus WAL headroom; downgrade requires a pre-upgrade backup",
+		"  SQLite retention: 100 revisions including current by default; set --datastore-max-configurations=0 before startup to keep all",
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/akam1o/arca-router/internal/commitpolicy"
 	"github.com/akam1o/arca-router/pkg/datastore"
 )
 
@@ -18,6 +19,8 @@ type validateDatastore struct {
 	runningErr   error
 	candidateErr error
 	commitErr    error
+	bound        bool
+	limit        int
 }
 
 func (d *validateDatastore) GetRunning(context.Context) (*datastore.RunningConfig, error) {
@@ -38,7 +41,10 @@ func (d *validateDatastore) GetLockInfo(context.Context, string) (*datastore.Loc
 	return d.lockInfo, nil
 }
 
-func (d *validateDatastore) Commit(context.Context, *datastore.CommitRequest) (string, error) {
+func (d *validateDatastore) Commit(ctx context.Context, _ *datastore.CommitRequest) (string, error) {
+	if d.candidate != nil {
+		d.limit, d.bound = commitpolicy.Match(ctx, d.candidate.ConfigText)
+	}
 	if d.commitErr != nil {
 		return "", d.commitErr
 	}
@@ -267,6 +273,17 @@ func TestCommitCandidateReadErrorReturnsDatastoreError(t *testing.T) {
 	}
 	if strings.Contains(err.ErrorMessage, "/var/lib/arca-router/config.db") {
 		t.Fatalf("commit candidate read message leaked backend path: %q", err.ErrorMessage)
+	}
+}
+
+func TestCommitBindsRetention(t *testing.T) {
+	ds := &validateDatastore{
+		candidate: &datastore.CandidateConfig{ConfigText: "set system configuration-database max-configurations 33\n"},
+		lockInfo:  &datastore.LockInfo{IsLocked: true, SessionID: "session-1"},
+	}
+	reply := commitRPC(t, ds, "")
+	if reply.OK == nil || !ds.bound || ds.limit != 33 {
+		t.Fatalf("commit policy missing: %v", reply.Errors)
 	}
 }
 
