@@ -43,6 +43,10 @@ func TestSQLiteConfirmationLifecycle(t *testing.T) {
 	if err := ds.Confirm(ctx, trial, "alice"); err != nil {
 		t.Fatal(err)
 	}
+	confirmed, version, err := ds.GetRunningWithVersion(ctx)
+	if err != nil || version != 2 || confirmed.CommitID != trial {
+		t.Fatalf("confirm changed the running revision: version=%d err=%v", version, err)
+	}
 	if ds.Confirm(ctx, trial, "alice") == nil {
 		t.Fatal("confirmed twice")
 	}
@@ -71,9 +75,9 @@ func TestSQLiteConfirmationLifecycle(t *testing.T) {
 	if ds.Expire(ctx, *p) == nil {
 		t.Fatal("expired twice")
 	}
-	current, err := ds.GetRunning(ctx)
-	if err != nil || current.ConfigText != "set system host-name trial" {
-		t.Fatalf("rollback: %v %v", current, err)
+	current, version, err := ds.GetRunningWithVersion(ctx)
+	if err != nil || version != 4 || current.ConfigText != "set system host-name trial" {
+		t.Fatalf("timeout rollback: version=%d err=%v", version, err)
 	}
 	history, err := ds.GetCommit(ctx, current.CommitID)
 	if err != nil || !history.IsRollback {

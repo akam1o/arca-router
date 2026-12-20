@@ -69,6 +69,21 @@ func TestListCommitHistoryCapsOversizedLimit(t *testing.T) {
 	}
 }
 
+func TestSQLiteRunningVersionUsesCurrentRow(t *testing.T) {
+	ds := openSQLiteDatastoreForTest(t, filepath.Join(t.TempDir(), "config.db"))
+	mustExec(t, ds.db, `INSERT INTO running_config (id, commit_id, config_text, is_current)
+		VALUES (41, 'current', 'set system host-name current', 1),
+		       (42, 'other', 'set system host-name other', 0)`)
+	running, version, err := ds.GetRunningWithVersion(t.Context())
+	if err != nil || version != 41 || running.CommitID != "current" {
+		t.Fatalf("expected current row version 41, got version=%d err=%v", version, err)
+	}
+	mustExec(t, ds.db, `UPDATE running_config SET id = 0 WHERE is_current = 1`)
+	if _, _, err := ds.GetRunningWithVersion(t.Context()); err == nil {
+		t.Fatal("accepted invalid running version 0")
+	}
+}
+
 func TestSQLiteCountCommitHistory(t *testing.T) {
 	ds := openSQLiteDatastoreForTest(t, filepath.Join(t.TempDir(), "config.db"))
 	insertCommitHistoryRows(t, ds, 3)

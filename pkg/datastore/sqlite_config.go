@@ -10,28 +10,40 @@ import (
 
 // GetRunning retrieves the current running configuration.
 func (ds *sqliteDatastore) GetRunning(ctx context.Context) (*RunningConfig, error) {
+	running, _, err := ds.GetRunningWithVersion(ctx)
+	return running, err
+}
+
+// GetRunningWithVersion reads the configuration and its durable version in
+// one snapshot. In schema 2 every commit (including rollback) inserts a new
+// AUTOINCREMENT row, so deleting older revisions cannot renumber the current one.
+func (ds *sqliteDatastore) GetRunningWithVersion(ctx context.Context) (*RunningConfig, uint64, error) {
+	var version int64
 	var commitID, configText string
 	var timestamp time.Time
 
 	err := ds.db.QueryRowContext(ctx, `
-		SELECT commit_id, config_text, timestamp
+		SELECT id, commit_id, config_text, timestamp
 		FROM running_config
 		WHERE is_current = 1
-	`).Scan(&commitID, &configText, &timestamp)
+	`).Scan(&version, &commitID, &configText, &timestamp)
 
 	if err == sql.ErrNoRows {
 		// No running config exists (first startup)
-		return nil, NewError(ErrCodeNotFound, "no running configuration found", nil)
+		return nil, 0, NewError(ErrCodeNotFound, "no running configuration found", nil)
 	}
 	if err != nil {
-		return nil, NewError(ErrCodeInternal, "failed to get running config", err)
+		return nil, 0, NewError(ErrCodeInternal, "failed to get running config", err)
+	}
+	if version <= 0 {
+		return nil, 0, NewError(ErrCodeInternal, "invalid running configuration version", nil)
 	}
 
 	return &RunningConfig{
 		CommitID:   commitID,
 		ConfigText: configText,
 		Timestamp:  timestamp,
-	}, nil
+	}, uint64(version), nil
 }
 
 // GetCandidate retrieves the candidate configuration for a session.

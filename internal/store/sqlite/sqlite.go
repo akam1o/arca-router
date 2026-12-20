@@ -26,6 +26,10 @@ type Store struct {
 	legacyTextParser LegacyTextParserFunc
 }
 
+type versionedRunningReader interface {
+	GetRunningWithVersion(context.Context) (*datastore.RunningConfig, uint64, error)
+}
+
 type commitHistoryCounter interface {
 	CountCommitHistory(ctx context.Context) (uint64, error)
 }
@@ -100,7 +104,15 @@ func (s *Store) Confirmations() datastore.ConfirmationStore {
 }
 
 func (s *Store) GetLatestSnapshot(ctx context.Context) (*model.ConfigSnapshot, error) {
-	running, err := s.ds.GetRunning(ctx)
+	var running *datastore.RunningConfig
+	var version uint64
+	var err error
+	reader, versioned := s.ds.(versionedRunningReader)
+	if versioned {
+		running, version, err = reader.GetRunningWithVersion(ctx)
+	} else {
+		running, err = s.ds.GetRunning(ctx)
+	}
 	if err != nil {
 		var dsErr *datastore.Error
 		if errors.As(err, &dsErr) && dsErr.Code == datastore.ErrCodeNotFound {
@@ -118,9 +130,12 @@ func (s *Store) GetLatestSnapshot(ctx context.Context) (*model.ConfigSnapshot, e
 		return nil, fmt.Errorf("parse stored config: %w", err)
 	}
 
-	version, err := s.latestSnapshotVersion(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("load snapshot version: %w", err)
+	if !versioned {
+		// Preserve history-based versioning for backends such as etcd.
+		version, err = s.latestSnapshotVersion(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("load snapshot version: %w", err)
+		}
 	}
 
 	snap := model.NewSnapshot(cfg, version, "system", "loaded from datastore")

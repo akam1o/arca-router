@@ -2,6 +2,7 @@ package sqlite
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -202,7 +203,7 @@ func TestAuditLogRejectsUnmarshalableDetails(t *testing.T) {
 	}
 }
 
-func TestGetLatestSnapshotRestoresVersionFromCommitHistory(t *testing.T) {
+func TestGetLatestSnapshotRestoresVersionAcrossReopens(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "config.db")
 	st, err := NewFromPath(dbPath, testLegacyTextParserOption())
@@ -270,7 +271,86 @@ func TestGetLatestSnapshotRestoresVersionFromCommitHistory(t *testing.T) {
 	}
 }
 
-func TestGetLatestSnapshotUsesCommitHistoryCount(t *testing.T) {
+func TestSnapshotVersionSurvivesHistoryPruning(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "config.db")
+	open := func() *Store {
+		t.Helper()
+		st, err := NewFromPath(path, testLegacyTextParserOption())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		return st
+	}
+	st := open()
+	save := func(version uint64, host string) string {
+		t.Helper()
+		cfg := model.NewRouterConfig()
+		cfg.System = &model.SystemConfig{HostName: host}
+		id, err := st.SaveCommit(ctx, model.NewSnapshot(cfg, version, "alice", "test"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	verify := func(want uint64, host string) *model.ConfigSnapshot {
+		t.Helper()
+		snap, err := st.GetLatestSnapshot(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if snap == nil || snap.Version != want || snap.Config.System.HostName != host {
+			t.Fatalf("want version %d host %q, got %#v", want, host, snap)
+		}
+		return snap
+	}
+	save(1, "first")
+	save(2, "second")
+	target := save(3, "third")
+	verify(3, "third")
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate retention in a closed, disposable schema 2 DB. Keep only
+	// current in both tables, so neither table's row count is a version.
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`DELETE FROM commit_history WHERE commit_id <> ?;
+		DELETE FROM running_config WHERE is_current = 0`, target); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = open()
+	count, err := st.ds.(commitHistoryCounter).CountCommitHistory(ctx)
+	if err != nil || count != 1 {
+		t.Fatalf("retained history = %d, err = %v", count, err)
+	}
+	third := verify(3, "third")
+	save(third.Version+1, "fourth")
+	verify(4, "fourth")
+	prepared, err := st.PrepareRollback(ctx, model.NewSnapshot(third.Config, 5, "alice", "restore"), target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := prepared.Commit(ctx)
+	if err != nil || id == target {
+		t.Fatalf("rollback ID = %q, err = %v", id, err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	st = open()
+	verify(5, "third")
+}
+
+func TestGetLatestSnapshotFallsBackToCommitHistoryCount(t *testing.T) {
 	ds := &snapshotVersionCountingDatastore{
 		running: &datastore.RunningConfig{
 			ConfigText: "set system host-name router1\n",
