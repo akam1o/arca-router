@@ -265,6 +265,10 @@ func TestVacuumCommitLatency(t *testing.T) {
 	if os.Getenv("ARCA_SQLITE_BASELINE") != "1" {
 		t.Skip("requires disposable storage for the comparison")
 	}
+	measureVacuumLatency(t, nil)
+}
+
+func measureVacuumLatency(t *testing.T, instrument func(*testing.T, *sql.DB) func(time.Duration)) {
 	text, _ := sqlitetest.StaticConfig(4096)
 	for _, name := range []string{"idle", "vacuum"} {
 		t.Run(name, func(t *testing.T) {
@@ -286,6 +290,10 @@ func TestVacuumCommitLatency(t *testing.T) {
 			lock := &LockRequest{User: "lab", SessionID: "bench", Target: LockTargetCandidate}
 			req := &CommitRequest{User: lock.User, SessionID: lock.SessionID}
 			var samples [100]time.Duration
+			var report func(time.Duration)
+			if instrument != nil {
+				report = instrument(t, ds.db)
+			}
 			for i := range samples {
 				if err := ds.AcquireLock(ctx, lock); err != nil {
 					t.Fatal(err)
@@ -296,6 +304,9 @@ func TestVacuumCommitLatency(t *testing.T) {
 				start := time.Now()
 				_, err := ds.Commit(ctx, req)
 				samples[i] = time.Since(start)
+				if report != nil {
+					report(samples[i])
+				}
 				if err != nil {
 					t.Fatal(err)
 				}
