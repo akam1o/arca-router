@@ -1198,6 +1198,37 @@ UPDATE generation, polling granularity and return traffic. The probes run
 alongside the audit and add load. They cannot establish when every route
 was installed or the duration of an outage during peer disconnect.
 
+#### Compare zebra selection, Linux and VPP on a single BGP burst
+
+Use the forwarding example above with `--probe-paths` in place of
+`--probe-forwarding` for capture and replay. Specify one `--levels` value
+on capture. This mode includes the ICMP probes and requires a fresh
+directory for each trial. It excludes reconnect, flap and repeated cycles.
+
+Six independent workers query the last advertised host prefix in each
+family, waiting 100 ms after each miss. They look for the selected BGP
+route with the active next hop in zebra (without waiting for `installed`),
+the matching Linux BGP route via `ip route get fibmatch`, and the VPP
+forwarding chain with the expected interface and MAC rewrite. The full
+audit starts after these checks and the preliminary bgpd count check.
+This changes the scheduling of `verified_ms` compared with an unprobed run.
+
+Replay reads `paths.json.gz` and recomputes `path_observations` from the
+query results. Times are relative to stage start, before speaker dispatch.
+`match_ms` ends at completion of the first matching command;
+`last_miss_start_ms` starts the preceding unsuccessful lookup (null on
+first-query success). Overlapping intervals cannot establish order.
+The queries add load, and an ICMP reply may precede a matching CLI result.
+These observations cover two representative prefixes.
+
+`window_ms` covers stage start through completion of the parallel probes
+and preliminary bgpd check. `cpu_percent` uses process user and system
+ticks over that window (100% = one logical CPU); it excludes the collector.
+`peak_netlink_bytes` is sampled VPP route socket receive memory within the
+same window. Check `max_sample_gap_ms` for sampling gaps. The peak may be
+higher between observations. The regular Netlink checks still cover the
+entire run through withdrawal.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

@@ -43,6 +43,50 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_path_observations(self):
+        report = lab["path_report"]
+        stage = {"path_start": 10, "verified_ms": 3000}
+        samples = [(9, 900), (10.1, 100), (10.6, 200), (12.1, 800)]
+        queries = {}
+        for family in (4, 6):
+            data = snapshot(family)
+            rib = json.loads(data["zebra"])
+            key = list(rib)[-1]
+            rib[key][0]["installed"] = False  # Selection may precede the kernel acknowledgement.
+            linux = json.loads(data["linux"])[-1]
+            fib = f"ipv{family}-VRF:0, test\n{key} fib:0 index:1\n forwarding:" + data["vpp"].split(key)[1]
+            for source, miss, hit in (
+                ("zebra", "{}", json.dumps({key: rib[key]})),
+                ("linux", "[]", json.dumps([dict(linux, protocol="bgp")])),
+                ("vpp", fib.replace("host-link2", "host-link1"), fib),
+            ):
+                queries[f"v{family}_{source}"] = [[10.1, 10.2, miss], [10.4, 10.5, hit]]
+                self.assertFalse(lab["path_match"](source, hit, family, 0))
+        trace = {"start": 10, "end": 12, "index": 1, "hz": 100, "queries": queries,
+                 "before": dict.fromkeys(lab["RSS_PROCESSES"], 20),
+                 "after": dict.fromkeys(lab["RSS_PROCESSES"], 170)}
+        result = report(trace, stage, samples, 1)
+        self.assertEqual(result["cpu_percent"]["zebra"], 75)
+        self.assertEqual(result["peak_netlink_bytes"], 200)
+        self.assertEqual(result["max_sample_gap_ms"], 500)
+        self.assertEqual(result["v6_vpp"], {"match_ms": 500, "last_miss_start_ms": 100, "queries": 2})
+        miss, hit = queries["v4_linux"]
+        for rows in ([], [miss], [miss, [10.15, 10.5, hit[2]]], [hit, [11, 11.1, hit[2]]],
+                     [miss, [11, 12.1, hit[2]]]):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                report(dict(trace, queries=dict(queries, v4_linux=rows)), stage, samples, 1)
+        for changes in ({"index": 2}, {"start": 9}, {"end": 14}, {"hz": 0},
+                        {"after": dict(trace["after"], vpp=1)}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                report(trace | changes, stage, samples, 1)
+        with self.assertRaisesRegex(ValueError, "Netlink"):
+            report(trace, stage, [], 1)
+
+    def test_cpu_ticks_includes_user_and_system(self):
+        with patch.object(Path, "read_text", return_value="1 (a) b) S " + "0 " * 10 + "14 15 16"):
+            procs = {name: Mock(pid=1) for name in lab["RSS_PROCESSES"]}
+            self.assertEqual(lab["cpu_ticks"](procs), dict.fromkeys(procs, 29))
+
     def test_advertised_ends(self):
         ends = lab["advertised_ends"]
         for old, count in ((0, 100), (3, 9), (4, 7), (7, 8), (5, 7), (100, 1000)):
@@ -294,6 +338,8 @@ class BGPScale(unittest.TestCase):
             self.assertEqual(report(root, root, full_cycles=2)["memory"]["vpp"]["idle_kib"], [100, 100])
             with self.assertRaisesRegex(ValueError, "missing forwarding capture"):
                 report(root, root, full_cycles=2, require_forwarding=True)
+            with self.assertRaisesRegex(ValueError, "missing path capture"):
+                report(root, root, full_cycles=2, require_paths=True)
             env = root / "environment.json"
             original = env.read_text()
             env.write_text(json.dumps({**json.loads(original), "arguments": ["--probe-forwarding"]}))

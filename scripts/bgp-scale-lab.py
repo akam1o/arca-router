@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from itertools import pairwise
 from pathlib import Path
@@ -539,8 +540,123 @@ def ready_to_reconnect(summary):
     return True
 
 
+def path_match(source, text, family, index):
+    addr = destination(family, index)
+    prefix = f"{addr}/{addr.max_prefixlen}"
+    hop = edge(family, 2 + index % 2)
+    if source == "zebra":
+        return any(r.get("selected") and r.get("protocol") == "bgp" and
+                   any(h.get("ip") == hop and h.get("active") and h.get("interfaceName") == "ge0-0-1"
+                       for h in r.get("nexthops", []))
+                   for r in json.loads(text).get(prefix, []))
+    if source == "linux":
+        return any(r.get("dst") in (prefix, str(addr)) and r.get("gateway") == hop
+                   and r.get("dev") == "ge0-0-1" and r.get("protocol") == "bgp"
+                   and not r.get("flags") for r in json.loads(text))
+    header, sep, chain = text.partition(" forwarding:")
+    rewrite = "020000000002020000000102" + ("0800" if family == 4 else "86dd")
+    return bool(sep and header.startswith(f"ipv{family}-VRF:0,")
+                and header.partition("\n")[2].startswith(prefix + " fib:0 ")
+                and "buckets:1 " in chain and re.search(
+                    rf"ipv{family} via {re.escape(hop)} host-link2: [^\n]* {rewrite}[ \t]*$",
+                    chain, re.MULTILINE))
+
+
+def poll_path(source, family, index):
+    addr = destination(family, index)
+    af = "ip" if family == 4 else "ipv6"
+    fib = "ip" if family == 4 else "ip6"
+    command = {
+        "zebra": ["vtysh", "-d", "zebra", "-c", f"show {af} route {addr} json"],
+        "linux": ["ip", "-j", f"-{family}", "route", "get", "fibmatch", str(addr)],
+        "vpp": ["vppctl", "-s", "/run/vpp/cli", f"show {fib} fib {addr}/{addr.max_prefixlen}"],
+    }[source]
+    rows = []
+    deadline = time.monotonic() + 35
+    while time.monotonic() < deadline:
+        begin = time.monotonic()
+        p = sp.run(command, capture_output=True, text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
+        end = time.monotonic()
+        if p.returncode and not (source == "linux" and "Network is unreachable" in p.stderr):
+            raise RuntimeError(f"{command}: {p.stderr} {p.stdout[:200]}")
+        text = "[]" if p.returncode else p.stdout
+        rows.append([begin, end, text])
+        if path_match(source, text, family, index):
+            break
+        time.sleep(0.1)
+    return rows
+
+
+def cpu_ticks(procs):
+    """Sum utime and stime (fields 14 and 15 after skipping pid and comm)."""
+    result = {}
+    for name in RSS_PROCESSES:
+        fields = Path(f"/proc/{procs[name].pid}/stat").read_text().rsplit(")", 1)[1].split()
+        result[name] = int(fields[11]) + int(fields[12])
+    return result
+
+
+PATH_SOURCES = ("zebra", "linux", "vpp")
+
+
+@contextmanager
+def observe_paths(index, start, procs, evidence):
+    if index is None:
+        yield
+        return
+    trace = {"start": start, "index": index, "hz": os.sysconf("SC_CLK_TCK"), "before": cpu_ticks(procs)}
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        tasks = {f"v{family}_{source}": pool.submit(poll_path, source, family, index)
+                 for family in (4, 6) for source in PATH_SOURCES}
+        yield
+        trace["queries"] = {key: future.result() for key, future in tasks.items()}
+    trace.update(after=cpu_ticks(procs), end=time.monotonic())
+    with gzip.open(evidence / "paths.json.gz", "wt") as f:
+        json.dump(trace, f)
+    for family in (4, 6):
+        for source in PATH_SOURCES:
+            rows = trace["queries"][f"v{family}_{source}"]
+            if not rows or not path_match(source, rows[-1][2], family, index):
+                raise ValueError(f"IPv{family} {source} did not converge")
+
+
+def path_report(trace, stage, samples, index):
+    start, end = trace["start"], trace["end"]
+    if not (trace["index"] == index and stage["path_start"] == start and
+            0 < end - start <= stage["verified_ms"] / 1000 and trace["hz"] > 0):
+        raise ValueError("invalid path observation window")
+    window = [s for s in samples if start <= s[0] <= end]
+    if len(window) < 2:
+        raise ValueError("insufficient Netlink samples during path observations")
+    cpu = {}
+    for name in RSS_PROCESSES:
+        ticks = trace["after"][name] - trace["before"][name]
+        if type(ticks) is not int or ticks < 0 or trace["before"][name] < 0:
+            raise ValueError("invalid CPU counter")
+        cpu[name] = round(100 * ticks / trace["hz"] / (end - start), 2)
+    result = {"cpu_percent": cpu, "peak_netlink_bytes": max(s[1] for s in window),
+              "max_sample_gap_ms": round(max(b[0] - a[0] for a, b in pairwise(window)) * 1000, 3),
+              "window_ms": round((end - start) * 1000, 3)}
+    for family in (4, 6):
+        for source in PATH_SOURCES:
+            key = f"v{family}_{source}"
+            rows = trace["queries"][key]
+            if not rows:
+                raise ValueError(f"missing {key} observation")
+            previous = start
+            for i, (begin, finish, text) in enumerate(rows):
+                if not previous <= begin <= finish <= end or (
+                        path_match(source, text, family, index) != (i == len(rows) - 1)):
+                    raise ValueError(f"invalid {key} observation")
+                previous = finish
+            result[key] = {"match_ms": round((previous - start) * 1000, 3),
+                           "last_miss_start_ms": round((rows[-2][0] - start) * 1000, 3) if len(rows) > 1 else None,
+                           "queries": len(rows)}
+    return result
+
+
 def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, restart=None, paged=False,
-          baseline=None):
+          baseline=None, path_index=None):
     initial = rss(procs)
     started = time.time()
     start = time.monotonic()
@@ -561,18 +677,18 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
                 raise TimeoutError(f"peers did not return to Active/Connect: {summary}")
             time.sleep(0.2)
         peers[:] = [restart(family) for family in (4, 6)]
-    for peer in peers:
-        print(count, file=peer.stdin, flush=True)
-    for peer in peers:
-        assert peer.stdout.readline().strip() == str(count)
-    # A full zebra dump competes with route installation. Check cheap
-    # summaries first, but retain the full path checks and failure capture.
-    received_ms = None
-    while peers and time.monotonic() - start < 40:
-        if received_both(run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"), count):
-            received_ms = round((time.monotonic() - start) * 1000, 3)
-            break
-        time.sleep(0.2)
+    with observe_paths(path_index, start, procs, evidence):
+        for peer in peers:
+            print(count, file=peer.stdin, flush=True)
+        for peer in peers:
+            assert peer.stdout.readline().strip() == str(count)
+        # Avoid competing with installation until the cheap checks finish.
+        received_ms = None
+        while peers and time.monotonic() - start < 40:
+            if received_both(run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"), count):
+                received_ms = round((time.monotonic() - start) * 1000, 3)
+                break
+            time.sleep(0.2)
     before_dump = rss(procs)
     for family in (4, 6):
         while True:
@@ -627,6 +743,8 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
         "rss_kib": rss(procs),
         "zebra_hwm_kib": int(re.search(r"VmHWM:\s+(\d+)", zebra_status)[1]),
     }
+    if path_index is not None:
+        result["path_start"] = start
     if baseline and count >= 50000:
         result["bounded_fib"] = True
     if split_cpu:
@@ -819,7 +937,7 @@ def forwarding_onset(text, target, stage):
 
 
 def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False, reconnect=False,
-           full_cycles=0, require_forwarding=False):
+           full_cycles=0, require_forwarding=False, require_paths=False):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -827,7 +945,12 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     from ha_quorum import ping_trace
 
     env = json.loads((evidence / "environment.json").read_text())
-    forwarding = "--probe-forwarding" in env.get("arguments", [])
+    paths = "--probe-paths" in env.get("arguments", [])
+    if paths != (evidence / "paths.json.gz").exists():
+        raise ValueError("missing or unexpected path observations")
+    if require_paths and not paths:
+        raise ValueError("missing path capture")
+    forwarding = paths or "--probe-forwarding" in env.get("arguments", [])
     if require_forwarding and not forwarding:
         raise ValueError("missing forwarding capture")
     onset = []
@@ -971,8 +1094,14 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         errors.append("incomplete or reordered Netlink observations")
     if errors:
         raise ValueError("; ".join(errors))
+    if paths:
+        if len(stages) != 2:
+            raise ValueError("path probes require a single burst")
+        with gzip.open(evidence / "paths.json.gz", "rt") as f:
+            path_summary = path_report(json.load(f), stages[0], samples, advertised_ends(0, counts[0])[-1])
     return {
         "os": env["os"],
+        **({"path_observations": path_summary} if paths else {}),
         "max_per_family": counts[-2],
         "stages": stages,
         **({"forwarding_onset": onset} if forwarding else {}),
@@ -1059,6 +1188,8 @@ def main():
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--probe-forwarding", action="store_true",
                         help="measure or require first and third consecutive learned-route replies")
+    parser.add_argument("--probe-paths", action="store_true",
+                        help="observe zebra, Linux and VPP for the final prefix of one burst; includes forwarding")
     parser.add_argument("--timing-log", type=Path,
                         help="on replay, summarize collector operations from the original lab log")
     parser.add_argument("--full-cycles", type=int, default=0,
@@ -1084,6 +1215,10 @@ def main():
         help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
+    if args.probe_paths:
+        args.probe_forwarding = True
+        if not args.replay and (len(args.levels) != 1 or args.full_cycles or args.flap_cycles or args.reconnect):
+            parser.error("--probe-paths requires one burst")
     if args.timing_log and not args.replay:
         parser.error("--timing-log requires --replay")
     if args.reconnect and (args.require_sessions or args.flap_cycles or (not args.replay and len(args.levels) != 1)):
@@ -1101,7 +1236,7 @@ def main():
     if args.replay:
         result = report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
                         flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles,
-                        require_forwarding=args.probe_forwarding)
+                        require_forwarding=args.probe_forwarding, require_paths=args.probe_paths)
         if args.timing_log:
             with args.timing_log.open() as log:
                 result["collection_timings"] = collection_timings(log, result["stages"])
@@ -1178,6 +1313,7 @@ def main():
                         directory.mkdir()
                     with forwarding_probes(client, directory, probes[index]):
                         results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu,
+                                             path_index=probes[index][-1] if args.probe_paths and count else None,
                                              paged=max(args.levels) >= 50000,
                                              baseline=baseline,
                                              reconnected=args.reconnect and index > 0,
@@ -1238,7 +1374,8 @@ def main():
         assert all(peer.poll() is None for peer in peers)
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
     result = report(evidence, root, require_sessions=not args.reconnect, flap_cycles=args.flap_cycles,
-                    reconnect=args.reconnect, full_cycles=args.full_cycles, require_forwarding=args.probe_forwarding)
+                    reconnect=args.reconnect, full_cycles=args.full_cycles, require_forwarding=args.probe_forwarding,
+                    require_paths=args.probe_paths)
     print(json.dumps(result["traffic"]))
     os.close(lock)
 
