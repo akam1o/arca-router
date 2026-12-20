@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/akam1o/arca-router/internal/commitpolicy"
 	"github.com/akam1o/arca-router/internal/correlation"
 	"github.com/akam1o/arca-router/internal/model"
 	"github.com/akam1o/arca-router/internal/store"
@@ -203,7 +204,8 @@ func (s *Store) prepareCommit(ctx context.Context, snap *model.ConfigSnapshot, m
 
 	// Store set-command text so the legacy datastore users, including NETCONF,
 	// can continue to read the same running_config rows.
-	configText, err := pkgconfig.ToSetCommandsWithError(snap.Config.ToLegacyConfig())
+	legacy := snap.Config.ToLegacyConfig()
+	configText, err := pkgconfig.ToSetCommandsWithError(legacy)
 	if err != nil {
 		return nil, fmt.Errorf("serialize config: %w", err)
 	}
@@ -240,7 +242,12 @@ func (s *Store) prepareCommit(ctx context.Context, snap *model.ConfigSnapshot, m
 		return nil, fmt.Errorf("save candidate: %w", err)
 	}
 
+	var policy *commitpolicy.Candidate
+	if d, ok := s.ds.(interface{ UsesRunningRetention() bool }); ok && d.UsesRunningRetention() {
+		policy = commitpolicy.New(configText, legacy)
+	}
 	return &preparedCommit{
+		policy:    policy,
 		ds:        s.ds,
 		sessionID: sessionID,
 		req:       req,
@@ -513,13 +520,14 @@ func (s *Store) Legacy() datastore.Datastore {
 var TimeNow = time.Now
 
 type preparedCommit struct {
+	policy    *commitpolicy.Candidate
 	ds        datastore.Datastore
 	sessionID string
 	req       *datastore.CommitRequest
 }
 
 func (p *preparedCommit) Commit(ctx context.Context) (string, error) {
-	return p.ds.Commit(ctx, p.req)
+	return p.ds.Commit(p.policy.Bind(ctx), p.req)
 }
 
 func (p *preparedCommit) Abort(ctx context.Context) error {

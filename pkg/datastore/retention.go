@@ -2,6 +2,7 @@ package datastore
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -22,6 +23,13 @@ const (
 )
 
 type historyGC struct {
+	// Only the worker updates this entry. Never keep the configuration
+	// (which may contain credentials) live between sweeps.
+	bodyDigest atomic.Pointer[[sha256.Size]byte]
+	writers    atomic.Int32
+	writerIdle chan struct{}
+	lastWrite  atomic.Int64
+	started    time.Time
 	running    atomic.Bool
 	deleted    atomic.Uint64
 	failures   atomic.Uint64
@@ -41,12 +49,21 @@ type historyGC struct {
 }
 
 func newHistoryGC(override *int) *historyGC {
-	g := &historyGC{wake: make(chan struct{}, 1), done: make(chan struct{})}
+	g := &historyGC{
+		wake: make(chan struct{}, 1), done: make(chan struct{}),
+		writerIdle: make(chan struct{}, 1), started: time.Now(),
+	}
 	if override != nil {
 		n := *override
 		g.override = &n
 	}
 	return g
+}
+
+// UsesRunningRetention reports whether a prepared commit should retain
+// the serialized candidate until the datastore can compare its bytes.
+func (ds *sqliteDatastore) UsesRunningRetention() bool {
+	return ds.historyGC != nil && ds.historyGC.override == nil
 }
 
 // StartHistoryGC is called only after startup recovery and initial apply.
@@ -207,6 +224,37 @@ func runningLimit(text string) (int, error) {
 	return d.MaxConfigurations, d.Validate()
 }
 
+// Raw datastore clients, restarts and rollbacks may have no validated
+// snapshot. For large set configurations, reuse the parse of an unchanged
+// body only after the complete text has passed the normal parser. Split
+// only at independent, unquoted system statements. Never infer a default
+// from a substring search, or skip parsing a changed or invalid body.
+func (g *historyGC) resolveLimit(text string) (int, error) {
+	if len(text) < 64<<10 || strings.HasPrefix(strings.TrimSpace(text), "{") {
+		return runningLimit(text)
+	}
+	body := text
+	for strings.HasPrefix(body, "set system host-name ") || strings.HasPrefix(body, "set system configuration-database ") {
+		line, rest, ok := strings.Cut(body, "\n")
+		if !ok || strings.ContainsAny(line, "\"#") {
+			return runningLimit(text)
+		}
+		body = rest
+	}
+	if strings.Contains(body, "configuration-database") {
+		return runningLimit(text)
+	}
+	sum := sha256.Sum256([]byte(body))
+	if previous := g.bodyDigest.Load(); previous != nil && sum == *previous {
+		return runningLimit(text[:len(text)-len(body)])
+	}
+	limit, err := runningLimit(text)
+	if err == nil {
+		g.bodyDigest.Store(&sum)
+	}
+	return limit, err
+}
+
 func (ds *sqliteDatastore) pruneHistoryBatch(ctx context.Context, db *sql.DB, policy *historyPolicy) (int, error) {
 	g := ds.historyGC
 	if g == nil || (g.override != nil && *g.override == 0) {
@@ -219,6 +267,7 @@ func (ds *sqliteDatastore) pruneHistoryBatch(ctx context.Context, db *sql.DB, po
 	}
 	// Parse outside the writer transaction. History is immutable, so reuse
 	// the parsed policy until the running UUID changes.
+	known := g.policy.Load()
 	var id string
 	err := db.QueryRowContext(ctx, "SELECT commit_id FROM running_config WHERE id=1").Scan(&id)
 	if err == sql.ErrNoRows {
@@ -231,12 +280,14 @@ func (ds *sqliteDatastore) pruneHistoryBatch(ctx context.Context, db *sql.DB, po
 		var limit int
 		if g.override != nil {
 			limit = *g.override
+		} else if known != nil && known.id == id {
+			limit = known.limit
 		} else {
 			var text string
 			if err := db.QueryRowContext(ctx, "SELECT config_text FROM commit_history WHERE commit_id=?", id).Scan(&text); err != nil {
 				return 0, err
 			}
-			limit, err = runningLimit(text)
+			limit, err = g.resolveLimit(text)
 			if err != nil {
 				return 0, fmt.Errorf("invalid running retention policy")
 			}
@@ -245,7 +296,9 @@ func (ds *sqliteDatastore) pruneHistoryBatch(ctx context.Context, db *sql.DB, po
 			slog.Warn("SQLite history retention reduced", "previous", policy.limit, "max_configurations", limit)
 		}
 		*policy = historyPolicy{id: id, limit: limit}
-		g.policy.Store(&historyPolicy{id: id, limit: limit})
+		// A newer commit can publish its policy while we parse the old one.
+		// The transaction below still requires the same running UUID.
+		g.policy.CompareAndSwap(known, &historyPolicy{id: id, limit: limit})
 	}
 	if policy.limit == 0 || !g.reservations.TryLock() {
 		return 0, nil

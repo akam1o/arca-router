@@ -5,13 +5,90 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/akam1o/arca-router/internal/commitpolicy"
 	"github.com/akam1o/arca-router/internal/sqlitetest"
+	"github.com/akam1o/arca-router/pkg/config"
 )
 
 const retentionCommand = "set system configuration-database max-configurations "
+
+func TestCommittedPolicy(t *testing.T) {
+	ds := newV3TestStore(t)
+	ctx := t.Context()
+	text := retentionCommand + "1"
+	cfg, err := config.NewParser(strings.NewReader(text)).Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	bound := commitpolicy.New(text, cfg).Bind(ctx)
+	cfg.System.ConfigurationDatabase.MaxConfigurations = 0
+	req := &CommitRequest{User: "lab", SessionID: "candidate"}
+	save := func(s string) {
+		t.Helper()
+		if err := ds.AcquireLock(ctx, &LockRequest{User: req.User, SessionID: req.SessionID, Target: LockTargetCandidate}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ds.SaveCandidate(ctx, req.SessionID, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(text)
+	mustExec(t, ds.db, `CREATE TRIGGER reject BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'reject'); END`)
+	if _, err := ds.Commit(bound, req); err == nil || ds.historyGC.policy.Load() != nil {
+		t.Fatal("failed commit published policy")
+	}
+	mustExec(t, ds.db, "DROP TRIGGER reject")
+	id, err := ds.Commit(bound, req)
+	p := ds.historyGC.policy.Load()
+	if err != nil || p == nil || p.id != id || p.limit != 1 {
+		t.Fatalf("committed policy: %+v %v", p, err)
+	}
+	save(retentionCommand + "0")
+	if _, err := ds.Commit(bound, req); err != nil {
+		t.Fatal(err)
+	}
+	if ds.historyGC.policy.Load() != p {
+		t.Fatal("replaced candidate reused an unrelated limit")
+	}
+	if n, err := ds.pruneHistoryBatch(ctx, ds.db, &historyPolicy{}); err != nil || n != 0 || ds.historyGC.policy.Load().limit != 0 {
+		t.Fatalf("replacement: deleted=%d err=%v", n, err)
+	}
+}
+
+func TestRetentionBodyCache(t *testing.T) {
+	g := newHistoryGC(nil)
+	text, _ := sqlitetest.StaticConfig(128 << 10)
+	_, body, _ := strings.Cut(text(1), "\n")
+	if n, err := g.resolveLimit(text(1)); err != nil || n != 100 || g.bodyDigest.Load() == nil {
+		t.Fatalf("initial: %d %v", n, err)
+	}
+	first := g.bodyDigest.Load()
+	for _, header := range []string{"", retentionCommand + "0\n", retentionCommand + "10000\n", "set system host-name changed\n" + retentionCommand + "1\n", retentionCommand + "-1\n"} {
+		got, err := g.resolveLimit(header + body)
+		want, parseErr := runningLimit(header + body)
+		if (err == nil) != (parseErr == nil) || got != want || first != g.bodyDigest.Load() {
+			t.Fatalf("header %q: got=%d %v want=%d %v", header, got, err, want, parseErr)
+		}
+	}
+	for _, input := range []string{
+		body + "\n" + retentionCommand + "0",
+		body + "\nset\tsystem\tconfiguration-database max-configurations 1",
+		body + "\nnot-a-command",
+		"set system host-name \"line\n" + retentionCommand + "1\"\n" + body,
+		retentionCommand + "1 # comment\n" + body,
+		`{"system":{"configuration-database":{"max-configurations":0}}}` + strings.Repeat(" ", 65536),
+	} {
+		got, err := g.resolveLimit(input)
+		want, parseErr := runningLimit(input)
+		if (err == nil) != (parseErr == nil) || got != want {
+			t.Fatalf("fallback: got=%d %v want=%d %v", got, err, want, parseErr)
+		}
+	}
+}
 
 func retentionCommit(t *testing.T, ds *sqliteDatastore, text string, minutes uint32) string {
 	t.Helper()

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 
+	"github.com/akam1o/arca-router/internal/commitpolicy"
 	"github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/datastore"
 )
@@ -70,7 +71,7 @@ func (s *Server) handleCommit(ctx context.Context, sess *Session, rpc *RPC) *RPC
 	}
 
 	persist := func(ctx context.Context) (string, error) {
-		return s.datastore.Commit(ctx, commitReq)
+		return s.datastore.Commit(commitpolicy.New(candidate.ConfigText, cfg).Bind(ctx), commitReq)
 	}
 
 	var commitID string

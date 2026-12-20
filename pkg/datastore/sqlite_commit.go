@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/akam1o/arca-router/internal/commitpolicy"
 	"github.com/google/uuid"
 )
 
@@ -20,6 +21,7 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 	// Generate commit ID
 	commitID := uuid.New().String()
 	now := time.Now()
+	var known *historyPolicy
 
 	// Execute commit transaction
 	err := ds.withTx(ctx, false, func(tx *sql.Tx) error {
@@ -68,6 +70,11 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 			return NewError(ErrCodeInternal, "failed to get candidate config", err)
 		}
 		candidate.SessionID = req.SessionID
+		if g := ds.historyGC; g != nil && g.override == nil {
+			if limit, ok := commitpolicy.Match(ctx, candidate.ConfigText); ok {
+				known = &historyPolicy{id: commitID, limit: limit}
+			}
+		}
 
 		if err := ds.appendRevision(ctx, tx, CommitHistoryEntry{
 			CommitID: commitID, User: req.User, Timestamp: now, Message: req.Message,
@@ -111,6 +118,9 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 		return "", err
 	}
 
+	if known != nil {
+		ds.historyGC.policy.Store(known)
+	}
 	ds.notifyHistoryGC()
 	return commitID, nil
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/akam1o/arca-router/internal/commitpolicy"
 	"github.com/akam1o/arca-router/internal/correlation"
 	"github.com/akam1o/arca-router/internal/model"
 	"github.com/akam1o/arca-router/internal/store"
@@ -96,6 +97,38 @@ func TestCleanupEphemeralStateRemovesLocksAndCandidates(t *testing.T) {
 	}
 	if _, err := prepared.Commit(ctx); err != nil {
 		t.Fatalf("prepared Commit() after cleanup error = %v", err)
+	}
+}
+
+type policyStore struct {
+	datastore.Datastore
+	matched bool
+}
+
+func (*policyStore) UsesRunningRetention() bool { return true }
+
+func (s *policyStore) Commit(ctx context.Context, req *datastore.CommitRequest) (string, error) {
+	c, err := s.GetCandidate(ctx, req.SessionID)
+	if err != nil {
+		return "", err
+	}
+	limit, ok := commitpolicy.Match(ctx, c.ConfigText)
+	s.matched = ok && limit == 0
+	return s.Datastore.Commit(ctx, req)
+}
+
+func TestPrepareCommitBindsRetention(t *testing.T) {
+	st, err := NewFromPath(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	ds := &policyStore{Datastore: st.ds}
+	st.ds = ds
+	cfg := model.NewRouterConfig()
+	cfg.System = &model.SystemConfig{ConfigurationDatabase: &pkgconfig.ConfigurationDatabase{MaxConfigurations: 0}}
+	if _, err := st.SaveCommit(t.Context(), model.NewSnapshot(cfg, 1, "lab", "test")); err != nil || !ds.matched {
+		t.Fatalf("policy missing: %v", err)
 	}
 }
 
