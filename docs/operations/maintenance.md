@@ -1124,6 +1124,39 @@ These times exclude VPP/FRR application, daemon startup and crash recovery.
 To measure the parser separately, run
 `go test -run '^$' -bench '^BenchmarkParseStaticRoutes$' -benchmem ./pkg/config`.
 
+#### Compare experimental SQLite schema 3 with schema 2
+
+At `577c195`, only tests can select schema 3. The daemon still creates
+schema 2 and refuses schema 3. There is no upgrade or pruning in this
+experiment. Use a disposable machine with several GiB free in `TMPDIR`:
+
+```bash
+ARCA_SQLITE_BASELINE=1 go test -count=3 -v -timeout=15m \
+  -run '^TestSQLiteV3StorageComparison$' ./pkg/datastore
+```
+
+On the same Debian VMs, each run wrote 1,000 distinct 1 MiB revisions
+sequentially to each fresh database (schema 2 first), closed it, measured
+the main file and verified the latest text and version on reopen. Schema 3
+stores the text once in `commit_history`, uses `seq` for ordering and
+versioning, and keeps one running pointer. Foreign keys protect the current
+revision and both IDs in `pending_confirmation`. All 1,000 revisions were
+retained. Median file size fell **49.9%** on both systems.
+
+| Debian | Schema | Median closed DB (MiB) | Commit p99 per run (ms) | Median p99 (ms) |
+|---|---:|---:|---|---:|
+| 12.15 | 2 | 2004.54 | 54.974 / 52.918 / 65.720 | 54.974 |
+| 12.15 | 3 | 1004.27 | 54.618 / 79.566 / 65.007 | 65.007 |
+| 13.8 | 2 | 2004.54 | 67.636 / 56.247 / 82.796 | 67.636 |
+| 13.8 | 3 | 1004.27 | 49.646 / 59.202 / 75.609 | 59.202 |
+
+Both writers used `cache_size=-64000`. Schema 3 limits the pool to four
+connections and uses driver defaults for temporary storage and mmap.
+`Commit()` excludes locking, candidate storage and device application.
+The median of the three p99 values rose 18.3% on Debian 12 and fell 12.5%
+on Debian 13. Debian 12 missed the provisional +5% limit without GC.
+Repeat under controlled storage load before enabling migration.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
