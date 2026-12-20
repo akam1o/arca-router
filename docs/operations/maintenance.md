@@ -1243,6 +1243,59 @@ and a one-second cap on contention backoff:
 These timings include candidate persistence. They cannot establish the
 relative `Commit()` p99 overhead without a matched GC-disabled run.
 
+#### Incremental vacuum and WAL checkpoints (experimental schema 3)
+
+The schema 3 history worker checks free pages after pruning and on the
+five-minute sweep. Reclamation starts at 16 MiB free **and** 20% of the
+database, or at 256 MiB free regardless of percentage. It leaves 8 MiB
+for reuse. A step removes at most 4 MiB from the freelist; the worker
+waits at least 100 ms between steps. The 64 MiB budget resets on each
+five-minute sweep, never on a commit notification. These limits describe
+free pages, not device writes. The worker does not run a full `VACUUM`.
+
+`wal_checkpoint(PASSIVE)` may complete only part of the work. With a
+reader holding an old snapshot, both VMs reported `busy=0` but only 29
+of 48 frames copied. The worker deferred vacuum, a new commit succeeded,
+and vacuum resumed on a subsequent check after the reader closed. A
+maintenance write failure also left the running revision intact. No
+operator should manually delete WAL or SHM files.
+
+```bash
+ARCA_SQLITE_BASELINE=1 go test -count=3 -v -timeout=10m \
+  -run '^TestVacuum' ./pkg/datastore
+```
+
+The storage test writes 100 revisions of 1 MiB, then commits a small
+configuration retaining only itself. It explicitly advances two cycles
+without waiting five minutes. All six runs on Debian 12.15 and 13.8
+produced the same main file and freelist sizes. Sizes below are file
+lengths and logical free space in MiB, measured with connections open.
+
+| Stage | Main DB | Free inside DB | WAL (median) |
+|---|---:|---:|---:|
+| Before deletion | 101.39 | 1.00 | 4.43 |
+| After deletion | 101.39 | 101.15 | 4.43 |
+| First cycle | 37.32 | 37.15 | 4.43 |
+| Second cycle | 8.13 | 8.00 | 4.43 |
+
+The main file shrank by 92.0%. The WAL remained allocated for reuse.
+Integrity and the current commit ID and version (101) were verified on
+reopen. This workload keeps a very small current configuration.
+
+The latency test starts with 80 MiB of obsolete data already deleted.
+Each run times 100 individual `Commit()` calls with 4 KiB configurations
+and a 15 ms pause after each commit. Pruning stays disabled in both cases.
+The active worker reclaimed 64 MiB in every run. All commits succeeded.
+
+| Debian | Worker off: p99 per run (ms) | Vacuum active: p99 per run (ms) |
+|---|---|---|
+| 12.15 | 2.916 / 2.343 / 2.057 | 2.228 / 2.193 / 37.083 |
+| 13.8 | 2.593 / 2.342 / 2.149 | 1.981 / 3.160 / 61.616 |
+
+The third run on both VMs showed high tail latency. These samples do
+not establish a production latency bound or isolate the cause. The
+combined effect of pruning and vacuum on commit latency remains unverified.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
