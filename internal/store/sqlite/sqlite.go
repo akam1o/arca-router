@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/akam1o/arca-router/internal/correlation"
@@ -281,7 +282,16 @@ func (s *Store) PrepareRollback(ctx context.Context, snap *model.ConfigSnapshot,
 	if targetCommitID == "" {
 		return nil, fmt.Errorf("target commit ID is required")
 	}
-	if _, err := s.ds.GetCommit(ctx, targetCommitID); err != nil {
+	release := func() {}
+	if ds, ok := s.ds.(interface {
+		ReserveRollback(context.Context, string) (func(), error)
+	}); ok {
+		unpin, err := ds.ReserveRollback(ctx, targetCommitID)
+		if err != nil {
+			return nil, fmt.Errorf("reserve rollback target: %w", err)
+		}
+		release = sync.OnceFunc(unpin)
+	} else if _, err := s.ds.GetCommit(ctx, targetCommitID); err != nil {
 		return nil, fmt.Errorf("load rollback target: %w", err)
 	}
 
@@ -293,10 +303,12 @@ func (s *Store) PrepareRollback(ctx context.Context, snap *model.ConfigSnapshot,
 		User:      snap.Author,
 		Timeout:   30 * time.Minute,
 	}); err != nil {
+		release()
 		return nil, fmt.Errorf("acquire rollback lock: %w", err)
 	}
 
 	return &preparedRollback{
+		release:   release,
 		ds:        s.ds,
 		sessionID: sessionID,
 		req: &datastore.RollbackRequest{
@@ -514,15 +526,18 @@ func (p *preparedCommit) Abort(ctx context.Context) error {
 }
 
 type preparedRollback struct {
+	release   func()
 	ds        datastore.Datastore
 	sessionID string
 	req       *datastore.RollbackRequest
 }
 
 func (p *preparedRollback) Commit(ctx context.Context) (string, error) {
+	defer p.release()
 	return p.ds.Rollback(ctx, p.req)
 }
 
 func (p *preparedRollback) Abort(ctx context.Context) error {
+	defer p.release()
 	return p.ds.ReleaseLock(ctx, datastore.LockTargetCandidate, p.sessionID)
 }

@@ -532,6 +532,49 @@ func TestSaveCommitPreservesOSPFPriorityZero(t *testing.T) {
 	}
 }
 
+type reservationStore struct {
+	datastore.Datastore
+	active int
+}
+
+func (s *reservationStore) ReserveRollback(context.Context, string) (func(), error) {
+	s.active++
+	return func() { s.active-- }, nil
+}
+
+func TestRollbackReservationLifetime(t *testing.T) {
+	ctx := t.Context()
+	st, err := NewFromPath(filepath.Join(t.TempDir(), "config.db"), testLegacyTextParserOption())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ds := &reservationStore{Datastore: st.ds}
+	st.ds = ds
+	snap := model.NewSnapshot(model.NewRouterConfig(), 1, "alice", "test")
+	id, err := st.SaveCommit(ctx, snap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, abort := range []bool{true, false} {
+		p, err := st.PrepareRollback(ctx, snap, id)
+		if err != nil || ds.active != 1 {
+			t.Fatalf("prepare: active=%d err=%v", ds.active, err)
+		}
+		if _, err := st.PrepareRollback(ctx, snap, id); err == nil || ds.active != 1 {
+			t.Fatal("conflicting prepare leaked a reservation")
+		}
+		if abort {
+			err = p.Abort(ctx)
+		} else {
+			_, err = p.Commit(ctx)
+		}
+		if err != nil || ds.active != 0 {
+			t.Fatalf("finish: active=%d err=%v", ds.active, err)
+		}
+	}
+}
+
 func TestPrepareRollbackConflictsWithExistingDatastoreLock(t *testing.T) {
 	st, err := NewFromPath(filepath.Join(t.TempDir(), "config.db"), testLegacyTextParserOption())
 	if err != nil {

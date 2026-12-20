@@ -38,7 +38,7 @@ func (ds *sqliteDatastore) pendingConfirmation(ctx context.Context, q sqliteRowQ
 		var ns int64
 		var valid bool
 		err := q.QueryRowContext(ctx, `SELECT p.commit_id, p.previous_id, p.deadline_ns,
-			(r.commit_id IS NOT NULL AND prev.seq < cur.seq)
+			(r.commit_id IS NOT NULL AND prev.seq=(SELECT max(seq) FROM commit_history WHERE seq<cur.seq))
 			FROM pending_confirmation p
 			LEFT JOIN running_config r ON r.id=1 AND r.commit_id=p.commit_id
 			LEFT JOIN commit_history cur ON cur.commit_id=p.commit_id
@@ -143,13 +143,17 @@ func (ds *sqliteDatastore) finishConfirmation(ctx context.Context, tx *sql.Tx, i
 }
 
 func (ds *sqliteDatastore) Confirm(ctx context.Context, id, user string) error {
-	return ds.withTx(ctx, false, func(tx *sql.Tx) error {
+	err := ds.withTx(ctx, false, func(tx *sql.Tx) error {
 		if err := ds.finishConfirmation(ctx, tx, id, ""); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO audit_log(user,action,result,details) VALUES (?,'confirm','success',?)`, user, "commit_id: "+id)
 		return err
 	})
+	if err == nil {
+		ds.notifyHistoryGC()
+	}
+	return err
 }
 
 func (ds *sqliteDatastore) Expire(ctx context.Context, p PendingCommit) error {

@@ -111,6 +111,7 @@ func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (stri
 		return "", err
 	}
 
+	ds.notifyHistoryGC()
 	return commitID, nil
 }
 
@@ -242,6 +243,7 @@ func (ds *sqliteDatastore) rollback(ctx context.Context, req *RollbackRequest, e
 		return "", err
 	}
 
+	ds.notifyHistoryGC()
 	return newCommitID, nil
 }
 

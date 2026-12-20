@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,6 +26,7 @@ const (
 // sqliteDatastore implements the Datastore interface using SQLite.
 type sqliteDatastore struct {
 	v3              bool
+	historyGC       *historyGC
 	db              *sql.DB
 	dbPath          string
 	cleanupStopChan chan struct{}
@@ -63,6 +65,9 @@ func openSQLite(cfg *Config, mode sqliteMode) (Datastore, error) {
 	}
 	if cfg.Backend != BackendSQLite {
 		return nil, fmt.Errorf("invalid backend type: %s (expected %s)", cfg.Backend, BackendSQLite)
+	}
+	if n := cfg.SQLiteMaxConfigurations; n != nil && (*n < 0 || *n > 10000) {
+		return nil, fmt.Errorf("invalid SQLite history limit")
 	}
 
 	dbPath := cfg.SQLitePath
@@ -183,6 +188,11 @@ func openSQLite(cfg *Config, mode sqliteMode) (Datastore, error) {
 		return nil, err
 	}
 
+	if ds.v3 {
+		ds.historyGC = newHistoryGC(cfg.SQLiteMaxConfigurations)
+	} else if cfg.SQLiteMaxConfigurations != nil {
+		slog.Warn("SQLite schema 2 retains all revisions; --datastore-max-configurations requires schema 3")
+	}
 	// Start background cleanup goroutine for expired locks
 	go ds.cleanupExpiredLocks()
 
@@ -449,6 +459,9 @@ func (ds *sqliteDatastore) Close() error {
 	var closeErr error
 
 	ds.closeOnce.Do(func() {
+		if ds.historyGC != nil {
+			ds.historyGC.stop()
+		}
 		// Signal cleanup goroutine to stop
 		close(ds.cleanupStopChan)
 
