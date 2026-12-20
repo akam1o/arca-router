@@ -16,15 +16,109 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+func parseConfirmationConfig(text string) (*model.RouterConfig, error) {
+	cfg, err := config.NewParser(strings.NewReader(text)).Parse()
+	if err != nil {
+		return nil, err
+	}
+	return model.FromLegacyConfig(cfg), nil
+}
+
+func TestConfirmedCommitAcrossGRPCRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "router.db")
+	var commit string
+	var deadline time.Time
+	for _, phase := range []string{"prepare", "confirm", "verify"} {
+		if !t.Run(phase, func(t *testing.T) {
+			ctx := t.Context()
+			db, err := sqlite.NewFromPath(path, sqlite.WithLegacyTextParser(parseConfirmationConfig))
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := db.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			if phase == "prepare" {
+				cfg, err := parseConfirmationConfig("set system host-name original")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.SaveCommit(ctx, model.NewSnapshot(cfg, 1, "alice", "base")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			snap, err := db.GetLatestSnapshot(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			eng := engine.NewEngine(nil, testLogger())
+			eng.InitializeRunning(snap.Config, snap.Version)
+			srv := NewServer(eng, db, testLogger())
+			srv.SetConfigTextParser(parseConfirmationConfig)
+			c := operationalClient(t, srv)
+			pending, expires, err := c.PendingCommit(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if phase == "confirm" {
+				if pending != commit || !expires.Equal(deadline) {
+					t.Fatalf("pending changed on restart: %s %s", pending, expires)
+				}
+			} else if pending != "" {
+				t.Fatalf("unexpected pending commit %s", pending)
+			}
+			if phase == "verify" {
+				history, err := c.ListHistory(ctx, 10, 0)
+				if err != nil || len(history) != 2 || history[0].CommitID != commit || snap.Config.System.HostName != "updated" {
+					t.Fatalf("confirmed history: %+v %v", history, err)
+				}
+				return
+			}
+			id, err := c.CreateSession(ctx, "alice")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.AcquireLock(ctx, id, "alice"); err != nil {
+				t.Fatal(err)
+			}
+			if phase == "prepare" {
+				if err := c.EditCandidate(ctx, id, "set system host-name updated"); err != nil {
+					t.Fatal(err)
+				}
+				for _, minutes := range []uint32{0, 65536} {
+					if _, _, err := c.CommitConfirmed(ctx, id, "alice", minutes); status.Code(err) != codes.InvalidArgument {
+						t.Fatalf("minutes=%d: %v", minutes, err)
+					}
+				}
+				start := time.Now()
+				key, version, err := c.CommitConfirmed(ctx, id, "alice", 65535)
+				if err != nil || key == "" || version != 2 {
+					t.Fatalf("commit: %s v%d %v", key, version, err)
+				}
+				commit = key
+				pending, deadline, err = c.PendingCommit(ctx)
+				if err != nil || pending != commit || deadline.Before(start.Add(65535*time.Minute-time.Second)) || deadline.After(time.Now().Add(65535*time.Minute)) {
+					t.Fatalf("deadline: %s %s %v", pending, deadline, err)
+				}
+			} else {
+				if err := c.ConfirmCommit(ctx, id, "alice", commit); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := c.CloseSession(ctx, id); err != nil {
+				t.Fatal(err)
+			}
+		}) {
+			return
+		}
+	}
+}
+
 func TestConfirmationGuards(t *testing.T) {
 	ctx := t.Context()
-	parse := func(text string) (*model.RouterConfig, error) {
-		cfg, err := config.NewParser(strings.NewReader(text)).Parse()
-		if err != nil {
-			return nil, err
-		}
-		return model.FromLegacyConfig(cfg), nil
-	}
+	parse := parseConfirmationConfig
 	dbPath := filepath.Join(t.TempDir(), "router.db")
 	st, err := sqlite.NewFromPath(dbPath, sqlite.WithLegacyTextParser(parse))
 	if err != nil {
