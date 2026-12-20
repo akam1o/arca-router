@@ -88,7 +88,7 @@ sudo timeout 250 unshare -nm --propagation private -pf --kill-child --mount-proc
 
 Debian 12 では切り戻し直後の SSH 接続がタイムアウトした試行もありました。ロック解放は CLI プロセスの強制終了で検証しました。SSH 通信断後も CLI が動き続ける場合の解放時間は未測定です。
 
-#### v1.5.3 開発中の再検証
+#### v1.5.2 正式版パッケージでの再検証
 
 試験スクリプトが停止済み FRR の `.vty` ファイルを起動完了の印と誤認し、zebra の準備前に staticd が起動していました。通常のコミットで切り分けたところ、`show zebra client` で staticd の接続を初めて確認できたのは、FRR 起動開始から Debian 12 で 10.02～10.06 秒、13 で 1.05～1.10 秒後でした（各 2 回）。これは [FRR 8.4.4](https://github.com/FRRouting/frr/blob/frr-8.4.4/lib/zclient.c) と [10.3](https://github.com/FRRouting/frr/blob/frr-10.3/lib/zclient.c) の初回再接続待ち時間と一致します。
 

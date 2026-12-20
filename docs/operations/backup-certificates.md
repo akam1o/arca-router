@@ -148,7 +148,7 @@ The lock test killed
 the CLI process. It did not measure release time when SSH traffic stops but
 the CLI process stays alive.
 
-#### Follow-up during v1.5.3 development
+#### Follow-up with the v1.5.2 release packages
 
 The lab mistook leftover `.vty` files for live listeners and started staticd
 before zebra was ready. With regular commits, `show zebra client` first

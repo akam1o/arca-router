@@ -1,18 +1,6 @@
 # Changelog
 
-## v1.5.3 - Recovery tests and dual-stack BGP verification (current)
-
-- Upgrade preflight now includes v1.5.2. Debian 12/13 amd64, VPP 26.10 and SQLite schema 2 remain supported. Configuration, APIs, metrics and Netlink defaults are unchanged.
-- The [recovery lab](docs/operations/backup-certificates.md) waits for live FRR listeners and a responsive zebra before starting staticd. It measures VPP exit detection separately from configuration recovery.
-- The [BGP lab](docs/operations/maintenance.md#bounded-vpp-lookups) limits zebra and VPP reads and checks every route through bursts, reconnects and repeated withdrawals. Tests used v1.5.2 packages in isolated VMs with 250,000 routes per family. All six bursts with an effective 32 MiB receive buffer passed. At 16 MiB, one Debian 12 run lost Netlink messages and replaced the socket. The buffer override applies only to the lab socket.
-
-### v1.5.3 日本語
-
-- アップグレード事前検査に v1.5.2 を追加しました。Debian 12・13 amd64、VPP 26.10、SQLite スキーマ 2 を維持します。設定・API・メトリクス・Netlink の既定値に変更はありません。
-- [復旧試験](docs/operations/backup-certificates.ja.md)では FRR の接続受付と zebra の応答を確認してから staticd を起動します。VPP の終了検出と設定復元を個別に計測できるようにしました。
-- [BGP 試験](docs/operations/maintenance.ja.md#bounded-vpp-lookups)で zebra と VPP の経路表を分割取得し、一括追加・再接続・反復撤回時に全経路を照合します。隔離 VM で v1.5.2 パッケージを使い、IPv4・IPv6 各 25 万経路を検証しました。受信バッファ実効 32 MiB の一括追加は全 6 回合格し、16 MiB では Debian 12 で 1 回、Netlink 欠損とソケット交換が発生しました。容量変更は試験用ソケットに限定しています。
-
-## v1.5.2 - Candidate locks and management recovery
+## v1.5.2 - Candidate locks and management recovery (current)
 
 - Upgrade both the CLI and daemon to release interactive candidate locks when the gRPC connection closes. Pending confirmation timers survive disconnects.
 - `rollback load 1` replaces the candidate with the previous revision for review. **`rollback 1` still applies immediately.** `rollback 0` discards edits. `commit check` warns about management access risks, rollback archive issues and pending confirmation.
