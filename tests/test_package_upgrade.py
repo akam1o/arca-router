@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 
 report = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/package-upgrade-report.py"))["report"]
-verify_neighbors = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/package-recovery.py"))["verify_neighbors"]
+recovery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/package-recovery.py"))
+verify_neighbors = recovery["verify_neighbors"]
 RETAINED = "PASS SQLite schema 3 retained without rebuild"
 MIGRATED = "PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker"
 
@@ -55,6 +56,24 @@ def transcript(old="1.6.1", new="1.6.2~dev"):
 
 
 class UpgradeReport(unittest.TestCase):
+    def test_direct_route_observations(self):
+        direct = recovery["direct_routes"]
+        answers = {}
+        for dst, prefix, family, flag, fib in (
+            ("10.42.2.2", "10.42.2.0/24", "ip", "-4", "ip"),
+            ("2001:db8:2::2", "2001:db8:2::/64", "ipv6", "-6", "ip6"),
+        ):
+            answers["vtysh", "-d", "zebra", "-c", f"show {family} route {dst} json"] = json.dumps(
+                {prefix: [{"selected": True}]})
+            answers["ip", "-j", flag, "route", "get", "fibmatch", dst] = json.dumps([{"dst": prefix}])
+            answers["vppctl", "show", fib, "fib", "table", "0"] = f"table 0\n{prefix}\n"
+        with patch.dict(direct.__globals__, run=lambda *args: answers[args]), patch("builtins.print"):
+            self.assertTrue(direct())
+            for command in list(answers):
+                missing = {"vtysh": "{}", "ip": "[]", "vppctl": "0.0.0.0/0"}[command[0]]
+                with self.subTest(command=command), patch.dict(answers, {command: missing}):
+                    self.assertFalse(direct())
+
     def test_gateway_identity(self):
         hosts = ["aa:bb:11:22:33:44", "cc:dd:55:66:77:88"]
         replies = [
@@ -95,6 +114,17 @@ class UpgradeReport(unittest.TestCase):
         result = report(timed, "debian12", require_vpp_phases=True)
         self.assertEqual(result["recovery"]["vpp_elapsed_seconds"],
                          {"replacement": 0.6, "config": 1.1, "routes": 1.9, "forwarding": 3.014})
+        independent = "VPP independent direct=1.300 replies=2.000"
+        probed = timed.replace(marker, independent + "\n" + marker)
+        for direct, replies in (("1.300", "2.000"), ("2.500", "1.500")):
+            sample = probed.replace("direct=1.300 replies=2.000", f"direct={direct} replies={replies}")
+            times = report(sample, "debian12", require_independent=True)["recovery"]["vpp_elapsed_seconds"]
+            self.assertEqual((times["direct"], times["replies"]), (float(direct), float(replies)))
+        for bad in (timed, probed.replace("direct=1.300", "direct=1.099"),
+                    probed.replace("replies=2.000", "replies=3.015"),
+                    probed.replace(independent, independent + "\n" + independent)):
+            with self.assertRaises(ValueError):
+                report(bad, "debian12", require_independent=True)
         for bad in (log, timed.replace(phases, phases + "\n" + phases),
                     timed.replace("0.600", "0.000"), timed.replace("1.900", "1.099"),
                     timed.replace("3.014", "3.016"), timed.replace("config=", "other=")):

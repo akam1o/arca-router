@@ -1,8 +1,10 @@
 """Run only inside the disposable package guest after upgrade and rollback."""
 
+import json
 import subprocess as sp
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
@@ -28,12 +30,50 @@ def pid(unit):
     return int(run("systemctl", "show", unit, "-p", "MainPID", "--value"))
 
 
-def routes_ready():
-    lines = run("arca", "show", "lcp").splitlines()
-    for dst, prefix in (("10.42.2.2", "10.42.2.0/24"), ("2001:db8:2::2", "2001:db8:2::/64")):
+TARGETS = (("10.42.2.2", "10.42.2.0/24"), ("2001:db8:2::2", "2001:db8:2::/64"))
+
+
+def routes_ready(*, log=False):
+    output = run("arca", "show", "lcp")
+    if log:
+        print("Recovery LCP observation:", output)
+    lines = output.splitlines()
+    for dst, prefix in TARGETS:
         if f"Route watch {dst}: ok (zebra={prefix} linux={prefix} vpp={prefix})" not in lines:
             return False
     return ["State", "consistent"] in [line.split() for line in lines]
+
+
+def direct_routes():
+    # This guest has only the default VRF and a small connected FIB.
+    for dst, prefix in TARGETS:
+        family, flag, fib = ("ipv6", "-6", "ip6") if ":" in dst else ("ip", "-4", "ip")
+        zebra = json.loads(run("vtysh", "-d", "zebra", "-c", f"show {family} route {dst} json"))
+        if not any(route.get("selected") for route in zebra.get(prefix, [])):
+            print(f"Waiting for zebra {prefix}: {zebra}")
+            return False
+        kernel = json.loads(run("ip", "-j", flag, "route", "get", "fibmatch", dst))
+        if len(kernel) != 1 or kernel[0].get("dst") != prefix:
+            print(f"Waiting for Linux {prefix}: {kernel}")
+            return False
+        table = run("vppctl", "show", fib, "fib", "table", "0")
+        if prefix not in table.split():
+            print(f"Waiting for VPP {prefix}: {table[:500]}")
+            return False
+    return True
+
+
+def observe_recovery(started, deadline):
+    def observe(label, check):
+        wait(label, check, deadline - time.monotonic())
+        return time.monotonic() - started
+
+    # Probe forwarding without waiting for the daemon's five-second sample.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        direct = pool.submit(observe, "direct route checks", direct_routes)
+        replies = pool.submit(observe, "independent CE ping", forwarding)
+        routes = observe("route watch", lambda: routes_ready(log=True))
+        return routes, direct.result(), replies.result()
 
 
 def forwarding():
@@ -87,12 +127,12 @@ ExecStartPost=/bin/bash /run/lab-links.sh
     wait("router configuration", lambda: run("arca", "show", "configuration") == original,
          deadline - time.monotonic())
     config = time.monotonic() - started
-    wait("VPP routes", routes_ready, deadline - time.monotonic())
-    routes = time.monotonic() - started
+    routes, direct, replies = observe_recovery(started, deadline)
     wait("VPP replay", healthy, deadline - time.monotonic())
     traffic = time.monotonic() - started
     verify_neighbors()
     print(f"VPP phases replacement={replacement:.3f} config={config:.3f} routes={routes:.3f} forwarding={traffic:.3f}")
+    print(f"VPP independent direct={direct:.3f} replies={replies:.3f}")
     if pid("arca-routerd") == daemon:
         with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=5) as response:
             metrics = response.read().decode().splitlines()

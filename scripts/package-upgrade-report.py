@@ -25,6 +25,7 @@ def report(
     require_upgrade_trace=False,
     require_recovery=False,
     require_vpp_phases=False,
+    require_independent=False,
 ):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
@@ -221,6 +222,9 @@ def report(
               "PASS packaged recovery sequence rollback=")
     records = [line for line in lines if line.startswith(phases)]
     timings = [line for line in lines if line.startswith("VPP phases")]
+    probes = [line for line in lines if line.startswith("VPP independent")]
+    if require_independent or probes:
+        require_vpp_phases = True
     if require_recovery or require_vpp_phases or timings or records or "package-recovery.py: OK" in lines:
         if not diagnostics or lines.count("package-recovery.py: OK") != 1 or len(records) != 3:
             raise ValueError("incomplete guest recovery evidence")
@@ -233,6 +237,16 @@ def report(
             if not all(math.isfinite(t) and t > 0 for t in values) or values != sorted(values):
                 raise ValueError("invalid VPP recovery timeline")
             recovery["vpp_elapsed_seconds"] = dict(zip(keys, values))
+            if require_independent or probes:
+                if len(probes) != 1:
+                    raise ValueError("expected one independent VPP probe record")
+                match = expect(r"VPP independent direct=(\d+\.\d{3}) replies=(\d+\.\d{3})")
+                times = recovery["vpp_elapsed_seconds"]
+                for key, raw in zip(("direct", "replies"), match.groups()):
+                    # Neither probe depends on the route-watch observation.
+                    if not times["config"] <= float(raw) <= times["forwarding"]:
+                        raise ValueError("independent probe outside recovery window")
+                    times[key] = float(raw)
         recovery["vpp_restore"] = expect(r"VPP restored by (daemon restart|live replay)")[1]
         for phase, key in zip(phases, ("vpp_seconds", "frr_seconds", "rollback_seconds")):
             seconds = float(expect(re.escape(phase) + r"(\d+\.\d{2})s")[1])
@@ -401,6 +415,8 @@ if __name__ == "__main__":
     parser.add_argument("--require-recovery", action="store_true")
     parser.add_argument("--require-vpp-phases", action="store_true",
                         help="require recovery and cumulative VPP phase timings")
+    parser.add_argument("--require-independent", action="store_true",
+                        help="also require direct route checks and independent ICMP timings")
     parser.add_argument("--require-flap", action="store_true", help="require three 10k/25k BGP cycles")
     parser.add_argument(
         "--require-bgp",
@@ -440,6 +456,7 @@ if __name__ == "__main__":
             require_upgrade_trace=args.require_upgrade_trace,
             require_recovery=args.require_recovery,
             require_vpp_phases=args.require_vpp_phases,
+            require_independent=args.require_independent,
         )
         if args.scale_dir:
             result["replay"] = replay_scale(result, args.scale_dir, args.package_dir)

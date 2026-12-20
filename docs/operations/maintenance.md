@@ -252,6 +252,18 @@ verifying LCP and both connected routes, and receiving three consecutive ICMP
 replies. Checks run in order, so these are observation times, not independent
 service startup durations. Older logs remain readable with `--require-recovery`.
 
+For a separate view of forwarding, pass `--require-independent`. After the
+configuration is readable, the guest starts three checks in parallel:
+
+- `direct`: query zebra, Linux and VPP for both expected connected prefixes.
+- `replies`: receive three consecutive IPv4 replies between the client namespaces.
+- `routes`: wait for `arca show lcp` to report consistent LCP and matching
+  route-watch samples. The daemon samples at startup and every five seconds.
+
+All three times use the same origin. `forwarding` is the final combined
+recheck after all three succeed. Probing can populate neighbor caches; these
+times include retries and do not measure the exact outage or passive convergence.
+
 The lab derives the AF_PACKET MAC from the host veth using the same `02:fe`
 prefix and last four octets as the daemon. It checks both VPP interfaces and
 both clients' dynamically learned gateway addresses before and after recovery.
