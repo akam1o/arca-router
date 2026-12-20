@@ -710,7 +710,7 @@ replies. One unanswered final request per family is allowed at shutdown.
 `verified_ms` includes UPDATE transmission, polling and reading and checking
 all three tables; it bounds convergence from above. RSS is a snapshot in
 KiB, not peak memory. The default observes the actual startup buffer.
-The lab accepts up to 100,000 prefixes per family. Check withdrawals as
+The lab accepts up to 250,000 prefixes per family. Check withdrawals as
 well as additions: a complete final FIB can hide a socket replacement.
 `--netlink-buffer` with `4m`, `8m`, `16m`, `32m` or `64m` forces a request
 on the private socket only (Linux reports twice the requested size);
@@ -750,7 +750,7 @@ cannot quantify a speedup.
 RSS remained above baseline. These snapshots include the impact of table
 collection and cannot establish a leak. Before attempting a million routes,
 budget for FRR dumps, VPP memory, kernel routes, queue pressure and the
-collector. The current IPv4 test range and 100,000-prefix limit need revision.
+collector. The lab currently stops at 250,000 prefixes per family.
 
 For a separate reconnect test use `--levels 100000 --reconnect` with the
 same buffer and metrics flags. Replay with `--replay --reconnect` in place
@@ -851,9 +851,63 @@ The JSON process's lifetime high-water mark rose from 144424 to 907104 KiB
 during the first IPv4 read. The two runs differed by **751.71 MiB at peak**
 and **0.41 MiB after the last withdrawal**. The full reads account for a
 large transient cost. This test did not reproduce the earlier steady rise
-in post-addition RSS. Before testing 250,000 routes per family, bound the
-size of individual zebra reads and extend the IPv4 test range. The current
-`198.18.0.0/15` cannot supply 250,000 unique host routes.
+in post-addition RSS. Repeat the comparison with `--profile paged` to
+measure smaller JSON reads under the same conditions.
+
+In the three-cycle Debian 12 comparison at 100,000 routes per family,
+paged reads reduced zebra's peak RSS from 917860 to 251772 KiB
+(896.35 to 245.87 MiB, **72.6% lower**). Idle RSS after the last
+withdrawal was 150920 KiB with paging versus 134540 KiB with full reads.
+The reduction applies to the peak, not to all memory measurements.
+
+#### BGP scale with smaller zebra reads
+
+For `bgp-scale-lab.py` runs reaching 50,000 routes per family, every
+stage, including full withdrawal, uses `longer-prefixes` queries. Each
+IPv4 `/18` or IPv6 `/114` contains at most 16,384 test host routes. Replay
+checks all 16 ranges per family, including empty ones, and the global BGP
+RIB and FIB counts. The reads are sequential. Older single-dump evidence
+is still supported. This bounds the size of each zebra response; the
+collector still retains raw responses and reads complete Linux and VPP tables.
+
+Only in the isolated lab, IPv4 host routes start at `198.18.0.1` and
+continue at `172.30.0.1` after `198.19.255.255`. The added private
+addresses must remain isolated from production networks. IPv6 uses
+`2001:db8:100::/110`. Keep the test peers in the disposable namespaces.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 600 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" \
+  --levels 100000 150000 200000 250000 --netlink-buffer 8m \
+  --check-bgp-metrics --evidence-dir "$lab/p250" >"$lab/p250.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay \
+  --require-sessions --check-bgp-metrics --evidence-dir "$lab/p250"
+```
+
+Both v1.5.2 amd64 release packages passed the staged trial and replay on
+2026-12-20 JST (4 vCPUs, 8 GiB per isolated VM, default BGP timers).
+The final collector waits for matching zebra summary counts before
+reading ranges. Times include transmission, polling, table reads,
+verification and compression. Each row is measured from that step's start.
+
+| Per family | Debian 12 (s) | Debian 13 (s) |
+|---|---:|---:|
+| 0 → 100,000 | 16.041 | 13.579 |
+| 100,000 → 150,000 | 22.426 | 17.912 |
+| 150,000 → 200,000 | 31.267 | 22.511 |
+| 200,000 → 250,000 | 38.555 | 30.677 |
+| 250,000 → 0 | 9.041 | 6.590 |
+
+Both sessions stayed established. All paths and BGP metrics matched.
+Neither socket changed or recorded drops. Peak sampled receive memory
+was 9,189,120 / 6,149,760 bytes on Debian 12 / 13 with 16 MiB effective;
+sampling gaps reached 602 / 427 ms, so higher usage between samples is
+possible. Zebra peak RSS was 410692 / 312224 KiB. Maximum connected CE
+reply gaps were 795.486 / 849.022 ms with no sequence gaps. Debian 12
+had one request outstanding per family at shutdown. This covers staged
+growth to 500,000 total routes and a single full withdrawal. A single
+addition of 250,000 per family and physical NICs remain untested.
 
 ### Test static route scale
 
