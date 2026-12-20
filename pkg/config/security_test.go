@@ -7,6 +7,22 @@ import (
 	"github.com/akam1o/arca-router/pkg/auth"
 )
 
+func TestProtectMultilineCandidate(t *testing.T) {
+	const before = "# site config\n\nset system host-name edge\n"
+	const after = "\nset security users user admin role admin\n"
+	protected, err := ProtectSecretsInSetCommands(before + `set security users user admin password "fixture password"` + after)
+	if err != nil || !strings.HasPrefix(protected, before) || !strings.HasSuffix(protected, after) ||
+		strings.Contains(protected, "fixture password") || !strings.Contains(protected, "$argon2id$") {
+		t.Fatal("candidate protection failed or changed unrelated lines")
+	}
+	if again, err := ProtectSecretsInSetCommands(protected); err != nil || again != protected {
+		t.Fatal("re-saving the candidate changed the stored hash")
+	}
+	if partial, err := ProtectSecretsInSetCommands(before + "set security users user admin password\n"); err == nil || partial != "" {
+		t.Fatal("invalid password command returned partial configuration")
+	}
+}
+
 func TestParserHashesSecurityUserPassword(t *testing.T) {
 	const plainPassword = "plain-password-value"
 	cfg, err := NewParser(strings.NewReader(`set security users user admin password ` + plainPassword)).Parse()

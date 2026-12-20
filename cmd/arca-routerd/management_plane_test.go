@@ -10,11 +10,53 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
 	nbgrpc "github.com/akam1o/arca-router/internal/northbound/grpc"
+	sbfrr "github.com/akam1o/arca-router/internal/southbound/frr"
+	sbvpp "github.com/akam1o/arca-router/internal/southbound/vpp"
 )
+
+func TestManagementStatusSnapshots(t *testing.T) {
+	at := time.Unix(1700000000, 0).UTC()
+	vpp := fakeVPPReconciliationSource{status: sbvpp.LCPReconciliationStatus{
+		LastRun: at, PairCount: 2, Inconsistencies: []string{"missing pair"},
+	}}
+	frr := fakeFRRVRRPSource{bfdStatus: sbfrr.BFDOperationalStatus{
+		LastRun: at, ConfiguredPeers: 2, DownPeers: 1, Issues: []string{"peer down"},
+	}}
+	lcp := newGRPCLCPReconciliationSource(vpp).LCPReconciliationInfo()
+	ha := newGRPCHAStatusSource(metricsSource{vpp: vpp, frr: frr}).HAStatusInfo()
+	vpp.status.Inconsistencies[0] = "updated"
+	frr.bfdStatus.Issues[0] = "updated"
+	if lcp.PairCount != 2 || len(lcp.Inconsistencies) != 1 || lcp.Inconsistencies[0] != "missing pair" {
+		t.Fatalf("LCP snapshot: %+v", lcp)
+	}
+	if ha.FRRBFDDownPeers != 1 || !ha.FRRBFDLastCheck.Equal(at) || ha.VPPLCPPairs != 2 ||
+		len(ha.FRRBFDIssues) != 1 || ha.FRRBFDIssues[0] != "peer down" ||
+		len(ha.VPPLCPInconsistencies) != 1 || ha.VPPLCPInconsistencies[0] != "missing pair" {
+		t.Fatalf("HA snapshot: %+v", ha)
+	}
+}
+
+func TestManagementWebHealthViews(t *testing.T) {
+	peers := webBFDPeerViews([]webBFDPeerStats{
+		{Peer: "192.0.2.1", Interface: "ge-0/0/0", VRF: "blue", SessionDownEvents: 2, RxFailPackets: 3},
+		{Peer: "192.0.2.2", Up: true, Status: "up"},
+	})
+	if len(peers) != 2 || peers[0].Label != "bfd 192.0.2.1 ge-0/0/0 vrf blue" || peers[0].State != "unknown" ||
+		peers[0].StateClass != "warn" || peers[0].Counters != "down 2 / rx-fail 3" ||
+		peers[1].StateClass != "ok" || peers[1].Counters != "" {
+		t.Fatalf("BFD summary: %+v", peers)
+	}
+	groups := webVRRPGroupViews([]webVRRPGroupStats{{Interface: "eth0", ID: 3}, {Active: true, State: "master"}})
+	if len(groups) != 2 || groups[0].Label != "eth0 vrid 3" || groups[0].State != "unknown" ||
+		groups[0].StateClass != "warn" || groups[1].StateClass != "ok" {
+		t.Fatalf("VRRP summary: %+v", groups)
+	}
+}
 
 func daemonTestFlags(args ...string) *daemonFlags {
 	oldFlags, oldArgs := flag.CommandLine, os.Args
