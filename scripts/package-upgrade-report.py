@@ -24,6 +24,7 @@ def report(
     legacy_netlink=False,
     require_upgrade_trace=False,
     require_recovery=False,
+    require_vpp_phases=False,
 ):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
@@ -219,15 +220,27 @@ def report(
     phases = ("PASS VPP replay and forwarding ", "PASS FRR restart and forwarding ",
               "PASS packaged recovery sequence rollback=")
     records = [line for line in lines if line.startswith(phases)]
-    if require_recovery or records or "package-recovery.py: OK" in lines:
+    timings = [line for line in lines if line.startswith("VPP phases")]
+    if require_recovery or require_vpp_phases or timings or records or "package-recovery.py: OK" in lines:
         if not diagnostics or lines.count("package-recovery.py: OK") != 1 or len(records) != 3:
             raise ValueError("incomplete guest recovery evidence")
+        if require_vpp_phases or timings:
+            if len(timings) != 1:
+                raise ValueError("expected one VPP recovery timeline")
+            keys = ("replacement", "config", "routes", "forwarding")
+            match = expect("VPP phases" + "".join(f" {key}=" + r"(\d+\.\d{3})" for key in keys))
+            values = list(map(float, match.groups()))
+            if not all(math.isfinite(t) and t > 0 for t in values) or values != sorted(values):
+                raise ValueError("invalid VPP recovery timeline")
+            recovery["vpp_elapsed_seconds"] = dict(zip(keys, values))
         recovery["vpp_restore"] = expect(r"VPP restored by (daemon restart|live replay)")[1]
         for phase, key in zip(phases, ("vpp_seconds", "frr_seconds", "rollback_seconds")):
             seconds = float(expect(re.escape(phase) + r"(\d+\.\d{2})s")[1])
             if not math.isfinite(seconds) or seconds <= 0:
                 raise ValueError("invalid recovery duration")
             recovery[key] = seconds
+        if timings and recovery["vpp_elapsed_seconds"]["forwarding"] > recovery["vpp_seconds"] + 0.005:
+            raise ValueError("VPP forwarding time exceeds rounded recovery duration")
         if not 59 <= recovery["rollback_seconds"] < 80:
             raise ValueError("unexpected confirmed commit rollback time")
     buffers = []
@@ -386,6 +399,8 @@ if __name__ == "__main__":
     parser.add_argument("--legacy-netlink", action="store_true", help="replay the previous 4 MiB ceiling profile")
     parser.add_argument("--require-diagnostics", action="store_true")
     parser.add_argument("--require-recovery", action="store_true")
+    parser.add_argument("--require-vpp-phases", action="store_true",
+                        help="require recovery and cumulative VPP phase timings")
     parser.add_argument("--require-flap", action="store_true", help="require three 10k/25k BGP cycles")
     parser.add_argument(
         "--require-bgp",
@@ -424,6 +439,7 @@ if __name__ == "__main__":
             legacy_netlink=args.legacy_netlink,
             require_upgrade_trace=args.require_upgrade_trace,
             require_recovery=args.require_recovery,
+            require_vpp_phases=args.require_vpp_phases,
         )
         if args.scale_dir:
             result["replay"] = replay_scale(result, args.scale_dir, args.package_dir)

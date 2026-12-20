@@ -28,15 +28,32 @@ def pid(unit):
     return int(run("systemctl", "show", unit, "-p", "MainPID", "--value"))
 
 
-def healthy():
+def routes_ready():
     lines = run("arca", "show", "lcp").splitlines()
     for dst, prefix in (("10.42.2.2", "10.42.2.0/24"), ("2001:db8:2::2", "2001:db8:2::/64")):
         if f"Route watch {dst}: ok (zebra={prefix} linux={prefix} vpp={prefix})" not in lines:
             return False
-    if ["State", "consistent"] not in [line.split() for line in lines]:
-        return False
+    return ["State", "consistent"] in [line.split() for line in lines]
+
+
+def forwarding():
     return "3 received, 0% packet loss" in run(
         "ip", "netns", "exec", "ce1", "ping", "-c3", "-i0.2", "-W1", "10.42.2.2")
+
+
+def healthy():
+    return routes_ready() and forwarding()
+
+
+def verify_neighbors():
+    for i in (1, 2):
+        host = Path(f"/sys/class/net/link{i}/address").read_text().strip()
+        expected = "02:fe:" + host.split(":", 2)[2]
+        neighbor = run("ip", "-n", f"ce{i}", "neigh", "show", f"10.42.{i}.1", "dev", "edge")
+        hardware = run("vppctl", "show", "hardware-interfaces", f"host-link{i}")
+        if expected not in hardware.split() or expected not in neighbor.split():
+            raise RuntimeError(f"expected {expected} on link{i}: {neighbor}, {hardware}")
+        print(f"CE{i} gateway: {neighbor}")
 
 
 def history():
@@ -57,23 +74,25 @@ def main():
     fixture.write_text("""[Service]
 ExecStartPost=/bin/bash /run/lab-links.sh
 """)
-    Path("/run/lab-links.sh").write_text("""set -eu
-for attempt in {1..100}; do
-    if vppctl show version; then break; fi
-    sleep 0.1
-done
-for i in 1 2; do
-    vppctl create host-interface name "link$i"
-    vppctl set interface tag "host-link$i" "pci=0000:0$i:00.0"
-done
-""")
     run("systemctl", "daemon-reload")
     daemon, vpp = pid("arca-routerd"), pid("vpp")
+    verify_neighbors()
     started = time.monotonic()
     run("systemctl", "kill", "--kill-who=main", "--signal=SIGKILL", "vpp")
     wait("VPP exit", lambda: pid("vpp") != vpp)
     wait("VPP replacement", lambda: pid("vpp") not in (0, vpp))
-    wait("VPP replay", healthy)
+    replacement = time.monotonic() - started
+    # Share the original replay budget across these sequential observations.
+    deadline = time.monotonic() + 35
+    wait("router configuration", lambda: run("arca", "show", "configuration") == original,
+         deadline - time.monotonic())
+    config = time.monotonic() - started
+    wait("VPP routes", routes_ready, deadline - time.monotonic())
+    routes = time.monotonic() - started
+    wait("VPP replay", healthy, deadline - time.monotonic())
+    traffic = time.monotonic() - started
+    verify_neighbors()
+    print(f"VPP phases replacement={replacement:.3f} config={config:.3f} routes={routes:.3f} forwarding={traffic:.3f}")
     if pid("arca-routerd") == daemon:
         with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=5) as response:
             metrics = response.read().decode().splitlines()

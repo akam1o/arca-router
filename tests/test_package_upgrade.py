@@ -4,9 +4,11 @@ import json
 import runpy
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 report = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/package-upgrade-report.py"))["report"]
+verify_neighbors = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/package-recovery.py"))["verify_neighbors"]
 RETAINED = "PASS SQLite schema 3 retained without rebuild"
 MIGRATED = "PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker"
 
@@ -53,6 +55,26 @@ def transcript(old="1.6.1", new="1.6.2~dev"):
 
 
 class UpgradeReport(unittest.TestCase):
+    def test_gateway_identity(self):
+        hosts = ["aa:bb:11:22:33:44", "cc:dd:55:66:77:88"]
+        replies = [
+            "10.42.1.1 lladdr 02:fe:11:22:33:44 REACHABLE", "Ethernet address 02:fe:11:22:33:44",
+            "10.42.2.1 lladdr 02:fe:55:66:77:88 STALE", "Ethernet address 02:fe:55:66:77:88",
+        ]
+        for mismatch in (None, 0, 1, 2, 3):
+            answers = replies.copy()
+            if mismatch is not None:
+                answers[mismatch] = answers[mismatch].replace("02:fe", "02:ff")
+            with self.subTest(mismatch=mismatch), patch.object(Path, "read_text", side_effect=hosts), \
+                    patch.dict(verify_neighbors.__globals__, run=lambda *args: answers.pop(0)), \
+                    patch("builtins.print"):
+                if mismatch is None:
+                    verify_neighbors()
+                    self.assertFalse(answers)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        verify_neighbors()
+
     def test_recovery_sequence(self):
         evidence = "\n".join([
             "IPv6 output ACL on ge-0/0/1: local ip6-punt order: ok",
@@ -67,6 +89,17 @@ class UpgradeReport(unittest.TestCase):
         end = "PASS package upgrade and rollback"
         log = "package-recovery.py: OK\n" + transcript().replace(end, evidence + "\n" + end)
         self.assertEqual(report(log, "debian12", require_recovery=True)["recovery"]["rollback_seconds"], 60.25)
+        marker = "VPP restored by daemon restart"
+        phases = "VPP phases replacement=0.600 config=1.100 routes=1.900 forwarding=3.014"
+        timed = log.replace(marker, phases + "\n" + marker)
+        result = report(timed, "debian12", require_vpp_phases=True)
+        self.assertEqual(result["recovery"]["vpp_elapsed_seconds"],
+                         {"replacement": 0.6, "config": 1.1, "routes": 1.9, "forwarding": 3.014})
+        for bad in (log, timed.replace(phases, phases + "\n" + phases),
+                    timed.replace("0.600", "0.000"), timed.replace("1.900", "1.099"),
+                    timed.replace("3.014", "3.016"), timed.replace("config=", "other=")):
+            with self.assertRaises(ValueError):
+                report(bad, "debian12", require_vpp_phases=True)
         for bad in (transcript(), log.replace("60.25", "58.99"), log.replace("60.25", "80.00"),
                     log.replace("FRR restart", "VPP replay"), log.replace("package-recovery.py: OK", ""),
                     log.replace("VPP restored by daemon restart", "")):

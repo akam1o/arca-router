@@ -245,6 +245,19 @@ the upgrade traffic measurement and reinstallation of the candidate:
 The durations include the probes. The uninterrupted traffic result covers only
 the earlier upgrade and rollback window. The lab does not measure BGP convergence.
 
+Use `--require-vpp-phases` to require the recovery sequence and its timeline.
+`recovery.vpp_elapsed_seconds` records cumulative seconds from the kill request
+to first observing a replacement VPP PID, reading the original configuration,
+verifying LCP and both connected routes, and receiving three consecutive ICMP
+replies. Checks run in order, so these are observation times, not independent
+service startup durations. Older logs remain readable with `--require-recovery`.
+
+The lab derives the AF_PACKET MAC from the host veth using the same `02:fe`
+prefix and last four octets as the daemon. It checks both VPP interfaces and
+both clients' dynamically learned gateway addresses before and after recovery.
+Changing the MAC can leave clients forwarding to the old address until ARP
+refreshes, even when the routes already agree.
+
 The wrapper boots a temporary overlay and streams the serial console.
 `scripts/package-upgrade-lab.sh` is cloud-init user-data for this guest only.
 It installs the first router DEB (v1.0.0 here), starts the packaged unit, commits a hostname, exports

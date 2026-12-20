@@ -81,6 +81,20 @@ ip -4 rule add pref 101 from 10.42.2.2 to 10.42.1.2 blackhole
 cd /etc/arca-router
 echo 'interfaces:' >hardware.yaml
 echo 'set system host-name package-lab' >arca-router.conf
+# Match afPacketMACForHost on first boot and after a lab VPP restart.
+# Both invocations use the same host veth; leave CE ARP resolution dynamic.
+cat >/run/lab-links.sh <<'EOF'
+set -eu
+for attempt in {1..100}; do
+    if vppctl show version; then break; fi
+    sleep 0.1
+done
+for i in 1 2; do
+    mac=$(<"/sys/class/net/link$i/address")
+    vppctl create host-interface name "link$i" hw-addr "02:fe:${mac#*:*:}"
+    vppctl set interface tag "host-link$i" "pci=0000:0$i:00.0"
+done
+EOF
 for i in 1 2; do
     ip netns add "ce$i"
     ip link add "link$i" type veth peer name edge netns "ce$i"
@@ -92,11 +106,10 @@ for i in 1 2; do
     fi
     ip -n "ce$i" addr add "10.42.$i.2/24" dev edge
     ip -n "ce$i" route add default via "10.42.$i.1"
-    vppctl create host-interface name "link$i"
-    vppctl set interface tag "host-link$i" "pci=0000:0$i:00.0"
     printf "  - name: ge-0/0/%d\n    pci: '0000:0%d:00.0'\n    driver: af_packet\n" "$((i-1))" "$i" >>hardware.yaml
     echo "set interfaces ge-0/0/$((i-1)) unit 0 family inet address 10.42.$i.1/24" >>arca-router.conf
 done
+bash /run/lab-links.sh
 chgrp arca-router hardware.yaml arca-router.conf
 chmod 0640 hardware.yaml arca-router.conf
 sha256sum /etc/arca-router/{hardware.yaml,arca-router.conf} /etc/vpp/startup.conf >/root/config.sha256
