@@ -84,6 +84,7 @@ release-check: package-lint script-lint netconf-client-lint ## Run local release
 	@echo "Running release readiness checks..."
 	$(PYTHON) tests/test_coverage.py
 	$(PYTHON) tests/test_backup_sqlite.py
+	$(PYTHON) tests/test_package_upgrade.py
 	$(PYTHON) tests/test_churn_report.py
 	$(PYTHON) tests/test_ethernet_report.py
 	$(PYTHON) tests/test_netlink_replay.py

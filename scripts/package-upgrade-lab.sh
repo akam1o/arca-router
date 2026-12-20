@@ -212,7 +212,15 @@ upgrade_start=$EPOCHREALTIME
 "${upgrade[@]}"
 systemctl start arca-routerd
 verify before-upgrade "$new"
-if dpkg --compare-versions "$new" ge '1.6.0~' && dpkg --compare-versions "$old" lt '1.6.0~'; then
+if dpkg --compare-versions "$old" ge '1.6.0~'; then
+    arca show system database | grep -E 'SQLite schema: 3 +Running version: 2'
+    arca show system database | grep -F 'Worker running: true'
+    if compgen -G '/var/lib/arca-router/.arca-rebuild-*' >/dev/null; then
+        echo 'Unexpected SQLite rebuild on schema 3 upgrade' >&2
+        exit 1
+    fi
+    echo 'PASS SQLite schema 3 retained without rebuild'
+elif dpkg --compare-versions "$new" ge '1.6.0~'; then
     arca show system database | grep -F 'SQLite schema: 3'
     arca show system database | grep -F 'Worker running: true'
     python3 - <<'PY'

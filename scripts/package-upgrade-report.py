@@ -50,16 +50,26 @@ def report(
     versions = re.findall(
         r"^arca (\S+) \(commit ([0-9a-f]{7,40}), built .+\)$", normalized, re.MULTILINE
     )
+    schema3_sources = ("1.6.0", "1.6.1")
+    sources = ("0.20.0",) if rpm else (
+        "0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1", "1.5.2",
+        *schema3_sources,
+    )
     if (
         len(versions) != 3
         or versions[0] != versions[2]
-        or versions[0][0] not in (("0.20.0",) if rpm else ("0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1", "1.5.2"))
+        or versions[0][0] not in sources
         or versions[0][0] == versions[1][0]
         or not versions[1][0].startswith("1.")
     ):
         raise ValueError(
             "expected a supported upgrade source, a distinct v1 build, then original build"
         )
+    retained = versions[0][0] in schema3_sources
+    if retained:
+        candidate = re.fullmatch(r"1\.6\.(\d+)(?:~[\w.+-]+)?", versions[1][0])
+        if not candidate or int(candidate[1]) <= int(versions[0][0].split(".")[2]):
+            raise ValueError("expected a newer 1.6 patch for schema 3 retention")
     for version, _ in versions[:2]:
         prefix = ("arca-router-" if rpm else "arca-router_") + version + "-1"
         if not any(prefix + suffix in packages for suffix in suffixes):
@@ -124,7 +134,7 @@ def report(
         snapshot = json.loads(expect(r'\{"schema":.*\}')[0])
         digest = snapshot["sha256"]
         if (
-            snapshot["schema"] != 2
+            snapshot["schema"] != (3 if retained else 2)
             or not re.fullmatch(r"[0-9a-f]{64}", digest)
             or not re.fullmatch(
                 r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", snapshot["commit_id"]
@@ -134,13 +144,17 @@ def report(
             raise ValueError("snapshot schema, digest or pre-upgrade commit mismatch")
         expect(f"PASS online SQLite snapshot {digest}")
     stage("before-upgrade", 1)
-    migration = not rpm and versions[1][0].startswith("1.6.")
-    if migration:
+    migration = not rpm and not retained and versions[1][0].startswith("1.6.")
+    retention_marker = "PASS SQLite schema 3 retained without rebuild"
+    migration_marker = "PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker"
+    if lines.count(retention_marker) != int(retained) or lines.count(migration_marker) != int(migration):
+        raise ValueError("inconsistent SQLite upgrade evidence")
+    if migration or retained:
         if not digest:
-            raise ValueError("expected pre-migration snapshot")
+            raise ValueError("expected pre-upgrade snapshot")
         expect(r"SQLite schema: 3\s+Running version: 2")
         expect(r"Worker running: true\s+GC deleted: 0\s+Vacuum reclaimed: 0 bytes")
-        expect("PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker")
+        expect(migration_marker if migration else retention_marker)
     committed(1, "after-upgrade")
     expect(r"configuration backup written to /root/after\.conf")
     expect("set system host-name after-upgrade")
@@ -249,6 +263,7 @@ def report(
         "new_commit": versions[1][1],
         "online_snapshot_sha256": digest,
         **({"sqlite_migration": "2 to 3"} if migration else {}),
+        **({"sqlite_schema_retained": 3} if retained else {}),
         "netlink_startup_bytes": buffers,
         "packaged_diagnostics": diagnostics,
         "default_10k_ms": scale,
