@@ -906,8 +906,60 @@ sampling gaps reached 602 / 427 ms, so higher usage between samples is
 possible. Zebra peak RSS was 410692 / 312224 KiB. Maximum connected CE
 reply gaps were 795.486 / 849.022 ms with no sequence gaps. Debian 12
 had one request outstanding per family at shutdown. This covers staged
-growth to 500,000 total routes and a single full withdrawal. A single
-addition of 250,000 per family and physical NICs remain untested.
+growth to 500,000 total routes and a single full withdrawal.
+
+#### 500,000-route bursts, reconnect and repeated withdrawals
+
+On 2026-12-20 JST we repeated the isolated v1.5.2 amd64 test with
+`--levels 250000` (one burst per family from zero). Use a fresh directory
+for each profile. Keep `--netlink-buffer 8m --check-bgp-metrics` on capture,
+`--check-bgp-metrics` on replay and the default BGP timers.
+
+| Profile | Additional capture flags | Replay flags |
+|---|---|---|
+| Burst and full withdrawal | None | `--replay --require-sessions` |
+| Terminate both peers, reconnect empty, reannounce, withdraw | `--reconnect` | `--replay --reconnect` |
+| Three complete cycles on the original sessions | `--full-cycles 3` | `--replay --full-cycles 3` |
+
+All six captures passed replay. Every checkpoint matched across zebra,
+Linux, VPP and BGP metrics. Neither peer reset unexpectedly. We observed
+no Netlink drops, socket replacements or missing reply sequence numbers.
+Debian 13 had one outstanding request per family at the end of the
+reconnect run. The continuous probes target connected CE addresses.
+
+| Measurement | Debian 12 | Debian 13 |
+|---|---:|---:|
+| Burst: both bgpd counts reached target (s) | 2.368 | 2.559 |
+| Burst: addition / withdrawal verified (s) | 46.366 / 9.989 | 35.419 / 7.300 |
+| Reconnect: peer termination to empty tables verified (s) | 10.117 | 6.215 |
+| Reconnect: reannouncement to full verification (s) | 48.136 | 35.813 |
+| Three cycles: addition verification range (s) | 46.153–49.681 | 35.401–35.929 |
+| Three cycles: withdrawal verification range (s) | 9.658–9.862 | 6.477–7.564 |
+| Maximum CE gap: burst / reconnect / cycles (ms) | 954.089 / 955.615 / 932.040 | 831.013 / 911.263 / 886.755 |
+| Peak sampled Netlink memory: burst / reconnect / cycles (% of 16 MiB) | 39.5 / 54.9 / 73.0 | 26.5 / 85.3 / 65.6 |
+
+Verification includes table reads and compression. The largest gap in
+each of the 12 ping traces overlapped `show ip6 fib` by 766–914 ms
+(compare the two bounding `ping -D` timestamps with `dump: vpp`,
+`family: 6` in the capture log). This correlation does not establish the
+cause or the outage duration. Netlink sampling gaps reached 792 ms, so
+the observed peaks cannot guarantee spare capacity.
+
+After withdrawals 1 → 3 and ten seconds idle, routerd RSS fell from
+112040 to 38300 KiB on Debian 12 and 112996 to 39804 KiB on Debian 13.
+Debian 12 zebra rose 328928 → 334916 → 343592 KiB. Debian 13 VPP rose
+763208 → 841044 → 841044 KiB. Three cycles cannot establish a leak or
+long-term stability.
+
+**Sizing estimate only.** For 1,000,000 IPv4 plus 250,000 IPv6 routes,
+apply `before + 2.5 × (after − before)` to the summed VPP, routerd, zebra
+and bgpd RSS before and after the first burst. This gives 3.20 GiB on
+Debian 12 and 2.84 GiB on Debian 13. The model assumes equal per-route
+costs and linear growth, ignores shared pages and excludes kernel routes,
+other services, collector memory and transient peaks. Start with a
+dedicated 16 GiB lab VM as a planning allowance. Before scaling, extend
+the address pools, bound VPP table reads and verify VPP heap and Netlink
+capacity. Neither that workload nor physical NICs have been tested.
 
 ### Test static route scale
 
