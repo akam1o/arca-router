@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/akam1o/arca-router/internal/model"
+	"github.com/akam1o/arca-router/internal/sqlitetest"
 	pkgconfig "github.com/akam1o/arca-router/pkg/config"
 	"github.com/akam1o/arca-router/pkg/datastore"
 )
@@ -60,23 +61,7 @@ func runSQLiteBaseline(t *testing.T, size, n int) {
 	s := open()
 	lock := &datastore.LockRequest{Target: datastore.LockTargetCandidate, SessionID: "baseline", User: "lab", Timeout: time.Minute}
 	req := &datastore.CommitRequest{SessionID: lock.SessionID, User: lock.User}
-	// Fixed-width hostnames make every generation distinct without changing
-	// its byte count. Only the final partial line is padded.
-	host := func(i int) string { return fmt.Sprintf("lab-%06d", i) }
-	header := func(i int) string { return "set system host-name " + host(i) + "\n" }
-	var body strings.Builder
-	routes := 0
-	for i := 0; ; i++ {
-		line := fmt.Sprintf("set routing-options static route 10.%d.%d.%d/32 next-hop 192.0.2.2\n", i>>16, i>>8&255, i&255)
-		remaining := size - len(header(0)) - body.Len()
-		if len(line) > remaining {
-			body.WriteString(strings.Repeat(" ", remaining))
-			break
-		}
-		body.WriteString(line)
-		routes++
-	}
-	text := func(i int) string { return header(i) + body.String() }
+	text, routes := sqlitetest.StaticConfig(size)
 	fileSize := func(name string) int64 {
 		info, err := os.Stat(name)
 		check(err)
@@ -139,7 +124,7 @@ func runSQLiteBaseline(t *testing.T, size, n int) {
 		elapsed := time.Since(start)
 		check(err)
 		if snap == nil || snap.Version != uint64(wantVersion) || snap.Config == nil ||
-			snap.Config.System == nil || snap.Config.System.HostName != host(generation) ||
+			snap.Config.System == nil || snap.Config.System.HostName != sqlitetest.Host(generation) ||
 			snap.Config.Routing == nil || len(snap.Config.Routing.StaticRoutes) != routes {
 			t.Fatalf("unexpected snapshot after reopen, want generation %d version %d", generation, wantVersion)
 		}

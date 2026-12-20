@@ -22,11 +22,22 @@ func (ds *sqliteDatastore) GetRunningWithVersion(ctx context.Context) (*RunningC
 	var commitID, configText string
 	var timestamp time.Time
 
-	err := ds.db.QueryRowContext(ctx, `
+	query := `
 		SELECT id, commit_id, config_text, timestamp
 		FROM running_config
 		WHERE is_current = 1
-	`).Scan(&version, &commitID, &configText, &timestamp)
+	`
+	if ds.v3 {
+		// Only an empty store may return ErrCodeNotFound. A dangling pointer
+		// or missing singleton produces NULLs and fails the non-null scan.
+		query = `SELECT h.seq, h.commit_id, h.config_text, h.timestamp
+			FROM (SELECT 1 AS id) seed
+			LEFT JOIN running_config r ON r.id=seed.id
+			LEFT JOIN commit_history h ON h.commit_id=r.commit_id
+			WHERE r.id IS NOT NULL OR EXISTS (SELECT 1 FROM commit_history)
+				OR EXISTS (SELECT 1 FROM pending_confirmation)`
+	}
+	err := ds.db.QueryRowContext(ctx, query).Scan(&version, &commitID, &configText, &timestamp)
 
 	if err == sql.ErrNoRows {
 		// No running config exists (first startup)
