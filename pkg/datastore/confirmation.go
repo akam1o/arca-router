@@ -63,6 +63,10 @@ func (ds *sqliteDatastore) pendingConfirmation(ctx context.Context, q sqliteRowQ
 	if err != nil {
 		return nil, err
 	}
+	return decodePending(raw)
+}
+
+func decodePending(raw string) (*PendingCommit, error) {
 	var p PendingCommit
 	if json.Unmarshal([]byte(raw), &p) != nil || p.CommitID == "" || p.PreviousID == "" || p.Deadline.IsZero() {
 		return nil, fmt.Errorf("invalid pending confirmation record")
