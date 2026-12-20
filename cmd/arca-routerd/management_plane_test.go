@@ -19,6 +19,60 @@ import (
 	sbvpp "github.com/akam1o/arca-router/internal/southbound/vpp"
 )
 
+func TestDashboardHealthTransitions(t *testing.T) {
+	now := time.Unix(1700000000, 0).UTC()
+	s := webStatus{}
+	s.NETCONF.Listening = true
+	s.Cluster.Enabled, s.Cluster.EtcdSyncConfigured = true, true
+	s.ConfigSync.Enabled = true
+	s.ConfigSync.RunningRevision = 1 << 34
+	s.HA.Configured = true
+	s.ClassOfService.Configured, s.ClassOfService.IntentOnly = true, true
+	s.FRR.VRRP.ConfiguredGroups, s.FRR.VRRP.ActiveGroups = 1, 1
+	s.FRR.BFD.ObservedPeers, s.FRR.BFD.UpPeers = 1, 1
+	view := func() webIndexData { return newWebIndexData(s, now, "", nil) }
+	d := view()
+	if d.NETCONFState != "Listening" || d.ClusterState != "Enabled" || d.ClusterSyncAlignment != "Mismatch" || d.ConfigSyncRevision != "17179869184" || d.ClassOfServiceClass != "neutral" || d.FRRBFDUpPeers != "1/1" {
+		t.Fatal("incorrect cluster or service summary")
+	}
+	if d.ConfigSyncState != "Unknown" || d.FRRVRRPState != "Unknown" || d.FRRBFDState != "Unknown" || d.VPPLCPState != "Unknown" {
+		t.Fatal("reported health before first check")
+	}
+	s.ConfigSync.Healthy, s.Cluster.SyncAligned, s.HA.Converged = true, true, true
+	s.ClassOfService.IntentOnly = false
+	stamp := now.Format(time.RFC3339)
+	s.FRR.BFD.LastCheck, s.FRR.VRRP.LastCheck, s.VPP.LCP.LastReconcile = stamp, stamp, stamp
+	d = view()
+	if d.ConfigSyncState != "Healthy" || d.ClusterSyncAlignment != "Aligned" || d.HAState != "Converged" || d.FRRVRRPState != "Converged" || d.FRRBFDState != "Converged" || d.VPPLCPState != "Consistent" || d.ClassOfServiceClass != "ok" {
+		t.Fatal("healthy check not reflected")
+	}
+	s.ConfigSync.LastError = "sync delayed"
+	s.FRR.BFD.ConfiguredPeers, s.FRR.BFD.DownPeers = 2, 1
+	s.FRR.BFD.Peers = []webBFDPeerStats{{Peer: "192.0.2.1", Up: true, Status: "up"}, {Peer: "192.0.2.2", Interface: "eth1", VRF: "blue", SessionDownEvents: 3, RxFailPackets: 4}}
+	s.FRR.VRRP.ConfiguredGroups = 2
+	s.FRR.VRRP.Groups = []webVRRPGroupStats{{Interface: "eth0", ID: 1, Active: true, State: "Master"}, {Interface: "eth1", ID: 2}}
+	s.VPP.LCP.InconsistencyCount = 1
+	d = view()
+	if d.ConfigSyncState != "Error" || d.FRRVRRPState != "Issues" || d.FRRBFDState != "Issues" || d.VPPLCPState != "Mismatch" || d.FRRBFDUpPeers != "1/2" || d.FRRVRRPActiveGroups != "1/2" {
+		t.Fatal("partial outage not reflected")
+	}
+	if g := d.FRRVRRPGroups; len(g) != 2 || g[0].StateClass != "ok" || g[1].State != "unknown" || g[1].Label != "eth1 vrid 2" || g[1].StateClass != "warn" {
+		t.Errorf("groups: %+v", g)
+	}
+	if p := d.FRRBFDPeers; len(p) != 2 || p[0].StateClass != "ok" || p[1].State != "unknown" || p[1].Label != "bfd 192.0.2.2 eth1 vrf blue" || p[1].Counters != "down 3 / rx-fail 4" {
+		t.Errorf("peers: %+v", p)
+	}
+	s.VPP.LCP.LastError = "timeout"
+	if view().VPPLCPState != "Check failed" {
+		t.Error("stale mismatch masked failure")
+	}
+	for seconds, want := range map[float64]string{-1: "0m", 3599: "59m", 3600: "1h 0m", 90000: "1d 1h"} {
+		if got := formatWebUptime(seconds); got != want {
+			t.Errorf("%v seconds: %s", seconds, got)
+		}
+	}
+}
+
 func TestManagementStatusSnapshots(t *testing.T) {
 	at := time.Unix(1700000000, 0).UTC()
 	vpp := fakeVPPReconciliationSource{status: sbvpp.LCPReconciliationStatus{
