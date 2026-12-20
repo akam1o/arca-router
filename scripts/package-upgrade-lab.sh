@@ -212,6 +212,23 @@ upgrade_start=$EPOCHREALTIME
 "${upgrade[@]}"
 systemctl start arca-routerd
 verify before-upgrade "$new"
+if dpkg --compare-versions "$new" ge '1.6.0~' && dpkg --compare-versions "$old" lt '1.6.0~'; then
+    arca show system database | grep -F 'SQLite schema: 3'
+    arca show system database | grep -F 'Worker running: true'
+    python3 - <<'PY'
+import json
+import runpy
+from pathlib import Path
+
+backup, = Path("/var/lib/arca-router").glob(".arca-rebuild-*/backup.db")
+saved = json.loads(Path("/run/online.json").read_text())
+assert backup.stat().st_mode & 0o777 == 0o600
+assert runpy.run_path("backup-sqlite.py")["verify"](backup) == {
+    "schema": saved["schema"], "commit_id": saved["commit_id"]
+}
+print("PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker")
+PY
+fi
 change_hostname after-upgrade
 verify_backup_restore
 # Make the new database distinguishable from the saved one on rollback.
@@ -268,6 +285,36 @@ systemctl stop arca-routerd
 systemctl stop arca-routerd
 [[ -f $dropin && -x /usr/lib/arca-router/netlink-buffer-floor ]]
 systemctl show vpp -p DropInPaths --value | grep -F "$dropin"
+if dpkg --compare-versions "$new" ge '1.6.0~' && dpkg --compare-versions "$old" lt '1.6.0~'; then
+    # Exercise the packaged unit against a deliberately incomplete copy.
+    # Preserve the actual guest database for the second upgrade.
+    [[ ! -e "$db-wal" && ! -e "$db-shm" && ! -e "$db-journal" ]]
+    mv "$db" "$db.good"
+    install -o arca-router -g arca-router -m 0600 /root/backup.db "$db"
+    python3 - "$db" <<'PY'
+import sqlite3
+import sys
+from contextlib import closing
+with closing(sqlite3.connect(sys.argv[1])) as db:
+    db.execute("CREATE TABLE unexpected(x)")
+PY
+    sha256sum "$db" >/run/rejected.sha256
+    systemctl start arca-routerd || true
+    for i in {1..50}; do
+        if systemctl is-failed --quiet arca-routerd; then break; fi
+        sleep 0.2
+    done
+    systemctl is-failed --quiet arca-routerd
+    [[ $(systemctl show arca-routerd -p ExecMainStatus --value) == 78 ]]
+    [[ $(systemctl show arca-routerd -p NRestarts --value) == 0 ]]
+    sha256sum -c /run/rejected.sha256
+    systemctl reset-failed arca-routerd
+    for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+        if [[ -e $file ]]; then mv "$file" "$file.rejected"; fi
+    done
+    mv "$db.good" "$db"
+    echo "PASS unsupported layout refused without restart or source modification"
+fi
 # Check the actual packaged service account and VPP CLI socket. Keep
 # diagnostics outside the measured upgrade window and rollback history.
 mkdir -p /run/systemd/system/arca-routerd.service.d

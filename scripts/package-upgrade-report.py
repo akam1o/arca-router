@@ -53,12 +53,12 @@ def report(
     if (
         len(versions) != 3
         or versions[0] != versions[2]
-        or versions[0][0] not in (("0.20.0",) if rpm else ("0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1"))
+        or versions[0][0] not in (("0.20.0",) if rpm else ("0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1", "1.5.2"))
         or versions[0][0] == versions[1][0]
         or not versions[1][0].startswith("1.")
     ):
         raise ValueError(
-            "expected v0.20.0 or a supported Debian v1.0–1.2 release, a distinct v1 build, then original build"
+            "expected a supported upgrade source, a distinct v1 build, then original build"
         )
     for version, _ in versions[:2]:
         prefix = ("arca-router-" if rpm else "arca-router_") + version + "-1"
@@ -134,6 +134,13 @@ def report(
             raise ValueError("snapshot schema, digest or pre-upgrade commit mismatch")
         expect(f"PASS online SQLite snapshot {digest}")
     stage("before-upgrade", 1)
+    migration = not rpm and versions[1][0].startswith("1.6.")
+    if migration:
+        if not digest:
+            raise ValueError("expected pre-migration snapshot")
+        expect(r"SQLite schema: 3\s+Running version: 2")
+        expect(r"Worker running: true\s+GC deleted: 0\s+Vacuum reclaimed: 0 bytes")
+        expect("PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker")
     committed(1, "after-upgrade")
     expect(r"configuration backup written to /root/after\.conf")
     expect("set system host-name after-upgrade")
@@ -176,6 +183,8 @@ def report(
     if not math.isfinite(gap) or gap <= 0:
         raise ValueError("invalid reply gap")
     expect(re.escape(summary[0]))
+    if migration:
+        expect("PASS unsupported layout refused without restart or source modification")
     diagnostics = "PASS packaged route watch IPv4 IPv6 Netlink" in lines
     if require_diagnostics or diagnostics:
         if rpm:
@@ -239,6 +248,7 @@ def report(
         "old_commit": versions[0][1],
         "new_commit": versions[1][1],
         "online_snapshot_sha256": digest,
+        **({"sqlite_migration": "2 to 3"} if migration else {}),
         "netlink_startup_bytes": buffers,
         "packaged_diagnostics": diagnostics,
         "default_10k_ms": scale,

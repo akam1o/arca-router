@@ -1,7 +1,6 @@
-"""Exercise v1.5.2 and experimental schema 3 in the readiness namespaces."""
+"""Exercise the v1.5.2 upgrade to schema 3 in the readiness namespaces."""
 
 import json
-import os
 import runpy
 import sqlite3
 import subprocess as sp
@@ -72,8 +71,9 @@ def main(old, new):
     stop()
     original = history(2)
     assert len(original) >= 2
-    sp.run([new / "offline.test", "-test.run=^TestOfflineLabRebuild$"], check=True,
-           env=dict(os.environ, ARCA_SQLITE_OFFLINE_LAB="1"), timeout=30)
+    daemon, cli = start(new)
+    assert "Confirmation pending: true" in status()
+    stop()
     backup, = Path(".").glob(".arca-rebuild-*/backup.db")
     assert history(3) == original
     offset = Path("router.log").stat().st_size
@@ -95,13 +95,13 @@ def main(old, new):
     assert "Confirmation pending: false" in status()
     print("PASS migrated history, pending confirmation and gRPC status")
 
-    session("set system configuration-database max-configurations 2\ncommit")
-    wait(lambda: "Revisions: 2   Limit including current: 2 " in status(), "GC", daemon)
+    session("set system configuration-database max-configurations 3\ncommit")
+    wait(lambda: "Revisions: 3   Limit including current: 3 " in status(), "GC", daemon)
     ssh, data = lab["netconf_request"](
         "<lock><target><candidate/></target></lock>",
         "<edit-config><target><candidate/></target><config>"
         "<system><host-name>netconf</host-name><configuration-database>"
-        "<max-configurations>3</max-configurations></configuration-database>"
+        "<max-configurations>2</max-configurations></configuration-database>"
         "</system></config></edit-config>",
         "<commit/>", "<unlock><target><candidate/></target></unlock>", "<close-session/>"
     )
@@ -112,9 +112,10 @@ def main(old, new):
         reply = ET.fromstring(frame)
         assert reply.get("message-id") == str(i)
         assert [c.tag for c in reply] == ["{urn:ietf:params:xml:ns:netconf:base:1.0}ok"], i
-    assert "host-name netconf" in running() and "Limit including current: 3 " in status()
+    assert "host-name netconf" in running()
+    wait(lambda: "Revisions: 2   Limit including current: 2 " in status(), "NETCONF GC", daemon)
     assert "host-name netconf" in run(old / "usr/bin/arca", "show", "configuration")
-    session(f"set {route}\ncommit")
+    session(f"set {route}\nset system configuration-database max-configurations 3\ncommit")
     wait(lambda: routes(True), "route installation", daemon)
     wait(lambda: len(history(3)) == 3, "history retention", daemon)
     saved = history(3)
@@ -155,6 +156,7 @@ def main(old, new):
     print(f"PASS pending across restart, timeout at {elapsed:.2f}s, restored route and GC")
 
     Path("router.db").rename("restored.db")
+    assert list(Path(".").glob(".arca-rebuild-*/backup.db")) == [backup]
     assert runpy.run_path(str(helper))["verify"](backup)["schema"] == 2
     run("cp", "--preserve=mode", backup, "router.db")
     assert history(2) == original
