@@ -2,6 +2,7 @@
 
 import gzip
 import hashlib
+import io
 import json
 import runpy
 import socket
@@ -42,6 +43,45 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_bounded_fib_exact_lookup_and_batch_limit(self):
+        for family in (4, 6):
+            def reply(args, family=family, **kwargs):
+                keys = [s.split()[-1] for s in args[-1].splitlines()]
+                return "".join(f"ipv{family}-VRF:0, fib_index:0\n{k} fib:0 index:1\n"
+                               "  path-list: ignored\n forwarding: chain\n  buckets:1\n" for k in keys)
+
+            with patch("subprocess.check_output", side_effect=reply) as query:
+                fib = lab["bounded_fib"](family, 513)
+                self.assertEqual([len(c.args[0][-1].splitlines()) for c in query.call_args_list], [1, 512, 1])
+                self.assertEqual(fib.count("buckets:1"), 514)
+                self.assertNotIn("path-list", fib)
+            fallback = f"ipv{family}-VRF:0,\n::/0 fib:0 \n forwarding: drop"
+            for response, error in (("", "incomplete"), (fallback, "unexpected")):
+                with patch("subprocess.check_output", return_value=response), self.assertRaisesRegex(ValueError, error):
+                    lab["bounded_fib"](family, 2)
+
+    def test_bounded_fib_checks_summary_before_and_after(self):
+        for family, net, host in ((4, 24, 32), (6, 64, 128)):
+            base = f"ipv{family}-VRF:0, fib_index:0\n  {net} 2\n  {host} "
+            data = dict(snapshot(family), fib_baseline=base+"4", fib_before=base+"6", fib_after=base+"6")
+            lab["verify"](data, family, 2)
+            for name in ("fib_before", "fib_after"):
+                for bad in (base+"7", base+"5", base+"6\n  8 1", base+"6\n  8 1\n  8 1", ""):
+                    with self.assertRaises(ValueError):
+                        lab["verify"]({**data, name: bad}, family, 2)
+
+    def test_pool_view_preserves_forwarding_chains(self):
+        outputs = {4: io.StringIO(), 6: io.StringIO()}
+        text = "FIB Entries:\n"
+        for family in (4, 6):
+            for line in snapshot(family)["vpp"].splitlines(True):
+                text += line if line.startswith(" ") else "13@" + line
+        lab["split_fib"](io.StringIO(text), outputs)
+        for family in (4, 6):
+            lab["verify_fib"](outputs[family].getvalue(), family, lab["expected_paths"](family, 2))
+        with self.assertRaises(ValueError):
+            lab["split_fib"](io.StringIO("FIB Entries:\nerror\n"), outputs)
+
     def test_paged_capture_rejects_pending_counts_before_large_reads(self):
         tables = lab["tables"]
         with (

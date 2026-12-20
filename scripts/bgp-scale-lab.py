@@ -266,7 +266,50 @@ def measure(name, family, count):
         }))
 
 
-def tables(family, count, *, complete=False, spool=None, paged=False):
+def fib_counts(text, family):
+    if not text.startswith(f"ipv{family}-VRF:0,") or text.count("-VRF:") != 1:
+        raise ValueError(f"expected a single IPv{family} FIB")
+    rows = re.findall(r"^[ \t]*(\d+)[ \t]+(\d+)[ \t]*$", text, re.MULTILINE)
+    counts = {int(k): int(v) for k, v in rows}
+    connected, host = (24, 32) if family == 4 else (64, 128)
+    if len(rows) != len(counts) or not counts.get(connected) or not counts.get(host):
+        raise ValueError(f"invalid IPv{family} FIB summary")
+    return counts
+
+
+def check_fib_counts(data, family, count):
+    expected = fib_counts(data["fib_baseline"], family)
+    expected[32 if family == 4 else 128] += count
+    for name in ("fib_before", "fib_after"):
+        actual = fib_counts(data[name], family)
+        if actual != expected:
+            raise ValueError(f"IPv{family} FIB counts: {actual} expected {expected}")
+
+
+def bounded_fib(family, count):
+    """Keep each CLI request small; retain only the actual forwarding chain."""
+    af = "ip" if family == 4 else "ip6"
+    bits = 32 if family == 4 else 128
+
+    def query(keys):
+        command = "\n".join(f"show {af} fib {key}" for key in keys)
+        text = sp.check_output(["vppctl", "-s", "/run/vpp/cli", command], text=True, timeout=15)
+        sections = text.split(f"ipv{family}-VRF:0,")
+        if sections[0].strip() or len(sections) != len(keys) + 1:
+            raise ValueError(f"incomplete IPv{family} lookup batch")
+        for key, section in zip(keys, sections[1:]):
+            header, sep, chain = section.partition(" forwarding:")
+            if not sep or not header.partition("\n")[2].startswith(key + " fib:0 "):
+                raise ValueError(f"unexpected IPv{family} lookup for {key}")
+            yield key + "\n " + chain
+
+    rows = list(query(["10.42.2.0/24" if family == 4 else "2001:db8:2::/64"]))
+    for start in range(0, count, 512):
+        rows.extend(query([f"{destination(family, i)}/{bits}" for i in range(start, min(start + 512, count))]))
+    return "".join(rows)
+
+
+def tables(family, count, *, complete=False, spool=None, paged=False, baseline=None):
     af = "ip" if family == 4 else "ipv6"
     # A full 100k IPv6 JSON dump can take more than the 12 s used for
     # short lab commands in a nested guest. Keep its cost in verified_ms.
@@ -299,6 +342,14 @@ def tables(family, count, *, complete=False, spool=None, paged=False):
             return data
         del rib
     data["linux"] = dump("linux", "ip", "-j", f"-{family}", "route", "show", "proto", "186")
+    if baseline and count >= 50000 and not complete:
+        with measure("vpp-bounded", family, count):
+            summary = "show ip fib summary" if family == 4 else "show ip6 fib summary"
+            data["fib_baseline"] = baseline[family]
+            data["fib_before"] = cli(summary)
+            data["vpp"] = bounded_fib(family, count)
+            data["fib_after"] = cli(summary)
+        return data
     data["vpp"] = dump(
         "vpp", "vppctl", "-s", "/run/vpp/cli",
         "show ip fib" if family == 4 else "show ip6 fib",
@@ -385,6 +436,8 @@ def expected_paths(family, count):
 
 def verify_forwarding(data, family, expected):
     count = len(expected)
+    if any(key.startswith("fib_") for key in data):
+        check_fib_counts(data, family, count)
     bits = 32 if family == 4 else 128
     linux = json.loads(data["linux"])
     if len(linux) != count:
@@ -404,14 +457,19 @@ def verify_forwarding(data, family, expected):
             raise ValueError(f"bad kernel path: {row}")
         seen.add(key)
     del linux
-    seen.clear()
+    del seen
+    verify_fib(data["vpp"], family, expected)
+
+
+def verify_fib(fib, family, expected):
+    seen = set()
     pattern = r"^((?:198\.1[89]|172\.3[01])\.[\d.]+/\d+|2001:db8:100:[a-f0-9:]+/\d+)[^\n]*((?:\n[ \t]+[^\n]*)*)"
-    if family == 4 and not re.search(r"^10\.42\.2\.0/24\b", data["vpp"], re.MULTILINE):
+    if family == 4 and not re.search(r"^10\.42\.2\.0/24\b", fib, re.MULTILINE):
         raise ValueError("missing connected IPv4 route")
-    if family == 6 and not re.search(r"^2001:db8:2::/64\b", data["vpp"], re.MULTILINE):
+    if family == 6 and not re.search(r"^2001:db8:2::/64\b", fib, re.MULTILINE):
         raise ValueError("missing connected IPv6 route")
     rewrite = "020000000002020000000102" + ("0800" if family == 4 else "86dd")
-    for match in re.finditer(pattern, data["vpp"], re.MULTILINE):
+    for match in re.finditer(pattern, fib, re.MULTILINE):
         key, body = match.groups()
         if (
             key not in expected
@@ -425,8 +483,23 @@ def verify_forwarding(data, family, expected):
         ):
             raise ValueError(f"bad VPP path: {key}{body}")
         seen.add(key)
-    if len(seen) != count:
-        raise ValueError(f"VPP v{family}: {len(seen)}/{count}")
+    if len(seen) != len(expected):
+        raise ValueError(f"VPP v{family}: {len(seen)}/{len(expected)}")
+
+
+def split_fib(stream, outputs):
+    """Split VPP's unsorted pool view into the two lab address families."""
+    if stream.readline().strip() != "FIB Entries:":
+        raise ValueError("missing FIB entry header")
+    target = None
+    for line in stream:
+        if line.strip() and not line[0].isspace():
+            index, sep, line = line.partition("@")
+            if not sep or not index.isdecimal():
+                raise ValueError("invalid FIB entry index")
+            target = outputs[6 if ":" in line.split()[0] else 4]
+        if target is not None:
+            target.write(line)
 
 
 def save_tables(path, data):
@@ -466,7 +539,8 @@ def ready_to_reconnect(summary):
     return True
 
 
-def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, restart=None, paged=False):
+def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, restart=None, paged=False,
+          baseline=None):
     initial = rss(procs)
     started = time.time()
     start = time.monotonic()
@@ -502,8 +576,9 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
     before_dump = rss(procs)
     for family in (4, 6):
         while True:
-            data = tables(family, count, spool=evidence, paged=paged)
+            data = None
             try:
+                data = tables(family, count, spool=evidence, paged=paged, baseline=baseline)
                 with measure("verify", family, count):
                     verify(data, family, count, reconnected=reconnected)
                 break
@@ -511,10 +586,11 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
                 if time.monotonic() - start > 45:
                     # Retain the specific unresolved paths, not just the
                     # first few console lines of a large FIB.
-                    if "vpp" not in data:
+                    if not data or "vpp" not in data:
                         # Preserve the failed observation and separately capture
                         # downstream state for diagnosis; never pass on this retry.
-                        save_tables(evidence / f"pending-{count}-v{family}.json.gz", data)
+                        if data:
+                            save_tables(evidence / f"pending-{count}-v{family}.json.gz", data)
                         data = tables(family, count, complete=True, spool=evidence, paged=paged)
                     save_tables(evidence / f"failed-{count}-v{family}.json.gz", data)
                     (evidence / "failure.json").write_text(
@@ -551,6 +627,8 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
         "rss_kib": rss(procs),
         "zebra_hwm_kib": int(re.search(r"VmHWM:\s+(\d+)", zebra_status)[1]),
     }
+    if baseline and count >= 50000:
+        result["bounded_fib"] = True
     if split_cpu:
         result["cpu_affinity"] = {
             "reader": sorted(os.sched_getaffinity(0)),
@@ -773,6 +851,8 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         for family in (4, 6):
             with gzip.open(directory / f"{count}-v{family}.json.gz", "rt") as f:
                 data = json.load(f)
+                if stage.get("bounded_fib") and "fib_baseline" not in data:
+                    raise ValueError("missing bounded FIB evidence")
                 sessions.append("session" in data)
                 verify(data, family, count, uninterrupted=require_sessions or bool(flap_cycles) or
                        (reconnect and index == 0), reconnected=reconnect and index > 0)
@@ -935,6 +1015,9 @@ def main():
             )
             peers.append(connect(family))
         before = lab["netlink_sample"](procs["vpp"], args.netlink_buffer)
+        baseline = None
+        if max(args.levels) >= 50000:
+            baseline = {4: cli("show ip fib summary"), 6: cli("show ip6 fib summary")}
         print(before)
         for family in (4, 6):
             log = stack.enter_context((evidence / f"v{family}.ping").open("w"))
@@ -956,6 +1039,7 @@ def main():
                         directory.mkdir()
                     results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu,
                                          paged=max(args.levels) >= 50000,
+                                         baseline=baseline,
                                          reconnected=args.reconnect and index > 0,
                                          restart=connect if args.reconnect and index == 1 else None))
                     if args.check_bgp_metrics:
