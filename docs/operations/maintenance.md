@@ -820,6 +820,41 @@ verification** rose each time (337724 → 523140 KiB), while idle RSS peaked
 in cycle 3. Installation and table collection overlap; their individual
 costs remain unclear. Six cycles cannot rule out slower leaks.
 
+#### Debian 12: memory cost of zebra JSON
+
+On 2026-12-20 JST we compared two fresh FRR 8.4.4 processes on the same
+Debian 12 VM with the v1.5.2 package. Each ran three dual-stack bursts of
+100,000 routes per family and three full withdrawals. The script checks
+the original sessions, all Linux paths and VPP rewrites before starting
+a 15-second window. Only `json` reads and verifies the full IPv4 and IPv6
+zebra BGP tables in sequence during that window. Both profiles wait ten
+seconds after verifying withdrawal. Neither observed Netlink drops or a
+socket replacement. This diagnostic omits continuous traffic probes;
+use `bgp-scale-lab.py` for acceptance testing.
+
+```bash
+for profile in control json; do
+  sudo systemd-run --scope -p MemoryMax=3400M timeout 350 \
+    unshare -nm --propagation private -pf --kill-child --mount-proc \
+    python3 -u scripts/zebra-memory-lab.py "$lab/dev" --profile "$profile" \
+    --evidence-dir "$lab/zebra-$profile" || break
+done
+```
+
+| zebra, KiB | Control | JSON |
+|---|---:|---:|
+| First install, before observation (RSS) | 132940 | 134396 |
+| Process high-water mark (`VmHWM`) | 148112 | 917860 |
+| Idle RSS after withdrawal 1 / 2 / 3 | 131220 / 134252 / 134124 | 140472 / 148656 / 134540 |
+
+The JSON process's lifetime high-water mark rose from 144424 to 907104 KiB
+during the first IPv4 read. The two runs differed by **751.71 MiB at peak**
+and **0.41 MiB after the last withdrawal**. The full reads account for a
+large transient cost. This test did not reproduce the earlier steady rise
+in post-addition RSS. Before testing 250,000 routes per family, bound the
+size of individual zebra reads and extend the IPv4 test range. The current
+`198.18.0.0/15` cannot supply 250,000 unique host routes.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
