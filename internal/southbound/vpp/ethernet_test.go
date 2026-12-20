@@ -1,12 +1,91 @@
 package vpp
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
+	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
+
+type rollingBond struct {
+	pkgvpp.LACPClient
+	actions    []string
+	samples    int
+	failMember uint32
+}
+
+func (b *rollingBond) DetachLACP(_ context.Context, member uint32) error {
+	b.actions = append(b.actions, fmt.Sprintf("detach %d", member))
+	return nil
+}
+
+func (b *rollingBond) AttachLACP(_ context.Context, bond, member uint32, passive bool) error {
+	b.actions = append(b.actions, fmt.Sprintf("attach %d/%d passive=%t", bond, member, passive))
+	if passive && b.failMember == member {
+		return errors.New("attach failed")
+	}
+	return nil
+}
+
+func (b *rollingBond) LACPState(context.Context) (map[uint32]string, error) {
+	b.samples++
+	state := map[uint32]string{1: "distributing", 2: "down"}
+	if b.samples == 4 {
+		state[1] = "collecting"
+	}
+	return state, nil
+}
+
+func TestRollingLACPRecovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		client := &rollingBond{}
+		var undo []func(context.Context) error
+		ctx := t.Context()
+		if err := rollLACP(ctx, client, 7, []uint32{1, 2}, true, &undo); err != nil {
+			t.Fatal(err)
+		}
+		// One initial read, two good samples, a flap, then four stable samples.
+		if client.samples != 8 {
+			t.Fatalf("accepted unstable link after %d reads", client.samples)
+		}
+		want := []string{"detach 2", "attach 7/2 passive=true", "detach 1", "attach 7/1 passive=true"}
+		if !slices.Equal(client.actions, want) {
+			t.Fatalf("expected down member first: %v", client.actions)
+		}
+		ctx, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+		defer cancel()
+		if err := waitLACP(ctx, client, 2); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("down member: %v", err)
+		}
+	})
+}
+
+func TestRollingLACPPartialFailureUndo(t *testing.T) {
+	client := &rollingBond{failMember: 1}
+	var undo []func(context.Context) error
+	if err := rollLACP(t.Context(), client, 7, []uint32{1, 2}, true, &undo); err == nil {
+		t.Fatal("failed attach accepted")
+	}
+	for _, revert := range slices.Backward(undo) {
+		if err := revert(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []string{
+		"detach 2", "attach 7/2 passive=true", "detach 1", "attach 7/1 passive=true",
+		"attach 7/1 passive=false", "detach 2", "attach 7/2 passive=false",
+	}
+	if !slices.Equal(client.actions, want) {
+		t.Fatalf("unexpected recovery order: %v", client.actions)
+	}
+}
 
 func TestTaggedBondDependencyOrder(t *testing.T) {
 	cfg := &model.RouterConfig{Interfaces: map[string]*model.InterfaceConfig{
