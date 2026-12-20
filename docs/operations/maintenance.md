@@ -1091,8 +1091,12 @@ the same storage before using latency as a regression threshold.
 was sampled after each commit; the closed DB was measured before rollback.
 The test checks the ID, text, hostname, route count and version on reopen,
 then rolls back one generation and reopens again. Versions advanced
-1,000 → 1,001 and 100 → 101. Schema 2 derives the version from history
-count; this must change before pruning history.
+1,000 → 1,001 and 100 → 101. In v1.5.2, restoring a snapshot used the
+history count as its version. Since `5246729`, SQLite reads the current
+`running_config.id` and text together on schema 2. On both VMs, keeping
+only the third revision in a disposable database preserved version 3 on
+reopen. The next commit advanced it to 4 and rollback to 5. This test
+simulates pruning; the daemon still retains all revisions.
 
 | Static routes | Reopen + cleanup + latest snapshot (ms), 12 / 13 | Parser within that time (ms), 12 / 13 | Subsequent warm GetRunning (ms), 12 / 13 |
 |---:|---:|---:|---:|
