@@ -23,6 +23,7 @@ def report(
     require_flap=False,
     legacy_netlink=False,
     require_upgrade_trace=False,
+    require_recovery=False,
 ):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
@@ -214,6 +215,21 @@ def report(
                 )
             )
         expect("PASS packaged route watch IPv4 IPv6 Netlink")
+    recovery = {}
+    phases = ("PASS VPP replay and forwarding ", "PASS FRR restart and forwarding ",
+              "PASS packaged recovery sequence rollback=")
+    records = [line for line in lines if line.startswith(phases)]
+    if require_recovery or records or "package-recovery.py: OK" in lines:
+        if not diagnostics or lines.count("package-recovery.py: OK") != 1 or len(records) != 3:
+            raise ValueError("incomplete guest recovery evidence")
+        recovery["vpp_restore"] = expect(r"VPP restored by (daemon restart|live replay)")[1]
+        for phase, key in zip(phases, ("vpp_seconds", "frr_seconds", "rollback_seconds")):
+            seconds = float(expect(re.escape(phase) + r"(\d+\.\d{2})s")[1])
+            if not math.isfinite(seconds) or seconds <= 0:
+                raise ValueError("invalid recovery duration")
+            recovery[key] = seconds
+        if not 59 <= recovery["rollback_seconds"] < 80:
+            raise ValueError("unexpected confirmed commit rollback time")
     buffers = []
     scale = None
     scale_records = [
@@ -266,6 +282,7 @@ def report(
         **({"sqlite_schema_retained": 3} if retained else {}),
         "netlink_startup_bytes": buffers,
         "packaged_diagnostics": diagnostics,
+        **({"recovery": recovery} if recovery else {}),
         "default_10k_ms": scale,
         "default_bgp_per_family": bgp,
         **({"split_cpu": True} if split_cpu else {}),
@@ -368,6 +385,7 @@ if __name__ == "__main__":
     parser.add_argument("--require-upgrade-trace", action="store_true", help="require VPP continuity and upgrade ping evidence")
     parser.add_argument("--legacy-netlink", action="store_true", help="replay the previous 4 MiB ceiling profile")
     parser.add_argument("--require-diagnostics", action="store_true")
+    parser.add_argument("--require-recovery", action="store_true")
     parser.add_argument("--require-flap", action="store_true", help="require three 10k/25k BGP cycles")
     parser.add_argument(
         "--require-bgp",
@@ -405,6 +423,7 @@ if __name__ == "__main__":
             require_flap=args.require_flap,
             legacy_netlink=args.legacy_netlink,
             require_upgrade_trace=args.require_upgrade_trace,
+            require_recovery=args.require_recovery,
         )
         if args.scale_dir:
             result["replay"] = replay_scale(result, args.scale_dir, args.package_dir)

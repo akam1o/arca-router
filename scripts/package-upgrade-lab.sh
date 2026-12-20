@@ -372,6 +372,9 @@ for addr, prefix in (("10.42.2.2", "10.42.2.0/24"), ("2001:db8:2::2", "2001:db8:
 assert "arca_router_vpp_netlink_available 1" in metrics
 print("PASS packaged route watch IPv4 IPv6 Netlink")
 PY
+if [[ -f /mnt/packages/package-recovery.py ]]; then
+    python3 -u /mnt/packages/package-recovery.py
+fi
 systemctl stop arca-routerd
 for initial in 212992 16777216; do
     sysctl -qw net.core.rmem_max="$initial"

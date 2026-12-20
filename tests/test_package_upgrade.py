@@ -53,6 +53,26 @@ def transcript(old="1.6.1", new="1.6.2~dev"):
 
 
 class UpgradeReport(unittest.TestCase):
+    def test_recovery_sequence(self):
+        evidence = "\n".join([
+            "IPv6 output ACL on ge-0/0/1: local ip6-punt order: ok",
+            "Route watch 10.42.2.2: ok (zebra=10.42.2.0/24 linux=10.42.2.0/24 vpp=10.42.2.0/24)",
+            "Route watch 2001:db8:2::2: ok (zebra=2001:db8:2::/64 linux=2001:db8:2::/64 vpp=2001:db8:2::/64)",
+            "PASS packaged route watch IPv4 IPv6 Netlink",
+            "VPP restored by daemon restart",
+            "PASS VPP replay and forwarding 3.01s",
+            "PASS FRR restart and forwarding 2.00s",
+            "PASS packaged recovery sequence rollback=60.25s",
+        ])
+        end = "PASS package upgrade and rollback"
+        log = "package-recovery.py: OK\n" + transcript().replace(end, evidence + "\n" + end)
+        self.assertEqual(report(log, "debian12", require_recovery=True)["recovery"]["rollback_seconds"], 60.25)
+        for bad in (transcript(), log.replace("60.25", "58.99"), log.replace("60.25", "80.00"),
+                    log.replace("FRR restart", "VPP replay"), log.replace("package-recovery.py: OK", ""),
+                    log.replace("VPP restored by daemon restart", "")):
+            with self.assertRaises(ValueError):
+                report(bad, "debian12", require_recovery=True)
+
     def test_schema_paths(self):
         for old, new in (("1.6.0", "1.6.1"), ("1.6.1", "1.6.2~dev")):
             result = report(transcript(old, new), "debian12", require_online=True)
