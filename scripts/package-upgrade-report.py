@@ -53,7 +53,7 @@ def report(
     versions = re.findall(
         r"^arca (\S+) \(commit ([0-9a-f]{7,40}), built .+\)$", normalized, re.MULTILINE
     )
-    schema3_sources = ("1.6.0", "1.6.1")
+    schema3_sources = ("1.6.0", "1.6.1", "1.6.2")
     sources = ("0.20.0",) if rpm else (
         "0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1", "1.5.2",
         *schema3_sources,

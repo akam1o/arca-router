@@ -163,7 +163,7 @@ v1.6.0・v1.6.1 から後続の 1.6 パッチ版への更新では、スキー�
 
 - `direct`：zebra・Linux・VPP に直接問い合わせ、IPv4・IPv6 の直結経路を確認。
 - `replies`：2 台の端末用ネットワーク名前空間の間で IPv4 の ICMP 応答を 3 回連続で確認。
-- `routes`：`arca show lcp` で LCP と経路監視の一致を確認。経路監視の採取は起動直後と以降 5 秒ごとです。
+- `routes`：`arca show lcp` で LCP と経路監視の一致を確認。起動直後と以降 5 秒ごとに採取し、初回に取得できなかった宛先は起動時に限り再確認します。
 
 すべて強制終了要求を起点とし、`forwarding` は 3 項目の成功後に経路監視と通信を再確認した時刻です。試験通信で近隣キャッシュが更新される場合があります。所要時間は再試行を含み、正確な通信断時間や無通信時の収束時間を示すものではありません。
 
@@ -352,6 +352,8 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 ### 稼働中の経路プレフィックスを照合する
 
 `arca-routerd` に `--route-watch=192.0.2.5,2001:db8::5` を指定します。例の IP は経路が存在する監視対象のユニキャスト宛先に置き換えます（重複なし、最大 8 件）。5 秒周期、各宛先 1 秒以内で zebra の選択経路、Linux の main テーブルの `ip route get fibmatch`、VPP テーブル 0 のプレフィックスを比較します。ネクストホップ、VRF、疎通は対象外です。経路がない場合や読み取れない場合は `unavailable` です。
+
+初回の採取後も `unavailable` の宛先だけを、各回の終了から 1 秒待って最大 2 回再確認します。最初の定期採取までに 1 秒の問い合わせ時間を確保できない場合は省略します。比較できた宛先は、不一致の判定待ち（`pending`）も含めて再確認を終了します。再確認しない宛先の採取時刻と状態は維持します。通常運用中の取得失敗は従来どおり 5 秒周期で確認します。
 
 `arca show lcp` は最初の不一致で `pending`、2 回連続で `mismatch` と表示し、最初の検出時刻を保持します。3 表の一致を確認した時だけ復旧を記録します。Prometheus では `arca_router_route_watch_state{state="mismatch"} == 1` と `state="unavailable"` を別々に確認します。`arca_router_route_watch_` に続く `checked_timestamp_seconds`、`last_mismatch_timestamp_seconds`、`last_recovery_timestamp_seconds` は Unix 秒で、0 は起動後に該当記録がないことを示します。Netlink のカウンターとは独立した観測です。
 
