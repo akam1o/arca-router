@@ -1418,6 +1418,20 @@ func (p *VPPPlugin) applyRoutingInstanceChanges(ctx context.Context, diff *engin
 	vrfByTable := make(map[uint32]string, len(newPlans))
 	for _, plan := range newPlans {
 		vrfByTable[plan.tableID] = plan.name
+		if old, ok := oldPlans[plan.name]; ok && old.tableID != plan.tableID && rollback != nil {
+			// Replacing the device detaches its taps, including those whose
+			// individual binding changes have not yet run.
+			*rollback = append(*rollback, func(ctx context.Context) error {
+				if err := p.ensureLinuxVRF(ctx, old); err != nil {
+					return err
+				}
+				var result error
+				for _, name := range old.interfaces {
+					result = errors.Join(result, p.setLinuxVRFMaster(ctx, name, old.name))
+				}
+				return result
+			})
+		}
 		// Ensure on every apply: the device is lost on reboot while the VPP
 		// table is recreated from the persisted configuration.
 		if err := p.ensureLinuxVRF(ctx, plan); err != nil {
@@ -1450,9 +1464,7 @@ func (p *VPPPlugin) applyRoutingInstanceChanges(ctx context.Context, diff *engin
 		if err := p.setInterfaceTablePair(ctx, binding.name, binding.newTable, binding.oldTable); err != nil {
 			return nil, fmt.Errorf("bind interface %s to table %d: %w", binding.name, binding.newTable, err)
 		}
-		if err := p.setLinuxVRFMaster(ctx, binding.name, vrfByTable[binding.newTable]); err != nil {
-			return nil, err
-		}
+		// The VPP move has succeeded even if the Linux operation fails.
 		if rollback != nil {
 			bindingName := binding.name
 			oldVRF := ""
@@ -1462,12 +1474,13 @@ func (p *VPPPlugin) applyRoutingInstanceChanges(ctx context.Context, diff *engin
 			*rollback = append(*rollback, func(ctx context.Context) error {
 				return p.setLinuxVRFMaster(ctx, bindingName, oldVRF)
 			})
-		}
-		if rollback != nil {
 			bindingCopy := binding
 			*rollback = append(*rollback, func(ctx context.Context) error {
 				return p.setInterfaceTablePair(ctx, bindingCopy.name, bindingCopy.oldTable, bindingCopy.newTable)
 			})
+		}
+		if err := p.setLinuxVRFMaster(ctx, binding.name, vrfByTable[binding.newTable]); err != nil {
+			return nil, err
 		}
 		if err := p.addConfiguredAddresses(ctx, diff.NewConfig, binding.name, rollback); err != nil {
 			return nil, fmt.Errorf("restore addresses after binding %s to table %d: %w", binding.name, binding.newTable, err)
@@ -1497,16 +1510,25 @@ func (p *VPPPlugin) deleteStaleRoutingInstanceTables(ctx context.Context, diff *
 		if err := p.deleteIPTablePair(ctx, plan); err != nil {
 			return fmt.Errorf("delete routing-instance %s table %d: %w", plan.name, plan.tableID, err)
 		}
-		if manager, ok := p.client.(linuxVRFManager); ok {
-			if err := manager.DeleteLinuxVRF(ctx, plan.name); err != nil {
-				return err
-			}
-		}
 		if rollback != nil {
 			planCopy := plan
 			*rollback = append(*rollback, func(ctx context.Context) error {
 				return p.addIPTablePair(ctx, planCopy)
 			})
+		}
+		// A renumbered VRF already has its replacement device under this name.
+		if _, retained := newPlans[plan.name]; retained {
+			continue
+		}
+		if manager, ok := p.client.(linuxVRFManager); ok {
+			if rollback != nil {
+				*rollback = append(*rollback, func(ctx context.Context) error {
+					return p.ensureLinuxVRF(ctx, plan)
+				})
+			}
+			if err := manager.DeleteLinuxVRF(ctx, plan.name); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

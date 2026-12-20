@@ -11,6 +11,29 @@ import (
 	"time"
 )
 
+func TestObservationConsistency(t *testing.T) {
+	for _, tc := range []struct {
+		vrrp, bfd               string
+		observed, active, valid bool
+	}{
+		{"Missing", "missing", false, false, true},
+		{"Missing", "missing", false, true, false},
+		{"Missing", "missing", true, false, false},
+		{"Master", "up", false, false, false},
+		{"Master", "up", true, false, false},
+		{" Backup ", " UP ", true, true, true},
+		{"Init", "down", true, false, true},
+		{"Init", "down", true, true, false},
+		{" ", " ", true, false, false},
+	} {
+		for _, err := range []error{validateNMSStatusVRRPGroupState("group", tc.vrrp, tc.observed, tc.active), validateNMSStatusBFDPeerStatus("peer", tc.bfd, tc.observed, tc.active)} {
+			if (err == nil) != tc.valid {
+				t.Errorf("%+v: %v", tc, err)
+			}
+		}
+	}
+}
+
 func TestParseCollectorConfigDefaults(t *testing.T) {
 	cfg, err := parseCollectorConfig(nil)
 	if err != nil {
@@ -280,6 +303,30 @@ func TestDecodeStatusResponseRejectsInvalidEnvelope(t *testing.T) {
 	}
 
 	validStatus := statusEnvelope(validStatusData())
+	t.Run("wrong field types", func(t *testing.T) {
+		data := validStatusData()
+		// Change one field at a time, keeping the rest of the envelope valid.
+		var check func(string, map[string]any)
+		check = func(prefix string, object map[string]any) {
+			for key, original := range object {
+				path := prefix + key
+				object[key] = []int{42}
+				if err := decodeStatusResponse(statusEnvelope(data)); err == nil || !strings.Contains(err.Error(), key) {
+					t.Errorf("%s: expected field error, got %v", path, err)
+				}
+				object[key] = original
+				switch value := original.(type) {
+				case map[string]any:
+					check(path+".", value)
+				case []any:
+					for _, item := range value {
+						check(path+"[].", item.(map[string]any))
+					}
+				}
+			}
+		}
+		check("", data)
+	})
 	if err := decodeStatusResponse(validStatus); err != nil {
 		t.Fatalf("decodeStatusResponse(valid) error = %v", err)
 	}

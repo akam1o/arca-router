@@ -2977,7 +2977,7 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 	merged.IPFIX = existing.IPFIX.Clone()
 	merged.NAT44 = existing.NAT44.Clone()
 	merged.NAT64 = existing.NAT64.Clone()
-	if existing.Protocols != nil && edit.Protocols != nil && (edit.Protocols.BGP != nil || edit.Protocols.VRRP != nil) {
+	if existing.Protocols != nil && edit.Protocols != nil {
 		protocols := *existing.Protocols
 		if protocols.VRRP != nil && edit.Protocols.VRRP != nil {
 			vrrp := *protocols.VRRP
@@ -3025,7 +3025,24 @@ func ApplyConfigEdit(existing, edit *config.Config, defaultOp DefaultOperation) 
 	}
 }
 
-// mergeConfigs merges edit into existing
+// Copy the node before writing its fields. Nested maps and slices are
+// copied at the point where the merge updates their contents.
+func copyForMerge[T any](src *T) *T {
+	if src == nil {
+		return new(T)
+	}
+	dst := *src
+	return &dst
+}
+
+func mapForMerge[M ~map[K]V, K comparable, V any](src M) M {
+	if src == nil {
+		return make(M)
+	}
+	return maps.Clone(src)
+}
+
+// mergeConfigs merges edit into existing.
 func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 	if n := edit.NAT64; n != nil {
 		if existing.NAT64 == nil {
@@ -3088,17 +3105,13 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 			existing.IPFIX.Port = f.Port
 		}
 	}
-	for key, terms := range edit.Firewall {
-		if existing.Firewall == nil {
-			existing.Firewall = make(config.Firewall)
-		}
-		existing.Firewall[key] = terms
+	if len(edit.Firewall) > 0 {
+		existing.Firewall = mapForMerge(existing.Firewall)
+		maps.Copy(existing.Firewall, edit.Firewall)
 	}
 	// Merge system
 	if edit.System != nil {
-		if existing.System == nil {
-			existing.System = &config.SystemConfig{}
-		}
+		existing.System = copyForMerge(existing.System)
 		if edit.System.HostName != "" {
 			existing.System.HostName = edit.System.HostName
 		}
@@ -3117,16 +3130,13 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 
 	// Merge interfaces
 	if edit.Interfaces != nil {
-		if existing.Interfaces == nil {
-			existing.Interfaces = make(map[string]*config.Interface)
-		}
+		existing.Interfaces = mapForMerge(existing.Interfaces)
 		for name, editIface := range edit.Interfaces {
+			existingIface := copyForMerge(existing.Interfaces[name])
 			if existing.Interfaces[name] == nil {
-				existing.Interfaces[name] = &config.Interface{
-					Units: make(map[int]*config.Unit),
-				}
+				existingIface.Units = make(map[int]*config.Unit)
 			}
-			existingIface := existing.Interfaces[name]
+			existing.Interfaces[name] = existingIface
 			if editIface.Aggregate != "" {
 				existingIface.Aggregate = editIface.Aggregate
 			}
@@ -3141,32 +3151,27 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 
 			// Merge units
 			if editIface.Units != nil {
-				if existingIface.Units == nil {
-					existingIface.Units = make(map[int]*config.Unit)
-				}
+				existingIface.Units = mapForMerge(existingIface.Units)
 				for unitNum, editUnit := range editIface.Units {
+					existingUnit := copyForMerge(existingIface.Units[unitNum])
 					if existingIface.Units[unitNum] == nil {
-						existingIface.Units[unitNum] = &config.Unit{
-							Family: make(map[string]*config.Family),
-						}
+						existingUnit.Family = make(map[string]*config.Family)
 					}
-					existingUnit := existingIface.Units[unitNum]
+					existingIface.Units[unitNum] = existingUnit
 					if editUnit.VLANID != 0 {
 						existingUnit.VLANID = editUnit.VLANID
 					}
 
 					// Merge families
 					if editUnit.Family != nil {
-						if existingUnit.Family == nil {
-							existingUnit.Family = make(map[string]*config.Family)
-						}
+						existingUnit.Family = mapForMerge(existingUnit.Family)
 						for familyName, editFamily := range editUnit.Family {
+							existingFamily := copyForMerge(existingUnit.Family[familyName])
+							existingFamily.Addresses = slices.Clone(existingFamily.Addresses)
 							if existingUnit.Family[familyName] == nil {
-								existingUnit.Family[familyName] = &config.Family{
-									Addresses: make([]string, 0),
-								}
+								existingFamily.Addresses = []string{}
 							}
-							existingFamily := existingUnit.Family[familyName]
+							existingUnit.Family[familyName] = existingFamily
 							if editFamily.Input != "" {
 								existingFamily.Input = editFamily.Input
 							}
@@ -3189,9 +3194,7 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 
 	// Merge routing options
 	if edit.RoutingOptions != nil {
-		if existing.RoutingOptions == nil {
-			existing.RoutingOptions = &config.RoutingOptions{}
-		}
+		existing.RoutingOptions = copyForMerge(existing.RoutingOptions)
 		if edit.RoutingOptions.RouterID != "" {
 			existing.RoutingOptions.RouterID = edit.RoutingOptions.RouterID
 		}
@@ -3200,20 +3203,16 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 		}
 		if len(edit.RoutingOptions.StaticRoutes) > 0 {
 			// Merge static routes
-			existing.RoutingOptions.StaticRoutes = append(
+			existing.RoutingOptions.StaticRoutes = slices.Concat(
 				existing.RoutingOptions.StaticRoutes,
-				edit.RoutingOptions.StaticRoutes...)
+				edit.RoutingOptions.StaticRoutes)
 		}
 	}
 
 	// Merge routing instances
 	if edit.RoutingInstances != nil {
-		if existing.RoutingInstances == nil {
-			existing.RoutingInstances = make(map[string]*config.RoutingInstance)
-		}
-		for name, instance := range edit.RoutingInstances {
-			existing.RoutingInstances[name] = instance
-		}
+		existing.RoutingInstances = mapForMerge(existing.RoutingInstances)
+		maps.Copy(existing.RoutingInstances, edit.RoutingInstances)
 	}
 
 	// Merge protocols
@@ -3223,24 +3222,12 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 		}
 
 		if edit.Protocols.BFD != nil {
-			if existing.Protocols.BFD == nil {
-				existing.Protocols.BFD = &config.BFDConfig{
-					Profiles: make(map[string]*config.BFDProfile),
-					Peers:    make(map[string]*config.BFDPeer),
-				}
-			}
-			if existing.Protocols.BFD.Profiles == nil {
-				existing.Protocols.BFD.Profiles = make(map[string]*config.BFDProfile)
-			}
-			if existing.Protocols.BFD.Peers == nil {
-				existing.Protocols.BFD.Peers = make(map[string]*config.BFDPeer)
-			}
-			for name, profile := range edit.Protocols.BFD.Profiles {
-				existing.Protocols.BFD.Profiles[name] = profile
-			}
-			for address, peer := range edit.Protocols.BFD.Peers {
-				existing.Protocols.BFD.Peers[address] = peer
-			}
+			existing.Protocols.BFD = copyForMerge(existing.Protocols.BFD)
+			bfd := existing.Protocols.BFD
+			bfd.Profiles = mapForMerge(bfd.Profiles)
+			bfd.Peers = mapForMerge(bfd.Peers)
+			maps.Copy(bfd.Profiles, edit.Protocols.BFD.Profiles)
+			maps.Copy(bfd.Peers, edit.Protocols.BFD.Peers)
 		}
 
 		// Merge BGP
@@ -3268,17 +3255,9 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 		}
 
 		if edit.Protocols.EVPN != nil {
-			if existing.Protocols.EVPN == nil {
-				existing.Protocols.EVPN = &config.EVPNConfig{
-					VNIs: make(map[int]*config.EVPNVNI),
-				}
-			}
-			if existing.Protocols.EVPN.VNIs == nil {
-				existing.Protocols.EVPN.VNIs = make(map[int]*config.EVPNVNI)
-			}
-			for vni, entry := range edit.Protocols.EVPN.VNIs {
-				existing.Protocols.EVPN.VNIs[vni] = entry
-			}
+			existing.Protocols.EVPN = copyForMerge(existing.Protocols.EVPN)
+			existing.Protocols.EVPN.VNIs = mapForMerge(existing.Protocols.EVPN.VNIs)
+			maps.Copy(existing.Protocols.EVPN.VNIs, edit.Protocols.EVPN.VNIs)
 		}
 
 		// Merge OSPF
@@ -3290,6 +3269,7 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 		}
 
 		if s := edit.Protocols.SegmentRouting.Clone(); s != nil {
+			existing.Protocols.SegmentRouting = existing.Protocols.SegmentRouting.Clone()
 			if existing.Protocols.SegmentRouting == nil {
 				existing.Protocols.SegmentRouting = &config.SegmentRoutingConfig{}
 			}
@@ -3303,6 +3283,7 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 			dst.Steering = mergeSegments(dst.Steering, s.Steering, func(v config.SegmentSteering) string { return v.Prefix })
 		}
 		if i := edit.Protocols.ISIS; i != nil {
+			existing.Protocols.ISIS = existing.Protocols.ISIS.Clone()
 			if existing.Protocols.ISIS == nil {
 				existing.Protocols.ISIS = &config.ISISConfig{}
 			}
@@ -3314,6 +3295,7 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 			dst.Passive = mergeCoreLinks(dst.Passive, i.Passive)
 		}
 		if l := edit.Protocols.LDP; l != nil {
+			existing.Protocols.LDP = existing.Protocols.LDP.Clone()
 			if existing.Protocols.LDP == nil {
 				existing.Protocols.LDP = &config.LDPConfig{}
 			}
@@ -3324,9 +3306,8 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 			dst.Interfaces = mergeCoreLinks(dst.Interfaces, l.Interfaces)
 		}
 		if edit.Protocols.MPLS != nil {
-			if existing.Protocols.MPLS == nil {
-				existing.Protocols.MPLS = &config.MPLSConfig{}
-			}
+			existing.Protocols.MPLS = copyForMerge(existing.Protocols.MPLS)
+			existing.Protocols.MPLS.Interfaces = slices.Clone(existing.Protocols.MPLS.Interfaces)
 			for _, iface := range edit.Protocols.MPLS.Interfaces {
 				if !contains(existing.Protocols.MPLS.Interfaces, iface) {
 					existing.Protocols.MPLS.Interfaces = append(existing.Protocols.MPLS.Interfaces, iface)
@@ -3431,9 +3412,7 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 
 	// Merge security
 	if edit.Security != nil {
-		if existing.Security == nil {
-			existing.Security = &config.SecurityConfig{}
-		}
+		existing.Security = copyForMerge(existing.Security)
 		if edit.Security.NETCONF != nil {
 			existing.Security.NETCONF = edit.Security.NETCONF
 		}
@@ -3472,9 +3451,7 @@ func mergeCoreLinks(dst, src []string) []string {
 }
 
 func mergeSystemServices(system *config.SystemConfig, editServices *config.SystemServicesConfig) {
-	if system.Services == nil {
-		system.Services = &config.SystemServicesConfig{}
-	}
+	system.Services = copyForMerge(system.Services)
 	if editServices.WebUI != nil {
 		system.Services.WebUI = editServices.WebUI
 	}
@@ -3490,20 +3467,12 @@ func mergeOSPFConfig(existing **config.OSPFConfig, edit *config.OSPFConfig) {
 	if edit == nil {
 		return
 	}
-	if *existing == nil {
-		*existing = &config.OSPFConfig{
-			Areas: make(map[string]*config.OSPFArea),
-		}
-	}
+	*existing = copyForMerge(*existing)
+	(*existing).Areas = mapForMerge((*existing).Areas)
 	if edit.RouterID != "" {
 		(*existing).RouterID = edit.RouterID
 	}
-	if (*existing).Areas == nil {
-		(*existing).Areas = make(map[string]*config.OSPFArea)
-	}
-	for areaName, editArea := range edit.Areas {
-		(*existing).Areas[areaName] = editArea
-	}
+	maps.Copy((*existing).Areas, edit.Areas)
 }
 
 // replaceConfigs replaces existing config subtrees with edit

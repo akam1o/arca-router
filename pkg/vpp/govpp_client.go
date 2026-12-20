@@ -738,6 +738,9 @@ func (c *govppClient) SetInterfaceUp(ctx context.Context, ifIndex uint32) error 
 	if c.ch == nil {
 		return fmt.Errorf("not connected to VPP")
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("operation cancelled: %w", err)
+	}
 
 	req := &vppif.SwInterfaceSetFlags{
 		SwIfIndex: interface_types.InterfaceIndex(ifIndex),
@@ -760,6 +763,9 @@ func (c *govppClient) SetInterfaceUp(ctx context.Context, ifIndex uint32) error 
 func (c *govppClient) SetInterfaceDown(ctx context.Context, ifIndex uint32) error {
 	if c.ch == nil {
 		return fmt.Errorf("not connected to VPP")
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("operation cancelled: %w", err)
 	}
 
 	req := &vppif.SwInterfaceSetFlags{
@@ -2061,6 +2067,9 @@ func (c *govppClient) ListLCPInterfaces(ctx context.Context) ([]*LCPInterface, e
 		page, reply, err := receiveLCPPairPage(ctx, stream)
 		interfaces = append(interfaces, page...)
 		if errors.Is(err, api.EAGAIN) && reply != nil {
+			if reply.Cursor <= cursor || reply.Cursor == ^uint32(0) {
+				return nil, fmt.Errorf("invalid LCP pair continuation cursor: %d after %d", reply.Cursor, cursor)
+			}
 			cursor = reply.Cursor
 			continue
 		}
