@@ -15,7 +15,7 @@ import (
 )
 
 // Only the KV operations used by the read paths, candidates and audit log.
-// Transactions and leases require a real etcd server.
+// Transaction tests extend this with conditional writes and lease responses.
 type fixtureKV struct {
 	clientv3.KV
 	data      map[string]string
