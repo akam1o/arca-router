@@ -5,10 +5,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/akam1o/arca-router/internal/commitpolicy"
 	"github.com/akam1o/arca-router/internal/sqlitetest"
+	"github.com/akam1o/arca-router/pkg/config"
 )
 
 // Start with a backlog, as on the first boot after a rebuild. Rotate the
@@ -49,25 +52,83 @@ func TestMaintenanceLargeOverride(t *testing.T) {
 	measureMaintenance(t, "override", 10<<20, 200, 100)
 }
 
+// Change the route body itself, so the unchanged-body cache cannot help.
+// As in NETCONF, parse the exact candidate before handing it to Commit.
+func TestMaintenanceValidated(t *testing.T) {
+	if os.Getenv("ARCA_SQLITE_VALIDATED") != "1" {
+		t.Skip("parses 300 MiB of candidates")
+	}
+	ds := newV3TestStore(t)
+	ctx := t.Context()
+	text, _ := sqlitetest.StaticConfig(1 << 20)
+	lock := &LockRequest{Target: LockTargetCandidate, User: "lab", SessionID: "validated"}
+	req := &CommitRequest{User: lock.User, SessionID: lock.SessionID}
+	ds.StartHistoryGC()
+	var elapsed []time.Duration
+	for i := 1; i <= 300; i++ {
+		value := strings.Replace(text(i), "192.0.2.2", []string{"192.0.2.3", "192.0.2.4"}[i%2], 1)
+		if err := ds.AcquireLock(ctx, lock); err != nil {
+			t.Fatal(err)
+		}
+		if err := ds.SaveCandidate(ctx, lock.SessionID, value); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.NewParser(strings.NewReader(value)).Parse()
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound := commitpolicy.New(value, cfg).Bind(ctx)
+		start := time.Now()
+		id, err := ds.Commit(bound, req)
+		elapsed = append(elapsed, time.Since(start))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p := ds.historyGC.policy.Load(); p == nil || p.id != id || p.limit != 100 {
+			t.Fatal("missing validated policy")
+		}
+	}
+	start := time.Now()
+	waitForHistory(t, ds, 100, time.Minute)
+	slices.Sort(elapsed)
+	t.Logf("commit_p99=%v drain=%v", elapsed[296], time.Since(start))
+	ds = reopenV3TestStore(t, ds)
+	if r, v, err := ds.GetRunningWithVersion(ctx); err != nil || v != 300 || r.ConfigText != strings.Replace(text(300), "192.0.2.2", "192.0.2.3", 1) {
+		t.Fatalf("reopen version=%d: %v", v, err)
+	}
+}
+
 // Cross the real five-minute budget boundary while committing and observing
 // status. No synthetic tick, forced checkpoint or manual vacuum is used.
 func TestMaintenanceSweep(t *testing.T) {
 	if os.Getenv("ARCA_SQLITE_SWEEP") != "1" {
 		t.Skip("requires over five minutes and disposable storage")
 	}
+	measureSweeps(t, 1)
+}
+
+func TestMaintenanceRepeatedSweeps(t *testing.T) {
+	if os.Getenv("ARCA_SQLITE_REPEATED_SWEEPS") != "1" {
+		t.Skip("requires over ten minutes and disposable storage")
+	}
+	measureSweeps(t, 2)
+}
+
+func measureSweeps(t *testing.T, renewals int) {
 	ds := newV3TestStore(t)
 	limit := 5
 	ds.historyGC.override = &limit
 	text, _ := sqlitetest.StaticConfig(10 << 20)
-	for i := 1; i <= 22; i++ {
+	seed := 22 + (renewals-1)*8
+	for i := 1; i <= seed; i++ {
 		retentionCommit(t, ds, text(i), 0)
 	}
 	start := time.Now()
 	ds.StartHistoryGC()
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
-	version := uint64(22)
-	var first, second uint64
+	version := uint64(seed)
+	budgets := make([]uint64, renewals+1)
 	for now := range tick.C {
 		version++
 		retentionCommit(t, ds, text(int(version)), 0)
@@ -75,22 +136,21 @@ func TestMaintenanceSweep(t *testing.T) {
 		if err != nil || s.Version != version || s.Failures != 0 || !s.WorkerRunning {
 			t.Fatalf("status: %+v %v", s, err)
 		}
-		if time.Since(start) < historySweepInterval {
-			first = s.ReclaimedBytes
-			if first > vacuumCycleBytes {
-				t.Fatal("notifications reset budget early")
-			}
-		} else {
-			second = s.ReclaimedBytes
-			if second == 2*vacuumCycleBytes || now.Sub(start) > historySweepInterval+time.Minute {
-				break
-			}
+		cycle := min(int(time.Since(start)/historySweepInterval), renewals)
+		budgets[cycle] = s.ReclaimedBytes
+		if s.ReclaimedBytes > uint64(cycle+1)*vacuumCycleBytes {
+			t.Fatal("notifications reset budget early")
+		}
+		if s.ReclaimedBytes == uint64(renewals+1)*vacuumCycleBytes || now.Sub(start) > time.Duration(renewals)*historySweepInterval+time.Minute {
+			break
 		}
 	}
 	waitForHistory(t, ds, uint64(limit), time.Minute)
-	t.Logf("elapsed=%s version=%d reclaimed_first=%d cumulative=%d", time.Since(start), version, first, second)
-	if first != vacuumCycleBytes || second != 2*vacuumCycleBytes {
-		t.Fatal("expected two full vacuum budgets")
+	t.Logf("elapsed=%s version=%d cumulative_bytes=%v", time.Since(start), version, budgets)
+	for i, total := range budgets {
+		if total != uint64(i+1)*vacuumCycleBytes {
+			t.Fatalf("incomplete vacuum cycle %d", i)
+		}
 	}
 	ds = reopenV3TestStore(t, ds)
 	if r, v, err := ds.GetRunningWithVersion(t.Context()); err != nil || v != version || r.ConfigText != text(int(version)) {

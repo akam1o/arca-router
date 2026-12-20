@@ -24,7 +24,7 @@ func TestMaintenanceTrace(t *testing.T) {
 			t.Fatal(err)
 		}
 		var begin, commit, stmt string
-		var started time.Time
+		var started, commitStarted, commitEnded time.Time
 		trace := sqlite3.TraceConfig{
 			EventMask: sqlite3.TraceStmt | sqlite3.TraceProfile,
 			Callback: func(info sqlite3.TraceInfo) int {
@@ -37,7 +37,8 @@ func TestMaintenanceTrace(t *testing.T) {
 					case "BEGIN IMMEDIATE":
 						begin = time.Since(started).String()
 					case "COMMIT":
-						commit = time.Since(started).String()
+						commitStarted, commitEnded = started, time.Now()
+						commit = commitEnded.Sub(commitStarted).String()
 					}
 				}
 				return 0
@@ -53,7 +54,8 @@ func TestMaintenanceTrace(t *testing.T) {
 				t.Fatal("missing transaction trace")
 			}
 			if total >= 5*time.Millisecond {
-				t.Logf("slow_commit=%v begin_immediate=%s sql_commit=%s", total, begin, commit)
+				t.Logf("slow_commit=%v begin_immediate=%s sql_commit=%s sql_start_us=%d sql_end_us=%d",
+					total, begin, commit, commitStarted.UnixMicro(), commitEnded.UnixMicro())
 			}
 			begin, commit = "", ""
 		}
