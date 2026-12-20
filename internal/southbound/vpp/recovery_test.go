@@ -258,6 +258,84 @@ type restartClient struct {
 	pid uint32
 }
 
+func TestReconciliationRetriesReplacement(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		client := &restartClient{MockClient: pkgvpp.NewMockClient(), pid: 101}
+		p := NewVPPPlugin(client, nil, testLogger())
+		if err := p.Init(ctx); err != nil {
+			t.Fatal(err)
+		}
+		eng := engine.NewEngine([]engine.Plugin{p}, testLogger())
+		if err := eng.ApplyInitial(ctx, model.NewRouterConfig(), 17); err != nil {
+			t.Fatal(err)
+		}
+		p.StartReconciliation(ctx, eng)
+		defer p.stopReconciliation()
+		synctest.Wait()
+		p.mu.Lock()
+		client.pid = 102
+		client.ListInterfacesError = errors.New("discovery unavailable")
+		p.mu.Unlock()
+		time.Sleep(3100 * time.Millisecond)
+		synctest.Wait()
+		p.mu.Lock()
+		pid := p.vppPID
+		client.ListInterfacesError = nil
+		p.mu.Unlock()
+		if status := p.RecoveryStatus(); status.ReplayFailures != 1 || status.ReplaySuccesses != 0 || pid != 101 {
+			t.Fatalf("failed discovery published PID: %+v", status)
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		status := p.RecoveryStatus()
+		p.mu.RLock()
+		pid = p.vppPID
+		p.mu.RUnlock()
+		if status.ReplayFailures != 1 || status.ReplaySuccesses != 1 || status.LastPIDToRestore != 3*time.Second || pid != 102 {
+			t.Fatalf("retry: %+v", status)
+		}
+		if err := p.Close(); err != nil {
+			t.Fatal(err)
+		}
+		client.pid = 103
+		time.Sleep(6 * time.Second)
+		if p.RecoveryStatus() != status {
+			t.Fatal("reconciliation continued after close")
+		}
+	})
+}
+
+type neighborRecorder struct {
+	*pkgvpp.MockClient
+	targets []netip.Addr
+}
+
+func (c *neighborRecorder) ProbeNeighbor(ctx context.Context, target netip.Addr) error {
+	if _, ok := ctx.Deadline(); !ok {
+		return errors.New("unbounded probe")
+	}
+	c.targets = append(c.targets, target)
+	return errors.New("ping plugin unavailable")
+}
+
+func TestWarmNeighborsContinuesAfterProbeFailure(t *testing.T) {
+	client := &neighborRecorder{MockClient: pkgvpp.NewMockClient()}
+	p := NewVPPPlugin(client, nil, testLogger())
+	cfg := model.NewRouterConfig()
+	cfg.Interfaces["eth0"] = &model.InterfaceConfig{Units: map[int]*model.Unit{0: {Family: map[string]*model.AddressFamily{
+		"inet": {Addresses: []string{"192.0.2.1/24"}}, "inet6": {Addresses: []string{"2001:db8::1/64"}},
+	}}}}
+	first, last := netip.MustParseAddr("192.0.2.2"), netip.MustParseAddr("2001:db8::2")
+	targets := []netip.Addr{first, netip.MustParseAddr("198.51.100.1"), last}
+	p.SetRecoveryNeighbors(targets)
+	targets[0] = last
+	p.warmNeighbors(t.Context(), cfg)
+	if len(client.targets) != 2 || client.targets[0] != first || client.targets[1] != last {
+		t.Fatal(client.targets)
+	}
+}
+
 func (c *restartClient) ProcessID(ctx context.Context) (uint32, error) {
 	return c.pid, ctx.Err()
 }

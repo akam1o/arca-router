@@ -10,9 +10,39 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/akam1o/arca-router/internal/model"
 	"github.com/akam1o/arca-router/pkg/frr"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
+
+func TestVPNBindingScope(t *testing.T) {
+	cfg := model.NewRouterConfig()
+	cfg.Protocols = &model.ProtocolsConfig{
+		MPLS: &model.MPLSConfig{Interfaces: []string{"ge-0/0/0"}},
+		BGP:  &model.BGPConfig{Groups: map[string]*model.BGPGroup{"empty": {VPNv4: true}}},
+	}
+	cfg.RoutingInstances = map[string]*model.RoutingInstance{
+		"local": {RouteDistinguisher: "65000:10"},
+		"blue":  {RouteDistinguisher: "65000:20", VRFTargetImport: []string{"target:65000:20"}},
+		"red":   {RouteDistinguisher: "65000:30", VRFTargetExport: []string{"target:65000:30"}},
+	}
+	if b, err := vpnBindingFor(cfg); err != nil || b.v4 || len(b.tables) != 0 {
+		t.Fatalf("inactive peers: %+v %v", b, err)
+	}
+	cfg.Protocols.BGP.Groups["active"] = &model.BGPGroup{VPNv6: true, Neighbors: map[string]*model.BGPNeighbor{"192.0.2.1": {PeerAS: 65000}}}
+	b, err := vpnBindingFor(cfg)
+	if err != nil || b.v4 || !b.v6 || !b.uplinks["ge0-0-0"] || len(b.tables) != 2 {
+		t.Fatalf("binding: %+v %v", b, err)
+	}
+	blue, red := b.tables["blue"], b.tables["red"]
+	if !blue.Import || blue.Export || blue.ID != 20 || red.Import || !red.Export || red.ID != 30 {
+		t.Fatalf("directions: %+v", b.tables)
+	}
+	cfg.RoutingInstances["red"].RouteDistinguisher = "invalid"
+	if _, err := vpnBindingFor(cfg); err == nil {
+		t.Fatal("invalid RD accepted")
+	}
+}
 
 type vpnRecorder struct {
 	*pkgvpp.MockClient
