@@ -1329,7 +1329,7 @@ The third run on both VMs showed high tail latency. These samples do
 not establish a production latency bound or isolate the cause. The
 combined workload is measured separately below.
 
-#### Combined SQLite maintenance and recovery tests
+#### Combined SQLite maintenance and recovery tests (before tuning)
 
 These are datastore tests on Debian 12.15 and 13.8 amd64, without device
 application. Normal startup still uses schema 2. Use disposable storage:
@@ -1393,6 +1393,65 @@ require `ARCA_SQLITE_FULL_TEST=1` and a private 8 MiB tmpfs as `TMPDIR`.
 Commit, pruning, expiry rollback and rebuild each returned `SQLITE_FULL`
 and recovered after space was released (three runs per OS). These tests
 do not simulate physical power loss.
+
+#### Retention lookup and vacuum under write load
+
+The configuration store and NETCONF pass the retention setting with the
+candidate. SQLite accepts it only on a byte-for-byte match with the stored
+candidate, publishes it after commit and checks the running UUID again
+before pruning. The worker keeps no configuration text between batches.
+For raw set text of at least 64 KiB it can reuse a previously parsed body
+by SHA256, reparsing the leading unquoted hostname and retention commands.
+Changed bodies, ambiguous boundaries and other retention commands require
+the normal parser. JSON uses the existing decoder.
+
+Vacuum checks for foreground writers before checking pages and again
+after the passive checkpoint. Each wait for the writer queue to clear
+is bounded at 75 ms, outside SQLite transactions. After a write in the
+last 100 ms the worker limits a step to 512 KiB, returning to 4 MiB when
+idle. The five-minute budget and `synchronous=FULL` are unchanged.
+
+On Debian 12.15 / 13.8, we repeated the previous default-limit tests
+with the same static routes and changing hostname. Times to 100 revisions
+start after the final 15 ms pause; file sizes are sampled at convergence.
+
+| Observation | Before | After |
+|---|---|---|
+| 10 MiB × 200, revisions deleted during writes | 2 / 1 | 96 / 98 |
+| 10 MiB, time to 100 revisions | 11.31 / 11.37 s | 0.43 / 0.24 s |
+| 10 MiB, main file (MiB) | 1994.95 / 2004.98 | 1052.70 / 1052.66 |
+| 1 MiB × 1,000, median time to 100 revisions | 6.70 / 7.25 s | 0.032 / 0.166 s |
+| 1 MiB, median main file (MiB) | 713.51 / 773.66 | 137.62 / 143.97 |
+| 1 MiB, median `Commit()` p99 | 53.42 / 52.23 ms | 59.31 / 62.73 ms |
+
+The 10 MiB test ran once per OS, the 1 MiB test three times. In this
+comparison pruning caught up faster while median p99 increased. A separate
+three-round alternating comparison on the same VMs gave these p99s (ms):
+
+| Debian | Schema 2 | Tuned schema 3, default 100 | Median change |
+|---|---|---|---:|
+| 12.15 | 69.54 / 80.58 / 89.87 | 67.91 / 53.66 / 66.89 | −17.0% |
+| 13.8 | 70.78 / 88.79 / 62.17 | 65.47 / 54.98 / 62.04 | −12.3% |
+
+All six active runs reclaimed 64 MiB during writes. In five further
+4 KiB trace runs on each OS, the active worker reclaimed 13.5–14.5 MiB
+during each 100-commit window. With the worker **off**, separate system
+call traces showed `fsync` lasting 84.61 / 121.42 ms within SQL `COMMIT`
+intervals of 86.17 / 122.98 ms. Tracing adds overhead; the storage-layer
+cause and production latency bound remain unknown.
+
+```bash
+ARCA_SQLITE_VALIDATED=1 ARCA_SQLITE_REPEATED_SWEEPS=1 \
+  go test -count=1 -v -timeout=16m \
+  -run '^TestMaintenance(Validated|RepeatedSweeps)$' ./pkg/datastore
+```
+
+The validated-candidate test changes a route on each of 300 commits
+(1 MiB), verifies the policy UUID, and checks version 300 on reopen.
+It reached 100 revisions in 154 / 52 ms after the last commit. In the
+two-renewal test, 30 seed revisions followed by 10 MiB writes every
+two seconds with a limit of five produced cumulative reclamation of
+64, 128 and 192 MiB. Both VMs reopened at version 332 after about 604 s.
 
 ### Test static route scale
 
