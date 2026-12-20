@@ -710,11 +710,350 @@ replies. One unanswered final request per family is allowed at shutdown.
 `verified_ms` includes UPDATE transmission, polling and reading and checking
 all three tables; it bounds convergence from above. RSS is a snapshot in
 KiB, not peak memory. The default observes the actual startup buffer.
-The lab accepts up to 100,000 prefixes per family. Check withdrawals as
+The lab accepts up to 250,000 prefixes per family. Check withdrawals as
 well as additions: a complete final FIB can hide a socket replacement.
 `--netlink-buffer` with `4m`, `8m`, `16m`, `32m` or `64m` forces a request
 on the private socket only (Linux reports twice the requested size);
 record these comparisons separately and use a fresh directory each time.
+
+#### BGP burst results
+
+On 2026-12-20 JST we tested the released v1.5.2 amd64 packages on isolated
+Debian VMs (4 vCPUs, 8 GiB each, 3,400 MiB lab memory limit). We used
+`--netlink-buffer 8m --check-bgp-metrics` (16 MiB effective, private socket)
+and the default BGP advertisement timers. Each row is one run. Staged
+levels were `100 25000 50000 75000 100000`; `--levels 100000` sends one
+burst per family starting from zero. Both sessions stayed up, all paths
+matched and we observed no Netlink drops, socket changes or gaps in reply
+sequence numbers. One ping per family may still be in flight at shutdown.
+
+| OS | Profile | Last addition / full withdrawal verified (s) | Maximum CE reply gap IPv4 / IPv6 (ms) |
+|---|---|---:|---:|
+| Debian 12 | Staged | 17.834 / 5.766 | 362.318 / 354.426 |
+| Debian 13 | Staged | 14.443 / 4.158 | 345.643 / 345.593 |
+| Debian 12 | Burst | 16.325 / 6.477 | 351.786 / 351.735 |
+| Debian 13 | Burst | 12.836 / 4.308 | 298.508 / 300.640 |
+
+The burst runs used the revised collector. It checks both bgpd counts
+before requesting full tables. `received_ms` includes UPDATE transmission
+and polling (null if the preliminary wait expires). Counts reached 100,000
+in 1.743 / 1.072 s on Debian 12 / 13. This does not establish forwarding
+readiness. `verified_ms` includes sequential dumps, checks and compression.
+The runs use different increments and collectors, so their difference
+cannot quantify a speedup.
+
+| Burst RSS (KiB), VPP / routerd / zebra / bgpd | Before | After addition | After withdrawal |
+|---|---|---|---|
+| Debian 12 | 311604 / 101356 / 13464 / 18300 | 575592 / 103720 / 411480 / 158624 | 575592 / 105768 / 325352 / 100844 |
+| Debian 13 | 468684 / 101780 / 13620 / 17356 | 586648 / 106656 / 131216 / 171448 | 586672 / 106916 / 125960 / 132284 |
+
+RSS remained above baseline. These snapshots include the impact of table
+collection and cannot establish a leak. Before attempting a million routes,
+budget for FRR dumps, VPP memory, kernel routes, queue pressure and the
+collector. The lab currently stops at 250,000 prefixes per family.
+
+For a separate reconnect test use `--levels 100000 --reconnect` with the
+same buffer and metrics flags. Replay with `--replay --reconnect` in place
+of `--replay --require-sessions`. Do not combine with `--flap-cycles`.
+After verifying 100,000 per family, terminate both speakers. An immediate
+connection attempt was reset on Debian 12. The lab now waits until both
+peers report Active or Connect, then reconnects without advertising routes.
+It checks zero paths, reannounces all routes and finally withdraws them.
+Each peer must show exactly two establishments and one drop after reconnect.
+
+On Debian 12 / 13, disconnect through empty-table verification took
+6.985 / 4.669 s, then reannouncement through verification took
+18.079 / 13.592 s. Maximum CE reply gaps across families were 364.999 /
+377.339 ms. Continuous probes target connected addresses; learned paths
+are probed at populated checkpoints only. Across staged, burst and reconnect
+runs, peak sampled Netlink receive memory was 7,517,440 / 5,760,000 bytes.
+All six replays passed, including BGP metrics and socket continuity.
+
+#### Memory after repeated BGP withdrawals
+
+Use one level and `--full-cycles N` (2–20). The same two sessions must
+survive every burst and full withdrawal. Each `step-N` directory holds a
+separate checkpoint. Use a new evidence directory, outside the private
+mounts. The following example limits memory for the disposable lab scope.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 750 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100000 \
+  --full-cycles 6 --netlink-buffer 8m --check-bgp-metrics \
+  --evidence-dir "$lab/full-01" >"$lab/full-01.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --full-cycles 6 \
+  --check-bgp-metrics --evidence-dir "$lab/full-01"
+```
+
+Compare `before_rss_kib` before the UPDATEs, `before_dump_rss_kib`
+after the preliminary bgpd check, and `rss_kib` after table verification.
+Each withdrawal also records `idle_rss_kib` after ten seconds without new
+updates following verification and the optional metrics scrape. Probes
+continue. Replay reports the first-to-last idle change separately from
+the initial allocation. `memory.observed_collections` uses the last completed
+Go GC at each scrape and skips repeated readings of the same GC. Scrapes
+precede the idle period and can miss intermediate collections. No GC is forced.
+
+The v1.5.2 packages passed six cycles of 100,000 prefixes per family per OS
+on 2026-12-20 JST. All three tables, BGP metrics and the original sessions
+passed replay. Netlink recorded zero drops and no socket replacement.
+Maximum connected CE reply gaps were 677.357 ms on Debian 12 and 380.839 ms
+on Debian 13. One IPv4 probe was outstanding at shutdown on Debian 13.
+
+| RSS after withdrawal and ten seconds idle (KiB) | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---:|---:|---:|---:|---:|---:|
+| Debian 12 routerd | 107960 | 112296 | 118440 | 39880 | 39540 | 42292 |
+| Debian 12 VPP | 583192 | 583192 | 585240 | 585240 | 585240 | 585240 |
+| Debian 12 zebra | 333628 | 395008 | 403940 | 362888 | 362884 | 361064 |
+| Debian 12 bgpd | 132320 | 131828 | 147648 | 152240 | 154900 | 154900 |
+| Debian 13 routerd | 107008 | 113252 | 119600 | 123796 | 38212 | 38204 |
+| Debian 13 VPP | 578388 | 582496 | 584552 | 584556 | 584556 | 584556 |
+| Debian 13 zebra | 125200 | 126300 | 126300 | 126564 | 122656 | 126384 |
+| Debian 13 bgpd | 108900 | 160476 | 172088 | 172892 | 172892 | 172892 |
+
+From the first addition to the final withdrawal, routerd's last-GC live
+heap fell from 69,342,552 to 2,625,408 bytes on Debian 12 and from
+69,348,152 to 2,573,944 on Debian 13. No process showed sustained idle
+growth throughout the run. Debian 12 zebra RSS **after addition and table
+verification** rose each time (337724 → 523140 KiB), while idle RSS peaked
+in cycle 3. Installation and table collection overlap; their individual
+costs remain unclear. Six cycles cannot rule out slower leaks.
+
+#### Debian 12: memory cost of zebra JSON
+
+On 2026-12-20 JST we compared two fresh FRR 8.4.4 processes on the same
+Debian 12 VM with the v1.5.2 package. Each ran three dual-stack bursts of
+100,000 routes per family and three full withdrawals. The script checks
+the original sessions, all Linux paths and VPP rewrites before starting
+a 15-second window. Only `json` reads and verifies the full IPv4 and IPv6
+zebra BGP tables in sequence during that window. Both profiles wait ten
+seconds after verifying withdrawal. Neither observed Netlink drops or a
+socket replacement. This diagnostic omits continuous traffic probes;
+use `bgp-scale-lab.py` for acceptance testing.
+
+```bash
+for profile in control json; do
+  sudo systemd-run --scope -p MemoryMax=3400M timeout 350 \
+    unshare -nm --propagation private -pf --kill-child --mount-proc \
+    python3 -u scripts/zebra-memory-lab.py "$lab/dev" --profile "$profile" \
+    --evidence-dir "$lab/zebra-$profile" || break
+done
+```
+
+| zebra, KiB | Control | JSON |
+|---|---:|---:|
+| First install, before observation (RSS) | 132940 | 134396 |
+| Process high-water mark (`VmHWM`) | 148112 | 917860 |
+| Idle RSS after withdrawal 1 / 2 / 3 | 131220 / 134252 / 134124 | 140472 / 148656 / 134540 |
+
+The JSON process's lifetime high-water mark rose from 144424 to 907104 KiB
+during the first IPv4 read. The two runs differed by **751.71 MiB at peak**
+and **0.41 MiB after the last withdrawal**. The full reads account for a
+large transient cost. This test did not reproduce the earlier steady rise
+in post-addition RSS. Repeat the comparison with `--profile paged` to
+measure smaller JSON reads under the same conditions.
+
+In the three-cycle Debian 12 comparison at 100,000 routes per family,
+paged reads reduced zebra's peak RSS from 917860 to 251772 KiB
+(896.35 to 245.87 MiB, **72.6% lower**). Idle RSS after the last
+withdrawal was 150920 KiB with paging versus 134540 KiB with full reads.
+The reduction applies to the peak, not to all memory measurements.
+
+#### BGP scale with smaller zebra reads
+
+For `bgp-scale-lab.py` runs reaching 50,000 routes per family, every
+stage, including full withdrawal, uses `longer-prefixes` queries. Each
+IPv4 `/18` or IPv6 `/114` contains at most 16,384 test host routes. Replay
+checks all 16 ranges per family, including empty ones, and the global BGP
+RIB and FIB counts. The reads are sequential. Older single-dump evidence
+is still supported. This bounds the size of each zebra response; the
+collector retains zebra responses and reads the full Linux BGP table.
+The measurements below used full VPP dumps until the bounded lookup trial.
+
+Only in the isolated lab, IPv4 host routes start at `198.18.0.1` and
+continue at `172.30.0.1` after `198.19.255.255`. The added private
+addresses must remain isolated from production networks. IPv6 uses
+`2001:db8:100::/110`. Keep the test peers in the disposable namespaces.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 600 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" \
+  --levels 100000 150000 200000 250000 --netlink-buffer 8m \
+  --check-bgp-metrics --evidence-dir "$lab/p250" >"$lab/p250.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay \
+  --require-sessions --check-bgp-metrics --evidence-dir "$lab/p250"
+```
+
+Both v1.5.2 amd64 release packages passed the staged trial and replay on
+2026-12-20 JST (4 vCPUs, 8 GiB per isolated VM, default BGP timers).
+The final collector waits for matching zebra summary counts before
+reading ranges. Times include transmission, polling, table reads,
+verification and compression. Each row is measured from that step's start.
+
+| Per family | Debian 12 (s) | Debian 13 (s) |
+|---|---:|---:|
+| 0 → 100,000 | 16.041 | 13.579 |
+| 100,000 → 150,000 | 22.426 | 17.912 |
+| 150,000 → 200,000 | 31.267 | 22.511 |
+| 200,000 → 250,000 | 38.555 | 30.677 |
+| 250,000 → 0 | 9.041 | 6.590 |
+
+Both sessions stayed established. All paths and BGP metrics matched.
+Neither socket changed or recorded drops. Peak sampled receive memory
+was 9,189,120 / 6,149,760 bytes on Debian 12 / 13 with 16 MiB effective;
+sampling gaps reached 602 / 427 ms, so higher usage between samples is
+possible. Zebra peak RSS was 410692 / 312224 KiB. Maximum connected CE
+reply gaps were 795.486 / 849.022 ms with no sequence gaps. Debian 12
+had one request outstanding per family at shutdown. This covers staged
+growth to 500,000 total routes and a single full withdrawal.
+
+#### 500,000-route bursts, reconnect and repeated withdrawals
+
+On 2026-12-20 JST we repeated the isolated v1.5.2 amd64 test with
+`--levels 250000` (one burst per family from zero). Use a fresh directory
+for each profile. Keep `--netlink-buffer 8m --check-bgp-metrics` on capture,
+`--check-bgp-metrics` on replay and the default BGP timers.
+
+| Profile | Additional capture flags | Replay flags |
+|---|---|---|
+| Burst and full withdrawal | None | `--replay --require-sessions` |
+| Terminate both peers, reconnect empty, reannounce, withdraw | `--reconnect` | `--replay --reconnect` |
+| Three complete cycles on the original sessions | `--full-cycles 3` | `--replay --full-cycles 3` |
+
+All six captures passed replay. Every checkpoint matched across zebra,
+Linux, VPP and BGP metrics. Neither peer reset unexpectedly. We observed
+no Netlink drops, socket replacements or missing reply sequence numbers.
+Debian 13 had one outstanding request per family at the end of the
+reconnect run. The continuous probes target connected CE addresses.
+
+| Measurement | Debian 12 | Debian 13 |
+|---|---:|---:|
+| Burst: both bgpd counts reached target (s) | 2.368 | 2.559 |
+| Burst: addition / withdrawal verified (s) | 46.366 / 9.989 | 35.419 / 7.300 |
+| Reconnect: peer termination to empty tables verified (s) | 10.117 | 6.215 |
+| Reconnect: reannouncement to full verification (s) | 48.136 | 35.813 |
+| Three cycles: addition verification range (s) | 46.153–49.681 | 35.401–35.929 |
+| Three cycles: withdrawal verification range (s) | 9.658–9.862 | 6.477–7.564 |
+| Maximum CE gap: burst / reconnect / cycles (ms) | 954.089 / 955.615 / 932.040 | 831.013 / 911.263 / 886.755 |
+| Peak sampled Netlink memory: burst / reconnect / cycles (% of 16 MiB) | 39.5 / 54.9 / 73.0 | 26.5 / 85.3 / 65.6 |
+
+Verification includes table reads and compression. The largest gap in
+each of the 12 ping traces overlapped `show ip6 fib` by 766–914 ms
+(compare the two bounding `ping -D` timestamps with `dump: vpp`,
+`family: 6` in the capture log). This correlation does not establish the
+cause or the outage duration. Netlink sampling gaps reached 792 ms, so
+the observed peaks cannot guarantee spare capacity.
+
+After withdrawals 1 → 3 and ten seconds idle, routerd RSS fell from
+112040 to 38300 KiB on Debian 12 and 112996 to 39804 KiB on Debian 13.
+Debian 12 zebra rose 328928 → 334916 → 343592 KiB. Debian 13 VPP rose
+763208 → 841044 → 841044 KiB. Three cycles cannot establish a leak or
+long-term stability.
+
+**Sizing estimate only.** For 1,000,000 IPv4 plus 250,000 IPv6 routes,
+apply `before + 2.5 × (after − before)` to the summed VPP, routerd, zebra
+and bgpd RSS before and after the first burst. This gives 3.20 GiB on
+Debian 12 and 2.84 GiB on Debian 13. The model assumes equal per-route
+costs and linear growth, ignores shared pages and excludes kernel routes,
+other services, collector memory and transient peaks. Start with a
+dedicated 16 GiB lab VM as a planning allowance. Before scaling, extend
+the address pools, bound VPP table reads and verify VPP heap and Netlink
+capacity. Neither that workload nor physical NICs have been tested.
+
+#### Bounded VPP lookups
+
+At stages with at least 50,000 routes per family, `bgp-scale-lab.py`
+now queries up to 512 destinations per `vppctl` call. It rejects
+less-specific matches and saves the forwarding chains for replay of
+every next hop and MAC. In this single-VRF lab, prefix-length counts
+before and after each family must equal the pre-advertisement counts
+plus the expected host routes. Reads are sequential, not atomic.
+Small stages and withdrawals still use complete dumps.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 450 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/fib-read-lab.py "$lab/dev" --count 250000 \
+  --evidence-dir "$lab/fib" >"$lab/fib.log" 2>&1
+```
+
+On 2026-12-20 JST, with 250,000 routes per family held steady on
+v1.5.2, we probed one learned destination per family every 50 ms.
+Order: no read (5 s), `show ip6 fib`, bounded IPv6, then reverse.
+The table gives maxima across both passes and probe families. Times
+include CLI output and, for batches, extraction of forwarding chains.
+
+| Read | Debian 12 max gap (ms) | Debian 13 max gap (ms) | Read time across VMs (s) |
+|---|---:|---:|---:|
+| None | 64.083 | 64.094 | — |
+| Full IPv6 | 850.565 | 1000.714 | 3.571–3.823 |
+| Bounded IPv6 | 92.945 | 85.445 | 9.213–10.281 |
+
+The Debian 13 comparison **failed** the one-second target on its second
+full dump. The script records each profile and fails if any probe fails.
+An earlier unsorted dual-stack dump (`--profile pool`) exceeded 1.3 s
+on both VMs. In a separate Debian 13 setup the effective 16 MiB Netlink
+socket was replaced before measurement. We rejected that run and used
+`--netlink-buffer 16m` (32 MiB effective, isolated socket only) for the
+comparison above and all six trials below. Keep the previous burst
+and replay flags, changing only the buffer argument on capture.
+
+| Dual-stack bounded lookups, 500,000 total | Debian 12 | Debian 13 |
+|---|---:|---:|
+| Burst addition / withdrawal verified (s) | 56.278 / 9.193 | 44.622 / 6.616 |
+| Max connected CE gap: burst / reconnect / three cycles (ms) | 100.812 / 124.755 / 108.633 | 201.143 / 116.766 / 118.518 |
+| Highest sampled Netlink usage (bytes) | 10,885,120 | 19,724,160 |
+
+All six replays passed route, session and metrics checks with no reply
+sequence gaps, socket replacements or drops. Sampling gaps reached
+682 ms; actual peaks may be higher. The earlier burst results used
+a different buffer size. These changes affect the lab collector only.
+
+#### Netlink capacity and VPP main heap at 500,000 routes
+
+On 2026-12-20 JST we repeated the v1.5.2 burst and full withdrawal with
+bounded lookups, default BGP timers and a fresh isolated VPP per run.
+Use `--levels 250000 --check-bgp-metrics --vpp-diagnostics` with the
+capture command above, a new evidence directory each time and
+`--netlink-buffer` values `8m 16m 16m 8m 8m 16m` in order. Replay with
+`--replay --require-sessions --check-bgp-metrics`. The request affects
+only the existing lab socket. Linux doubles it to 16 or 32 MiB.
+
+| Effective size | Debian 12 passed | Debian 13 passed | Largest CE reply gap, Debian 12 / 13 (ms) |
+|---|---:|---:|---:|
+| 16 MiB | 2/3 | 3/3 | 1001.876 / 160.120 |
+| 32 MiB | 3/3 | 3/3 | 169.362 / 128.206 |
+
+In the failed Debian 12 run, the original socket had 16,776,960 bytes
+allocated out of 16,777,216 at the first observed loss (457 drops).
+VPP logged a polling error, closed the socket and waited two seconds
+before resynchronizing, consistent with the
+[VPP 26.10 Linux CP error path](https://github.com/FDio/vpp/blob/69027bb09/src/plugins/linux-cp/lcp_nl.c#L574-L601).
+We saw two replacements during addition and four during withdrawal,
+with at least 27,074 drops across sockets. The last socket had zero
+drops and only 425,984 bytes of capacity. The forced size does not
+survive replacement. Final route agreement cannot establish lossless
+delivery. This reproduces an overflow mechanism; the earlier Debian 13
+replacement lacks equivalent evidence.
+
+Use `16m` (32 MiB effective) for this lab. All six runs passed route,
+session, metrics and traffic checks without drops or replacements.
+The highest sampled allocation was 12,167,040 bytes in these six runs;
+another 32 MiB trial above reached 19,724,160. Sampling gaps reached
+640 ms here. This is a tested setting, not a minimum or a host tuning
+recommendation.
+
+`--vpp-diagnostics` saves `show memory` and `show logging` as
+`{initial,250000,0}-{memory,logging}.txt` outside the timed checks.
+Compare the `main heap` section across the three snapshots. At 32 MiB,
+the 1 GiB heap used 229.81–230.07 MiB before advertisement, 389.26–402.65
+MiB after installation and 344.34–357.44 MiB after withdrawal. These
+are point samples, not peaks or total VM memory. Before increasing to
+1,000,000 IPv4 plus 250,000 IPv6 routes, support unequal family counts
+and larger IPv4 pools, and budget separately for transient allocations,
+kernel routes and evidence collection on a dedicated VM.
 
 ### Test static route scale
 

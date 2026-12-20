@@ -144,9 +144,53 @@ the start of the FRR restart. They do not establish a recovery time guarantee.
 | Debian 13 | 1.00 s | 2.23 s |
 
 An earlier Debian 12 SSH attempt immediately after rollback timed out.
-The cause of the difference between OSes remains open. The lock test killed
+The lock test killed
 the CLI process. It did not measure release time when SSH traffic stops but
 the CLI process stays alive.
+
+#### Follow-up with the v1.5.2 release packages
+
+The lab mistook leftover `.vty` files for live listeners and started staticd
+before zebra was ready. With regular commits, `show zebra client` first
+showed staticd 10.02–10.06 s after FRR launch on Debian 12 and 1.05–1.10 s
+on Debian 13 (two runs each). This matches the first reconnect delays in
+[FRR 8.4.4](https://github.com/FRRouting/frr/blob/frr-8.4.4/lib/zclient.c)
+and [10.3](https://github.com/FRRouting/frr/blob/frr-10.3/lib/zclient.c).
+
+The lab now waits for live VTY listeners and a reply from zebra. Append
+`--route-cycles 5` to the command above to substitute five withdrawal,
+restart and regular commit cycles for the expiry tests. Each timestamp
+reports milliseconds from FRR launch to observation. The NETCONF probe
+starts after route and adjacency checks, so it cannot pinpoint the earliest
+return of connectivity.
+
+Using unchanged v1.5.2 release packages, NETCONF verification took
+582.7–593.7 ms on Debian 12 and 457.5–501.5 ms on Debian 13 (five runs each).
+Only the lab startup sequence changed. Recovery under production systemd
+supervision remains unmeasured.
+
+In one repeat of the original expiry test per OS, pending confirmation
+cleared 1.26 / 1.23 s after FRR launch on Debian 12 / 13. NETCONF and route
+verification finished at 1.47 / 1.42 s. Both systems also completed rollback
+and recovered management access after VPP was offline at expiry.
+
+In the same isolated setup we ran `recovery-load-lab.py` with
+`--cycles 5 --period 10 --receive-buffer 4194304 --check-recovery-metrics`
+and one separate `readiness-lab.py --restarts --router-links` run per OS.
+
+| Maximum observed (ms) | Debian 12 | Debian 13 | Target ceiling |
+|---|---:|---:|---:|
+| API stall detection | 71.88 | 50.86 | 100 |
+| Kill request to exit log for the matching PID | 14.62 | 18.84 | 100 |
+| Before API socket replacement to replay confirmation | 259.73 | 233.71 | 500 |
+| UDP receive gap under load | 685.65 | 626.62 | 1,000 |
+| Ping reply gap during planned VPP restart | 668.01 | 603.35 | 1,000 |
+
+Detection and replay times are upper bounds including observation overhead.
+`--replay --require-targets` checks `exit_detection_upper_ms` for new captures.
+Older captures lack this measurement. Normal windows had zero UDP losses;
+including fault windows, 30,770 / 28,339 datagrams were missing. Planned
+VPP restarts lost 27 / 24 ping replies. FRR and routerd restarts lost none.
 
 ### Optional daily schedule
 

@@ -1,6 +1,8 @@
 """Check that dual-stack replay rejects wrong hops and incomplete withdrawals."""
 
 import gzip
+import hashlib
+import io
 import json
 import runpy
 import socket
@@ -13,6 +15,7 @@ from unittest.mock import Mock, patch
 lab = runpy.run_path(
     str(Path(__file__).resolve().parents[1] / "scripts/bgp-scale-lab.py")
 )
+zebra_lab = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/zebra-memory-lab.py"))
 
 
 def snapshot(family):
@@ -40,6 +43,316 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_vpp_snapshot_keeps_each_stage_separate(self):
+        snapshot_vpp = lab["vpp_snapshot"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(snapshot_vpp.__globals__, cli=lambda cmd: cmd):
+            directory = Path(tmp)
+            for label in ("initial", "250000", "0"):
+                snapshot_vpp(directory, label)
+            for label in ("initial", "250000", "0"):
+                for name in ("memory", "logging"):
+                    self.assertEqual((directory / f"{label}-{name}.txt").read_text(), f"show {name}\n")
+
+    def test_bounded_fib_exact_lookup_and_batch_limit(self):
+        for family in (4, 6):
+            def reply(args, family=family, **kwargs):
+                keys = [s.split()[-1] for s in args[-1].splitlines()]
+                return "".join(f"ipv{family}-VRF:0, fib_index:0\n{k} fib:0 index:1\n"
+                               "  path-list: ignored\n forwarding: chain\n  buckets:1\n" for k in keys)
+
+            with patch("subprocess.check_output", side_effect=reply) as query:
+                fib = lab["bounded_fib"](family, 513)
+                self.assertEqual([len(c.args[0][-1].splitlines()) for c in query.call_args_list], [1, 512, 1])
+                self.assertEqual(fib.count("buckets:1"), 514)
+                self.assertNotIn("path-list", fib)
+            fallback = f"ipv{family}-VRF:0,\n::/0 fib:0 \n forwarding: drop"
+            for response, error in (("", "incomplete"), (fallback, "unexpected")):
+                with patch("subprocess.check_output", return_value=response), self.assertRaisesRegex(ValueError, error):
+                    lab["bounded_fib"](family, 2)
+
+    def test_bounded_fib_checks_summary_before_and_after(self):
+        for family, net, host in ((4, 24, 32), (6, 64, 128)):
+            base = f"ipv{family}-VRF:0, fib_index:0\n  {net} 2\n  {host} "
+            data = dict(snapshot(family), fib_baseline=base+"4", fib_before=base+"6", fib_after=base+"6")
+            lab["verify"](data, family, 2)
+            for name in ("fib_before", "fib_after"):
+                for bad in (base+"7", base+"5", base+"6\n  8 1", base+"6\n  8 1\n  8 1", ""):
+                    with self.assertRaises(ValueError):
+                        lab["verify"]({**data, name: bad}, family, 2)
+
+    def test_pool_view_preserves_forwarding_chains(self):
+        outputs = {4: io.StringIO(), 6: io.StringIO()}
+        text = "FIB Entries:\n"
+        for family in (4, 6):
+            for line in snapshot(family)["vpp"].splitlines(True):
+                text += line if line.startswith(" ") else "13@" + line
+        lab["split_fib"](io.StringIO(text), outputs)
+        for family in (4, 6):
+            lab["verify_fib"](outputs[family].getvalue(), family, lab["expected_paths"](family, 2))
+        with self.assertRaises(ValueError):
+            lab["split_fib"](io.StringIO("FIB Entries:\nerror\n"), outputs)
+
+    def test_paged_capture_rejects_pending_counts_before_large_reads(self):
+        tables = lab["tables"]
+        with (
+            patch.dict(tables.__globals__, run=Mock(return_value="{}")),
+            patch("subprocess.check_output", return_value='{"routes":[{"type":"ebgp","rib":2,"fib":1}]}') as query,
+            patch("builtins.print"),
+        ):
+            data = tables(4, 2, paged=True)
+            self.assertEqual(query.call_count, 1)
+            self.assertEqual(query.call_args.args[0][-1], "show ip route summary json")
+            self.assertEqual(set(data), {"session", "zebra_summary"})
+            with self.assertRaisesRegex(ValueError, "summary"):
+                lab["verify_summary"](data, 2)
+
+    def test_withdrawal_checks_empty_pages_and_extended_vpp_range(self):
+        with patch("subprocess.check_output", side_effect=['{"routes":[]}'] + ["{}"] * 16) as query:
+            data = lab["zebra_pages"](4, target=0)
+        self.assertEqual(query.call_count, 17)
+        data.update(linux="[]", vpp="10.42.2.0/24\n")
+        lab["verify"](data, 4, 0)
+        for address in ("172.30.0.1", "172.31.208.145"):
+            with self.assertRaisesRegex(ValueError, "bad VPP path"):
+                lab["verify"]({**data, "vpp": data["vpp"] + f"{address}/32\n"}, 4, 0)
+        data["zebra:172.31.192.0/18"] = '{"172.31.208.145/32":[]}'
+        with self.assertRaisesRegex(ValueError, "unexpected route"):
+            lab["verify"](data, 4, 0)
+
+    def test_extended_addresses_and_pages(self):
+        for family, last in ((4, "172.31.208.145"), (6, "2001:db8:100::3:d090")):
+            nets = lab["pages"](family)
+            self.assertEqual(len(set(nets)), 16)
+            self.assertTrue(all(n.num_addresses == 16384 for n in nets))
+            self.assertEqual(str(lab["destination"](family, 249999)), last)
+            for i in (0, 16383, 131070, 131071, 249999):
+                self.assertEqual(sum(lab["destination"](family, i) in n for n in nets), 1)
+            with self.assertRaises(ValueError):
+                lab["destination"](family, 250000)
+        self.assertEqual(str(lab["destination"](4, 131070)), "198.19.255.255")
+        self.assertEqual(str(lab["destination"](4, 131071)), "172.30.0.1")
+
+    def test_updates_across_ipv4_pool_boundary(self):
+        for old, new in ((131069, 131073), (131073, 131069)):
+            addresses = []
+            for message in lab["updates"](4, old, new):
+                withdrawn = int.from_bytes(message[:2], "big")
+                if new < old:
+                    nlri = message[2:2 + withdrawn]
+                else:
+                    size = int.from_bytes(message[2:4], "big")
+                    nlri = message[4 + size:]
+                for offset in range(0, len(nlri), 5):
+                    self.assertEqual(nlri[offset], 32)
+                    addresses.append(socket.inet_ntoa(nlri[offset+1:offset+5]))
+            self.assertCountEqual(addresses, ["198.19.255.254", "198.19.255.255", "172.30.0.1", "172.30.0.2"])
+
+    def test_pages_require_all_ranges_and_global_counts(self):
+        for family in (4, 6):
+            data = snapshot(family)
+            keys = [f"zebra:{n}" for n in lab["pages"](family)]
+            data.update(dict.fromkeys(keys, "{}"))
+            data[keys[0]] = data.pop("zebra")
+            data["zebra_summary"] = json.dumps({"routes": [{"type": "ebgp", "rib": 2, "fib": 2}]})
+            lab["verify"](data, family, 2)
+            with self.assertRaisesRegex(ValueError, "summary"):
+                lab["verify"]({**data, "zebra_summary": '{"routes":[]}'}, family, 2)
+            with self.assertRaisesRegex(ValueError, "unexpected route"):
+                lab["verify"]({**data, keys[-1]: data[keys[0]]}, family, 2)
+            del data[keys[-1]]
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                lab["verify"](data, family, 2)
+
+    def test_zebra_profile_reads_only_after_both_families_converge(self):
+        observe = zebra_lab["observe"]
+        for read_json in (False, True):
+            events = []
+
+            def forwarding(family, count, events=events):
+                events.append(family)
+                data = snapshot(family)
+                del data["zebra"]
+                return data
+
+            def dump(args, events=events, **kwargs):
+                events.append(args[-1])
+                return snapshot(6 if "ipv6" in args[-1] else 4)["zebra"]
+
+            clock = Mock()
+            clock.monotonic.side_effect = [0, 3]
+            with (
+                patch.dict(observe.__globals__, forwarding=forwarding, session=Mock(return_value=True),
+                           memory=Mock(return_value={"rss_kib": 100, "hwm_kib": 150}), time=clock),
+                patch("subprocess.check_output", side_effect=dump),
+            ):
+                result = observe({"bgpd": Mock(), "zebra": Mock()}, 2, read_json)
+            self.assertEqual(events, [4, 6] + (["show ip route bgp json", "show ipv6 route bgp json"]
+                                              if read_json else []))
+            self.assertEqual("after_v6" in result, read_json)
+            clock.sleep.assert_called_once_with(12)
+
+    def test_forwarding_check_does_not_replace_zebra_verification(self):
+        data = snapshot(6)
+        del data["zebra"]
+        expected = lab["expected_paths"](6, 2)
+        lab["verify_forwarding"](data, 6, expected)
+        with self.assertRaises(KeyError):
+            lab["verify"](data, 6, 2)
+        with self.assertRaisesRegex(ValueError, "bad VPP path"):
+            lab["verify_forwarding"]({**data, "vpp": data["vpp"].replace("host-link2", "host-link1")}, 6, expected)
+
+    def test_full_replay_checks_idle_time_and_original_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(
+            "sys.modules", ha_quorum=Mock(ping_trace=Mock(return_value={"first": 0, "last": 100}))
+        ):
+            root = Path(tmp)
+            binaries = {}
+            for name in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+                path = root / name
+                path.parent.mkdir(parents=True)
+                path.write_bytes(b"test")
+                binaries[str(path)] = {"sha256": hashlib.sha256(b"test").hexdigest()}
+            (root / "environment.json").write_text(json.dumps({"os": "test", "binaries": binaries}))
+            (root / "full-plan.json").write_text(json.dumps({"levels": [2], "cycles": 2}))
+            stages = []
+            for index, count in enumerate((2, 0, 2, 0)):
+                start = 1 + index * 15
+                values = dict.fromkeys(lab["RSS_PROCESSES"], 100)
+                row = {"started": start, "ended": start + 1, "per_family": count, "verified_ms": 1000,
+                       "before_rss_kib": values, "before_dump_rss_kib": values, "rss_kib": values}
+                if not count:
+                    row.update(idle_at=start + 11, idle_rss_kib=values)
+                stages.append(row)
+                directory = root / f"step-{index}"
+                directory.mkdir()
+                for family in (4, 6):
+                    data = snapshot(family)
+                    if not count:
+                        data.update(linux="[]", zebra="{}", vpp=data["vpp"].splitlines()[0])
+                    peer = {"state": "Established", "pfxRcd": count, "connectionsEstablished": 1,
+                            "connectionsDropped": 0}
+                    data["session"] = json.dumps({f"ipv{family}Unicast": {"peers": {lab["edge"](family, 2): peer}}})
+                    lab["save_tables"](directory / f"{count}-v{family}.json.gz", data)
+                    for n in range(count):
+                        addr = lab["destination"](family, n)
+                        (directory / f"{count}-v{family}-{n}.probe").write_text(
+                            "".join(f"64 bytes from {addr}: icmp_seq={i} ttl=63 time=1\n" for i in (1, 2))
+                            + "2 packets transmitted, 2 received, 0% packet loss\n")
+            sock = {"inode": 1, "drops": 0, "initial_bytes": 100, "effective_bytes": 100}
+            with gzip.open(root / "netlink.json.gz", "wt") as stream:
+                json.dump({"before": sock, "after": sock, "samples": [[t, 0, 0, 1] for t in range(61)]}, stream)
+            path = root / "stages.json"
+            path.write_text(json.dumps(stages))
+            report = lab["report"]
+            self.assertEqual(report(root, root, full_cycles=2)["memory"]["vpp"]["idle_kib"], [100, 100])
+            with gzip.open(root / "netlink.json.gz", "wt") as stream:
+                json.dump({"before": sock, "after": dict(sock, inode=2), "samples": [[0, 99, 5, 1]]}, stream)
+            with (
+                patch.dict("sys.modules", ha_quorum=Mock(ping_trace=Mock(side_effect=ValueError("long gap")))),
+                self.assertRaisesRegex(ValueError, "IPv4: long gap; IPv6: long gap; Netlink.*minimum new drops=5"),
+            ):
+                report(root, root, full_cycles=2)
+            with self.assertRaisesRegex(ValueError, "full withdrawal plan"):
+                report(root, root, full_cycles=3)
+            stages[-1]["idle_at"] -= 0.01
+            path.write_text(json.dumps(stages))
+            with self.assertRaisesRegex(ValueError, "observation time"):
+                report(root, root, full_cycles=2)
+            stages[-1]["idle_at"] += 0.01
+            path.write_text(json.dumps(stages))
+            final = root / "step-3/0-v6.json.gz"
+            with gzip.open(final, "rt") as stream:
+                data = json.load(stream)
+            session = json.loads(data["session"])
+            session["ipv6Unicast"]["peers"][lab["edge"](6, 2)].update(connectionsEstablished=2, connectionsDropped=1)
+            data["session"] = json.dumps(session)
+            lab["save_tables"](final, data)
+            with self.assertRaisesRegex(ValueError, "unexpected BGP session"):
+                report(root, root, full_cycles=2)
+
+    def test_full_cycles_include_every_withdrawal(self):
+        plan = lab["full_plan"]
+        self.assertEqual(plan([100000], 3), [100000, 0] * 3)
+        for levels, cycles in (([], 2), ([2, 4], 2), ([250001], 2), ([2], 1), ([2], 21), ([2], 2.5)):
+            with self.assertRaises(ValueError):
+                plan(levels, cycles)
+
+    def test_withdrawal_memory_separates_warmup_and_duplicate_scrapes(self):
+        def sample(value):
+            return dict.fromkeys(lab["RSS_PROCESSES"], value)
+
+        def scrape(gc, heap):
+            return f"arca_routerd_go_gc_cycles_total {gc}\narca_routerd_go_heap_live_bytes {heap}\n"
+
+        stages = [{"per_family": n, "before_rss_kib": sample(10), "before_dump_rss_kib": sample(20),
+                   "rss_kib": sample(50)} for n in [100, 0, 100, 0]]
+        stages[1]["idle_rss_kib"] = sample(30)
+        stages[3]["idle_rss_kib"] = sample(25)
+        summarize = lab["memory_summary"]
+        scrapes = [scrape(1, 999)] * 2 + [scrape(3, 990)] * 2
+        result = summarize(stages, scrapes)
+        self.assertEqual(result["routerd"], {"initial_kib": 10, "idle_kib": [30, 25],
+                                             "first_to_last_idle_delta_kib": -5})
+        self.assertEqual([s["step"] for s in result["observed_collections"]], [0, 2])
+        self.assertNotIn("observed_collections", summarize(stages, []))
+        for invalid in (scrapes[:3], [*scrapes[:3], scrape(2, 500)], [*scrapes[:3], scrape(3, 123)],
+                        [*scrapes[:3], ""], [*scrapes[:3], scrapes[-1] * 2]):
+            with self.assertRaises(ValueError):
+                summarize(stages, invalid)
+        stages[3]["idle_rss_kib"]["zebra"] = 0
+        with self.assertRaisesRegex(ValueError, "idle_rss_kib"):
+            summarize(stages, scrapes)
+
+    def test_both_speakers_must_finish_clearing(self):
+        peers = [{"state": "Active", "connectionsEstablished": 1, "connectionsDropped": 1}
+                 for _ in (4, 6)]
+        summary = {f"ipv{family}Unicast": {"peers": {lab["edge"](family, 2): peer}}
+                   for family, peer in zip((4, 6), peers, strict=True)}
+        self.assertTrue(lab["ready_to_reconnect"](summary))
+        peers[1]["state"] = "Clearing"
+        self.assertFalse(lab["ready_to_reconnect"](summary))
+        peers[1]["state"] = "Connect"
+        peers[0]["connectionsDropped"] = 2
+        self.assertFalse(lab["ready_to_reconnect"](summary))
+
+    def test_reconnect_requires_exactly_one_reset(self):
+        for family in (4, 6):
+            data = snapshot(family)
+            with self.assertRaisesRegex(ValueError, "missing BGP session"):
+                lab["verify"](data, family, 2, reconnected=True)
+            for established, dropped in ((1, 0), (2, 0), (2, 1), (3, 2), (2, None)):
+                peer = {"state": "Established", "pfxRcd": 2, "connectionsEstablished": established,
+                        "connectionsDropped": dropped}
+                data["session"] = json.dumps({f"ipv{family}Unicast": {"peers": {lab["edge"](family, 2): peer}}})
+                if (established, dropped) == (2, 1):
+                    lab["verify"](data, family, 2, reconnected=True)
+                    with self.assertRaisesRegex(ValueError, "unexpected BGP session"):
+                        lab["verify"](data, family, 2, uninterrupted=True)
+                else:
+                    with self.assertRaisesRegex(ValueError, "unexpected BGP session"):
+                        lab["verify"](data, family, 2, reconnected=True)
+
+    def test_summary_waits_for_both_families(self):
+        peers = [{"state": "Established", "pfxRcd": 100000} for _ in (4, 6)]
+        summary = {f"ipv{family}Unicast": {"peers": {lab["edge"](family, 2): peer}}
+                   for family, peer in zip((4, 6), peers, strict=True)}
+        self.assertTrue(lab["received_both"](json.dumps(summary), 100000))
+        peers[1]["pfxRcd"] = 99999
+        self.assertFalse(lab["received_both"](json.dumps(summary), 100000))
+        peers[0]["pfxRcd"] = peers[1]["pfxRcd"] = 0
+        peers[0]["state"] = "Idle"
+        self.assertFalse(lab["received_both"](json.dumps(summary), 0))
+
+    def test_kernel_explicit_masks(self):
+        for family, bits in ((4, 32), (6, 128)):
+            data = snapshot(family)
+            rows = json.loads(data["linux"])
+            rows[0]["dst"] += f"/{bits}"
+            lab["verify"]({**data, "linux": json.dumps(rows)}, family, 2)
+            rows[0]["dst"] = rows[0]["dst"].split("/")[0] + f"/{bits-1}"
+            with self.assertRaisesRegex(ValueError, "bad kernel path"):
+                lab["verify"]({**data, "linux": json.dumps(rows)}, family, 2)
+
     def test_bgp_metrics_require_complete_fresh_families(self):
         text = "".join(
             f'arca_router_frr_bgp_{key}{{family="{family}"}} {value}\n'

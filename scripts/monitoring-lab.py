@@ -36,7 +36,7 @@ def prepare(root, evidence, enabled, count, *, buffer_mode="default"):
         assert peer.stdout.readline().strip() == "ready"
         peers.append(peer)
     before = lab["netlink_sample"](procs["vpp"], buffer_mode)
-    stage = bgp["stage"](count, peers, procs, evidence)
+    stage = bgp["stage"](count, peers, procs, evidence, paged=count >= 50000)
     after = lab["netlink_sample"](procs["vpp"])
     (evidence / "route-socket.json").write_text(json.dumps({"before": before, "after": after}))
     if buffer_mode != "default" and (before["inode"] != after["inode"] or after["drops"]):

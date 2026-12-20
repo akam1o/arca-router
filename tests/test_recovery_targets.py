@@ -2,7 +2,9 @@
 
 import gzip
 import hashlib
+import json
 import runpy
+import socket
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,9 +13,73 @@ scripts = Path(__file__).resolve().parents[1] / "scripts"
 ha = runpy.run_path(str(scripts / "ha-report.py"))
 restart = runpy.run_path(str(scripts / "restart-report.py"))
 upgrade = runpy.run_path(str(scripts / "package-upgrade-report.py"))
+load = runpy.run_path(str(scripts / "recovery-load-lab.py"))
 
 
 class RecoveryTargets(unittest.TestCase):
+    def test_restart_relative_package(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            binaries = {}
+            for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
+                binary = base / relative
+                binary.parent.mkdir(parents=True)
+                binary.write_bytes(relative.encode())
+                binaries["/capture/pkg/" + relative] = {"sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
+            env = base / "environment.json"
+            capture = {"arguments": ["pkg", "--restarts"], "binaries": binaries}
+            env.write_text(json.dumps(capture))
+            restart["check_package"](base, base)
+            (base / "usr/bin/arca").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "package mismatch"):
+                restart["check_package"](base, base)
+            binaries["/other/usr/bin/arca"] = binaries["/capture/pkg/usr/bin/arca"]
+            env.write_text(json.dumps(capture))
+            with self.assertRaisesRegex(ValueError, "ambiguous"):
+                restart["check_package"](base, base)
+
+    def test_vty_requires_listener(self):
+        ready = load["lab"]["vty_ready"]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "z.vty"
+            self.assertFalse(ready(path))
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                server.bind(str(path))
+                server.listen()
+                self.assertTrue(ready(path))
+            self.assertTrue(path.exists())
+            self.assertFalse(ready(path))
+
+    def test_exit_detection_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            (evidence / "traffic.jsonl").write_text("".join(
+                json.dumps({"start": i, "end": i + 1, "sequence": i, "count": 1,
+                            "missing": 0, "max_gap_ms": 50})
+                + "\n" for i in range(5)))
+            log = evidence / "router.log"
+            log.write_text("VPP API responsive again plugin=vpp pid=1\n"
+                           "VPP configuration restored plugin=vpp old_pid=1 pid=2 vnis=0\n")
+            event = {"cycle": 0, "pid": 1, "replacement": 2, "stop": 1, "timeout": 1.05,
+                     "responsive": 1.2, "kill": 2, "restored": 2.5}
+
+            def replay():
+                (evidence / "events.json").write_text(json.dumps([event]))
+                return load["report"](evidence, require_targets=True)
+
+            self.assertNotIn("exit_detection_upper_ms", replay())
+            event["exit_detected"] = 2.05
+            with self.assertRaisesRegex(ValueError, "missing exit"):
+                replay()
+            log.write_text("VPP process exit detected plugin=vpp pid=1\n" + log.read_text())
+            self.assertAlmostEqual(replay()["exit_detection_upper_ms"][0], 50)
+            event["exit_detected"] = 2.100001
+            with self.assertRaisesRegex(ValueError, "targets missed"):
+                replay()
+            event["exit_detected"] = 1.99
+            with self.assertRaisesRegex(ValueError, "timeline"):
+                replay()
+
     def test_vrrp_role_metrics(self):
         def sample(role, now, master, backup, tm, tb):
             return {"status": {"role": role}, "unix": now, "metrics": (

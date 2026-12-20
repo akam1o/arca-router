@@ -28,14 +28,14 @@ Release dates use JST. Future versions, dates and performance targets are propos
 
 ## Near-term priorities after v1.5.2
 
-Investigate the difference in [management recovery times after FRR restart](docs/operations/backup-certificates.md) between Debian 12 and 13. Continue to use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes.
+After v1.5.2, we corrected the [FRR startup race in the recovery lab](docs/operations/backup-certificates.md) and measured VPP exit detection separately from configuration replay using the released packages. Continue to use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes.
 
 | Priority | Objective | How to measure it |
 | --- | --- | --- |
 | P0 | Accelerate HA failover | Prioritize BFD and VRRP integration. Target **500 ms or less** from failure to forwarding on the standby. Measure primary status reporting separately. |
 | P1 | Improve single-instance VPP recovery | Target a maximum reply gap of **one second or less** during planned restarts and abrupt stops on both OSes. Time shutdown, startup, link recreation and configuration recovery separately. Investigate startup improvements with upstream VPP. |
 | P1 | Confirm repeatability at 100,000 BGP prefixes per family | Repeat staged growth and full withdrawal. Investigate earlier gaps over one second on Debian 12. Require matching routes, uninterrupted sessions, no Netlink drops or socket replacements, no reply sequence gaps and a maximum reply gap of one second. |
-| P1 | Measure single-burst BGP capacity | Test a single addition of 100,000 IPv4 and 100,000 IPv6 prefixes separately from staged growth. Publish the largest passing increment, convergence time, reply gaps and memory use per OS. |
+| P1 | Prepare asymmetric BGP scale trials | [32 MiB effective passed six bursts; 16 MiB overflowed on Debian 12](docs/operations/maintenance.md#netlink-capacity-and-vpp-main-heap-at-500000-routes). Support independent family counts, expand IPv4 test pools and measure transient memory before increasing scale. |
 | P1 | Expand etcd and HA fault tests | Combine leader failure, delay, packet loss, partition and rejoin. Check forwarding, write availability and recovered configuration. |
 | Originally P0, separate trial | 24-hour stability | Check for sustained abnormal memory growth and forwarding impact on both OSes. Outside the previous test scope and still unscheduled. |
 
@@ -77,15 +77,15 @@ The 100 ms advertisement interval used in earlier lab trials was an explicit VRR
 - **VPP and FRR:** Shorten configuration replay, LCP resynchronization and ARP/NDP relearning. Validate FRR Graceful Restart in real deployments. Detect and repair configuration drift automatically and roll back safely if recovery fails.
 - **Configuration management:** Verify that partitions cannot produce conflicting writes. Exercise concurrent commits from multiple management clients and automate backup and restore.
 
-### BGP scale and performance (v1.2.0)
+### BGP scale and performance
 
 | Stage | IPv4 prefixes | IPv6 prefixes | Status |
 | --- | ---: | ---: | --- |
 | 1 | 10,000 | 10,000 | Passed |
 | 2 | 25,000 | 25,000 | Passed in stages |
 | 3 | 50,000 | 50,000 | Passed in stages |
-| 4 | 100,000 | 100,000 | Staged growth and full withdrawal passed. Single burst untested |
-| 5 | 250,000 | 250,000 | Untested. Estimate resources first |
+| 4 | 100,000 | 100,000 | Staged growth, single burst and full withdrawal passed on v1.5.2 in isolated VMs |
+| 5 | 250,000 | 250,000 | Both Debian VMs passed staged growth, a single burst, peer reconnect and three full withdrawal cycles |
 | 6 | 1,000,000+ | 250,000+ | Long-term full-table workload target |
 
 - **Convergence and resource use:** Verify all routes across zebra, Linux and VPP. Optimize addition, withdrawal and Netlink processing. Measure memory during updates and recovery after churn. Publish CPU and memory sizing guidance.

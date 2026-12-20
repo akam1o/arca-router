@@ -206,6 +206,23 @@ linux-cp {{ lcp-sync }}
     return proc
 
 
+def vty_ready(path):
+    # A terminated FRR process can leave its socket on disk. Only an active
+    # listener is evidence that a fresh process is taking connections.
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(0.1)
+        return client.connect_ex(str(path)) == 0
+
+
+def zebra_ready():
+    # zebra opens its VTY before starting ZAPI. A command round-trip
+    # requires zebra's event loop, which starts after zserv_start().
+    return sp.run(
+        ["vtysh", "-d", "zebra", "-c", "show zebra client"],
+        stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=3, check=False,
+    ).returncode == 0
+
+
 def start_frr(*extra):
     procs = []
     directory = next(
@@ -221,7 +238,10 @@ def start_frr(*extra):
         if daemon in ("zebra", "bgpd"):
             args += ["-f", "/dev/null"]
         proc = sp.Popen(args, stdout=sys.stderr)
-        wait(Path("/run/frr", daemon + ".vty").exists, daemon, proc)
+        path = Path("/run/frr", daemon + ".vty")
+        wait(lambda path=path: vty_ready(path), daemon, proc, interval=0.01)
+        if daemon == "zebra":
+            wait(zebra_ready, "zebra event loop", proc, interval=0.01)
         procs.append(proc)
     return procs
 
