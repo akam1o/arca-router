@@ -43,6 +43,16 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_vpp_snapshot_keeps_each_stage_separate(self):
+        snapshot_vpp = lab["vpp_snapshot"]
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(snapshot_vpp.__globals__, cli=lambda cmd: cmd):
+            directory = Path(tmp)
+            for label in ("initial", "250000", "0"):
+                snapshot_vpp(directory, label)
+            for label in ("initial", "250000", "0"):
+                for name in ("memory", "logging"):
+                    self.assertEqual((directory / f"{label}-{name}.txt").read_text(), f"show {name}\n")
+
     def test_bounded_fib_exact_lookup_and_batch_limit(self):
         for family in (4, 6):
             def reply(args, family=family, **kwargs):
@@ -235,6 +245,13 @@ class BGPScale(unittest.TestCase):
             path.write_text(json.dumps(stages))
             report = lab["report"]
             self.assertEqual(report(root, root, full_cycles=2)["memory"]["vpp"]["idle_kib"], [100, 100])
+            with gzip.open(root / "netlink.json.gz", "wt") as stream:
+                json.dump({"before": sock, "after": dict(sock, inode=2), "samples": [[0, 99, 5, 1]]}, stream)
+            with (
+                patch.dict("sys.modules", ha_quorum=Mock(ping_trace=Mock(side_effect=ValueError("long gap")))),
+                self.assertRaisesRegex(ValueError, "IPv4: long gap; IPv6: long gap; Netlink.*minimum new drops=5"),
+            ):
+                report(root, root, full_cycles=2)
             with self.assertRaisesRegex(ValueError, "full withdrawal plan"):
                 report(root, root, full_cycles=3)
             stages[-1]["idle_at"] -= 0.01

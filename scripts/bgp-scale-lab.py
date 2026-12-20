@@ -652,6 +652,12 @@ def stage_plan(levels, cycles):
     return levels + levels[-2:] * cycles + [0]
 
 
+def vpp_snapshot(evidence, label):
+    """Save raw heap and log output outside the timed table checks."""
+    for command in ("memory", "logging"):
+        (evidence / f"{label}-{command}.txt").write_text(cli(f"show {command}") + "\n")
+
+
 def netlink_loss_summary(trace):
     # Each socket has a cumulative counter. Samples may miss its last
     # updates before replacement, so the sum of maxima is a lower bound.
@@ -863,11 +869,16 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     if (require_sessions or any(sessions)) and not all(sessions):
         raise ValueError("missing BGP session evidence")
     traffic = {}
+    errors = []
     for family in (4, 6):
-        trace = ping_trace(evidence / f"v{family}.ping", edge(family, 2))
-        if not trace["first"] < stages[0]["started"] < last < trace["last"]:
-            raise ValueError("traffic does not span all stages")
-        traffic[f"v{family}"] = trace
+        try:
+            trace = ping_trace(evidence / f"v{family}.ping", edge(family, 2))
+            if not trace["first"] < stages[0]["started"] < last < trace["last"]:
+                raise ValueError("traffic does not span all stages")
+            traffic[f"v{family}"] = trace
+        except ValueError as exc:
+            # A long reply gap can coincide with a Netlink resync.
+            errors.append(f"IPv{family}: {exc}")
     with gzip.open(evidence / "netlink.json.gz", "rt") as f:
         trace = json.load(f)
     before, after = trace["before"], trace["after"]
@@ -886,7 +897,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         or not trace["samples"]
         or any(s[2] or s[3] != before["inode"] for s in trace["samples"])
     ):
-        raise ValueError(
+        errors.append(
             f"Netlink loss or socket change: {netlink_loss_summary(trace)}, "
             f"inode={before['inode']}->{after['inode']}, "
             f"bytes={before['effective_bytes']}->{after['effective_bytes']}"
@@ -895,7 +906,9 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     gaps = [b[0] - a[0] for a, b in pairwise(samples)]
     duration = last - stages[0]["started"]
     if not gaps or min(gaps) <= 0 or samples[-1][0] - samples[0][0] < duration - 0.1:
-        raise ValueError("incomplete or reordered Netlink observations")
+        errors.append("incomplete or reordered Netlink observations")
+    if errors:
+        raise ValueError("; ".join(errors))
     return {
         "os": env["os"],
         "max_per_family": counts[-2],
@@ -938,6 +951,8 @@ def main():
     parser.add_argument("--reconnect", action="store_true",
                         help="drop both speakers at a single level, verify removal, restore and withdraw")
     parser.add_argument("--check-bgp-metrics", action="store_true", help="compare Prometheus with every BGP stage")
+    parser.add_argument("--vpp-diagnostics", action="store_true",
+                        help="save VPP heap and log snapshots before updates and after each stage")
     parser.add_argument(
         "--split-cpu", action="store_true",
         help="compare VPP on CPU 1 with FRR and the table reader on CPU 0",
@@ -1019,6 +1034,8 @@ def main():
         if max(args.levels) >= 50000:
             baseline = {4: cli("show ip fib summary"), 6: cli("show ip6 fib summary")}
         print(before)
+        if args.vpp_diagnostics:
+            vpp_snapshot(evidence, "initial")
         for family in (4, 6):
             log = stack.enter_context((evidence / f"v{family}.ping").open("w"))
             pings.append(
@@ -1044,6 +1061,8 @@ def main():
                                          restart=connect if args.reconnect and index == 1 else None))
                     if args.check_bgp_metrics:
                         capture_bgp_metrics(directory, results[-1])
+                    if args.vpp_diagnostics:
+                        vpp_snapshot(directory, str(count))
                     if args.full_cycles and not count:
                         time.sleep(10)
                         results[-1]["idle_rss_kib"] = rss(procs)
@@ -1088,6 +1107,11 @@ def main():
                     },
                     f,
                 )
+            if args.vpp_diagnostics and len(results) < len(counts):
+                try:
+                    vpp_snapshot(evidence, "failure")
+                except (OSError, sp.SubprocessError, RuntimeError) as exc:
+                    print(f"VPP diagnostics unavailable: {exc}", file=sys.stderr)
         assert all(peer.poll() is None for peer in peers)
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
     result = report(evidence, root, require_sessions=not args.reconnect, flap_cycles=args.flap_cycles,
