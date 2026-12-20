@@ -106,6 +106,49 @@ func TestInteractiveRoutingAndEthernet(t *testing.T) {
 	}
 }
 
+func TestOneShotShowExitCodes(t *testing.T) {
+	ctx := t.Context()
+	cli := &cliFlags{}
+	base := &fakeInteractiveClient{runningText: "set system host-name edge"}
+	c := &natDisplayClient{fakeInteractiveClient: base}
+	for _, cmd := range []string{
+		"configuration", "interfaces", "nat44 pool", "nat64 sessions", "bgp validation 192.0.2.0/24 65000",
+		"bgp summary", "bgp neighbor 192.0.2.1 received-routes", "forwarding-path source 192.0.2.1 destination 198.51.100.1",
+	} {
+		if got := oneShotShow(ctx, c, strings.Fields(cmd), cli); got != ExitSuccess {
+			t.Errorf("%q: exit %d", cmd, got)
+		}
+	}
+	for _, cmd := range []string{
+		"unknown", "configuration bad", "system database extra", "routing-instances a b", "routes prefix",
+		"bgp", "bgp unknown", "bgp neighbors extra", "bgp neighbor", "ospf summary", "ospf3 neighbor extra",
+		"bfd status extra", "bfd peer", "route inet bad", "forwarding-path source 192.0.2.1",
+	} {
+		if got := oneShotShow(ctx, c, strings.Fields(cmd), cli); got != ExitUsageError {
+			t.Errorf("%q: exit %d, expected usage error", cmd, got)
+		}
+	}
+	c.err = errors.New("state unavailable")
+	base.cosErr = c.err
+	for _, cmd := range []string{"class-of-service", "nat44 sessions", "nat64 pool", "configuration rollback 99"} {
+		if got := oneShotShow(ctx, c, strings.Fields(cmd), cli); got != ExitOperationError {
+			t.Errorf("%q: exit %d, expected operation error", cmd, got)
+		}
+	}
+}
+
+func TestClassOfServiceShapingRates(t *testing.T) {
+	c := &fakeInteractiveClient{cosInfo: &grpcclient.ClassOfServiceInfo{TrafficControlProfiles: []grpcclient.ClassOfServiceTrafficControlProfileInfo{
+		{Name: "uplink", ShapingRate: 10000000000, SchedulerMap: "queues", EnforcementStatus: "active"},
+		{Name: "default"},
+	}}}
+	sh := &interactiveShell{client: c, mode: modeOperational}
+	got := strings.Join(strings.Fields(commandOutput(t, sh, "show class-of-service")), " ")
+	if !strings.Contains(got, "uplink 10000000000 queues active") || !strings.Contains(got, "default - - -") {
+		t.Fatal(got)
+	}
+}
+
 // CLI commands write directly to stdout. Keep these tests serial.
 func commandOutput(t *testing.T, sh *interactiveShell, line string) string {
 	t.Helper()
