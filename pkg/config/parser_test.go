@@ -1,10 +1,67 @@
 package config
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 )
+
+func TestStaticRoutePrefixIndex(t *testing.T) {
+	const input = `set routing-options static route 2001:db8::/64 next-hop 2001:db8::1
+set routing-options router-id 192.0.2.1
+set routing-options static route 10.0.0.0/8 next-hop 192.0.2.2 distance 10
+set routing-options static route 10.0.0.0/16 next-hop 192.0.2.3
+set routing-options static route 2001:0db8::/64 next-hop 2001:db8::2
+`
+	cfg, err := NewParser(strings.NewReader(input)).Parse()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"2001:db8::/64", "10.0.0.0/8", "10.0.0.0/16", "2001:0db8::/64"}
+	routes := cfg.RoutingOptions.StaticRoutes
+	if len(routes) != len(want) {
+		t.Fatalf("got %d routes, want %d", len(routes), len(want))
+	}
+	for i, prefix := range want {
+		if routes[i].Prefix != prefix {
+			t.Fatalf("route %d: got %s, want %s", i, routes[i].Prefix, prefix)
+		}
+	}
+	for _, tc := range []struct{ suffix, message string }{
+		{"2001:db8::/64 next-hop 2001:db8::3", "duplicate static route prefix: 2001:db8::/64"},
+		{"10.0.0.0/8 next-hop 192.0.2.4 bfd", "duplicate static route prefix: 10.0.0.0/8"},
+		{"10.0.0.0/8 next-hop 192.0.2.4 distance", "expected distance value"},
+	} {
+		_, err := NewParser(strings.NewReader(input + "set routing-options static route " + tc.suffix)).Parse()
+		if err == nil || !strings.Contains(err.Error(), tc.message) {
+			t.Errorf("%s: got %v, want %q", tc.suffix, err, tc.message)
+		}
+	}
+}
+
+func BenchmarkParseStaticRoutes(b *testing.B) {
+	for _, count := range []int{1000, 10000, 100000} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			var input strings.Builder
+			for i := range count {
+				fmt.Fprintf(&input, "set routing-options static route 10.%d.%d.%d/32 next-hop 192.0.2.2\n",
+					i>>16, i>>8&255, i&255)
+			}
+			b.ReportAllocs()
+			b.SetBytes(int64(input.Len()))
+			for b.Loop() {
+				cfg, err := NewParser(strings.NewReader(input.String())).Parse()
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(cfg.RoutingOptions.StaticRoutes) != count {
+					b.Fatal("incomplete route list")
+				}
+			}
+		})
+	}
+}
 
 func TestParser_SystemHostName(t *testing.T) {
 	input := `set system host-name arca-router-01`
