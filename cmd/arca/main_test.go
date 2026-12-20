@@ -16,6 +16,33 @@ import (
 	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 )
 
+type databaseClient struct {
+	fakeInteractiveClient
+	calls int
+}
+
+func (c *databaseClient) GetDatabaseStatus(context.Context) (*apiv1.DatabaseStatus, error) {
+	c.calls++
+	return &apiv1.DatabaseStatus{Schema: 2}, nil
+}
+
+func TestShowDatabase(t *testing.T) {
+	c := &databaseClient{}
+	ctx := t.Context()
+	if oneShotShow(ctx, c, []string{"system", "database"}, nil) != ExitSuccess || oneShotShow(ctx, c, []string{"system", "database", "extra"}, nil) != ExitUsageError {
+		t.Fatal("one-shot database dispatch")
+	}
+	sh := interactiveShell{client: c, mode: modeConfiguration, sessionID: "test"}
+	for _, cmd := range []string{"show system database", "run show system database"} {
+		if err := sh.processCommand(ctx, cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if c.calls != 3 {
+		t.Fatalf("calls: %d", c.calls)
+	}
+}
+
 func TestRetentionWarning(t *testing.T) {
 	for diff, want := range map[string]string{
 		"+ " + retentionPrefix + "1":                              "manual rollback",

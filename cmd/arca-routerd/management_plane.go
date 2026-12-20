@@ -108,6 +108,9 @@ func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *da
 		frr:              runtime.frrPlugin,
 		vpp:              runtime.vppPlugin,
 	}
+	if runtime.configStore != nil {
+		observabilitySource.database = runtime.configStore.DatabaseSource()
+	}
 	grpcServer.SetHAStatusSource(newGRPCHAStatusSource(observabilitySource))
 
 	plane.deps = &managementPlaneDeps{ctx: ctx, flags: f, runtime: runtime, source: observabilitySource, log: log}

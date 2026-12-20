@@ -147,6 +147,30 @@ func TestServerConfigTextParserIsInstanceScoped(t *testing.T) {
 	}
 }
 
+type statusTestStore struct {
+	fakeStore
+	err error
+}
+
+func (s *statusTestStore) DatabaseSource() pkgdatastore.SQLiteStatusSource { return s }
+
+func (s *statusTestStore) SQLiteStatus(context.Context) (pkgdatastore.SQLiteStatus, error) {
+	return pkgdatastore.SQLiteStatus{Schema: 3, Version: 17, Revisions: 2, Pending: true, WALBytes: 1024}, s.err
+}
+
+func TestDatabaseStatusAdapter(t *testing.T) {
+	st := &statusTestStore{}
+	a := &stateServiceAdapter{server: NewServer(nil, st, testLogger())}
+	s, err := a.GetDatabaseStatus(t.Context(), nil)
+	if err != nil || s.Schema != 3 || s.Version != 17 || s.Revisions != 2 || !s.Pending || s.WalBytes != 1024 {
+		t.Fatalf("status: %v %v", s, err)
+	}
+	st.err = errors.New("sensitive database path")
+	if _, err := a.GetDatabaseStatus(t.Context(), nil); err == nil || strings.Contains(err.Error(), "sensitive") {
+		t.Fatalf("status error: %v", err)
+	}
+}
+
 func TestStateAdapterRedactsOperationalErrors(t *testing.T) {
 	oldVtysh := runOperationalVtyshCommand
 	runOperationalVtyshCommand = func(ctx context.Context, command string) (string, error) {
@@ -440,7 +464,7 @@ func TestClientServerConfigFlow(t *testing.T) {
 		t.Fatalf("listenUnix() error = %v", err)
 	}
 
-	srv := NewServer(eng, &fakeStore{commitID: "commit-1"}, testLogger())
+	srv := NewServer(eng, &statusTestStore{fakeStore: fakeStore{commitID: "commit-1"}}, testLogger())
 	srv.SetQoSCapabilitySource(fakeQoSCapabilitySource{status: sbvpp.QoSCapabilityStatus{
 		LastCheck: time.Unix(1700000500, 0),
 		Capabilities: pkgvpp.QoSCapabilities{
@@ -471,6 +495,9 @@ func TestClientServerConfigFlow(t *testing.T) {
 	defer func() { _ = client.Close() }()
 
 	ctx := context.Background()
+	if d, err := client.GetDatabaseStatus(ctx); err != nil || d.Version != 17 {
+		t.Fatalf("GetDatabaseStatus(): %v %v", d, err)
+	}
 	text, version, err := client.GetRunning(ctx)
 	if err != nil {
 		t.Fatalf("GetRunning() error = %v", err)

@@ -497,6 +497,12 @@ func (s *Store) parseLegacyText(text string) (*model.RouterConfig, error) {
 var _ store.ConfigStore = (*Store)(nil)
 var _ store.RollbackPreparer = (*Store)(nil)
 
+// DatabaseSource is nil for backends without SQLite status.
+func (s *Store) DatabaseSource() datastore.SQLiteStatusSource {
+	source, _ := s.ds.(datastore.SQLiteStatusSource)
+	return source
+}
+
 // Legacy returns the underlying legacy datastore for components that
 // still need it during the migration period.
 func (s *Store) Legacy() datastore.Datastore {

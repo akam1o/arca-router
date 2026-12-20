@@ -28,6 +28,7 @@ type sqliteDatastore struct {
 	v3              bool
 	historyGC       *historyGC
 	db              *sql.DB
+	statusDB        *sql.DB
 	dbPath          string
 	cleanupStopChan chan struct{}
 	cleanupDoneChan chan struct{}
@@ -188,6 +189,21 @@ func openSQLite(cfg *Config, mode sqliteMode) (Datastore, error) {
 		return nil, err
 	}
 
+	if dbPath != ":memory:" {
+		// Keep scrapes out of the writer pool. In particular, opening a
+		// connection with _auto_vacuum may itself need the writer lock.
+		path, err := filepath.Abs(dbPath)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		ds.statusDB, err = sql.Open("sqlite3", sqliteFileURI(path)+"?mode=ro&_busy_timeout=75&_query_only=on")
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		ds.statusDB.SetMaxOpenConns(1)
+	}
 	if ds.v3 {
 		ds.historyGC = newHistoryGC(cfg.SQLiteMaxConfigurations)
 	} else if cfg.SQLiteMaxConfigurations != nil {
@@ -473,6 +489,9 @@ func (ds *sqliteDatastore) Close() error {
 			// Timeout waiting for cleanup goroutine
 		}
 
+		if ds.statusDB != nil {
+			_ = ds.statusDB.Close()
+		}
 		if ds.db != nil {
 			closeErr = ds.db.Close()
 		}

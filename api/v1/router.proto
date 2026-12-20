@@ -134,6 +134,7 @@ service StateService {
 
   // GetSystemInfo returns system information.
   rpc GetSystemInfo(GetSystemInfoRequest) returns (GetSystemInfoResponse);
+  rpc GetDatabaseStatus(GetDatabaseStatusRequest) returns (DatabaseStatus);
 }
 
 // DiagnosticService provides raw diagnostic outputs intended for operator
@@ -598,6 +599,29 @@ message ClassOfServiceInterface {
 }
 
 message GetSystemInfoRequest {}
+
+message GetDatabaseStatusRequest {}
+
+message DatabaseStatus {
+  uint32 schema = 1;
+  uint64 version = 2;
+  uint64 revisions = 3;
+  uint64 max_configurations = 4;
+  bool startup_override = 5;
+  bool pending = 6;
+  uint64 database_bytes = 7;
+  uint64 wal_bytes = 8;
+  uint64 free_bytes = 9;
+  bool worker_running = 10;
+  uint64 deleted = 11;
+  uint64 reclaimed_bytes = 12;
+  uint64 busy_retries = 13;
+  uint64 failures = 14;
+  bool checkpoint_observed = 15;
+  int64 checkpoint_busy = 16;
+  int64 checkpoint_frames = 17;
+  int64 checkpoint_copied = 18;
+}
 
 message GetSystemInfoResponse {
   string hostname = 1;

@@ -933,6 +933,7 @@ const (
 	StateService_GetRoutingInstances_FullMethodName  = "/arca.router.v1.StateService/GetRoutingInstances"
 	StateService_GetClassOfService_FullMethodName    = "/arca.router.v1.StateService/GetClassOfService"
 	StateService_GetSystemInfo_FullMethodName        = "/arca.router.v1.StateService/GetSystemInfo"
+	StateService_GetDatabaseStatus_FullMethodName    = "/arca.router.v1.StateService/GetDatabaseStatus"
 )
 
 // StateServiceClient is the client API for StateService service.
@@ -987,6 +988,7 @@ type StateServiceClient interface {
 	GetClassOfService(ctx context.Context, in *GetClassOfServiceRequest, opts ...grpc.CallOption) (*GetClassOfServiceResponse, error)
 	// GetSystemInfo returns system information.
 	GetSystemInfo(ctx context.Context, in *GetSystemInfoRequest, opts ...grpc.CallOption) (*GetSystemInfoResponse, error)
+	GetDatabaseStatus(ctx context.Context, in *GetDatabaseStatusRequest, opts ...grpc.CallOption) (*DatabaseStatus, error)
 }
 
 type stateServiceClient struct {
@@ -1183,6 +1185,16 @@ func (c *stateServiceClient) GetSystemInfo(ctx context.Context, in *GetSystemInf
 	return out, nil
 }
 
+func (c *stateServiceClient) GetDatabaseStatus(ctx context.Context, in *GetDatabaseStatusRequest, opts ...grpc.CallOption) (*DatabaseStatus, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DatabaseStatus)
+	err := c.cc.Invoke(ctx, StateService_GetDatabaseStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // StateServiceServer is the server API for StateService service.
 // All implementations must embed UnimplementedStateServiceServer
 // for forward compatibility.
@@ -1235,6 +1247,7 @@ type StateServiceServer interface {
 	GetClassOfService(context.Context, *GetClassOfServiceRequest) (*GetClassOfServiceResponse, error)
 	// GetSystemInfo returns system information.
 	GetSystemInfo(context.Context, *GetSystemInfoRequest) (*GetSystemInfoResponse, error)
+	GetDatabaseStatus(context.Context, *GetDatabaseStatusRequest) (*DatabaseStatus, error)
 	mustEmbedUnimplementedStateServiceServer()
 }
 
@@ -1298,6 +1311,9 @@ func (UnimplementedStateServiceServer) GetClassOfService(context.Context, *GetCl
 }
 func (UnimplementedStateServiceServer) GetSystemInfo(context.Context, *GetSystemInfoRequest) (*GetSystemInfoResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetSystemInfo not implemented")
+}
+func (UnimplementedStateServiceServer) GetDatabaseStatus(context.Context, *GetDatabaseStatusRequest) (*DatabaseStatus, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method GetDatabaseStatus not implemented")
 }
 func (UnimplementedStateServiceServer) mustEmbedUnimplementedStateServiceServer() {}
 func (UnimplementedStateServiceServer) testEmbeddedByValue()                      {}
@@ -1644,6 +1660,24 @@ func _StateService_GetSystemInfo_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _StateService_GetDatabaseStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetDatabaseStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StateServiceServer).GetDatabaseStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StateService_GetDatabaseStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StateServiceServer).GetDatabaseStatus(ctx, req.(*GetDatabaseStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // StateService_ServiceDesc is the grpc.ServiceDesc for StateService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -1722,6 +1756,10 @@ var StateService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetSystemInfo",
 			Handler:    _StateService_GetSystemInfo_Handler,
+		},
+		{
+			MethodName: "GetDatabaseStatus",
+			Handler:    _StateService_GetDatabaseStatus_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -22,6 +22,10 @@ const (
 )
 
 type historyGC struct {
+	running    atomic.Bool
+	deleted    atomic.Uint64
+	failures   atomic.Uint64
+	policy     atomic.Pointer[historyPolicy]
 	checkpoint atomic.Pointer[walCheckpoint]
 	reclaimed  atomic.Uint64
 	busy       atomic.Uint64
@@ -113,11 +117,14 @@ func (ds *sqliteDatastore) runHistoryGC(ctx context.Context) {
 	defer close(g.done)
 	db, err := sql.Open("sqlite3", sqliteFileURI(ds.dbPath)+"?mode=rw&_foreign_keys=on&_synchronous=FULL&_busy_timeout=75&_txlock=immediate")
 	if err != nil {
+		g.failures.Add(1)
 		slog.Warn("SQLite history maintenance unavailable")
 		return
 	}
 	defer func() { _ = db.Close() }()
 	db.SetMaxOpenConns(1)
+	g.running.Store(true)
+	defer g.running.Store(false)
 	ticker := time.NewTicker(historySweepInterval)
 	defer ticker.Stop()
 	var policy historyPolicy
@@ -134,6 +141,7 @@ func (ds *sqliteDatastore) runHistoryGC(ctx context.Context) {
 		deleted, err := ds.pruneHistoryBatch(ctx, db, &policy)
 		more := deleted > 0
 		if more {
+			g.deleted.Add(uint64(deleted))
 			cycle.checkpointDue = true
 		} else if err == nil {
 			more, err = ds.vacuumStep(ctx, db, &cycle)
@@ -147,6 +155,7 @@ func (ds *sqliteDatastore) runHistoryGC(ctx context.Context) {
 			delay = min(delay, time.Second)
 			ds.notifyHistoryGC()
 		} else if err != nil {
+			g.failures.Add(1)
 			// Never log config text, parser errors or SQL arguments.
 			slog.Warn("SQLite history maintenance deferred", "retry", delay)
 			ds.notifyHistoryGC()
@@ -236,6 +245,7 @@ func (ds *sqliteDatastore) pruneHistoryBatch(ctx context.Context, db *sql.DB, po
 			slog.Warn("SQLite history retention reduced", "previous", policy.limit, "max_configurations", limit)
 		}
 		*policy = historyPolicy{id: id, limit: limit}
+		g.policy.Store(&historyPolicy{id: id, limit: limit})
 	}
 	if policy.limit == 0 || !g.reservations.TryLock() {
 		return 0, nil
