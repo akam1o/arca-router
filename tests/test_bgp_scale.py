@@ -43,6 +43,42 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_path_profiles(self):
+        check = lab["check_profile"]
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence = Path(tmp)
+            conf = evidence / "path-startup.conf"
+            self.assertIsNone(check(evidence, [], [{}]))
+            with self.assertRaises(ValueError):
+                check(evidence, [], [{}], "shared")
+            for profile, (size, delay, pinned) in lab["PATH_PROFILES"].items():
+                reader = [0, 1, 2] if pinned else [0, 1, 2, 3]
+                affinity = {"vpp": [3], "reader": reader, "zebra": reader}
+                stages = [{"cpu_affinity": affinity}] * 2
+                args = ["--probe-paths", "--path-profile", profile]
+                text = "linux-cp { lcp-sync }\n"
+                if size:
+                    text += f"linux-nl {{ nl-batch-size {size} nl-batch-delay-ms {delay} }}\n"
+                conf.write_text(text)
+                self.assertEqual(check(evidence, args, stages, profile), profile)
+                self.assertEqual(check(evidence, ["--probe-paths", f"--path-profile={profile}"], stages), profile)
+                for invalid in (args[:-1], args[1:], args + args, [], args[:-1] + ["unknown"]):
+                    with self.subTest(args=invalid), self.assertRaises(ValueError):
+                        check(evidence, invalid, stages)
+                with self.assertRaises(ValueError):
+                    check(evidence, args, stages, "shared" if pinned else "pinned")
+                for change in ({"reader": [0]}, {"zebra": [1]}, {"vpp": [2]}):
+                    with self.assertRaisesRegex(ValueError, "affinity"):
+                        check(evidence, args, [stages[0], {"cpu_affinity": affinity | change}])
+                for wrong in (text + "linux-nl { nl-batch-size 256 }\n", "", text.replace("ms ", "ms 5")):
+                    if wrong != text:
+                        conf.write_text(wrong)
+                        with self.assertRaisesRegex(ValueError, "startup"):
+                            check(evidence, args, stages)
+                conf.unlink()
+                with self.assertRaises(ValueError):
+                    check(evidence, args, stages)
+
     def test_path_observations(self):
         report = lab["path_report"]
         stage = {"path_start": 10, "verified_ms": 3000}

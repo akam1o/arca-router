@@ -166,7 +166,44 @@ def speaker(family):
             print(new, flush=True)
 
 
-def setup(nodes, root, evidence, *, split_cpu=False, metrics=True):
+# (messages per batch, queued notification timeout in ms, keep FRR off CPU 3)
+PATH_PROFILES = {
+    "shared": (None, None, False),
+    "pinned": (None, None, True),
+    "2048-50": (2048, 50, False),
+    "2048-1": (2048, 1, False),
+    "256-1": (256, 1, False),
+}
+
+
+def check_profile(evidence, arguments, stages, expected=None):
+    options = []
+    for i, arg in enumerate(arguments):
+        if arg == "--path-profile":
+            options.append(arguments[i + 1] if i + 1 < len(arguments) else None)
+        elif arg.startswith("--path-profile="):
+            options.append(arg.split("=", 1)[1])
+    conf = evidence / "path-startup.conf"
+    if not options and expected is None and not conf.exists():
+        return None
+    if (len(options) != 1 or options[0] not in PATH_PROFILES or "--probe-paths" not in arguments
+            or (expected is not None and options[0] != expected) or not conf.is_file()):
+        raise ValueError("missing or inconsistent path profile")
+    size, delay, pinned = PATH_PROFILES[options[0]]
+    lines = conf.read_text().splitlines()
+    settings = [line for line in lines if "linux-nl" in line]
+    expected_settings = [lab["netlink_config"](None, size, delay)] if size else []
+    if "linux-cp { lcp-sync }" not in lines or settings != expected_settings:
+        raise ValueError("unexpected VPP path startup configuration")
+    shared = [0, 1, 2, 3]
+    reader = [0, 1, 2] if pinned else shared
+    affinity = {"vpp": [3], "zebra": reader, "reader": reader}
+    if any(stage.get("cpu_affinity") != affinity for stage in stages):
+        raise ValueError("unexpected path CPU affinity")
+    return options[0]
+
+
+def setup(nodes, root, evidence, *, split_cpu=False, metrics=True, path_profile=None):
     for i, node in enumerate(nodes, 1):
         ns = ["nsenter", "-t", str(node.pid), "-n"]
         run(*ns, "sysctl", "-qw", "net.ipv6.conf.edge.disable_ipv6=0")
@@ -192,13 +229,23 @@ def setup(nodes, root, evidence, *, split_cpu=False, metrics=True):
         if os.sched_getaffinity(0) != {0, 1}:
             raise RuntimeError("split CPU comparison requires CPUs 0 and 1 only")
         os.sched_setaffinity(0, {1})
-    vpp = lab["start_vpp"]()
+    size, delay, pinned = PATH_PROFILES.get(path_profile, (None, None, False))
+    if path_profile and os.sched_getaffinity(0) != {0, 1, 2, 3}:
+        raise RuntimeError("path profile comparison requires CPUs 0-3")
+    if path_profile:
+        # Otherwise VPP can choose a different main CPU on each launch.
+        os.sched_setaffinity(0, {3})
+    vpp = lab["start_vpp"](nl_batch_size=size, nl_delay_ms=delay)
+    if path_profile:
+        os.sched_setaffinity(0, {0, 1, 2} if pinned else {0, 1, 2, 3})
     if split_cpu:
         # The FRR children and each table reader inherit CPU 0. This
         # changes only the private lab processes, not the host scheduler.
         os.sched_setaffinity(0, {0})
     frr = lab["start_frr"]()
     lab["record_environment"](evidence, [root])
+    if path_profile:
+        (evidence / "path-startup.conf").write_bytes(Path("vpp.conf").read_bytes())
     lab["prepare"]()
     with Path("router.conf").open("a") as conf:
         conf.write("""set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:1::1/64
@@ -655,7 +702,7 @@ def path_report(trace, stage, samples, index):
     return result
 
 
-def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, restart=None, paged=False,
+def stage(count, peers, procs, evidence, *, record_affinity=False, reconnected=False, restart=None, paged=False,
           baseline=None, path_index=None):
     initial = rss(procs)
     started = time.time()
@@ -747,7 +794,7 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
         result["path_start"] = start
     if baseline and count >= 50000:
         result["bounded_fib"] = True
-    if split_cpu:
+    if record_affinity:
         result["cpu_affinity"] = {
             "reader": sorted(os.sched_getaffinity(0)),
             "zebra": sorted(os.sched_getaffinity(procs["zebra"].pid)),
@@ -937,7 +984,7 @@ def forwarding_onset(text, target, stage):
 
 
 def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False, reconnect=False,
-           full_cycles=0, require_forwarding=False, require_paths=False):
+           full_cycles=0, require_forwarding=False, require_paths=False, path_profile=None):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -970,7 +1017,10 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     require_metrics = require_metrics or "--check-bgp-metrics" in env.get("arguments", [])
     split_cpu = "--split-cpu" in env.get("arguments", [])
     expected_affinity = {"vpp": [1], "zebra": [0], "reader": [0]} if split_cpu else None
-    if any(stage.get("cpu_affinity") != expected_affinity for stage in stages):
+    profile = check_profile(evidence, env.get("arguments", []), stages, path_profile)
+    if profile and split_cpu:
+        raise ValueError("incompatible CPU profiles")
+    if not profile and any(stage.get("cpu_affinity") != expected_affinity for stage in stages):
         raise ValueError("BGP CPU affinity differs from the recorded profile")
     counts = [stage["per_family"] for stage in stages]
     plan_path = evidence / "flap-plan.json"
@@ -1102,6 +1152,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     return {
         "os": env["os"],
         **({"path_observations": path_summary} if paths else {}),
+        **({"path_profile": profile} if profile else {}),
         "max_per_family": counts[-2],
         "stages": stages,
         **({"forwarding_onset": onset} if forwarding else {}),
@@ -1190,6 +1241,8 @@ def main():
                         help="measure or require first and third consecutive learned-route replies")
     parser.add_argument("--probe-paths", action="store_true",
                         help="observe zebra, Linux and VPP for the final prefix of one burst; includes forwarding")
+    parser.add_argument("--path-profile", choices=PATH_PROFILES,
+                        help="capture or verify a four-CPU VPP comparison with --probe-paths")
     parser.add_argument("--timing-log", type=Path,
                         help="on replay, summarize collector operations from the original lab log")
     parser.add_argument("--full-cycles", type=int, default=0,
@@ -1215,6 +1268,8 @@ def main():
         help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
+    if args.path_profile and (args.split_cpu or not args.probe_paths):
+        parser.error("--path-profile requires --probe-paths and excludes --split-cpu")
     if args.probe_paths:
         args.probe_forwarding = True
         if not args.replay and (len(args.levels) != 1 or args.full_cycles or args.flap_cycles or args.reconnect):
@@ -1236,7 +1291,8 @@ def main():
     if args.replay:
         result = report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
                         flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles,
-                        require_forwarding=args.probe_forwarding, require_paths=args.probe_paths)
+                        require_forwarding=args.probe_forwarding, require_paths=args.probe_paths,
+                        path_profile=args.path_profile)
         if args.timing_log:
             with args.timing_log.open() as log:
                 result["collection_timings"] = collection_timings(log, result["stages"])
@@ -1244,7 +1300,7 @@ def main():
         return
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
-    procs = setup(nodes, root, evidence, split_cpu=args.split_cpu)
+    procs = setup(nodes, root, evidence, split_cpu=args.split_cpu, path_profile=args.path_profile)
     if args.full_cycles:
         (evidence / "full-plan.json").write_text(
             json.dumps({"cycles": args.full_cycles, "levels": args.levels}) + "\n"
@@ -1312,7 +1368,8 @@ def main():
                         directory = evidence / f"step-{index}"
                         directory.mkdir()
                     with forwarding_probes(client, directory, probes[index]):
-                        results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu,
+                        results.append(stage(count, peers, procs, directory,
+                                             record_affinity=args.split_cpu or bool(args.path_profile),
                                              path_index=probes[index][-1] if args.probe_paths and count else None,
                                              paged=max(args.levels) >= 50000,
                                              baseline=baseline,
@@ -1375,7 +1432,7 @@ def main():
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
     result = report(evidence, root, require_sessions=not args.reconnect, flap_cycles=args.flap_cycles,
                     reconnect=args.reconnect, full_cycles=args.full_cycles, require_forwarding=args.probe_forwarding,
-                    require_paths=args.probe_paths)
+                    require_paths=args.probe_paths, path_profile=args.path_profile)
     print(json.dumps(result["traffic"]))
     os.close(lock)
 

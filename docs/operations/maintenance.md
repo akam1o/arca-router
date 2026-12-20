@@ -1229,6 +1229,33 @@ same window. Check `max_sample_gap_ms` for sampling gaps. The peak may be
 higher between observations. The regular Netlink checks still cover the
 entire run through withdrawal.
 
+#### Compare VPP CPU placement and Linux-CP notification batches
+
+In a disposable four-vCPU VM (allowed CPUs 0–3), use the forwarding
+example with `--levels 250000 --netlink-buffer 16m` and replace
+`--probe-forwarding` with `--probe-paths --path-profile shared` on capture
+and replay. Use a new directory and log for each profile and repetition.
+Replay verifies the profile against the original arguments, the VPP
+startup file (`path-startup.conf`) and the reader, zebra and VPP main
+thread affinity recorded after addition and withdrawal.
+
+| `--path-profile` | VPP CPU | FRR and reader CPUs | `nl-batch-size` | `nl-batch-delay-ms` |
+|---|---|---|---:|---:|
+| `shared` | 3 | 0–3 | omitted | omitted |
+| `pinned` | 3 | 0–2 | omitted | omitted |
+| `2048-50` | 3 | 0–3 | 2048 | 50 |
+| `2048-1` | 3 | 0–3 | 2048 | 1 |
+| `256-1` | 3 | 0–3 | 256 | 1 |
+
+CPU 3 is not reserved on the host. These profiles apply only to lab
+processes. The [tested VPP revision](https://github.com/FDio/vpp/blob/69027bb0929940ae153b3267b9c5c195c0c5a543/src/plugins/linux-cp/lcp_nl.c#L550-L591)
+defaults to 2,048 messages and 50 ms. The timeout applies while queued
+notifications remain; another read can wake the process sooner. Socket
+errors trigger a separate resynchronization. The lab's 32 MiB effective
+buffer applies only to the original socket. Reject a socket change even
+if the final tables agree. Always check connected CE traffic throughout
+the run as well as learned-route response times.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

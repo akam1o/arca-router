@@ -635,6 +635,20 @@ sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
 
 `window_ms` は段階開始から並行照会と bgpd 事前確認の終了までです。`cpu_percent` は同区間の各プロセスのユーザー・システム CPU 時間から計算します（論理 CPU 1 個で 100%、測定処理は集計外）。`peak_netlink_bytes` は同区間に観測した VPP 経路ソケットの受信メモリー最大値です。観測間隔は `max_sample_gap_ms` で確認でき、観測の間に実際のピークを逃す可能性があります。全撤回までの Netlink 検査も継続します。
 
+#### VPP の CPU 配置と Linux-CP の通知処理を比較する
+
+CPU 0～3 が使える使い捨ての 4 vCPU VM で、転送測定例の取得引数を `--levels 250000 --netlink-buffer 16m` に変更します。取得・再検証とも `--probe-forwarding` を `--probe-paths --path-profile shared` に置き換え、条件・試行ごとに新しいディレクトリとログを用意します。再検証では取得引数、VPP 起動設定（`path-startup.conf`）、追加後・全撤回後の測定プロセス、zebra、VPP メインスレッドの CPU 配置を照合します。
+
+| `--path-profile` | VPP の CPU | FRR・測定側の CPU | `nl-batch-size` | `nl-batch-delay-ms` |
+|---|---|---|---:|---:|
+| `shared` | 3 | 0～3 | 省略 | 省略 |
+| `pinned` | 3 | 0～2 | 省略 | 省略 |
+| `2048-50` | 3 | 0～3 | 2048 | 50 |
+| `2048-1` | 3 | 0～3 | 2048 | 1 |
+| `256-1` | 3 | 0～3 | 256 | 1 |
+
+CPU 配置は試験プロセスにだけ適用し、ホスト側で CPU 3 を予約しません。[試験対象の VPP](https://github.com/FDio/vpp/blob/69027bb0929940ae153b3267b9c5c195c0c5a543/src/plugins/linux-cp/lcp_nl.c#L550-L591) の既定値は 2,048 件・50 ms です。待ち時間は未処理の通知が残っている場合のタイムアウトで、読み取りイベントがあれば早く処理を再開できます。ソケットエラー時には別途再同期します。試験用の実効 32 MiB バッファは最初のソケットにだけ適用され、最終的に経路が一致してもソケット交換があれば不合格です。学習先の応答時間と併せて、試験全体を通した直結 CE の疎通も確認します。
+
 ### SQLite の容量と再読み込み時間を測る
 
 `TMPDIR` のあるファイルシステムに数 GiB の空きがある検証機を使います。試験は一時 DB に数 GiB を書き込み、条件ごとに削除します。稼働中のルーターには接続しません。環境変数を指定しない通常の CI は 4 KiB の設定を 3 回だけコミットします。
