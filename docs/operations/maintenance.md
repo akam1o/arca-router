@@ -86,6 +86,9 @@ Resolve preflight errors first. Also save `hardware.yaml`, VPP startup settings,
 
 ### Save the SQLite database
 
+**Before upgrading to the v1.6 candidate**, read the [first-start procedure](#sqlite-startup).
+Startup upgrades the file format and enables retention of 100 revisions by default.
+
 For a standalone SQLite router, also save the full database to preserve
 commit history and audit records. This does not back up etcd. Freeze
 configuration changes and finish pending sessions before the final export
@@ -111,8 +114,7 @@ out under write load, stop writes before retrying.
 For schema 3 the helper checks incremental auto-vacuum, history foreign
 keys, the current sequence and pending confirmation references. It preserves
 the original deadline and retained history, including gaps in sequence
-numbers. Restore keeps the same schema. **The normal daemon still refuses
-schema 3.** Keep a schema 2 backup for the current daemon.
+numbers. Restore keeps the same schema. Keep a matching backup for the previous daemon.
 
 Keep the original JSON manifest in trusted storage. After transferring
 the snapshot, verify the offline copy against that manifest before use:
@@ -1161,13 +1163,37 @@ connections and uses driver defaults for temporary storage and mmap.
 `Commit()` excludes locking, candidate storage and device application.
 The median of the three p99 values rose 18.3% on Debian 12 and fell 12.5%
 on Debian 13. Debian 12 missed the provisional +5% limit without GC.
-Repeat under controlled storage load before enabling migration.
+See the later combined workload results for the tuned build.
+
+<a id="sqlite-startup"></a>
+#### First SQLite startup with the v1.6 candidate
+
+1. Before installing, run `arca check upgrade`, resolve outstanding confirmations,
+   and save a verified SQLite snapshot and manifest outside the data directory.
+   A configuration export alone does not include the history or audit trail.
+2. Stop the daemon and all other SQLite clients, including backup timers. Keep
+   the database and its WAL together. Allow at least three times the source
+   size free for schema 2, four times for schema 1, plus WAL headroom.
+   The service account must own the database and be able to write its directory.
+3. **Default retention is 100 including current.** To keep every revision,
+   append `--datastore-max-configurations=0` to the daemon command before
+   first start. With systemd, clear `ExecStart=` in a service override and
+   repeat the full installed command with this argument. Reload systemd.
+4. Start the daemon. New file databases use schema 3. Existing schema 1/2
+   files are rebuilt under the process lock. Inspect `journalctl -u arca-routerd`
+   for the backup path, then `arca show system database` for schema 3,
+   the running version, effective limit and worker. GC starts after initial
+   recovery and application. Reducing the limit can permanently remove history.
+5. On rebuild failure the packaged service stops with status 78. Preserve
+   all files, check `installed` and the backup path, correct the cause and
+   start manually. For downgrade, stop all clients, archive the whole failed
+   state, restore the verified pre-upgrade snapshot to an empty path with
+   its original ownership and mode `0600`, then start the matching old version.
+   Changes after the snapshot will be absent.
 
 #### Test the offline schema 3 rebuild
 
-The rebuild is available only to internal tests. **Do not replace a
-production DB with a test DB.** The shipping opener still requires
-schema 1 or 2. The tests use fresh temporary files:
+The following tests use fresh temporary files:
 
 ```bash
 go test -count=1 -run '^TestRebuild' ./pkg/datastore
@@ -1189,7 +1215,7 @@ audit records and the pending confirmation deadline and IDs. Ordinary
 edit sessions and locks expire. The verified DB replaces the source by
 rename, followed by directory sync and reopen. A failure after rename
 can leave schema 3 installed; the caller must check the installed state
-before recovery. Automatic rollback and migration remain disabled.
+before recovery. There is no automatic downgrade.
 
 With 100 revisions of 1 MiB each, a single v2 rebuild took 1.30 s on
 Debian 12.15 and 1.40 s on Debian 13.8. All IDs and texts matched.
@@ -1228,10 +1254,9 @@ counters can change between reads. A large WAL may be reusable; compare
 copied and total frames before investigating long-lived readers. No
 configuration text, paths or commit IDs appear in these series.
 
-#### SQLite history retention (experimental schema 3)
+#### SQLite history retention (schema 3)
 
-**The daemon still uses schema 2 and keeps all history.** Only schema 3
-tests exercise deletion. The new parser accepts the following example;
+The new parser accepts the following example;
 older binaries cannot read this setting. Keep a compatible export before
 testing a downgrade.
 
@@ -1276,7 +1301,7 @@ and a one-second cap on contention backoff:
 These timings include candidate persistence. They cannot establish the
 relative `Commit()` p99 overhead without a matched GC-disabled run.
 
-#### Incremental vacuum and WAL checkpoints (experimental schema 3)
+#### Incremental vacuum and WAL checkpoints (schema 3)
 
 The schema 3 history worker checks free pages after pruning and on the
 five-minute sweep. Reclamation starts at 16 MiB free **and** 20% of the
@@ -1332,7 +1357,7 @@ combined workload is measured separately below.
 #### Combined SQLite maintenance and recovery tests (before tuning)
 
 These are datastore tests on Debian 12.15 and 13.8 amd64, without device
-application. Normal startup still uses schema 2. Use disposable storage:
+application. Use disposable storage:
 
 ```bash
 ARCA_SQLITE_COMPARISON=1 go test -v -count=1 -timeout=45m \
@@ -1459,9 +1484,7 @@ Use a disposable Debian amd64 VM with the readiness lab dependencies
 (including VPP, FRR and OpenSSH), a trusted checkout with the v1.5.2 tag,
 and a private build directory outside `/tmp` and `/run`. The namespace
 mounts temporary filesystems over the runtime and routing service directories.
-The Go overlay builds a separate daemon that only reopens schema 3 at
-`/run/lab/router.db`. Only the test executable runs the offline rebuild.
-Keep these binaries out of release packages.
+The normal candidate daemon automatically rebuilds `/run/lab/router.db`.
 
 ```bash
 set -e
@@ -1470,7 +1493,8 @@ mkdir "$work/source"
 git archive v1.5.2 | tar -xf - -C "$work/source"
 go -C "$work/source" build -o "$work/old/usr/sbin/arca-routerd" ./cmd/arca-routerd
 go -C "$work/source" build -o "$work/old/usr/bin/arca" ./cmd/arca
-python3 scripts/build-sqlite-lab.py "$work/v3"
+go build -o "$work/v3/usr/sbin/arca-routerd" ./cmd/arca-routerd
+go build -o "$work/v3/usr/bin/arca" ./cmd/arca
 sudo unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
   python3 -u scripts/sqlite-upgrade-lab.py "$work/old" "$work/v3"
 ```
@@ -1481,15 +1505,35 @@ NETCONF commits, retention, rollback, FRR, the Linux routing table and
 VPP's IPv4 FIB. It restores a live schema 3 snapshot to an empty path
 while the daemon is stopped. For downgrade, it restores the **pre-upgrade
 schema 2 backup**, including its original confirmation deadline. Changes
-made after the backup are absent. This tests source builds, not package
-installation, systemd upgrade hooks or automatic production migration.
+made after the backup are absent. Package installation is tested separately.
 
 Debian 12.15 and 13.8 (amd64, VPP 26.10, FRR 8.4.4 and 10.3 respectively)
 passed. Both v1.5.2 daemons refused a direct schema 3 open. With a pending
 route deletion and a temporary limit of one, all four revisions survived
-restart. The one-minute timeout was observed at 61.03 / 60.64 seconds
+restart. The one-minute timeout was observed at 60.69 / 60.77 seconds
 from CLI launch. The route returned and GC resumed at the restored limit
-of three. The normal build still uses schema 2.
+of three. A NETCONF-only commit reduced retention from three to two.
+
+#### Debian package upgrade and recovery
+
+We built the v1.5.2 tag (`bb595f5`) and `1.6.0~dev` (`0f6f197`) for
+amd64. `scripts/package-upgrade-guest.sh` ran one isolated KVM guest
+per OS with VPP 26.10. Both passed `scripts/package-upgrade-report.py`
+with `--require-online --require-netlink --require-diagnostics`.
+
+| Guest | Replies during upgrade and rollback | Maximum reply gap | Development package SHA256 |
+|---|---:|---:|---|
+| Debian 12 | 1,500/1,500 | 52.00 ms | `2b0d0a3761336562d8610d7305b4ea9b2d8b9173375c0ede236eddd0a7809fa4` |
+| Debian 13 | 1,500/1,500 | 33.07 ms | `fa5cc56ac139357d96630d4a94ae13b924a0d70d76f9fc1f6509e378b9c8fb2e` |
+
+VPP kept the same systemd invocation during each traffic window. The
+automatic backup matched the original schema and current commit ID.
+The new service reported schema 3, version 2 and an active worker.
+Rollback restored the online schema 2 snapshot and its SHA256 before
+starting the old binary. After the traffic test, adding an unexpected
+table to a disposable copy caused exit 78 with zero restarts and an
+unchanged file digest. These small-database measurements do not bound
+management downtime for a large archive.
 
 ### Test static route scale
 

@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v1.5.x compatibility policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v1.6.x candidate compatibility policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-The v1.5.2 release supports direct, preflighted upgrades from:
+The v1.6 candidate lists these direct upgrade sources for preflight:
 
 - v0.10.x
 - v0.11.x
@@ -24,6 +24,7 @@ The v1.5.2 release supports direct, preflighted upgrades from:
 - v1.4.x
 - v1.5.0
 - v1.5.1
+- v1.5.2
 
 Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v1.x. Before any package upgrade, run:
 
@@ -34,7 +35,10 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 `arca check upgrade` validates the running configuration, rollback archive, schema compatibility, telemetry catalog metadata, QoS capability snapshot, optional backup destination, and packaged install paths when the command is running on an installed package layout. Keep a fresh running configuration backup and verify package release notes for service restart, VPP, FRR, and datastore requirements.
 
-v1.5.2 retains SQLite schema 2 and VPP 26.10. Upgrade both CLI and daemon
+The first file-backed SQLite start upgrades recognized schema 1 or 2 to
+schema 3 and retains **100 revisions including current** by default.
+Before starting, read the [backup and migration procedure](operations/maintenance.md#sqlite-startup).
+Older daemons require a matching pre-upgrade database. Upgrade both CLI and daemon
 for automatic interactive lock cleanup on disconnect. Before downgrading, verify
 with `arca show system commit` that no confirmation is pending. Pre-v1.5.1
 daemons discard the pending deadline on startup. Restore
@@ -93,7 +97,7 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 | Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64 | systemd, dpkg | Only these two DEBs are published for v1.0. |
 | VPP | 26.10 release series | `vpp`, `vpp-plugin-core`, linux-cp plugin; `vpp-drivers` for `avf` | binapi is generated from VPP 26.10; other release series need regenerated binapi. arca-routerd refuses other release series at connect. On Debian, install from the FD.io `fdio/2610` repository (see `docs/vpp-setup-debian.md`). The `avf` driver uses VPP's `iavf` driver, which ships in `vpp-drivers`. |
 | FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. Check feature-specific daemon requirements above, including `mgmtd` for the tested EVPN multihoming setup. |
-| SQLite datastore | schema 1-2 | current schema 2 | Newer schemas are rejected so older binaries do not silently open a future datastore. |
+| SQLite datastore | schema 1–3 | current schema 3 | Startup rebuilds recognized older layouts. Restore a pre-upgrade snapshot for downgrade. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
 
 ## MPLS prerequisite
@@ -674,7 +678,7 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
 
 ## Development upgrade evidence
 
-The development build retains SQLite schema 2 and the VPP 26.10 API.
+The following historical runs used SQLite schema 2 and the VPP 26.10 API.
 The [maintenance lab](operations/maintenance.md) switched from extracted
 v0.20.0 binaries on Debian 12, Debian 13 and AlmaLinux 10 and restored the
 original binaries and database under traffic. Use a matching database
