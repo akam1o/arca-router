@@ -2061,6 +2061,9 @@ func (c *govppClient) ListLCPInterfaces(ctx context.Context) ([]*LCPInterface, e
 		page, reply, err := receiveLCPPairPage(ctx, stream)
 		interfaces = append(interfaces, page...)
 		if errors.Is(err, api.EAGAIN) && reply != nil {
+			if reply.Cursor <= cursor || reply.Cursor == ^uint32(0) {
+				return nil, fmt.Errorf("invalid LCP pair continuation cursor: %d after %d", reply.Cursor, cursor)
+			}
 			cursor = reply.Cursor
 			continue
 		}

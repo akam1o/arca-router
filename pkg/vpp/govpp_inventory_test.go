@@ -164,6 +164,20 @@ func TestGovppLCPPairPages(t *testing.T) {
 	}
 }
 
+func TestGovppLCPRejectsInvalidContinuation(t *testing.T) {
+	for _, cursor := range []uint32{0, 41, 42, ^uint32(0)} {
+		c, a := transportFixture(t)
+		a.MockReply(&lcp.LcpItfPairDetails{PhySwIfIndex: 7, HostIfName: "tap7"},
+			&lcp.LcpItfPairGetReply{Retval: int32(api.EAGAIN), Cursor: 42})
+		a.MockReply(&lcp.LcpItfPairGetReply{Retval: int32(api.EAGAIN), Cursor: cursor})
+		// Bound the test even if the client retries an invalid cursor.
+		a.MockReply(&lcp.LcpItfPairGetReply{})
+		if pairs, err := c.ListLCPInterfaces(t.Context()); pairs != nil || err == nil || !strings.Contains(err.Error(), "cursor") {
+			t.Errorf("accepted invalid continuation 42 -> %d: %v, %v", cursor, pairs, err)
+		}
+	}
+}
+
 func TestGovppEVPNLearnedMACs(t *testing.T) {
 	c, a := transportFixture(t)
 	ctx := t.Context()
