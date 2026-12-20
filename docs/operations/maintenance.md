@@ -1168,6 +1168,36 @@ verification 10.622 / 9.942 s and compression 2.074 / 2.008 s.
 For latency comparisons, probe learned destinations during UPDATE delivery
 separately from the full audit. Continuous CE probes use connected addresses.
 
+#### Observe forwarding during BGP announcements
+
+Add `--probe-forwarding` to the capture and replay commands above. For example:
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 540 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100000 \
+  --netlink-buffer 8m --check-bgp-metrics --probe-forwarding \
+  --evidence-dir "$lab/onset" > "$lab/onset.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
+  --check-bgp-metrics --probe-forwarding --evidence-dir "$lab/onset" \
+  --timing-log "$lab/onset.log"
+```
+
+For each addition, including readvertisement, the client starts 50 ms ICMP
+probes 250 ms before the stage. Each family targets the first and last new
+prefix in speaker order (even indices then odd; one probe for a single new
+prefix). Replay checks the recorded `onset-v*.ping` files automatically.
+The flag on replay also rejects captures that lack this measurement.
+
+`forwarding_onset` lists zero-based stage indices and probes in IPv4 then
+IPv6 order. `first_ms` and `third_consecutive_ms` run from stage start,
+just before instructing the speakers, to the first reply and the third
+reply in the first unbroken sequence of three. A pre-stage unanswered
+request is required; any earlier reply invalidates the sample. Times include
+UPDATE generation, polling granularity and return traffic. The probes run
+alongside the audit and add load. They cannot establish when every route
+was installed or the duration of an outage during peer disconnect.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

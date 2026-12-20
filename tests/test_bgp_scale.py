@@ -43,6 +43,30 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_advertised_ends(self):
+        ends = lab["advertised_ends"]
+        for old, count in ((0, 100), (3, 9), (4, 7), (7, 8), (5, 7), (100, 1000)):
+            order = sorted(range(old, count), key=lambda i: i % 2)
+            self.assertEqual(ends(old, count), list(dict.fromkeys([order[0], order[-1]])))
+        self.assertEqual(ends(100, 50), [])
+        self.assertEqual(ends(100, 0), [])
+
+    def test_forwarding_onset(self):
+        onset = lab["forwarding_onset"]
+        stage = {"started": 10, "ended": 11}
+        target = "2001:db8:100::1"
+        text = ("[9.950] no answer yet for icmp_seq=1\n"
+                + "".join(f"[10.{i}00] 64 bytes from {target}: icmp_seq={i} ttl=63 time=1\n"
+                          for i in (2, 4, 5, 6))
+                + "8 packets transmitted, 4 received, 50% packet loss\n")
+        self.assertEqual(onset(text, target, stage),
+                         {"target": target, "first_ms": 200, "third_consecutive_ms": 600})
+        for old, new in (("9.950", "10.010"), ("10.200", "9.999"), ("10.600", "12.100"),
+                         ("seq=6", "seq=7"), ("seq=5", "seq=4"), ("10.400", "10.510"),
+                         ("ttl=63", "ttl=64"), (target, "::2"), ("4 received", "3 received")):
+            with self.subTest(old=old), self.assertRaises(ValueError):
+                onset(text.replace(old, new), target, stage)
+
     def test_collection_timings(self):
         summarize = lab["collection_timings"]
         stage = {"per_family": 100000, "started": 10, "ended": 20, "bounded_fib": True}
@@ -268,6 +292,26 @@ class BGPScale(unittest.TestCase):
             path.write_text(json.dumps(stages))
             report = lab["report"]
             self.assertEqual(report(root, root, full_cycles=2)["memory"]["vpp"]["idle_kib"], [100, 100])
+            with self.assertRaisesRegex(ValueError, "missing forwarding capture"):
+                report(root, root, full_cycles=2, require_forwarding=True)
+            env = root / "environment.json"
+            original = env.read_text()
+            env.write_text(json.dumps({**json.loads(original), "arguments": ["--probe-forwarding"]}))
+            with self.assertRaises(FileNotFoundError):
+                report(root, root, full_cycles=2)
+            for index in (0, 2):
+                start = stages[index]["started"]
+                for family in (4, 6):
+                    for n in (0, 1):
+                        addr = lab["destination"](family, n)
+                        (root / f"step-{index}/onset-v{family}-{n}.ping").write_text(
+                            f"[{start - 0.1}] no answer yet for icmp_seq=1\n"
+                            + "".join(f"[{start}.{i}] 64 bytes from {addr}: icmp_seq={i} ttl=63 time=1\n"
+                                      for i in (2, 3, 4))
+                            + "4 packets transmitted, 3 received, 25% packet loss\n")
+            observed = report(root, root, full_cycles=2)["forwarding_onset"]
+            self.assertEqual([(s["stage"], len(s["probes"])) for s in observed], [(0, 4), (2, 4)])
+            env.write_text(original)
             with gzip.open(root / "netlink.json.gz", "wt") as stream:
                 json.dump({"before": sock, "after": dict(sock, inode=2), "samples": [[0, 99, 5, 1]]}, stream)
             with (

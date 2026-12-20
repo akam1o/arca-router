@@ -768,8 +768,58 @@ def memory_summary(stages, scrapes):
     return result
 
 
+def advertised_ends(old, count):
+    """First and last new NLRI in updates() order (even indices before odd)."""
+    if count <= old:
+        return []
+    if count == old + 1:
+        return [old]
+    return [old + old % 2, count - 1 - count % 2]
+
+
+@contextmanager
+def forwarding_probes(client, directory, indices):
+    with ExitStack() as stack:
+        probes = []
+        for family in (4, 6):
+            for n in indices:
+                log = stack.enter_context((directory / f"onset-v{family}-{n}.ping").open("w"))
+                ping = stack.enter_context(sp.Popen(
+                    [*client, "ping", "-D", "-O", "-n", "-i", "0.05", str(destination(family, n))],
+                    stdout=log, env={**os.environ, "LC_ALL": "C"},
+                ))
+                stack.callback(ping.send_signal, signal.SIGINT)
+                probes.append(ping)
+        if probes:
+            time.sleep(0.25)
+        yield
+        if probes:
+            time.sleep(0.25)
+            if any(p.poll() is not None for p in probes):
+                raise RuntimeError("forwarding probe exited early")
+
+
+def forwarding_onset(text, target, stage):
+    start = stage["started"]
+    pattern = rf"\[(\d+\.\d+)\] \d+ bytes from {re.escape(target)}: icmp_seq=(\d+) ttl=63 "
+    replies = [(float(t), int(n)) for t, n in re.findall("^" + pattern, text, re.MULTILINE)]
+    misses = re.findall(r"^\[(\d+\.\d+)\] (?:no answer yet for |From .* )icmp_seq=\d+", text, re.MULTILINE)
+    summary = re.search(r"^(\d+) packets transmitted, (\d+) received,", text, re.MULTILINE)
+    if (not any(start - 1 < float(t) < start for t in misses)
+            or not summary or int(summary[2]) != len(replies) or not replies
+            or not start <= replies[0][0] <= replies[-1][0] <= stage["ended"] + 1
+            or not 0 < replies[0][1] <= replies[-1][1] <= int(summary[1])
+            or any(t > u or i >= j for (t, i), (u, j) in pairwise(replies))):
+        raise ValueError(f"invalid forwarding trace: {target}")
+    for i in range(2, len(replies)):
+        if replies[i][1] == replies[i - 2][1] + 2:
+            return {"target": target, "first_ms": round((replies[0][0] - start) * 1000, 3),
+                    "third_consecutive_ms": round((replies[i][0] - start) * 1000, 3)}
+    raise ValueError(f"no three consecutive replies: {target}")
+
+
 def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False, reconnect=False,
-           full_cycles=0):
+           full_cycles=0, require_forwarding=False):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -777,6 +827,10 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     from ha_quorum import ping_trace
 
     env = json.loads((evidence / "environment.json").read_text())
+    forwarding = "--probe-forwarding" in env.get("arguments", [])
+    if require_forwarding and not forwarding:
+        raise ValueError("missing forwarding capture")
+    onset = []
     if reconnect != ("--reconnect" in env.get("arguments", [])) or (reconnect and (require_sessions or flap_cycles)):
         raise ValueError("replay reconnect trials separately with --reconnect")
     for relative in ("usr/bin/arca", "usr/sbin/arca-routerd"):
@@ -849,6 +903,14 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
             last = stage["idle_at"]
         if stage.get("received_ms") is not None and not 0 < stage["received_ms"] <= stage["verified_ms"]:
             raise ValueError("invalid BGP receipt timing")
+        if forwarding:
+            indices = advertised_ends(counts[index - 1] if index else 0, count)
+            if indices:
+                onset.append({"stage": index, "per_family": count, "probes": [
+                    forwarding_onset((directory / f"onset-v{family}-{n}.ping").read_text(),
+                                     str(destination(family, n)), stage)
+                    for family in (4, 6) for n in indices
+                ]})
         for name in RSS_PROCESSES:
             if not stage["rss_kib"][name] > 0 or (
                 "before_rss_kib" in stage and not stage["before_rss_kib"][name] > 0
@@ -913,6 +975,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         "os": env["os"],
         "max_per_family": counts[-2],
         "stages": stages,
+        **({"forwarding_onset": onset} if forwarding else {}),
         **({"memory": memory_summary(stages, scrapes)} if full_cycles else {}),
         "traffic": traffic,
         "netlink": before,
@@ -994,6 +1057,8 @@ def main():
         help="withdraw and restore the last increment N times; repeat this option on replay",
     )
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--probe-forwarding", action="store_true",
+                        help="measure or require first and third consecutive learned-route replies")
     parser.add_argument("--timing-log", type=Path,
                         help="on replay, summarize collector operations from the original lab log")
     parser.add_argument("--full-cycles", type=int, default=0,
@@ -1035,7 +1100,8 @@ def main():
     root, evidence = args.package.resolve(), args.evidence_dir.resolve()
     if args.replay:
         result = report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
-                        flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles)
+                        flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles,
+                        require_forwarding=args.probe_forwarding)
         if args.timing_log:
             with args.timing_log.open() as log:
                 result["collection_timings"] = collection_timings(log, result["stages"])
@@ -1064,9 +1130,13 @@ def main():
 
     if args.reconnect:
         counts *= 2
+    probes = [advertised_ends(old, count) if args.probe_forwarding else []
+              for old, count in pairwise([0, *counts])]
     with ExitStack() as stack:
         for family in (4, 6):
-            for n in {0, 1, *(level - 1 for level in args.levels)}:
+            addresses = {0, 1, *(level - 1 for level in args.levels)}
+            addresses.update(n for indices in probes for n in indices)
+            for n in addresses:
                 addr = destination(family, n)
                 run(
                     *ce,
@@ -1106,11 +1176,12 @@ def main():
                     if args.flap_cycles or args.reconnect or args.full_cycles:
                         directory = evidence / f"step-{index}"
                         directory.mkdir()
-                    results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu,
-                                         paged=max(args.levels) >= 50000,
-                                         baseline=baseline,
-                                         reconnected=args.reconnect and index > 0,
-                                         restart=connect if args.reconnect and index == 1 else None))
+                    with forwarding_probes(client, directory, probes[index]):
+                        results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu,
+                                             paged=max(args.levels) >= 50000,
+                                             baseline=baseline,
+                                             reconnected=args.reconnect and index > 0,
+                                             restart=connect if args.reconnect and index == 1 else None))
                     if args.check_bgp_metrics:
                         capture_bgp_metrics(directory, results[-1])
                     if args.vpp_diagnostics:
@@ -1167,7 +1238,7 @@ def main():
         assert all(peer.poll() is None for peer in peers)
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
     result = report(evidence, root, require_sessions=not args.reconnect, flap_cycles=args.flap_cycles,
-                    reconnect=args.reconnect, full_cycles=args.full_cycles)
+                    reconnect=args.reconnect, full_cycles=args.full_cycles, require_forwarding=args.probe_forwarding)
     print(json.dumps(result["traffic"]))
     os.close(lock)
 

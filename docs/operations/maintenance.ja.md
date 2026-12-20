@@ -606,6 +606,25 @@ sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
 
 再接続では `--require-sessions` を `--reconnect` に変更し、反復では `--full-cycles 3` を追加します。`collection_timings` は試験の段階順です。`retries` は両系統の表の再取得回数、`operation_ms` は再試行を含む処理別の合計時間です。初期の bgpd 件数確認や再試行の待機時間は含みません。各 25 万件の追加時は zebra 取得 17.971 / 8.494 秒、VPP 分割照会 17.697 / 16.437 秒、Linux 取得 1.318 / 1.008 秒、照合 10.622 / 9.942 秒、圧縮 2.074 / 2.008 秒でした。連続疎通は直結 CE 宛てです。学習経路の転送開始を比較するには、全件照合とは別に UPDATE 送信中から学習先への疎通を測定します。
 
+#### BGP 広告中の学習経路の転送を測る
+
+取得・再検証の両方に `--probe-forwarding` を追加します。
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 540 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100000 \
+  --netlink-buffer 8m --check-bgp-metrics --probe-forwarding \
+  --evidence-dir "$lab/onset" > "$lab/onset.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
+  --check-bgp-metrics --probe-forwarding --evidence-dir "$lab/onset" \
+  --timing-log "$lab/onset.log"
+```
+
+再広告を含む各追加段階の開始約 250 ms 前から、各系統の追加分の広告順（偶数インデックス、次に奇数）の先頭・末尾に 50 ms 間隔で ICMP を送ります。追加が 1 件なら各系統 1 宛先です。取得時に指定すると再検証で `onset-v*.ping` を自動検査します。再検証時にも指定すると、未計測の試験を拒否します。
+
+`forwarding_onset` は 0 始まりの段階番号と IPv4、IPv6 順の結果を含みます。広告を指示する直前の段階開始を起点に、初回応答までを `first_ms`、最初に連番で 3 応答が揃うまでを `third_consecutive_ms` に記録します。開始前に未応答の記録が必要で、開始前の応答があれば失敗です。計測値には UPDATE の生成、送信間隔による待ち、復路の時間も含みます。全件照合と並行する疎通確認には追加負荷があり、全経路の反映時刻やピア切断中の通信断時間は特定できません。
+
 ### SQLite の容量と再読み込み時間を測る
 
 `TMPDIR` のあるファイルシステムに数 GiB の空きがある検証機を使います。試験は一時 DB に数 GiB を書き込み、条件ごとに削除します。稼働中のルーターには接続しません。環境変数を指定しない通常の CI は 4 KiB の設定を 3 回だけコミットします。
