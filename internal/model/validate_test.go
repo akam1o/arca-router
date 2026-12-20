@@ -3,7 +3,65 @@ package model
 import (
 	"strings"
 	"testing"
+
+	"github.com/akam1o/arca-router/pkg/config"
 )
+
+func TestManagementValidationBoundaries(t *testing.T) {
+	base := &RouterConfig{
+		System: &SystemConfig{
+			ConfigurationDatabase: &config.ConfigurationDatabase{MaxConfigurations: 10000},
+			Services: &SystemServicesConfig{
+				WebUI:      &WebUIConfig{ListenAddress: "::1", Port: 65535},
+				Prometheus: &PrometheusConfig{ListenAddress: "192.0.2.1", Port: 9090},
+				SNMP:       &SNMPConfig{ListenAddress: "localhost", Port: 161},
+			},
+		},
+		Chassis: &ChassisConfig{Cluster: &ClusterConfig{
+			Nodes: map[string]*ClusterNode{"edge": {Address: "2001:db8::1", Priority: 255}},
+			Sync:  &ClusterSyncConfig{Etcd: &EtcdSyncConfig{Endpoints: []string{"http://localhost:2379"}}},
+		}},
+		Security: &SecurityConfig{
+			RateLimit: &RateLimitConfig{PerIP: 1, PerUser: 1000},
+			NETCONF:   &NETCONFSecurityConfig{SSH: &NETCONFSSHConfig{ListenAddress: "localhost", Port: 830}},
+		},
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, want string
+		change     func(*RouterConfig)
+	}{
+		{"history overflow", "max-configurations", func(c *RouterConfig) { c.System.ConfigurationDatabase.MaxConfigurations++ }},
+		{"public HTTP", "loopback", func(c *RouterConfig) { c.System.Services.WebUI.ListenAddress = "0.0.0.0" }},
+		{"web port", "web-ui: port", func(c *RouterConfig) { c.System.Services.WebUI.Port++ }},
+		{"web address", "web-ui: invalid", func(c *RouterConfig) { c.System.Services.WebUI.ListenAddress = "bad" }},
+		{"metrics port", "prometheus: port", func(c *RouterConfig) { c.System.Services.Prometheus.Port = -1 }},
+		{"metrics address", "prometheus: invalid", func(c *RouterConfig) { c.System.Services.Prometheus.ListenAddress = "bad" }},
+		{"SNMP port", "snmp: port", func(c *RouterConfig) { c.System.Services.SNMP.Port = 65536 }},
+		{"SNMP address", "snmp: invalid", func(c *RouterConfig) { c.System.Services.SNMP.ListenAddress = "bad" }},
+		{"NETCONF port", "netconf ssh port", func(c *RouterConfig) { c.Security.NETCONF.SSH.Port = -1 }},
+		{"NETCONF address", "netconf ssh: invalid", func(c *RouterConfig) { c.Security.NETCONF.SSH.ListenAddress = "bad" }},
+		{"per IP", "per-ip", func(c *RouterConfig) { c.Security.RateLimit.PerIP = -1 }},
+		{"per user", "per-user", func(c *RouterConfig) { c.Security.RateLimit.PerUser++ }},
+		{"missing cluster node", "node edge is nil", func(c *RouterConfig) { c.Chassis.Cluster.Nodes["edge"] = nil }},
+		{"cluster address", "invalid address", func(c *RouterConfig) { c.Chassis.Cluster.Nodes["edge"].Address = "bad" }},
+		{"cluster priority", "priority", func(c *RouterConfig) { c.Chassis.Cluster.Nodes["edge"].Priority++ }},
+		{"empty sync endpoint", "endpoint", func(c *RouterConfig) { c.Chassis.Cluster.Sync.Etcd.Endpoints[0] = " " }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := base.Clone()
+			tc.change(candidate)
+			if err := candidate.Validate(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Validate() = %v, want error containing %q", err, tc.want)
+			}
+		})
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("candidate edits changed the baseline: %v", err)
+	}
+}
 
 func TestValidateAllowsLegacyInterfaceNames(t *testing.T) {
 	for _, name := range []string{"ge-0/0/0", "xe-1/2/3", "et-4/5/6", "ae0", "lo0", "irb", "fxp0"} {
