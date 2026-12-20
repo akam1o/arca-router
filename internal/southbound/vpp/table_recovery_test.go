@@ -35,6 +35,12 @@ func (c *vrfFault) AddIPTable(ctx context.Context, table v.IPTable) error {
 	}
 	return c.MockClient.AddIPTable(ctx, table)
 }
+func (c *vrfFault) DeleteIPTable(ctx context.Context, table v.IPTable) error {
+	if table.ID == 10 && (c.fail == "delete6" && table.IsIPv6 || c.fail == "delete4" && !table.IsIPv6) {
+		return errVRFChange
+	}
+	return c.MockClient.DeleteIPTable(ctx, table)
+}
 func (c *vrfFault) SetInterfaceTable(ctx context.Context, idx, table uint32, v6 bool) error {
 	if c.fail == "bind6" && table == 20 && v6 {
 		return errVRFChange
@@ -53,7 +59,7 @@ func TestVRFMoveRollback(t *testing.T) {
 		return cfg
 	}
 	old, next := snapshot("blue", "65000:10", "192.0.2.1/24"), snapshot("red", "65000:20", "198.51.100.1/24")
-	for _, failure := range []string{"create6", "bind6", "master", "delete", "later", "renumber"} {
+	for _, failure := range []string{"create6", "bind6", "master", "delete", "delete6", "delete4", "later", "renumber", "adopt"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := t.Context()
 			c := &vrfFault{MockClient: v.NewMockClient()}
@@ -72,13 +78,18 @@ func TestVRFMoveRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.fail = failure
+			if failure == "adopt" {
+				if err := c.EnsureLinuxVRF(ctx, "red", 20); err != nil {
+					t.Fatal(err)
+				}
+			}
 			var undo []func(context.Context) error
 			target, name := next, "red"
 			if failure == "renumber" {
 				target, name = snapshot("blue", "65000:20", "198.51.100.1/24"), "blue"
 			}
 			_, err = p.applyRoutingInstanceChanges(ctx, engine.ComputeDiff(old, target), &undo, true)
-			if failure == "later" || failure == "renumber" {
+			if failure == "later" || failure == "renumber" || failure == "adopt" {
 				if err != nil || !p.interfaceInTable(ctx, port, 20) || c.LinuxVRFMasters["ge0-0-0"] != name || c.LinuxVRFs[name] != 20 {
 					t.Errorf("move: %v %v", err, c.LinuxVRFs)
 				}
@@ -95,6 +106,9 @@ func TestVRFMoveRollback(t *testing.T) {
 			}
 			if c.LinuxVRFs["blue"] != 10 || c.LinuxVRFMasters["ge0-0-0"] != "blue" {
 				t.Errorf("lost Linux VRF: %v %v", c.LinuxVRFs, c.LinuxVRFMasters)
+			}
+			if id, exists := c.LinuxVRFs["red"]; exists != (failure == "adopt") || exists && id != 20 {
+				t.Errorf("changed initial Linux VRF inventory: %v", c.LinuxVRFs)
 			}
 			addrs := p.existingInterfaceAddresses(ctx, idx)
 			if len(addrs) != 2 || !addrs["192.0.2.1/24"] || !addrs["2001:db8::1/64"] {

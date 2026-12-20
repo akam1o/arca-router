@@ -1468,13 +1468,20 @@ func (m *MockClient) GetVersion(ctx context.Context) (string, error) {
 
 // EnsureLinuxVRF records a Linux VRF device.
 func (m *MockClient) EnsureLinuxVRF(ctx context.Context, name string, tableID uint32) error {
+	_, err := m.EnsureLinuxVRFTracked(ctx, name, tableID)
+	return err
+}
+
+// EnsureLinuxVRFTracked records whether the device was newly created.
+func (m *MockClient) EnsureLinuxVRFTracked(ctx context.Context, name string, tableID uint32) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.LinuxVRFs == nil {
 		m.LinuxVRFs = make(map[string]uint32)
 	}
+	_, exists := m.LinuxVRFs[name]
 	m.LinuxVRFs[name] = tableID
-	return nil
+	return !exists, nil
 }
 
 // SetLinuxVRFMaster records Linux VRF membership.

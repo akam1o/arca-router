@@ -1434,7 +1434,21 @@ func (p *VPPPlugin) applyRoutingInstanceChanges(ctx context.Context, diff *engin
 		}
 		// Ensure on every apply: the device is lost on reboot while the VPP
 		// table is recreated from the persisted configuration.
-		if err := p.ensureLinuxVRF(ctx, plan); err != nil {
+		_, managed := oldPlans[plan.name]
+		if manager, ok := p.client.(interface {
+			linuxVRFManager
+			EnsureLinuxVRFTracked(context.Context, string, uint32) (bool, error)
+		}); ok && rollback != nil && !managed {
+			created, err := manager.EnsureLinuxVRFTracked(ctx, plan.name, plan.tableID)
+			if created {
+				*rollback = append(*rollback, func(ctx context.Context) error {
+					return manager.DeleteLinuxVRF(ctx, plan.name)
+				})
+			}
+			if err != nil {
+				return nil, fmt.Errorf("routing-instance %s: %w", plan.name, err)
+			}
+		} else if err := p.ensureLinuxVRF(ctx, plan); err != nil {
 			return nil, err
 		}
 	}
@@ -1507,14 +1521,17 @@ func (p *VPPPlugin) deleteStaleRoutingInstanceTables(ctx context.Context, diff *
 		return err
 	}
 	for _, plan := range routingTablesToDelete(oldPlans, newPlans) {
-		if err := p.deleteIPTablePair(ctx, plan); err != nil {
-			return fmt.Errorf("delete routing-instance %s table %d: %w", plan.name, plan.tableID, err)
-		}
-		if rollback != nil {
-			planCopy := plan
-			*rollback = append(*rollback, func(ctx context.Context) error {
-				return p.addIPTablePair(ctx, planCopy)
-			})
+		// Record each successful deletion before attempting the other family.
+		for _, v6 := range []bool{true, false} {
+			table := pkgvpp.IPTable{ID: plan.tableID, Name: plan.name, IsIPv6: v6}
+			if err := p.client.DeleteIPTable(ctx, table); err != nil {
+				return fmt.Errorf("delete routing-instance %s table %d (IPv6=%t): %w", plan.name, plan.tableID, v6, err)
+			}
+			if rollback != nil {
+				*rollback = append(*rollback, func(ctx context.Context) error {
+					return p.client.AddIPTable(ctx, table)
+				})
+			}
 		}
 		// A renumbered VRF already has its replacement device under this name.
 		if _, retained := newPlans[plan.name]; retained {
