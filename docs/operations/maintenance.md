@@ -101,12 +101,18 @@ dest=$(sudo mktemp -d /root/arca-backup.XXXXXXXX) &&
 
 The SQLite backup API includes committed data still in the write-ahead log
 (WAL) while the daemon runs. Copying the live main file alone can miss it.
-The script checks the standalone snapshot's integrity, schema (1 or 2)
+The script checks the standalone snapshot's integrity, schema (1, 2 or experimental 3)
 and current commit against its history before publishing a `0600` file
 using a hard link. Use a fresh private directory. An existing file or
 sidecar is rejected. Record the reported commit ID and SHA256 with the
 package version and protect the snapshot as a secret. If the copy times
 out under write load, stop writes before retrying.
+
+For schema 3 the helper checks incremental auto-vacuum, history foreign
+keys, the current sequence and pending confirmation references. It preserves
+the original deadline and retained history, including gaps in sequence
+numbers. Restore keeps the same schema. **The normal daemon still refuses
+schema 3.** Keep a schema 2 backup for the current daemon.
 
 Keep the original JSON manifest in trusted storage. After transferring
 the snapshot, verify the offline copy against that manifest before use:
@@ -1194,6 +1200,33 @@ Both VMs passed process-exit and uncheckpointed WAL tests. An isolated
 8 MiB tmpfs filled after backup caused SQLite to reject the write; the
 source and backup remained readable and retry succeeded after freeing
 space. Physical power loss was not tested.
+
+#### Inspect SQLite storage
+
+Run `arca show system database` (or `run show system database` in
+configuration mode). This uses `StateService.GetDatabaseStatus` with
+the `get` permission. It reports the durable version, revision count,
+effective limit, pending record, file lengths, reusable space and worker
+activity. Schema 2 reports unlimited retention and a stopped worker.
+The command requires a daemon with this RPC and a SQLite backend.
+
+When Prometheus is enabled, `/metrics` includes these SQLite-only series
+with the prefix `arca_router_sqlite_`:
+
+| Suffix | Meaning |
+|---|---|
+| `status_available` | 0 if collection failed; other SQLite series are omitted on failure |
+| `schema_version`, `history_revisions`, `max_configurations`, `confirmation_pending` | Schema, retained count, effective limit (0 unlimited), confirmation record present |
+| `database_bytes`, `wal_bytes`, `freelist_bytes` | Main file and WAL lengths, and logical free space inside SQLite |
+| `worker_running`, `gc_deleted_total`, `vacuum_reclaimed_bytes_total` | Worker running, deleted revisions and reclaimed freelist bytes |
+| `maintenance_busy_retries_total`, `maintenance_failures_total` | Lock retries and other failures |
+| `checkpoint_busy`, `checkpoint_frames`, `checkpoint_copied` | Last worker checkpoint result, omitted until observed |
+
+`_total` counters reset on restart; other values are gauges. Collection
+does not initiate a checkpoint or cleanup. File lengths and worker
+counters can change between reads. A large WAL may be reusable; compare
+copied and total frames before investigating long-lived readers. No
+configuration text, paths or commit IDs appear in these series.
 
 #### SQLite history retention (experimental schema 3)
 
