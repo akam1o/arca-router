@@ -738,6 +738,9 @@ func (c *govppClient) SetInterfaceUp(ctx context.Context, ifIndex uint32) error 
 	if c.ch == nil {
 		return fmt.Errorf("not connected to VPP")
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("operation cancelled: %w", err)
+	}
 
 	req := &vppif.SwInterfaceSetFlags{
 		SwIfIndex: interface_types.InterfaceIndex(ifIndex),
@@ -760,6 +763,9 @@ func (c *govppClient) SetInterfaceUp(ctx context.Context, ifIndex uint32) error 
 func (c *govppClient) SetInterfaceDown(ctx context.Context, ifIndex uint32) error {
 	if c.ch == nil {
 		return fmt.Errorf("not connected to VPP")
+	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("operation cancelled: %w", err)
 	}
 
 	req := &vppif.SwInterfaceSetFlags{
