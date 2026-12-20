@@ -19,6 +19,9 @@ func integrityCheck(ctx context.Context, q sqliteRowQuery) error {
 	return nil
 }
 
+const ddl = `SELECT group_concat(sql, char(0)) FROM
+	(SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name)`
+
 // Compare against the actual embedded migrations, including constraints,
 // indexes and unexpected objects. Do not guess how to migrate custom DDL.
 func validateLegacy(ctx context.Context, q sqliteRowQuery) (int, error) {
@@ -38,8 +41,6 @@ func validateLegacy(ctx context.Context, q sqliteRowQuery) (int, error) {
 	}
 	defer func() { _ = ref.Close() }()
 	ref.SetMaxOpenConns(1)
-	const ddl = `SELECT group_concat(sql, char(0)) FROM
-		(SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' ORDER BY type,name)`
 	var actual, expected string
 	if err := q.QueryRowContext(ctx, ddl).Scan(&actual); err != nil {
 		return 0, err

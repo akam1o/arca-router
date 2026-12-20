@@ -222,6 +222,35 @@ func TestSSHServerStartAfterStopRejected(t *testing.T) {
 	}
 }
 
+func TestSSHServerSharesDaemonStore(t *testing.T) {
+	cfg, path := testSSHServerConfig(t, "127.0.0.1:0")
+	ds, lock, err := datastore.NewOwnedDatastore(&datastore.Config{
+		Backend: datastore.BackendSQLite, SQLitePath: path,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = lock.Close() }()
+	defer func() { _ = ds.Close() }()
+	if err := ds.AcquireLock(t.Context(), &datastore.LockRequest{
+		Target: datastore.LockTargetCandidate, User: "lab", SessionID: "active",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cfg.SharedDatastore = ds
+	server, err := NewSSHServer(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := ds.GetLockInfo(t.Context(), datastore.LockTargetCandidate)
+	if err != nil || !info.IsLocked || info.SessionID != "active" {
+		t.Fatalf("parent datastore closed or cleaned: %v", err)
+	}
+}
+
 func TestSSHServerStopWithStartupCleanupSkipped(t *testing.T) {
 	cfg, _ := testSSHServerConfig(t, "127.0.0.1:0")
 	cfg.SkipDatastoreStartupCleanup = true

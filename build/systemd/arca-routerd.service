@@ -10,6 +10,8 @@ StartLimitBurst=5
 Type=simple
 ExecStart=/usr/sbin/arca-routerd -config /etc/arca-router/arca-router.conf -hardware /etc/arca-router/hardware.yaml -datastore /var/lib/arca-router/config.db -log-level info
 Restart=on-failure
+# Failed SQLite rebuilds may already have published a full backup.
+RestartPreventExitStatus=78
 RestartSec=5s
 
 # User and permissions

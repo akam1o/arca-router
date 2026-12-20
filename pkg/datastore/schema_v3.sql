@@ -1,5 +1,4 @@
--- Fresh databases only. Keep outside migrations/ until the offline rebuild
--- and recovery path are available.
+-- For fresh databases and offline rebuilds only. Never apply in place.
 CREATE TABLE schema_version (
     version INTEGER PRIMARY KEY,
     applied_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP

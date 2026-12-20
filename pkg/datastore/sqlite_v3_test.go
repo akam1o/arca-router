@@ -71,9 +71,9 @@ func TestSQLiteV3Isolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg.SQLitePath = ds.dbPath
-	if old, err := NewSQLiteDatastore(cfg); err == nil {
+	if old, err := openSQLite(cfg, sqliteStable); err == nil {
 		_ = old.Close()
-		t.Fatal("production opener accepted schema 3")
+		t.Fatal("legacy opener accepted schema 3")
 	}
 }
 

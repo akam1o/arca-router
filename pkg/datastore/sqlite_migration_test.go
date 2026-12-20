@@ -331,10 +331,10 @@ func openMigrationTestDB(t *testing.T, dbPath string) *sql.DB {
 
 func openSQLiteDatastoreForTest(t *testing.T, dbPath string) *sqliteDatastore {
 	t.Helper()
-	ds, err := NewSQLiteDatastore(&Config{
+	ds, err := openSQLite(&Config{
 		Backend:    BackendSQLite,
 		SQLitePath: dbPath,
-	})
+	}, sqliteStable)
 	if err != nil {
 		t.Fatalf("NewSQLiteDatastore() error = %v", err)
 	}

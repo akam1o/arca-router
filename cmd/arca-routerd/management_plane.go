@@ -210,7 +210,7 @@ func (p *daemonManagementPlane) reconcile(initial bool) error {
 		}
 		p.netconfListen = ""
 		if netconfListen != "" {
-			server, err := startNETCONFServer(d.ctx, d.flags, d.runtime.datastoreConfig, d.runtime.engine,
+			server, err := startNETCONFServer(d.ctx, d.flags, d.runtime, d.runtime.engine,
 				newNETCONFOperationalStateProvider(d.runtime.vppPlugin, d.runtime.frrPlugin), d.log, netconfListen)
 			if err != nil {
 				if failErr := fail("netconf", err); failErr != nil {

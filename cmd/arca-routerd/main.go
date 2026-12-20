@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -142,6 +143,9 @@ func main() {
 			return
 		}
 		log.Error("Daemon failed", slog.Any("error", err))
+		if errors.Is(err, datastore.ErrSQLiteMigration) {
+			os.Exit(78) // EX_CONFIG: require review before another full backup.
+		}
 		os.Exit(1)
 	}
 
@@ -286,19 +290,8 @@ func openConfigStore(f *daemonFlags) (*storesqlite.Store, *datastore.ProcessLock
 		return nil, nil, nil, err
 	}
 
-	var processLock *datastore.ProcessLock
-	if cfg.Backend == datastore.BackendSQLite {
-		processLock, err = datastore.AcquireSQLiteProcessLock(cfg.SQLitePath)
-		if err != nil {
-			return nil, nil, nil, fmt.Errorf("acquire datastore process lock: %w", err)
-		}
-	}
-
-	ds, err := datastore.NewDatastore(cfg)
+	ds, processLock, err := datastore.NewOwnedDatastore(cfg)
 	if err != nil {
-		if processLock != nil {
-			_ = processLock.Close()
-		}
 		return nil, nil, nil, err
 	}
 	return storesqlite.New(ds, storesqlite.WithLegacyTextParser(parseLegacyRouterConfigText)), processLock, cfg, nil
@@ -611,7 +604,7 @@ func snapshotNETCONFSSHConfig(snapshot *model.ConfigSnapshot) *model.NETCONFSSHC
 func startNETCONFServer(
 	ctx context.Context,
 	f *daemonFlags,
-	datastoreConfig *datastore.Config,
+	runtime *daemonRuntime,
 	eng *engine.Engine,
 	stateProvider netconf.OperationalStateProvider,
 	log *logger.Logger,
@@ -626,7 +619,10 @@ func startNETCONFServer(
 	ncConfig.HostKeyPath = f.hostKeyPath
 	ncConfig.UserDBPath = f.userDBPath
 	ncConfig.DatastorePath = f.datastorePath
-	ncConfig.DatastoreConfig = datastoreConfig
+	ncConfig.DatastoreConfig = runtime.datastoreConfig
+	if runtime.configStore != nil && runtime.datastoreConfig != nil && runtime.datastoreConfig.Backend == datastore.BackendSQLite {
+		ncConfig.SharedDatastore = runtime.configStore.Legacy()
+	}
 	ncConfig.SkipDatastoreStartupCleanup = true
 	ncConfig.AdvertiseStandardXPath = f.netconfXPath
 	ncConfig.DisableStandardXPath = !f.netconfXPath

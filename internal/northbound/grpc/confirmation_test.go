@@ -116,7 +116,7 @@ func TestConfirmationGuards(t *testing.T) {
 		if _, err := api.CommitConfirmed(ctx, r); err != nil {
 			t.Fatal(err)
 		}
-		exec(`UPDATE candidate_configs SET config_text=json_set(config_text,'$.Deadline','2000-01-01T00:00:00Z')`)
+		exec(`UPDATE pending_confirmation SET deadline_ns=946684800000000000`)
 	}
 	exec(`CREATE TRIGGER fail_rollback BEFORE INSERT ON commit_history WHEN NEW.is_rollback=1
 	      BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`)
@@ -151,7 +151,7 @@ func TestConfirmationGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.Stop()
-	exec(`UPDATE candidate_configs SET config_text=json_set(config_text,'$.Deadline','2000-01-01T00:00:00Z')`)
+	exec(`UPDATE pending_confirmation SET deadline_ns=946684800000000000`)
 	if err := st.CleanupEphemeralState(ctx); err != nil {
 		t.Fatal(err)
 	}

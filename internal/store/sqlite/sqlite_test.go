@@ -346,15 +346,13 @@ func TestSnapshotVersionSurvivesHistoryPruning(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Simulate retention in a closed, disposable schema 2 DB. Keep only
-	// current in both tables, so neither table's row count is a version.
+	// Simulate retention in a closed database. Keep only current.
 	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close() }()
-	if _, err := db.Exec(`DELETE FROM commit_history WHERE commit_id <> ?;
-		DELETE FROM running_config WHERE is_current = 0`, target); err != nil {
+	if _, err := db.Exec(`DELETE FROM commit_history WHERE commit_id <> ?`, target); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Close(); err != nil {

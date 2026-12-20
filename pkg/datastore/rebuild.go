@@ -11,8 +11,8 @@ import (
 	"syscall"
 )
 
-// This offline rebuild is deliberately not registered with ApplyMigrations.
-// Only the migration tests call it until the production upgrade gate opens.
+// The rebuild replaces the database file and cannot run as an in-place
+// SQL migration on an open connection pool.
 type rebuildResult struct {
 	Backup string
 	// Installed remains true even if directory sync or post-install checks fail.
@@ -34,6 +34,11 @@ func rebuildSQLiteV3(ctx context.Context, path string, hook func(string) error) 
 			err = closeErr
 		}
 	}()
+	return rebuildLocked(ctx, path, hook)
+}
+
+// The caller owns the process lock through verification and reopen.
+func rebuildLocked(ctx context.Context, path string, hook func(string) error) (result rebuildResult, err error) {
 	step := func(stage string) error {
 		if hook != nil {
 			if err := hook(stage); err != nil {

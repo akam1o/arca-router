@@ -42,13 +42,7 @@ type ProcessLock struct {
 	closeErr  error
 }
 
-// NewSQLiteDatastore creates a new SQLite-backed datastore.
-func NewSQLiteDatastore(cfg *Config) (Datastore, error) {
-	return openSQLite(cfg, sqliteStable)
-}
-
-// Only tests select the v3 modes. Never dispatch to them based on the
-// contents of a production database or a user-supplied flag.
+// sqliteStable is the legacy in-place SQL path for fixtures and :memory:.
 type sqliteMode int
 
 const (
@@ -82,7 +76,7 @@ func openSQLite(cfg *Config, mode sqliteMode) (Datastore, error) {
 		return nil, err
 	}
 
-	// Experimental databases must live in an existing private directory.
+	// File databases must live in an existing private directory.
 	if mode != sqliteStable {
 		if err := validateSQLiteDirectoryPermissions(filepath.Dir(dbPath)); err != nil {
 			return nil, err
@@ -222,6 +216,8 @@ func (ds *sqliteDatastore) initializeV3(mode sqliteMode) error {
 			if _, err := tx.Exec(schemaV3); err != nil {
 				return err
 			}
+		} else if err := checkV3Layout(ctx, tx); err != nil {
+			return err
 		}
 		var version, vacuum int
 		var journal string
@@ -234,7 +230,11 @@ func (ds *sqliteDatastore) initializeV3(mode sqliteMode) error {
 		}
 		var valid bool
 		if err := tx.QueryRow(`SELECT
-			NOT EXISTS (SELECT 1 FROM pragma_foreign_key_check)
+			(SELECT count(*) FROM schema_version)=1
+			AND NOT EXISTS (SELECT 1 FROM pragma_foreign_key_check)
+			AND NOT EXISTS (SELECT 1 FROM running_config WHERE id<>1)
+			AND COALESCE((SELECT seq FROM sqlite_sequence WHERE name='commit_history'),0)
+				>= COALESCE((SELECT max(seq) FROM commit_history),0)
 			AND NOT EXISTS (SELECT 1 FROM candidate_configs WHERE session_id=?)
 			AND (SELECT commit_id FROM running_config WHERE id=1)
 				IS (SELECT commit_id FROM commit_history ORDER BY seq DESC LIMIT 1)`, confirmationSlot).Scan(&valid); err != nil {
