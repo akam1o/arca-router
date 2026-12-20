@@ -14,6 +14,7 @@ from unittest.mock import Mock, patch
 lab = runpy.run_path(
     str(Path(__file__).resolve().parents[1] / "scripts/bgp-scale-lab.py")
 )
+zebra_lab = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/zebra-memory-lab.py"))
 
 
 def snapshot(family):
@@ -41,6 +42,44 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_zebra_profile_reads_only_after_both_families_converge(self):
+        observe = zebra_lab["observe"]
+        for read_json in (False, True):
+            events = []
+
+            def forwarding(family, count, events=events):
+                events.append(family)
+                data = snapshot(family)
+                del data["zebra"]
+                return data
+
+            def dump(args, events=events, **kwargs):
+                events.append(args[-1])
+                return snapshot(6 if "ipv6" in args[-1] else 4)["zebra"]
+
+            clock = Mock()
+            clock.monotonic.side_effect = [0, 3]
+            with (
+                patch.dict(observe.__globals__, forwarding=forwarding, session=Mock(return_value=True),
+                           memory=Mock(return_value={"rss_kib": 100, "hwm_kib": 150}), time=clock),
+                patch("subprocess.check_output", side_effect=dump),
+            ):
+                result = observe({"bgpd": Mock(), "zebra": Mock()}, 2, read_json)
+            self.assertEqual(events, [4, 6] + (["show ip route bgp json", "show ipv6 route bgp json"]
+                                              if read_json else []))
+            self.assertEqual("after_v6" in result, read_json)
+            clock.sleep.assert_called_once_with(12)
+
+    def test_forwarding_check_does_not_replace_zebra_verification(self):
+        data = snapshot(6)
+        del data["zebra"]
+        expected = lab["expected_paths"](6, 2)
+        lab["verify_forwarding"](data, 6, expected)
+        with self.assertRaises(KeyError):
+            lab["verify"](data, 6, 2)
+        with self.assertRaisesRegex(ValueError, "bad VPP path"):
+            lab["verify_forwarding"]({**data, "vpp": data["vpp"].replace("host-link2", "host-link1")}, 6, expected)
+
     def test_full_replay_checks_idle_time_and_original_sessions(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(
             "sys.modules", ha_quorum=Mock(ping_trace=Mock(return_value={"first": 0, "last": 100}))

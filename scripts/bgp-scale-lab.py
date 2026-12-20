@@ -287,11 +287,7 @@ def verify(data, family, count, *, uninterrupted=False, reconnected=False):
             ))
         ):
             raise ValueError(f"unexpected BGP session v{family}: {peer}")
-    bits = 32 if family == 4 else 128
-    expected = {
-        f"{destination(family, i)}/{bits}": edge(family, 2 + i % 2)
-        for i in range(count)
-    }
+    expected = expected_paths(family, count)
     rib = json.loads(data["zebra"])
     if rib.keys() != expected.keys():
         raise ValueError(f"zebra v{family}: {len(rib)}/{count}")
@@ -309,6 +305,20 @@ def verify(data, family, count, *, uninterrupted=False, reconnected=False):
         ):
             raise ValueError(f"bad zebra path: {route}")
     del rib
+    verify_forwarding(data, family, expected)
+
+
+def expected_paths(family, count):
+    bits = 32 if family == 4 else 128
+    return {
+        f"{destination(family, i)}/{bits}": edge(family, 2 + i % 2)
+        for i in range(count)
+    }
+
+
+def verify_forwarding(data, family, expected):
+    count = len(expected)
+    bits = 32 if family == 4 else 128
     linux = json.loads(data["linux"])
     if len(linux) != count:
         raise ValueError(f"linux v{family}: {len(linux)}/{count}")
