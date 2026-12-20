@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -19,6 +20,82 @@ import (
 	"github.com/akam1o/arca-router/pkg/frr"
 	pkgvpp "github.com/akam1o/arca-router/pkg/vpp"
 )
+
+func TestReplayLCPPairOwnership(t *testing.T) {
+	for _, state := range []string{"existing", "foreign", "created", "replaced"} {
+		t.Run(state, func(t *testing.T) {
+			ctx := t.Context()
+			client := pkgvpp.NewMockClient()
+			if err := client.Connect(ctx); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = client.Close() })
+			const name = "ge-0/0/0"
+			const linux = "ge0-0-0"
+			iface, err := client.CreateInterface(ctx, &pkgvpp.CreateInterfaceRequest{Type: pkgvpp.InterfaceTypeAVF, Name: name})
+			if err != nil {
+				t.Fatal(err)
+			}
+			idx := iface.SwIfIndex
+			p := NewVPPPlugin(client, nil, testLogger())
+			p.lcpManager = pkgvpp.NewLCPStateManagerWithPersistence(client, filepath.Join(t.TempDir(), "pairs.json"))
+			p.replayAccess = map[int]*evpnAccess{}
+			p.replayPairs = map[uint32]string{}
+			if state == "existing" || state == "foreign" {
+				prior := linux
+				if state == "foreign" {
+					prior = "other0"
+				}
+				if err := client.CreateLCPInterface(ctx, idx, prior); err != nil {
+					t.Fatal(err)
+				}
+				p.replayPairs[idx] = prior
+			}
+			var undo []func(context.Context) error
+			err = p.adoptExistingInterface(ctx, name, idx, &undo)
+			if state == "foreign" {
+				if err == nil || !strings.Contains(err.Error(), "foreign") || len(undo) != 0 {
+					t.Fatalf("foreign adoption: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if state == "existing" || state == "foreign" {
+				pair, err := client.GetLCPInterface(ctx, idx)
+				if err != nil || pair.LinuxIfName != p.replayPairs[idx] || len(undo) != 0 {
+					t.Fatalf("pre-existing pair: %+v %v", pair, err)
+				}
+				return
+			}
+			if len(undo) != 1 || !p.hasReplayPair(idx, linux) {
+				t.Fatal("missing replay pair or undo")
+			}
+			if state == "replaced" {
+				if err := client.DeleteLCPInterface(ctx, idx); err != nil {
+					t.Fatal(err)
+				}
+				if err := client.CreateLCPInterface(ctx, idx, "other0"); err != nil {
+					t.Fatal(err)
+				}
+				if err := undo[0](ctx); err == nil || !strings.Contains(err.Error(), "foreign") {
+					t.Fatalf("undo: %v", err)
+				}
+				if pair, err := client.GetLCPInterface(ctx, idx); err != nil || pair.LinuxIfName != "other0" {
+					t.Fatalf("replacement lost: %+v %v", pair, err)
+				}
+				return
+			}
+			for range 2 {
+				if err := undo[0](ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if pairs, err := client.ListLCPInterfaces(ctx); err != nil || len(pairs) != 0 || p.hasReplayPair(idx, linux) {
+				t.Fatalf("replay pair survived undo: %+v %v", pairs, err)
+			}
+		})
+	}
+}
 
 func TestRecoveryNeighborScope(t *testing.T) {
 	cfg := &model.RouterConfig{Interfaces: map[string]*model.InterfaceConfig{
