@@ -868,7 +868,8 @@ IPv4 `/18` or IPv6 `/114` contains at most 16,384 test host routes. Replay
 checks all 16 ranges per family, including empty ones, and the global BGP
 RIB and FIB counts. The reads are sequential. Older single-dump evidence
 is still supported. This bounds the size of each zebra response; the
-collector still retains raw responses and reads complete Linux and VPP tables.
+collector retains zebra responses and reads the full Linux BGP table.
+The measurements below used full VPP dumps until the bounded lookup trial.
 
 Only in the isolated lab, IPv4 host routes start at `198.18.0.1` and
 continue at `172.30.0.1` after `198.19.255.255`. The added private
@@ -960,6 +961,55 @@ other services, collector memory and transient peaks. Start with a
 dedicated 16 GiB lab VM as a planning allowance. Before scaling, extend
 the address pools, bound VPP table reads and verify VPP heap and Netlink
 capacity. Neither that workload nor physical NICs have been tested.
+
+#### Bounded VPP lookups
+
+At stages with at least 50,000 routes per family, `bgp-scale-lab.py`
+now queries up to 512 destinations per `vppctl` call. It rejects
+less-specific matches and saves the forwarding chains for replay of
+every next hop and MAC. In this single-VRF lab, prefix-length counts
+before and after each family must equal the pre-advertisement counts
+plus the expected host routes. Reads are sequential, not atomic.
+Small stages and withdrawals still use complete dumps.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 450 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/fib-read-lab.py "$lab/dev" --count 250000 \
+  --evidence-dir "$lab/fib" >"$lab/fib.log" 2>&1
+```
+
+On 2026-12-20 JST, with 250,000 routes per family held steady on
+v1.5.2, we probed one learned destination per family every 50 ms.
+Order: no read (5 s), `show ip6 fib`, bounded IPv6, then reverse.
+The table gives maxima across both passes and probe families. Times
+include CLI output and, for batches, extraction of forwarding chains.
+
+| Read | Debian 12 max gap (ms) | Debian 13 max gap (ms) | Read time across VMs (s) |
+|---|---:|---:|---:|
+| None | 64.083 | 64.094 | — |
+| Full IPv6 | 850.565 | 1000.714 | 3.571–3.823 |
+| Bounded IPv6 | 92.945 | 85.445 | 9.213–10.281 |
+
+The Debian 13 comparison **failed** the one-second target on its second
+full dump. The script records each profile and fails if any probe fails.
+An earlier unsorted dual-stack dump (`--profile pool`) exceeded 1.3 s
+on both VMs. In a separate Debian 13 setup the effective 16 MiB Netlink
+socket was replaced before measurement. We rejected that run and used
+`--netlink-buffer 16m` (32 MiB effective, isolated socket only) for the
+comparison above and all six trials below. Keep the previous burst
+and replay flags, changing only the buffer argument on capture.
+
+| Dual-stack bounded lookups, 500,000 total | Debian 12 | Debian 13 |
+|---|---:|---:|
+| Burst addition / withdrawal verified (s) | 56.278 / 9.193 | 44.622 / 6.616 |
+| Max connected CE gap: burst / reconnect / three cycles (ms) | 100.812 / 124.755 / 108.633 | 201.143 / 116.766 / 118.518 |
+| Highest sampled Netlink usage (bytes) | 10,885,120 | 19,724,160 |
+
+All six replays passed route, session and metrics checks with no reply
+sequence gaps, socket replacements or drops. Sampling gaps reached
+682 ms; actual peaks may be higher. The earlier burst results used
+a different buffer size. These changes affect the lab collector only.
 
 ### Test static route scale
 

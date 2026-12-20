@@ -35,7 +35,7 @@ For v1.5.3, correct the [FRR startup race in the recovery lab](docs/operations/b
 | P0 | Accelerate HA failover | Prioritize BFD and VRRP integration. Target **500 ms or less** from failure to forwarding on the standby. Measure primary status reporting separately. |
 | P1 | Improve single-instance VPP recovery | Target a maximum reply gap of **one second or less** during planned restarts and abrupt stops on both OSes. Time shutdown, startup, link recreation and configuration recovery separately. Investigate startup improvements with upstream VPP. |
 | P1 | Confirm repeatability at 100,000 BGP prefixes per family | Repeat staged growth and full withdrawal. Investigate earlier gaps over one second on Debian 12. Require matching routes, uninterrupted sessions, no Netlink drops or socket replacements, no reply sequence gaps and a maximum reply gap of one second. |
-| P1 | Investigate VPP table reads under BGP load | [At 250,000 routes per family](docs/operations/maintenance.md#bgp-burst-results), the largest gaps overlapped IPv6 FIB reads. Compare bounded reads and verify memory and Netlink headroom before scaling further. |
+| P1 | Check Netlink capacity before increasing BGP scale | [Bounded VPP reads passed six trials at 250,000 per family](docs/operations/maintenance.md#bounded-vpp-lookups) with 32 MiB effective. Investigate socket replacement at 16 MiB and check VPP heap capacity. |
 | P1 | Expand etcd and HA fault tests | Combine leader failure, delay, packet loss, partition and rejoin. Check forwarding, write availability and recovered configuration. |
 | Originally P0, separate trial | 24-hour stability | Check for sustained abnormal memory growth and forwarding impact on both OSes. Outside the previous test scope and still unscheduled. |
 
