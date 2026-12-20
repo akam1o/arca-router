@@ -1116,6 +1116,58 @@ are point samples, not peaks or total VM memory. Before increasing to
 and larger IPv4 pools, and budget separately for transient allocations,
 kernel routes and evidence collection on a dedicated VM.
 
+#### v1.6.3 dual-stack BGP baseline
+
+We tested the published amd64 DEBs on Debian 12.15 (FRR 8.4.4) and
+13.8 (FRR 10.3), VPP `26.10.0-27~g69027bb09`, four vCPUs, 8 GiB RAM.
+Each profile used fresh private network, PID and mount namespaces with
+`MemoryMax=3400M`. Counts below are **per family**. Run once per profile
+and OS with a new evidence directory and `--check-bgp-metrics`. Use
+`--netlink-buffer 8m` (16 MiB effective), except `16m` (32 MiB effective)
+for 250,000. This changes only the isolated socket.
+
+| Profile | Capture arguments | Debian 12 (s) | Debian 13 (s) |
+|---|---|---:|---:|
+| Staged, last increment / withdrawal | `--levels 100 10000 50000 100000` | 19.980 / 4.211 | 16.034 / 3.147 |
+| Burst / withdrawal | `--levels 100000` | 21.705 / 5.266 | 17.485 / 3.042 |
+| Disconnect to empty / readvertise | `--levels 100000 --reconnect` | 4.917 / 21.167 | 2.968 / 18.489 |
+| Three bursts, addition range | `--levels 100000 --full-cycles 3` | 21.693–23.702 | 18.149–18.708 |
+| Large burst / withdrawal | `--levels 250000` | 56.284 / 9.625 | 44.349 / 6.554 |
+
+These are `verified_ms` converted to seconds. The reconnect trial reopens
+empty sessions before readvertising. Both peers reached 100,000 in
+1.017 / 1.171 s in the single burst and 250,000 in 2.881 / 2.674 s in the
+large burst. Neither the bgpd counts nor completion of the sequential audit
+identifies when individual learned routes began forwarding.
+
+All ten replays passed path, session, metrics and traffic checks. No
+Netlink drops, socket changes or gaps between ICMP sequence numbers were
+observed. One reply was outstanding at stop for both families in Debian 12
+reconnect, IPv6 in Debian 12 large and IPv4 in Debian 13 large. Maximum
+directly connected CE reply gaps were 122.433 / 118.324 ms. Maximum sampled
+Netlink allocations were 10,090,240 / 9,263,040 bytes; sampling gaps reached
+630.785 / 421.964 ms. Ten seconds after each full withdrawal, routerd RSS
+was 108024 → 114600 → 122792 KiB and 109504 → 115852 → 122208 KiB.
+The GC counter did not advance between scrapes; three cycles cannot establish a leak.
+
+Save the original unbuffered capture output (`> "$lab/burst.log" 2>&1`).
+For example, replay the burst against the unpacked package:
+
+```bash
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
+  --check-bgp-metrics --evidence-dir "$lab/burst" --timing-log "$lab/burst.log"
+```
+
+For reconnect replace `--require-sessions` with `--reconnect`; for repeated
+bursts add `--full-cycles 3`. `collection_timings` follows stage order.
+`retries` counts extra table reads across both families. `operation_ms` sums
+elapsed times including retries, excluding gaps such as sleeps and initial
+bgpd polling. During the large addition, zebra reads took 17.971 / 8.494 s,
+VPP batched queries 17.697 / 16.437 s, Linux reads 1.318 / 1.008 s,
+verification 10.622 / 9.942 s and compression 2.074 / 2.008 s.
+For latency comparisons, probe learned destinations during UPDATE delivery
+separately from the full audit. Continuous CE probes use connected addresses.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

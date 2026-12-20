@@ -43,6 +43,29 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_collection_timings(self):
+        summarize = lab["collection_timings"]
+        stage = {"per_family": 100000, "started": 10, "ended": 20, "bounded_fib": True}
+        complete = ["zebra", "linux", "vpp-bounded", "verify", "compress"]
+        records = []
+        for family, phases in ((4, ["zebra", "verify"] + complete), (6, complete[:-1] + complete)):
+            for phase in phases:
+                start = 10 + len(records) / 2
+                records.append(dict(dump=phase, family=family, target=100000, started=start, ended=start + 0.25))
+        lines = [json.dumps(row) for row in records]
+        result, = summarize(["other output", *lines], [stage])
+        self.assertEqual(result["retries"], 2)
+        self.assertEqual(result["operation_ms"], {
+            "zebra": 1000, "linux": 750, "vpp-bounded": 750, "verify": 1000, "compress": 500,
+        })
+        for bad in (lines[:-1], lines + lines, lines[2:5] + lines[6:], lines[:2] + lines[6:],
+                    lines[:1] + lines, lines[:7] + lines[:7]):
+            with self.assertRaises(ValueError):
+                summarize(bad, [stage])
+        for change in ({"started": 11}, {"ended": 17}, {"bounded_fib": False}, {"per_family": 0}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize(lines, [stage | change])
+
     def test_vpp_snapshot_keeps_each_stage_separate(self):
         snapshot_vpp = lab["vpp_snapshot"]
         with tempfile.TemporaryDirectory() as tmp, patch.dict(snapshot_vpp.__globals__, cli=lambda cmd: cmd):

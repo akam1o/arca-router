@@ -926,6 +926,54 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     }
 
 
+def collection_timings(lines, stages):
+    """Match the serial collector's timed operations to replayed stages."""
+    records = (json.loads(line) for line in lines if line.startswith('{"dump":'))
+    result = []
+    for stage in stages:
+        count = stage["per_family"]
+        fib = "vpp-bounded" if stage.get("bounded_fib") else "vpp"
+        totals = {}
+        previous = stage["started"]
+        attempts = 0
+        for family in (4, 6):
+            # A short zebra summary can reject the attempt before Linux/VPP
+            # are queried. Only a successful verification reaches compression.
+            expected = ("zebra",)
+            full_read = False
+            while expected:
+                row = next(records, None)
+                if (not row or row.get("family") != family or row.get("target") != count
+                        or row.get("dump") not in expected
+                        or not isinstance(row.get("started"), (int, float))
+                        or not isinstance(row.get("ended"), (int, float))
+                        or not previous <= row["started"] <= row["ended"] <= stage["ended"]):
+                    raise ValueError(f"invalid collector timing for IPv{family} at {count}: expected {expected}")
+                name = row["dump"]
+                previous = row["ended"]
+                totals[name] = totals.get(name, 0.0) + (previous - row["started"]) * 1000
+                if name == "zebra":
+                    attempts += 1
+                    expected = ("linux", "verify")
+                elif name == "linux":
+                    expected = (fib,)
+                elif name == fib:
+                    expected = ("verify",)
+                elif name == "verify":
+                    expected = ("zebra", "compress") if full_read else ("zebra",)
+                else:
+                    expected = ()
+                full_read = name == fib
+        result.append({
+            "per_family": count,
+            "retries": attempts - 2,
+            "operation_ms": {key: round(value, 3) for key, value in totals.items()},
+        })
+    if next(records, None) is not None:
+        raise ValueError("unexpected trailing collector timings")
+    return result
+
+
 def check_probe(text, target):
     replies = re.findall(
         rf"^\d+ bytes from {re.escape(target)}: icmp_seq=(\d+) ttl=63 ",
@@ -946,6 +994,8 @@ def main():
         help="withdraw and restore the last increment N times; repeat this option on replay",
     )
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--timing-log", type=Path,
+                        help="on replay, summarize collector operations from the original lab log")
     parser.add_argument("--full-cycles", type=int, default=0,
                         help="repeat a single burst and complete withdrawal with 10 s idle RSS samples")
     parser.add_argument("--reconnect", action="store_true",
@@ -969,6 +1019,8 @@ def main():
         help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
+    if args.timing_log and not args.replay:
+        parser.error("--timing-log requires --replay")
     if args.reconnect and (args.require_sessions or args.flap_cycles or (not args.replay and len(args.levels) != 1)):
         parser.error("--reconnect requires one level and excludes --require-sessions and --flap-cycles")
     try:
@@ -982,12 +1034,12 @@ def main():
         parser.error(str(exc))
     root, evidence = args.package.resolve(), args.evidence_dir.resolve()
     if args.replay:
-        print(
-            json.dumps(
-                report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
-                       flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles), indent=2
-            )
-        )
+        result = report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
+                        flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles)
+        if args.timing_log:
+            with args.timing_log.open() as log:
+                result["collection_timings"] = collection_timings(log, result["stages"])
+        print(json.dumps(result, indent=2))
         return
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
