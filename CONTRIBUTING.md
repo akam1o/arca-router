@@ -7,6 +7,16 @@ Thanks for your interest in contributing to arca-router!
 - Search existing issues before opening a new one
 - For non-trivial changes, please open an issue or discussion first to align on approach
 
+## Go test coverage
+
+Run `make coverage` from the repository root. CI keeps the full `coverage.out`
+artifact and checks two statement-weighted minimums: 40% overall and 69%
+for hand-written Go. The second figure excludes only files with the standard
+Go `// Code generated … DO NOT EDIT.` header before the package declaration.
+Both use the same `go test -coverprofile=coverage.out ./...` run. The floors
+allow some platform variation; the release checklist's 80% goal remains open.
+To inspect individual functions, run `go tool cover -func=coverage.out`.
+
 ## Documentation
 
 Keep the English (`page.md`) and Japanese (`page.ja.md`) manuals together.

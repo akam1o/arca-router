@@ -75,8 +75,14 @@ vet: ## Run go vet
 check: fmt vet test ## Run all checks (fmt, vet, test)
 	@echo "All checks passed"
 
+.PHONY: coverage
+coverage: ## Measure all Go statements and check coverage floors
+	go test -coverprofile=coverage.out ./...
+	$(PYTHON) scripts/check-coverage.py coverage.out
+
 release-check: package-lint script-lint netconf-client-lint ## Run local release readiness checks
 	@echo "Running release readiness checks..."
+	$(PYTHON) tests/test_coverage.py
 	$(PYTHON) tests/test_backup_sqlite.py
 	$(PYTHON) tests/test_churn_report.py
 	$(PYTHON) tests/test_ethernet_report.py

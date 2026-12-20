@@ -71,6 +71,12 @@ jobs:
         path: coverage.out
         retention-days: 30
 
+    - name: Check Go statement coverage
+      run: |
+        python3 tests/test_coverage.py
+        python3 scripts/check-coverage.py coverage.out | tee -a "$GITHUB_STEP_SUMMARY"
+      shell: bash
+
     - name: Build binaries
       run: make build
 
