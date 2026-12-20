@@ -1157,6 +1157,44 @@ The median of the three p99 values rose 18.3% on Debian 12 and fell 12.5%
 on Debian 13. Debian 12 missed the provisional +5% limit without GC.
 Repeat under controlled storage load before enabling migration.
 
+#### Test the offline schema 3 rebuild
+
+The rebuild is available only to internal tests. **Do not replace a
+production DB with a test DB.** The shipping opener still requires
+schema 1 or 2. The tests use fresh temporary files:
+
+```bash
+go test -count=1 -run '^TestRebuild' ./pkg/datastore
+ARCA_SQLITE_BASELINE=1 go test -count=1 -v -run '^TestRebuildStorage$' ./pkg/datastore
+```
+
+The procedure requires the database owner and an offline maintenance
+window. Stop all SQLite clients, including backup tools: only cooperating
+processes honor the process lock between close and rename. The rebuild
+checks the embedded v1/v2 layout and history, checkpoints the WAL, and
+saves a complete `0600` snapshot as `.arca-rebuild-*/backup.db` beside
+the source. Only a private copy receives the v1 lock conversion. Each
+attempt uses a new directory. Treat every file there as sensitive.
+After an interruption, preserve the original, its sidecars and backups.
+Do not restore from `backup.partial`, `upgrade.db` or `new.db`.
+
+The rebuilt DB preserves all revisions, running IDs as sequence numbers,
+audit records and the pending confirmation deadline and IDs. Ordinary
+edit sessions and locks expire. The verified DB replaces the source by
+rename, followed by directory sync and reopen. A failure after rename
+can leave schema 3 installed; the caller must check the installed state
+before recovery. Automatic rollback and migration remain disabled.
+
+With 100 revisions of 1 MiB each, a single v2 rebuild took 1.30 s on
+Debian 12.15 and 1.40 s on Debian 13.8. All IDs and texts matched.
+Each backup used 201.43 MiB and the new DB 100.39 MiB (301.83 MiB
+combined, excluding temporary files). The free-space check estimates
+three source file sizes for v2 and four for v1. Actual peak space may vary.
+Both VMs passed process-exit and uncheckpointed WAL tests. An isolated
+8 MiB tmpfs filled after backup caused SQLite to reject the write; the
+source and backup remained readable and retry succeeded after freeing
+space. Physical power loss was not tested.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
