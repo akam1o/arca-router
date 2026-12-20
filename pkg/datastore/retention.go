@@ -22,9 +22,11 @@ const (
 )
 
 type historyGC struct {
-	busy     atomic.Uint64
-	override *int
-	wake     chan struct{}
+	checkpoint atomic.Pointer[walCheckpoint]
+	reclaimed  atomic.Uint64
+	busy       atomic.Uint64
+	override   *int
+	wake       chan struct{}
 	// Readers hold a reservation across prepare/apply/persist. GC never
 	// waits for an engine operation while holding a SQLite transaction.
 	reservations sync.RWMutex
@@ -119,15 +121,23 @@ func (ds *sqliteDatastore) runHistoryGC(ctx context.Context) {
 	ticker := time.NewTicker(historySweepInterval)
 	defer ticker.Stop()
 	var policy historyPolicy
+	cycle := newVacuumCycle()
 	delay := historyBatchDelay
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			cycle = newVacuumCycle()
 		case <-g.wake:
 		}
 		deleted, err := ds.pruneHistoryBatch(ctx, db, &policy)
+		more := deleted > 0
+		if more {
+			cycle.checkpointDue = true
+		} else if err == nil {
+			more, err = ds.vacuumStep(ctx, db, &cycle)
+		}
 		if ctx.Err() != nil {
 			return
 		}
@@ -142,7 +152,7 @@ func (ds *sqliteDatastore) runHistoryGC(ctx context.Context) {
 			ds.notifyHistoryGC()
 		} else {
 			delay = historyBatchDelay
-			if deleted > 0 {
+			if more {
 				ds.notifyHistoryGC()
 			}
 		}
