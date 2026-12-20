@@ -1011,6 +1011,50 @@ sequence gaps, socket replacements or drops. Sampling gaps reached
 682 ms; actual peaks may be higher. The earlier burst results used
 a different buffer size. These changes affect the lab collector only.
 
+#### Netlink capacity and VPP main heap at 500,000 routes
+
+On 2026-12-20 JST we repeated the v1.5.2 burst and full withdrawal with
+bounded lookups, default BGP timers and a fresh isolated VPP per run.
+Use `--levels 250000 --check-bgp-metrics --vpp-diagnostics` with the
+capture command above, a new evidence directory each time and
+`--netlink-buffer` values `8m 16m 16m 8m 8m 16m` in order. Replay with
+`--replay --require-sessions --check-bgp-metrics`. The request affects
+only the existing lab socket. Linux doubles it to 16 or 32 MiB.
+
+| Effective size | Debian 12 passed | Debian 13 passed | Largest CE reply gap, Debian 12 / 13 (ms) |
+|---|---:|---:|---:|
+| 16 MiB | 2/3 | 3/3 | 1001.876 / 160.120 |
+| 32 MiB | 3/3 | 3/3 | 169.362 / 128.206 |
+
+In the failed Debian 12 run, the original socket had 16,776,960 bytes
+allocated out of 16,777,216 at the first observed loss (457 drops).
+VPP logged a polling error, closed the socket and waited two seconds
+before resynchronizing, consistent with the
+[VPP 26.10 Linux CP error path](https://github.com/FDio/vpp/blob/69027bb09/src/plugins/linux-cp/lcp_nl.c#L574-L601).
+We saw two replacements during addition and four during withdrawal,
+with at least 27,074 drops across sockets. The last socket had zero
+drops and only 425,984 bytes of capacity. The forced size does not
+survive replacement. Final route agreement cannot establish lossless
+delivery. This reproduces an overflow mechanism; the earlier Debian 13
+replacement lacks equivalent evidence.
+
+Use `16m` (32 MiB effective) for this lab. All six runs passed route,
+session, metrics and traffic checks without drops or replacements.
+The highest sampled allocation was 12,167,040 bytes in these six runs;
+another 32 MiB trial above reached 19,724,160. Sampling gaps reached
+640 ms here. This is a tested setting, not a minimum or a host tuning
+recommendation.
+
+`--vpp-diagnostics` saves `show memory` and `show logging` as
+`{initial,250000,0}-{memory,logging}.txt` outside the timed checks.
+Compare the `main heap` section across the three snapshots. At 32 MiB,
+the 1 GiB heap used 229.81–230.07 MiB before advertisement, 389.26–402.65
+MiB after installation and 344.34–357.44 MiB after withdrawal. These
+are point samples, not peaks or total VM memory. Before increasing to
+1,000,000 IPv4 plus 250,000 IPv6 routes, support unequal family counts
+and larger IPv4 pools, and budget separately for transient allocations,
+kernel routes and evidence collection on a dedicated VM.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
