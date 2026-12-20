@@ -8,6 +8,34 @@ import (
 	"github.com/akam1o/arca-router/pkg/config"
 )
 
+func TestConfigAndOperationalXPathScope(t *testing.T) {
+	parse := func(expr string) *XPathFilter {
+		t.Helper()
+		f, err := ParseXPathFilter(expr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	port := &config.Interface{Description: "uplink"}
+	state := &InterfaceOperationalState{AdminStatus: "up", OperStatus: "down", MAC: "02:00:00:00:00:01", QoSProfile: "wan", IPv4TableID: 7, IPv6TableID: 9}
+	for key, value := range map[string]string{"admin-status": "up", "oper-status": "down", "phys-address": state.MAC, "qos-profile": "wan", "ipv4-table-id": "7", "ipv6-table-id": "9"} {
+		f := parse("/interfaces/interface[description='uplink'][" + key + "='" + value + "']")
+		if interfaceMatchesXPathPredicates(f, "eth0", port) || !interfaceStateMatchesXPathPredicates(f, "eth0", port, state) || interfaceStateMatchesXPathPredicates(f, "eth0", port, nil) {
+			t.Errorf("state predicate %s", key)
+		}
+	}
+	route := &config.StaticRoute{Prefix: "192.0.2.0/24", NextHop: "198.51.100.1", BFD: true, BFDProfile: "fast", BFDSource: "198.51.100.2", BFDMultihop: true}
+	for _, base := range []string{"/routing/static-routes/route", "/routing-options/static/route"} {
+		for key, value := range map[string]string{"bfd": "true", "bfd-profile": "fast", "bfd-source": route.BFDSource, "bfd-multihop": "true", "next-hop": route.NextHop} {
+			f := parse(base + "[" + key + "='" + value + "']")
+			if !staticRouteMatchesXPathPredicates(f, route) || staticRouteMatchesXPathPredicates(f, &config.StaticRoute{}) || staticRouteMatchesXPathPredicates(f, nil) {
+				t.Errorf("route predicate %s %s", base, key)
+			}
+		}
+	}
+}
+
 func TestMergePreservesOriginalXML(t *testing.T) {
 	for _, tc := range []struct{ name, body, old, new string }{
 		{"system", `<system><host-name>edge-VALUE</host-name><services><web-ui><port>800VALUE</port></web-ui></services></system>`, "1", "2"},
