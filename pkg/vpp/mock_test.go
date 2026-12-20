@@ -3,10 +3,136 @@ package vpp
 import (
 	"context"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/akam1o/arca-router/pkg/errors"
 )
+
+func TestMockEVPNBridgeLifecycle(t *testing.T) {
+	ctx := t.Context()
+	c := NewMockClient()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	req := VXLANRequest{VNI: 16777215, SourceAddress: net.ParseIP("192.0.2.1"), DestinationAddress: net.ParseIP("192.0.2.2")}
+	for _, bad := range []VXLANRequest{{VNI: 1}, {VNI: 1 << 24}, {VNI: 1, SourceAddress: req.SourceAddress, DestinationAddress: net.ParseIP("2001:db8::1")}, {VNI: 1, SourceAddress: req.SourceAddress, DestinationAddress: net.ParseIP("239.1.1.1"), MulticastInterfaceIndex: 9}} {
+		if _, err := c.CreateVXLAN(ctx, bad); err == nil || c.VXLANExists(bad) {
+			t.Fatalf("invalid tunnel: %+v", bad)
+		}
+	}
+	tunnel, err := c.CreateVXLAN(ctx, req)
+	if err != nil || !c.VXLANExists(req) {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := c.CreateVXLAN(ctx, req); err == nil {
+		t.Fatal("duplicate tunnel")
+	}
+	idx := tunnel.SwIfIndex
+	mac := [6]byte{2, 0, 0, 0, 0, 1}
+	if c.AttachEVPNTunnel(ctx, idx, 42) == nil || c.SetEVPNMAC(ctx, idx, 42, mac, true, false) == nil {
+		t.Fatal("accepted absent bridge")
+	}
+	if err := c.AddBridgeDomain(ctx, BridgeDomain{ID: 42}); err != nil || !c.BridgeDomainExists(42) {
+		t.Fatalf("bridge: %v", err)
+	}
+	if err := c.AttachEVPNTunnel(ctx, idx, 42); err != nil {
+		t.Fatal(err)
+	}
+	if bd, ok := c.L2BridgeDomain(idx); !ok || bd != 42 {
+		t.Fatal("missing bridge membership")
+	}
+	for _, add := range []bool{true, false, true} {
+		if err := c.SetEVPNMAC(ctx, idx, 42, mac, add, false); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := c.EVPNMAC(42, mac); ok != add || add && got != idx {
+			t.Fatalf("MAC add=%t got %d %t", add, got, ok)
+		}
+	}
+	if dynamic, err := c.LearnedMACs(ctx, idx, 42); err != nil || len(dynamic) != 0 {
+		t.Fatalf("static MAC reported as learned: %v %v", dynamic, err)
+	}
+	if err := c.DeleteBridgeDomain(ctx, 42); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.EVPNMAC(42, mac); ok || c.BridgeDomainExists(42) {
+		t.Fatal("bridge state survived deletion")
+	}
+	if _, ok := c.L2BridgeDomain(idx); ok || !c.VXLANExists(req) {
+		t.Fatal("bridge deletion must only detach the tunnel")
+	}
+	for range 2 {
+		if err := c.DeleteVXLAN(ctx, req); err != nil || c.VXLANExists(req) {
+			t.Fatalf("delete: %v", err)
+		}
+	}
+	if _, err := c.GetInterface(ctx, idx); err == nil {
+		t.Fatal("orphan tunnel interface")
+	}
+}
+
+func TestMockInterfaceSnapshots(t *testing.T) {
+	ctx := t.Context()
+	c := NewMockClient()
+	if err := c.Connect(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	if version, err := c.GetVersion(ctx); err != nil || !strings.HasPrefix(version, "26.10") {
+		t.Fatalf("version: %s %v", version, err)
+	}
+	port, err := c.CreateInterface(ctx, &CreateInterfaceRequest{Type: InterfaceTypeAVF, Name: "eth0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx := port.SwIfIndex
+	profile := QoSProfile{Name: "edge", Queues: []QoSQueue{{ForwardingClass: "voice", Queue: 7}}}
+	if err := c.SetQoSProfile(ctx, idx, profile); err != nil {
+		t.Fatal(err)
+	}
+	profile.Queues[0].Queue = 1
+	c.SetInterfaceCounters(idx, InterfaceCounters{RxBytes: 1 << 40})
+	for range 2 {
+		got, ok := c.QoSProfile(idx)
+		if !ok || len(got.Queues) != 1 || got.Queues[0].Queue != 7 {
+			t.Fatalf("aliased profile: %+v", got)
+		}
+		got.Queues[0].Queue = 0
+		counts, err := c.ListInterfaceCounters(ctx)
+		if err != nil || counts[idx].RxBytes != 1<<40 {
+			t.Fatalf("counters: %v %v", counts, err)
+		}
+		delete(counts, idx)
+	}
+	if err := c.ClearQoSProfile(ctx, idx); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.QoSProfile(idx); ok {
+		t.Fatal("profile still bound")
+	}
+	for _, enable := range []bool{true, false} {
+		if err := c.SetMPLSInterface(ctx, idx, enable); err != nil || c.MPLSInterfaceEnabled(idx) != enable {
+			t.Fatalf("MPLS %t: %v", enable, err)
+		}
+	}
+	table := IPTable{ID: 42, Name: "blue"}
+	if err := c.AddIPTable(ctx, table); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetInterfaceTable(ctx, idx, 42, true); err == nil {
+		t.Fatal("IPv6 used IPv4 table")
+	}
+	for _, id := range []uint32{42, 0} {
+		if err := c.SetInterfaceTable(ctx, idx, id, false); err != nil || c.InterfaceTableID(idx, false) != id {
+			t.Fatalf("table %d: %v", id, err)
+		}
+	}
+	if err := c.DeleteIPTable(ctx, table); err != nil || c.IPTableExists(42, false) {
+		t.Fatalf("delete: %v", err)
+	}
+}
 
 func TestMockClient_Connect(t *testing.T) {
 	client := NewMockClient()
@@ -476,6 +602,17 @@ func TestMockClient_Reset(t *testing.T) {
 		t.Fatalf("CreateInterface() error = %v, want nil", err)
 	}
 
+	if err := client.EnsureLinuxVRF(ctx, "blue", 42); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetLinuxVRFMaster(ctx, "eth0", "blue"); err != nil {
+		t.Fatal(err)
+	}
+	client.EnsureISISPuntError = context.DeadlineExceeded
+	if client.LinuxVRFs["blue"] != 42 || client.LinuxVRFMasters["eth0"] != "blue" || client.EnsureISISPunt(ctx) != context.DeadlineExceeded {
+		t.Fatal("missing pre-reset state")
+	}
+
 	// Reset
 	client.Reset()
 
@@ -501,6 +638,12 @@ func TestMockClient_Reset(t *testing.T) {
 
 	if len(interfaces) != 0 {
 		t.Errorf("len(interfaces) = %d, want 0 after reset", len(interfaces))
+	}
+	if len(client.LinuxVRFs)+len(client.LinuxVRFMasters) != 0 {
+		t.Errorf("VRF state survived reset: %v %v", client.LinuxVRFs, client.LinuxVRFMasters)
+	}
+	if err := client.EnsureISISPunt(ctx); err != nil {
+		t.Errorf("IS-IS fault survived reset: %v", err)
 	}
 }
 

@@ -485,6 +485,8 @@ func (m *MockClient) EnsureISISPunt(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 	return m.EnsureISISPuntError
 }
 
@@ -1243,6 +1245,8 @@ func (m *MockClient) Reset() {
 	m.queuePlacement = make(map[uint32]InterfaceQueuePlacements)
 	m.qosCapabilities = QoSCapabilities{MetadataBinding: true}
 	m.nextIfIdx = 1
+	m.LinuxVRFs = nil
+	m.LinuxVRFMasters = nil
 
 	m.ConnectError = nil
 	m.CreateInterfaceError = nil
@@ -1251,6 +1255,7 @@ func (m *MockClient) Reset() {
 	m.SetInterfaceAddressError = nil
 	m.DeleteInterfaceAddressError = nil
 	m.SetMPLSInterfaceError = nil
+	m.EnsureISISPuntError = nil
 	m.AddIPTableError = nil
 	m.DeleteIPTableError = nil
 	m.SetInterfaceTableError = nil
