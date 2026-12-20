@@ -23,6 +23,7 @@ def report(
     require_flap=False,
     legacy_netlink=False,
     require_upgrade_trace=False,
+    require_recovery=False,
 ):
     # Serial output may contain CRLF and unrelated kernel/systemd messages.
     lines = text.splitlines()
@@ -50,16 +51,26 @@ def report(
     versions = re.findall(
         r"^arca (\S+) \(commit ([0-9a-f]{7,40}), built .+\)$", normalized, re.MULTILINE
     )
+    schema3_sources = ("1.6.0", "1.6.1")
+    sources = ("0.20.0",) if rpm else (
+        "0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1", "1.5.2",
+        *schema3_sources,
+    )
     if (
         len(versions) != 3
         or versions[0] != versions[2]
-        or versions[0][0] not in (("0.20.0",) if rpm else ("0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1", "1.5.2"))
+        or versions[0][0] not in sources
         or versions[0][0] == versions[1][0]
         or not versions[1][0].startswith("1.")
     ):
         raise ValueError(
             "expected a supported upgrade source, a distinct v1 build, then original build"
         )
+    retained = versions[0][0] in schema3_sources
+    if retained:
+        candidate = re.fullmatch(r"1\.6\.(\d+)(?:~[\w.+-]+)?", versions[1][0])
+        if not candidate or int(candidate[1]) <= int(versions[0][0].split(".")[2]):
+            raise ValueError("expected a newer 1.6 patch for schema 3 retention")
     for version, _ in versions[:2]:
         prefix = ("arca-router-" if rpm else "arca-router_") + version + "-1"
         if not any(prefix + suffix in packages for suffix in suffixes):
@@ -124,7 +135,7 @@ def report(
         snapshot = json.loads(expect(r'\{"schema":.*\}')[0])
         digest = snapshot["sha256"]
         if (
-            snapshot["schema"] != 2
+            snapshot["schema"] != (3 if retained else 2)
             or not re.fullmatch(r"[0-9a-f]{64}", digest)
             or not re.fullmatch(
                 r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", snapshot["commit_id"]
@@ -134,13 +145,17 @@ def report(
             raise ValueError("snapshot schema, digest or pre-upgrade commit mismatch")
         expect(f"PASS online SQLite snapshot {digest}")
     stage("before-upgrade", 1)
-    migration = not rpm and versions[1][0].startswith("1.6.")
-    if migration:
+    migration = not rpm and not retained and versions[1][0].startswith("1.6.")
+    retention_marker = "PASS SQLite schema 3 retained without rebuild"
+    migration_marker = "PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker"
+    if lines.count(retention_marker) != int(retained) or lines.count(migration_marker) != int(migration):
+        raise ValueError("inconsistent SQLite upgrade evidence")
+    if migration or retained:
         if not digest:
-            raise ValueError("expected pre-migration snapshot")
+            raise ValueError("expected pre-upgrade snapshot")
         expect(r"SQLite schema: 3\s+Running version: 2")
         expect(r"Worker running: true\s+GC deleted: 0\s+Vacuum reclaimed: 0 bytes")
-        expect("PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker")
+        expect(migration_marker if migration else retention_marker)
     committed(1, "after-upgrade")
     expect(r"configuration backup written to /root/after\.conf")
     expect("set system host-name after-upgrade")
@@ -200,6 +215,21 @@ def report(
                 )
             )
         expect("PASS packaged route watch IPv4 IPv6 Netlink")
+    recovery = {}
+    phases = ("PASS VPP replay and forwarding ", "PASS FRR restart and forwarding ",
+              "PASS packaged recovery sequence rollback=")
+    records = [line for line in lines if line.startswith(phases)]
+    if require_recovery or records or "package-recovery.py: OK" in lines:
+        if not diagnostics or lines.count("package-recovery.py: OK") != 1 or len(records) != 3:
+            raise ValueError("incomplete guest recovery evidence")
+        recovery["vpp_restore"] = expect(r"VPP restored by (daemon restart|live replay)")[1]
+        for phase, key in zip(phases, ("vpp_seconds", "frr_seconds", "rollback_seconds")):
+            seconds = float(expect(re.escape(phase) + r"(\d+\.\d{2})s")[1])
+            if not math.isfinite(seconds) or seconds <= 0:
+                raise ValueError("invalid recovery duration")
+            recovery[key] = seconds
+        if not 59 <= recovery["rollback_seconds"] < 80:
+            raise ValueError("unexpected confirmed commit rollback time")
     buffers = []
     scale = None
     scale_records = [
@@ -249,8 +279,10 @@ def report(
         "new_commit": versions[1][1],
         "online_snapshot_sha256": digest,
         **({"sqlite_migration": "2 to 3"} if migration else {}),
+        **({"sqlite_schema_retained": 3} if retained else {}),
         "netlink_startup_bytes": buffers,
         "packaged_diagnostics": diagnostics,
+        **({"recovery": recovery} if recovery else {}),
         "default_10k_ms": scale,
         "default_bgp_per_family": bgp,
         **({"split_cpu": True} if split_cpu else {}),
@@ -353,6 +385,7 @@ if __name__ == "__main__":
     parser.add_argument("--require-upgrade-trace", action="store_true", help="require VPP continuity and upgrade ping evidence")
     parser.add_argument("--legacy-netlink", action="store_true", help="replay the previous 4 MiB ceiling profile")
     parser.add_argument("--require-diagnostics", action="store_true")
+    parser.add_argument("--require-recovery", action="store_true")
     parser.add_argument("--require-flap", action="store_true", help="require three 10k/25k BGP cycles")
     parser.add_argument(
         "--require-bgp",
@@ -390,6 +423,7 @@ if __name__ == "__main__":
             require_flap=args.require_flap,
             legacy_netlink=args.legacy_netlink,
             require_upgrade_trace=args.require_upgrade_trace,
+            require_recovery=args.require_recovery,
         )
         if args.scale_dir:
             result["replay"] = replay_scale(result, args.scale_dir, args.package_dir)

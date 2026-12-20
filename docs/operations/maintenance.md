@@ -225,6 +225,26 @@ dependency DEBs, including FRR and `frr-pythontools`, to run without a NIC.
 For direct kernel boot, set `LAB_KERNEL` and `LAB_INITRD` to absolute paths
 to the kernel and matching initramfs extracted from the same image.
 
+For v1.6.0 or v1.6.1 to a newer 1.6 patch, the report checks a schema 3
+snapshot, unchanged running version, active worker and no rebuild directory.
+The v1.5.2 path still requires evidence of migration from schema 2.
+
+Set `LAB_RECOVERY=1` on the guest wrapper and add `--require-recovery` to
+`scripts/package-upgrade-report.py` to require the following sequence after
+the upgrade traffic measurement and reinstallation of the candidate:
+
+1. Kill VPP and wait for a replacement. A guest-only `ExecStartPost` recreates
+   the synthetic AF_PACKET links. Check restored configuration and forwarding
+   after a daemon restart or a live replay.
+2. Restart FRR and require a new zebra process. Check IPv4 and IPv6 connected
+   routes across zebra, Linux and VPP, LCP consistency and three IPv4 replies.
+3. Kill the daemon during a one-minute confirmed commit. Verify that systemd
+   restarts it, the pending ID and deadline survive, and the original configuration
+   returns with a rollback entry 59–80 seconds after the CLI request.
+
+The durations include the probes. The uninterrupted traffic result covers only
+the earlier upgrade and rollback window. The lab does not measure BGP convergence.
+
 The wrapper boots a temporary overlay and streams the serial console.
 `scripts/package-upgrade-lab.sh` is cloud-init user-data for this guest only.
 It installs the first router DEB (v1.0.0 here), starts the packaged unit, commits a hostname, exports

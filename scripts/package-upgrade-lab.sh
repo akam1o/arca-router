@@ -212,7 +212,15 @@ upgrade_start=$EPOCHREALTIME
 "${upgrade[@]}"
 systemctl start arca-routerd
 verify before-upgrade "$new"
-if dpkg --compare-versions "$new" ge '1.6.0~' && dpkg --compare-versions "$old" lt '1.6.0~'; then
+if dpkg --compare-versions "$old" ge '1.6.0~'; then
+    arca show system database | grep -E 'SQLite schema: 3 +Running version: 2'
+    arca show system database | grep -F 'Worker running: true'
+    if compgen -G '/var/lib/arca-router/.arca-rebuild-*' >/dev/null; then
+        echo 'Unexpected SQLite rebuild on schema 3 upgrade' >&2
+        exit 1
+    fi
+    echo 'PASS SQLite schema 3 retained without rebuild'
+elif dpkg --compare-versions "$new" ge '1.6.0~'; then
     arca show system database | grep -F 'SQLite schema: 3'
     arca show system database | grep -F 'Worker running: true'
     python3 - <<'PY'
@@ -364,6 +372,9 @@ for addr, prefix in (("10.42.2.2", "10.42.2.0/24"), ("2001:db8:2::2", "2001:db8:
 assert "arca_router_vpp_netlink_available 1" in metrics
 print("PASS packaged route watch IPv4 IPv6 Netlink")
 PY
+if [[ -f /mnt/packages/package-recovery.py ]]; then
+    python3 -u /mnt/packages/package-recovery.py
+fi
 systemctl stop arca-routerd
 for initial in 212992 16777216; do
     sysctl -qw net.core.rmem_max="$initial"

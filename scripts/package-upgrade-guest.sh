@@ -46,6 +46,9 @@ if (( $# > 5 )); then
 fi
 cp "$(dirname "$0")/package-upgrade-lab.sh" "$work/seed/user-data"
 cp "$(dirname "$0")/backup-sqlite.py" "$work/seed/"
+if [[ ${LAB_RECOVERY:-0} == 1 ]]; then
+    cp "$(dirname "$0")/package-recovery.py" "$work/seed/"
+fi
 if [[ -n ${LAB_SCALE_DIR:-} ]]; then
     # The guest can only stream bytes to a new file, not mount a host path.
     mkdir -m 700 -- "$LAB_SCALE_DIR"
@@ -81,6 +84,9 @@ timeout "$limit" qemu-system-x86_64 -enable-kvm -cpu host -m "$memory" -smp 2 \
     -cdrom seed.iso "${network[@]}" \
     "${boot[@]}" "${evidence[@]}" </dev/null | tee serial.log
 grep -q '^PASS package upgrade and rollback' serial.log
+if [[ ${LAB_RECOVERY:-0} == 1 ]]; then
+    grep -q '^PASS packaged recovery sequence' serial.log
+fi
 if [[ -n ${LAB_SCALE_DIR:-} ]]; then
     gzip -t "$destination/scale.tar.gz"
     grep -q '^PASS packaged default 10000 routes' serial.log

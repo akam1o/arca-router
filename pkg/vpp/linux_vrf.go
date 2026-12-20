@@ -18,25 +18,33 @@ import (
 // EnsureLinuxVRF creates or updates the Linux VRF device for a routing
 // instance and brings it up.
 func (c *govppClient) EnsureLinuxVRF(ctx context.Context, name string, tableID uint32) error {
+	_, err := c.EnsureLinuxVRFTracked(ctx, name, tableID)
+	return err
+}
+
+// EnsureLinuxVRFTracked reports creation under a previously unused name,
+// including when bringing the new device up fails.
+func (c *govppClient) EnsureLinuxVRFTracked(ctx context.Context, name string, tableID uint32) (bool, error) {
 	currentTable, exists, err := linuxVRFTable(ctx, name)
 	if err != nil {
-		return err
+		return false, err
 	}
+	unused := !exists
 	if exists && currentTable != tableID {
 		if _, err := runIPCommand(ctx, "link", "delete", "dev", name); err != nil {
-			return fmt.Errorf("replace Linux VRF %s (table %d -> %d): %w", name, currentTable, tableID, err)
+			return false, fmt.Errorf("replace Linux VRF %s (table %d -> %d): %w", name, currentTable, tableID, err)
 		}
 		exists = false
 	}
 	if !exists {
 		if _, err := runIPCommand(ctx, "link", "add", name, "type", "vrf", "table", fmt.Sprint(tableID)); err != nil {
-			return fmt.Errorf("create Linux VRF %s: %w", name, err)
+			return false, fmt.Errorf("create Linux VRF %s: %w", name, err)
 		}
 	}
 	if _, err := runIPCommand(ctx, "link", "set", "dev", name, "up"); err != nil {
-		return fmt.Errorf("bring up Linux VRF %s: %w", name, err)
+		return unused, fmt.Errorf("bring up Linux VRF %s: %w", name, err)
 	}
-	return nil
+	return unused, nil
 }
 
 // SetLinuxVRFMaster moves a Linux interface into the VRF device vrfName, or
