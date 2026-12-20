@@ -42,6 +42,77 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_paged_capture_rejects_pending_counts_before_large_reads(self):
+        tables = lab["tables"]
+        with (
+            patch.dict(tables.__globals__, run=Mock(return_value="{}")),
+            patch("subprocess.check_output", return_value='{"routes":[{"type":"ebgp","rib":2,"fib":1}]}') as query,
+            patch("builtins.print"),
+        ):
+            data = tables(4, 2, paged=True)
+            self.assertEqual(query.call_count, 1)
+            self.assertEqual(query.call_args.args[0][-1], "show ip route summary json")
+            self.assertEqual(set(data), {"session", "zebra_summary"})
+            with self.assertRaisesRegex(ValueError, "summary"):
+                lab["verify_summary"](data, 2)
+
+    def test_withdrawal_checks_empty_pages_and_extended_vpp_range(self):
+        with patch("subprocess.check_output", side_effect=['{"routes":[]}'] + ["{}"] * 16) as query:
+            data = lab["zebra_pages"](4, target=0)
+        self.assertEqual(query.call_count, 17)
+        data.update(linux="[]", vpp="10.42.2.0/24\n")
+        lab["verify"](data, 4, 0)
+        for address in ("172.30.0.1", "172.31.208.145"):
+            with self.assertRaisesRegex(ValueError, "bad VPP path"):
+                lab["verify"]({**data, "vpp": data["vpp"] + f"{address}/32\n"}, 4, 0)
+        data["zebra:172.31.192.0/18"] = '{"172.31.208.145/32":[]}'
+        with self.assertRaisesRegex(ValueError, "unexpected route"):
+            lab["verify"](data, 4, 0)
+
+    def test_extended_addresses_and_pages(self):
+        for family, last in ((4, "172.31.208.145"), (6, "2001:db8:100::3:d090")):
+            nets = lab["pages"](family)
+            self.assertEqual(len(set(nets)), 16)
+            self.assertTrue(all(n.num_addresses == 16384 for n in nets))
+            self.assertEqual(str(lab["destination"](family, 249999)), last)
+            for i in (0, 16383, 131070, 131071, 249999):
+                self.assertEqual(sum(lab["destination"](family, i) in n for n in nets), 1)
+            with self.assertRaises(ValueError):
+                lab["destination"](family, 250000)
+        self.assertEqual(str(lab["destination"](4, 131070)), "198.19.255.255")
+        self.assertEqual(str(lab["destination"](4, 131071)), "172.30.0.1")
+
+    def test_updates_across_ipv4_pool_boundary(self):
+        for old, new in ((131069, 131073), (131073, 131069)):
+            addresses = []
+            for message in lab["updates"](4, old, new):
+                withdrawn = int.from_bytes(message[:2], "big")
+                if new < old:
+                    nlri = message[2:2 + withdrawn]
+                else:
+                    size = int.from_bytes(message[2:4], "big")
+                    nlri = message[4 + size:]
+                for offset in range(0, len(nlri), 5):
+                    self.assertEqual(nlri[offset], 32)
+                    addresses.append(socket.inet_ntoa(nlri[offset+1:offset+5]))
+            self.assertCountEqual(addresses, ["198.19.255.254", "198.19.255.255", "172.30.0.1", "172.30.0.2"])
+
+    def test_pages_require_all_ranges_and_global_counts(self):
+        for family in (4, 6):
+            data = snapshot(family)
+            keys = [f"zebra:{n}" for n in lab["pages"](family)]
+            data.update(dict.fromkeys(keys, "{}"))
+            data[keys[0]] = data.pop("zebra")
+            data["zebra_summary"] = json.dumps({"routes": [{"type": "ebgp", "rib": 2, "fib": 2}]})
+            lab["verify"](data, family, 2)
+            with self.assertRaisesRegex(ValueError, "summary"):
+                lab["verify"]({**data, "zebra_summary": '{"routes":[]}'}, family, 2)
+            with self.assertRaisesRegex(ValueError, "unexpected route"):
+                lab["verify"]({**data, keys[-1]: data[keys[0]]}, family, 2)
+            del data[keys[-1]]
+            with self.assertRaisesRegex(ValueError, "incomplete"):
+                lab["verify"](data, family, 2)
+
     def test_zebra_profile_reads_only_after_both_families_converge(self):
         observe = zebra_lab["observe"]
         for read_json in (False, True):
@@ -145,7 +216,7 @@ class BGPScale(unittest.TestCase):
     def test_full_cycles_include_every_withdrawal(self):
         plan = lab["full_plan"]
         self.assertEqual(plan([100000], 3), [100000, 0] * 3)
-        for levels, cycles in (([], 2), ([2, 4], 2), ([100001], 2), ([2], 1), ([2], 21), ([2], 2.5)):
+        for levels, cycles in (([], 2), ([2, 4], 2), ([250001], 2), ([2], 1), ([2], 21), ([2], 2.5)):
             with self.assertRaises(ValueError):
                 plan(levels, cycles)
 

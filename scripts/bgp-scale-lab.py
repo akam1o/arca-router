@@ -24,7 +24,11 @@ from pathlib import Path
 
 lab = runpy.run_path(str(Path(__file__).with_name("readiness-lab.py")))
 run, cli = lab["run"], lab["cli"]
-MAX_PREFIXES = 100_000  # IPv4 destinations stay inside 198.18.0.0/15.
+MAX_PREFIXES = 250_000
+POOLS = {
+    4: (ipaddress.ip_network("198.18.0.0/15"), ipaddress.ip_network("172.30.0.0/15")),
+    6: (ipaddress.ip_network("2001:db8:100::/110"),),
+}
 RSS_PROCESSES = ("vpp", "routerd", "zebra", "bgpd")
 BUFFER_MODES = ("default", "4m", "8m", "16m", "32m", "64m")
 
@@ -34,8 +38,38 @@ def edge(family, index):
 
 
 def destination(family, index):
-    base = "198.18.0.1" if family == 4 else "2001:db8:100::1"
-    return ipaddress.ip_address(base) + index
+    # Preserve all legacy addresses; the second IPv4 pool is lab-only.
+    if not 0 <= index < MAX_PREFIXES:
+        raise ValueError("destination outside isolated BGP pools")
+    for pool in POOLS[family]:
+        if index < pool.num_addresses - 1:
+            return pool.network_address + index + 1
+        index -= pool.num_addresses - 1
+    raise ValueError("insufficient BGP address space")
+
+
+def pages(family):
+    return [net for pool in POOLS[family] for net in pool.subnets(new_prefix=pool.max_prefixlen - 14)]
+
+
+def zebra_pages(family, *, target=None):
+    af = "ip" if family == 4 else "ipv6"
+
+    def query(selector):
+        return sp.check_output(["vtysh", "-d", "zebra", "-c", f"show {af} route {selector} json"],
+                               text=True, timeout=45)
+
+    # Read even empty ranges so withdrawals cannot leave unobserved paths.
+    data = {"zebra_summary": query("summary")}
+    if target is not None:
+        try:
+            verify_summary(data, target)
+        except ValueError:
+            # Incomplete summary is sufficient to reject this observation.
+            return data
+    for net in pages(family):
+        data[f"zebra:{net}"] = query(f"{net} longer-prefixes")
+    return data
 
 
 def updates(family, old, new):
@@ -232,7 +266,7 @@ def measure(name, family, count):
         }))
 
 
-def tables(family, count, *, complete=False, spool=None):
+def tables(family, count, *, complete=False, spool=None, paged=False):
     af = "ip" if family == 4 else "ipv6"
     # A full 100k IPv6 JSON dump can take more than the 12 s used for
     # short lab commands in a nested guest. Keep its cost in verified_ms.
@@ -247,26 +281,36 @@ def tables(family, count, *, complete=False, spool=None):
                     return output.read()
             return sp.check_output(args, text=True, timeout=45).strip()
 
-    data = {
-        "session": run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"),
-        "zebra": dump("zebra", "vtysh", "-d", "zebra", "-c", f"show {af} route bgp json"),
-    }
+    data = {"session": run("vtysh", "-d", "bgpd", "-c", "show bgp summary json")}
+    if paged:
+        with measure("zebra", family, count):
+            data.update(zebra_pages(family, target=None if complete else count))
+    else:
+        data["zebra"] = dump("zebra", "vtysh", "-d", "zebra", "-c", f"show {af} route bgp json")
     # Avoid running a full FIB dump on the forwarding thread when the
     # upstream table already proves that this sample cannot pass.
-    rib = json.loads(data["zebra"])
-    if not complete and (
-        len(rib) != count or any(
-            not any(route.get("installed") for route in routes) for routes in rib.values()
-        )
-    ):
+    if not complete and paged and not any(key.startswith("zebra:") for key in data):
         return data
-    del rib
+    if not complete and not paged:
+        rib = json.loads(data["zebra"])
+        if len(rib) != count or any(
+            not any(route.get("installed") for route in routes) for routes in rib.values()
+        ):
+            return data
+        del rib
     data["linux"] = dump("linux", "ip", "-j", f"-{family}", "route", "show", "proto", "186")
     data["vpp"] = dump(
         "vpp", "vppctl", "-s", "/run/vpp/cli",
         "show ip fib" if family == 4 else "show ip6 fib",
     )
     return data
+
+
+def verify_summary(data, count):
+    routes = json.loads(data["zebra_summary"])["routes"]
+    bgp = [r for r in routes if r["type"] in ("ebgp", "ibgp", "bgp")]
+    if any(sum(r[key] for r in bgp) != count for key in ("rib", "fib")):
+        raise ValueError(f"zebra BGP summary expected {count}: {bgp}")
 
 
 def verify(data, family, count, *, uninterrupted=False, reconnected=False):
@@ -287,10 +331,35 @@ def verify(data, family, count, *, uninterrupted=False, reconnected=False):
             ))
         ):
             raise ValueError(f"unexpected BGP session v{family}: {peer}")
+    if "zebra_summary" in data:
+        verify_summary(data, count)
     expected = expected_paths(family, count)
-    rib = json.loads(data["zebra"])
-    if rib.keys() != expected.keys():
-        raise ValueError(f"zebra v{family}: {len(rib)}/{count}")
+    if "zebra_summary" in data:
+        nets = pages(family)
+        if {k for k in data if k.startswith("zebra:")} != {f"zebra:{n}" for n in nets} or "zebra" in data:
+            raise ValueError("incomplete or mixed zebra pages")
+        seen = set()
+        for net in nets:
+            rib = json.loads(data[f"zebra:{net}"])
+            if any(k not in expected or k in seen or ipaddress.ip_address(k.split("/")[0]) not in net for k in rib):
+                raise ValueError(f"unexpected route in zebra page {net}")
+            verify_rib(rib, expected)
+            seen.update(rib)
+            del rib
+        if seen != expected.keys():
+            raise ValueError(f"zebra v{family}: {len(seen)}/{count}")
+    elif any(k.startswith("zebra:") for k in data):
+        raise ValueError("missing zebra summary")
+    else:
+        rib = json.loads(data["zebra"])
+        if rib.keys() != expected.keys():
+            raise ValueError(f"zebra v{family}: {len(rib)}/{count}")
+        verify_rib(rib, expected)
+        del rib
+    verify_forwarding(data, family, expected)
+
+
+def verify_rib(rib, expected):
     for key, entries in rib.items():
         (route,) = entries
         (hop,) = route["nexthops"]
@@ -304,8 +373,6 @@ def verify(data, family, count, *, uninterrupted=False, reconnected=False):
             and hop["interfaceName"] == "ge0-0-1"
         ):
             raise ValueError(f"bad zebra path: {route}")
-    del rib
-    verify_forwarding(data, family, expected)
 
 
 def expected_paths(family, count):
@@ -338,7 +405,7 @@ def verify_forwarding(data, family, expected):
         seen.add(key)
     del linux
     seen.clear()
-    pattern = r"^(198\.1[89]\.[\d.]+/\d+|2001:db8:100:[a-f0-9:]+/\d+)[^\n]*((?:\n[ \t]+[^\n]*)*)"
+    pattern = r"^((?:198\.1[89]|172\.3[01])\.[\d.]+/\d+|2001:db8:100:[a-f0-9:]+/\d+)[^\n]*((?:\n[ \t]+[^\n]*)*)"
     if family == 4 and not re.search(r"^10\.42\.2\.0/24\b", data["vpp"], re.MULTILINE):
         raise ValueError("missing connected IPv4 route")
     if family == 6 and not re.search(r"^2001:db8:2::/64\b", data["vpp"], re.MULTILINE):
@@ -399,7 +466,7 @@ def ready_to_reconnect(summary):
     return True
 
 
-def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, restart=None):
+def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, restart=None, paged=False):
     initial = rss(procs)
     started = time.time()
     start = time.monotonic()
@@ -435,7 +502,7 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
     before_dump = rss(procs)
     for family in (4, 6):
         while True:
-            data = tables(family, count, spool=evidence)
+            data = tables(family, count, spool=evidence, paged=paged)
             try:
                 with measure("verify", family, count):
                     verify(data, family, count, reconnected=reconnected)
@@ -448,7 +515,7 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
                         # Preserve the failed observation and separately capture
                         # downstream state for diagnosis; never pass on this retry.
                         save_tables(evidence / f"pending-{count}-v{family}.json.gz", data)
-                        data = tables(family, count, complete=True, spool=evidence)
+                        data = tables(family, count, complete=True, spool=evidence, paged=paged)
                     save_tables(evidence / f"failed-{count}-v{family}.json.gz", data)
                     (evidence / "failure.json").write_text(
                         json.dumps(
@@ -472,6 +539,7 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
         with measure("compress", family, count):
             save_tables(evidence / f"{count}-v{family}.json.gz", data)
         del data
+    zebra_status = Path(f"/proc/{procs['zebra'].pid}/status").read_text()
     result = {
         "started": started,
         "ended": time.time(),
@@ -481,6 +549,7 @@ def stage(count, peers, procs, evidence, *, split_cpu=False, reconnected=False, 
         "before_rss_kib": initial,
         "before_dump_rss_kib": before_dump,
         "rss_kib": rss(procs),
+        "zebra_hwm_kib": int(re.search(r"VmHWM:\s+(\d+)", zebra_status)[1]),
     }
     if split_cpu:
         result["cpu_affinity"] = {
@@ -886,6 +955,7 @@ def main():
                         directory = evidence / f"step-{index}"
                         directory.mkdir()
                     results.append(stage(count, peers, procs, directory, split_cpu=args.split_cpu,
+                                         paged=max(args.levels) >= 50000,
                                          reconnected=args.reconnect and index > 0,
                                          restart=connect if args.reconnect and index == 1 else None))
                     if args.check_bgp_metrics:

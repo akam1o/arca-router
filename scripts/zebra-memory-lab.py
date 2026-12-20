@@ -54,7 +54,7 @@ def forwarding(family, count):
             time.sleep(0.5)
 
 
-def observe(procs, count, read_json):
+def observe(procs, count, read_json, *, paged=False):
     lab["wait"](lambda: session(count), "BGP counts", procs["bgpd"])
     paths = {family: forwarding(family, count) for family in (4, 6)}
     zebra = procs["zebra"]
@@ -62,7 +62,11 @@ def observe(procs, count, read_json):
     if count:
         start = time.monotonic()
         for family, af in ((4, "ip"), (6, "ipv6")):
-            if read_json:
+            if paged:
+                paths[family].update(bgp["zebra_pages"](family))
+                result[f"after_v{family}"] = memory(zebra)
+                bgp["verify"](paths[family], family, count)
+            elif read_json:
                 paths[family]["zebra"] = sp.check_output(
                     ["vtysh", "-d", "zebra", "-c", f"show {af} route bgp json"],
                     text=True, timeout=45)
@@ -100,7 +104,7 @@ def main(args):
                 print(count, file=peer.stdin, flush=True)
             for peer in peers:
                 assert peer.stdout.readline().strip() == str(count)
-            row = observe(procs, count, args.profile == "json")
+            row = observe(procs, count, args.profile == "json", paged=args.profile == "paged")
             print(json.dumps(row), file=out, flush=True)
             print(json.dumps(row), flush=True)
     after = lab["netlink_sample"](procs["vpp"])
@@ -115,9 +119,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", type=Path)
     parser.add_argument("--evidence-dir", type=Path, required=True)
-    parser.add_argument("--profile", choices=("control", "json"), required=True)
+    parser.add_argument("--profile", choices=("control", "json", "paged"), required=True)
     parser.add_argument("--count", type=int, default=100000)
     parser.add_argument("--cycles", type=int, default=3)
     args = parser.parse_args()
+    if args.count > 100000:
+        parser.error("limit the memory comparison to 100000 routes per family")
     bgp["full_plan"]([args.count], args.cycles)
     main(args)
