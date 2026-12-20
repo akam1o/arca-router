@@ -44,6 +44,15 @@ module arca-router {
       description "Router hostname (RFC 1123 compliant)";
     }
 
+    container configuration-database {
+      leaf max-configurations {
+        type uint16 { range "0..10000"; }
+        description
+          "SQLite history limit including the current configuration.
+           Zero retains all revisions. An absent leaf uses the daemon default.";
+      }
+    }
+
     container services {
       description "Local management and observability services.";
 

@@ -16,6 +16,22 @@ import (
 	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 )
 
+func TestRetentionWarning(t *testing.T) {
+	for diff, want := range map[string]string{
+		"+ " + retentionPrefix + "1":                              "manual rollback",
+		"- " + retentionPrefix + "0":                              "0 -> 100",
+		"+ " + retentionPrefix + "5\n- " + retentionPrefix + "10": "10 -> 5",
+		"+ " + retentionPrefix + "0":                              "",
+		"- " + retentionPrefix + "5":                              "",
+		"+ set system host-name test":                             "",
+	} {
+		got := retentionWarning(diff)
+		if (want == "" && got != "") || !strings.Contains(got, want) {
+			t.Errorf("diff=%q got=%q want=%q", diff, got, want)
+		}
+	}
+}
+
 func TestDialGRPCRejectsTLSFlagsWithoutAddress(t *testing.T) {
 	_, err := dialGRPC(&cliFlags{grpcCAFile: "/ca.crt"})
 	if err == nil {

@@ -164,6 +164,12 @@ func writeSystemXML(buf *bytes.Buffer, sys *config.SystemConfig) error {
 		buf.WriteString("\n")
 	}
 
+	if db := sys.ConfigurationDatabase; db != nil {
+		if err := db.Validate(); err != nil {
+			return err
+		}
+		fmt.Fprintf(buf, "    <configuration-database><max-configurations>%d</max-configurations></configuration-database>\n", db.MaxConfigurations)
+	}
 	if sys.Services != nil {
 		buf.WriteString(`    <services>`)
 		buf.WriteString("\n")
@@ -1770,8 +1776,9 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 	var root struct {
 		XMLName xml.Name `xml:"config"`
 		System  *struct {
-			HostName string `xml:"host-name"`
-			Services *struct {
+			HostName          string  `xml:"host-name"`
+			MaxConfigurations *string `xml:"configuration-database>max-configurations"`
+			Services          *struct {
 				WebUI *struct {
 					Enabled       bool   `xml:"enabled"`
 					ListenAddress string `xml:"listen-address"`
@@ -1959,6 +1966,13 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 	if root.System != nil {
 		cfg.System = &config.SystemConfig{
 			HostName: root.System.HostName,
+		}
+		if value := root.System.MaxConfigurations; value != nil {
+			n, err := config.ParseMaxConfigurations(strings.TrimSpace(*value))
+			if err != nil {
+				return nil, NewRPCError(ErrorTypeApplication, ErrorTagInvalidValue, err.Error())
+			}
+			cfg.System.ConfigurationDatabase = &config.ConfigurationDatabase{MaxConfigurations: n}
 		}
 		if root.System.Services != nil {
 			cfg.System.Services = &config.SystemServicesConfig{}
@@ -2288,6 +2302,9 @@ func XMLToConfig(xmlData []byte, defaultOp DefaultOperation) (*config.Config, er
 }
 
 var allowedConfigElementPaths = map[string]struct{}{
+	"config/system/configuration-database":                    {},
+	"config/system/configuration-database/max-configurations": {},
+
 	"config/interfaces/interface/aggregate":              {},
 	"config/interfaces/interface/lacp":                   {},
 	"config/interfaces/interface/unit/vlan-id":           {},
@@ -2544,6 +2561,8 @@ var allowedConfigElementPaths = map[string]struct{}{
 }
 
 var configTextContentPaths = map[string]struct{}{
+	"config/system/configuration-database/max-configurations": {},
+
 	"config/protocols/bgp/flowspec-peer":                 {},
 	"config/protocols/bgp/flowspec-input":                {},
 	"config/protocols/bgp/rpki-cache":                    {},
@@ -3083,6 +3102,9 @@ func mergeConfigs(existing, edit *config.Config) (*config.Config, error) {
 		if edit.System.HostName != "" {
 			existing.System.HostName = edit.System.HostName
 		}
+		if edit.System.ConfigurationDatabase != nil {
+			existing.System.ConfigurationDatabase = edit.System.ConfigurationDatabase.Clone()
+		}
 		if edit.System.Services != nil {
 			mergeSystemServices(existing.System, edit.System.Services)
 		}
@@ -3571,6 +3593,9 @@ func calculateConfigDepth(cfg *config.Config) int {
 	// System: depth 2 (config > system > hostname)
 	if cfg.System != nil {
 		maxDepth = max(maxDepth, 2)
+		if cfg.System.ConfigurationDatabase != nil {
+			maxDepth = max(maxDepth, 3)
+		}
 		if cfg.System.Services != nil {
 			maxDepth = max(maxDepth, 4)
 		}
@@ -3659,6 +3684,9 @@ func countConfigElements(cfg *config.Config) int {
 
 	if cfg.System != nil {
 		count += 2 // <system> + <hostname>
+		if cfg.System.ConfigurationDatabase != nil {
+			count += 2
+		}
 		if cfg.System.Services != nil {
 			count++ // <services>
 			if service := cfg.System.Services.WebUI; service != nil {

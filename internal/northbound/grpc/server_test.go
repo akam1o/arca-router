@@ -496,6 +496,16 @@ func TestClientServerConfigFlow(t *testing.T) {
 	if strings.Contains(candidate, "set system host-name router1") || !strings.Contains(candidate, "set system host-name router2") {
 		t.Fatalf("candidate did not replace scalar hostname: %q", candidate)
 	}
+	const retention = "set system configuration-database max-configurations "
+	for _, value := range []string{"100", "0"} {
+		if err := client.EditCandidate(ctx, sessionID, retention+value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	candidate, err = client.GetCandidate(ctx, sessionID)
+	if err != nil || strings.Count(candidate, retention) != 1 || !strings.Contains(candidate, retention+"0") {
+		t.Fatalf("candidate retention replacement: %q %v", candidate, err)
+	}
 	if err := client.ReplaceCandidate(ctx, sessionID, "set system host-name router3"); err != nil {
 		t.Fatalf("ReplaceCandidate() error = %v", err)
 	}

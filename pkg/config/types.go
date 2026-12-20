@@ -37,6 +37,7 @@ type Config struct {
 // SystemConfig represents system-level settings
 // Note: JSON tags use kebab-case to align with Junos-style naming
 type SystemConfig struct {
+	ConfigurationDatabase *ConfigurationDatabase `json:"configuration-database,omitempty"`
 	// HostName is the router's hostname
 	HostName string `json:"host-name,omitempty"`
 

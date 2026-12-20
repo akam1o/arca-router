@@ -31,6 +31,9 @@ func (sh *interactiveShell) commitConfirmed(ctx context.Context, args []string) 
 	if !ok {
 		return fmt.Errorf("confirmed commits unavailable")
 	}
+	if diff, _, err := sh.client.Diff(ctx, sh.sessionID); err == nil {
+		printRetentionWarning(diff)
+	}
 	id, version, err := c.CommitConfirmed(ctx, sh.sessionID, currentUsername(), uint32(minutes))
 	if err != nil {
 		return fmt.Errorf("commit confirmed: %w", err)

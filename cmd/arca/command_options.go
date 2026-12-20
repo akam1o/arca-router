@@ -262,6 +262,7 @@ func createCompleter() *readline.PrefixCompleter {
 		readline.PcItem("set",
 			readline.PcItem("system",
 				readline.PcItem("host-name"),
+				readline.PcItem("configuration-database", readline.PcItem("max-configurations")),
 			),
 			readline.PcItem("interfaces"),
 			readline.PcItem("routing-options",

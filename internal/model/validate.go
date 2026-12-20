@@ -80,6 +80,11 @@ func (c *RouterConfig) Validate() error {
 }
 
 func (c *RouterConfig) validateSystem() error {
+	if c.System != nil {
+		if err := c.System.ConfigurationDatabase.Validate(); err != nil {
+			return err
+		}
+	}
 	if c.System == nil || c.System.Services == nil {
 		return nil
 	}

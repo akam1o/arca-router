@@ -110,6 +110,13 @@ func toSetCommandsWithError(cfg *Config, opts serializeOptions) (string, error) 
 	if cfg.System != nil && cfg.System.HostName != "" {
 		writeLine(&b, "set system host-name %s", EscapeValue(cfg.System.HostName))
 	}
+	if cfg.System != nil && cfg.System.ConfigurationDatabase != nil {
+		db := cfg.System.ConfigurationDatabase
+		if err := db.Validate(); err != nil {
+			return "", err
+		}
+		writeLine(&b, "set system configuration-database max-configurations %d", db.MaxConfigurations)
+	}
 	writeSystemServices(&b, cfg.System, opts)
 
 	writeChassis(&b, cfg.Chassis)

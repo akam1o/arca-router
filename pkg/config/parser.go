@@ -135,6 +135,21 @@ func (p *Parser) parseSystem(config *Config) error {
 	p.nextToken()
 
 	switch param {
+	case "configuration-database":
+		if p.current.Type != TokenWord || p.current.Value != "max-configurations" {
+			return p.error("expected max-configurations")
+		}
+		p.nextToken()
+		n, err := ParseMaxConfigurations(p.current.Value)
+		if err != nil {
+			return p.error(err.Error())
+		}
+		if config.System == nil {
+			config.System = &SystemConfig{}
+		}
+		config.System.ConfigurationDatabase = &ConfigurationDatabase{MaxConfigurations: n}
+		p.nextToken()
+		return nil
 	case "host-name":
 		if p.current.Type != TokenWord && p.current.Type != TokenString {
 			return p.error("expected hostname value")

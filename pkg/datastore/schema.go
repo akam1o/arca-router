@@ -228,7 +228,8 @@ type Config struct {
 	Backend BackendType
 
 	// SQLite-specific configuration
-	SQLitePath string // Path to SQLite database file (default: /var/lib/arca-router/config.db)
+	SQLitePath              string // Path to SQLite database file (default: /var/lib/arca-router/config.db)
+	SQLiteMaxConfigurations *int   // nil uses running configuration; zero retains all
 
 	// etcd-specific configuration
 	EtcdEndpoints []string      // etcd cluster endpoints (e.g., ["localhost:2379"])

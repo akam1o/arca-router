@@ -384,6 +384,20 @@ func TestBuildDatastoreConfigDefaultsToSQLite(t *testing.T) {
 	}
 }
 
+func TestDatastoreRetentionOverride(t *testing.T) {
+	zero := 0
+	f := &daemonFlags{maxConfigurations: &zero}
+	cfg, err := buildDatastoreConfig(f)
+	if err != nil || cfg.SQLiteMaxConfigurations == nil || *cfg.SQLiteMaxConfigurations != 0 {
+		t.Fatalf("lost explicit unlimited override: %v", err)
+	}
+	f.datastoreMode = "etcd"
+	f.etcdEndpoints = "http://127.0.0.1:2379"
+	if _, err := buildDatastoreConfig(f); err == nil {
+		t.Fatal("etcd accepted SQLite retention override")
+	}
+}
+
 func TestBuildDatastoreConfigEtcd(t *testing.T) {
 	cfg, err := buildDatastoreConfig(&daemonFlags{
 		datastoreMode: "etcd",

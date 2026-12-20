@@ -63,6 +63,7 @@ type daemonFlags struct {
 	configPath        string
 	hardwarePath      string
 	datastorePath     string
+	maxConfigurations *int
 	datastoreMode     string
 	etcdEndpoints     string
 	etcdPrefix        string
@@ -156,6 +157,13 @@ func parseFlags() *daemonFlags {
 		"Path to hardware configuration file")
 	flag.StringVar(&f.datastorePath, "datastore", "/var/lib/arca-router/config.db",
 		"Path to configuration datastore (SQLite)")
+	flag.Func("datastore-max-configurations", "SQLite schema 3 history limit including current (0 unlimited, 1..10000)", func(value string) error {
+		n, err := config.ParseMaxConfigurations(value)
+		if err == nil {
+			f.maxConfigurations = &n
+		}
+		return err
+	})
 	flag.StringVar(&f.datastoreMode, "datastore-backend", string(datastore.BackendSQLite),
 		"Configuration datastore backend: sqlite or etcd")
 	flag.StringVar(&f.etcdEndpoints, "etcd-endpoints", "",
@@ -312,10 +320,14 @@ func buildDatastoreConfig(f *daemonFlags) (*datastore.Config, error) {
 			path = "/var/lib/arca-router/config.db"
 		}
 		return &datastore.Config{
-			Backend:    datastore.BackendSQLite,
-			SQLitePath: path,
+			Backend:                 datastore.BackendSQLite,
+			SQLiteMaxConfigurations: f.maxConfigurations,
+			SQLitePath:              path,
 		}, nil
 	case datastore.BackendEtcd:
+		if f.maxConfigurations != nil {
+			return nil, fmt.Errorf("--datastore-max-configurations requires SQLite")
+		}
 		endpoints := parseCommaList(f.etcdEndpoints)
 		if len(endpoints) == 0 {
 			return nil, fmt.Errorf("etcd datastore requires --etcd-endpoints")
@@ -522,6 +534,9 @@ func newDaemonRuntime(ctx context.Context, f *daemonFlags, log *logger.Logger) (
 		}
 	}
 	log.Info("Initial configuration applied", slog.String("source", initialSource))
+	if gc, ok := configStore.Legacy().(interface{ StartHistoryGC() }); ok {
+		gc.StartHistoryGC()
+	}
 	vppPlugin.StartReconciliation(ctx, eng)
 
 	if datastoreConfig.Backend == datastore.BackendEtcd {
