@@ -13,7 +13,98 @@ import (
 
 	apiv1 "github.com/akam1o/arca-router/api/v1"
 	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
+	"github.com/chzyer/readline"
 )
+
+func TestInteractiveCompletionAndHelp(t *testing.T) {
+	completer := createCompleter()
+	for prefix, want := range map[string]string{
+		"show system dat":                       "database",
+		"run show configuration | dis":          "display",
+		"show configuration | ex":               "except",
+		"set system configuration-database max": "max-configurations",
+		"commit conf":                           "confirmed",
+		"restore configuration man":             "managed",
+		"rollback lo":                           "load",
+	} {
+		line := []rune(prefix)
+		suffix, offset := completer.Do(line, len(line))
+		if len(suffix) != 1 || strings.TrimSpace(string(line[len(line)-offset:])+string(suffix[0])) != want {
+			t.Errorf("completion for %q: %q offset %d", prefix, suffix, offset)
+		}
+	}
+	for _, key := range []rune{'界', '\t', readline.CharCtrlZ} {
+		if got, ok := filterInput(key); got != key || ok != (key != readline.CharCtrlZ) {
+			t.Errorf("input %q: %q %t", key, got, ok)
+		}
+	}
+	sh := &interactiveShell{client: &fakeInteractiveClient{}, mode: modeOperational}
+	for _, tc := range []struct{ cmd, want string }{
+		{"help", "Operational mode commands:"}, {"show system ?", "configuration backups"},
+		{"show configuration ?", "match <regex>"},
+	} {
+		if got := commandOutput(t, sh, tc.cmd); !strings.Contains(got, tc.want) || strings.Contains(got, "commit and-quit") {
+			t.Errorf("%s: unexpected operational help: %s", tc.cmd, got)
+		}
+	}
+	commandOutput(t, sh, "configure")
+	commandOutput(t, sh, "edit system")
+	for _, tc := range []struct{ cmd, want string }{
+		{"help", "Current edit path: [edit system]"}, {"commit confirmed ?", "default 10"},
+		{"rollback load ?", "without changing running configuration"}, {"run show ospf3 ?", "neighbor"},
+		{"run show system ?", "database"}, {"run show bgp ?", "summary"}, {"run ping ?", "source: CLI host"},
+	} {
+		if got := commandOutput(t, sh, tc.cmd); !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %s", tc.cmd, got)
+		}
+	}
+}
+
+type operationalDisplayClient struct {
+	*fakeInteractiveClient
+	prefix string
+	asn    uint32
+	err    error
+}
+
+func (c *operationalDisplayClient) GetOriginValidation(_ context.Context, prefix string, asn uint32) (string, error) {
+	c.prefix, c.asn = prefix, asn
+	return "invalid", c.err
+}
+
+func (c *operationalDisplayClient) GetInterfaces(_ context.Context, name string) ([]grpcclient.InterfaceInfo, error) {
+	if name != "ae0" {
+		return nil, fmt.Errorf("unexpected interface %q", name)
+	}
+	return []grpcclient.InterfaceInfo{{Name: name, LACPMembers: map[string]string{"eth2": "down", "eth1": "distributing"}, FilterPackets: map[string]uint64{"out": 0, "in": 4294967296}}}, c.err
+}
+
+func TestInteractiveRoutingAndEthernet(t *testing.T) {
+	c := &operationalDisplayClient{fakeInteractiveClient: &fakeInteractiveClient{}}
+	sh := &interactiveShell{client: c, mode: modeOperational}
+	const validation = "show bgp validation 2001:db8::/32"
+	for _, tail := range []string{"", " 0", " -1", " 4294967296", " 1 extra"} {
+		if err := sh.processCommand(t.Context(), validation+tail); err == nil || c.prefix != "" {
+			t.Errorf("malformed request reached RPC: %q", tail)
+		}
+	}
+	if got := commandOutput(t, sh, validation+" 4294967295"); got != "2001:db8::/32 AS4294967295: invalid\n" || c.asn != 4294967295 || c.prefix != "2001:db8::/32" {
+		t.Fatal(got)
+	}
+	c.err = errors.New("unavailable")
+	if err := sh.processCommand(t.Context(), validation+" 1"); !errors.Is(err, c.err) {
+		t.Fatal(err)
+	}
+	c.err = nil
+	commandOutput(t, sh, "configure")
+	commandOutput(t, sh, "edit interfaces")
+	before := sh.buildPrompt()
+	got := commandOutput(t, sh, "run show interfaces ae0")
+	const want = "  LACP member eth1: distributing\n  LACP member eth2: down\n  Filter in: 4294967296 packets\n  Filter out: 0 packets\n"
+	if !strings.HasSuffix(got, want) || sh.buildPrompt() != before || sh.mode != modeConfiguration {
+		t.Fatalf("run changed mode or lost ordered counters: %s", got)
+	}
+}
 
 // CLI commands write directly to stdout. Keep these tests serial.
 func commandOutput(t *testing.T, sh *interactiveShell, line string) string {
