@@ -16,7 +16,7 @@ func TestRouteWatchStartupRetries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		targets, err := parseRouteWatch("192.0.2.1,192.0.2.2,2001:db8::1,2001:db8::2")
+		targets, err := parseRouteWatch("192.0.2.1,192.0.2.2,2001:db8::1,2001:db8::2,2001:db8::3")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -44,6 +44,10 @@ func TestRouteWatchStartupRetries(t *testing.T) {
 				}
 			case targets[3]:
 				row.ZebraPrefix = ""
+			case targets[4]:
+				if at < 3 {
+					row.ZebraPrefix = ""
+				}
 			}
 			return row
 		})
@@ -56,15 +60,42 @@ func TestRouteWatchStartupRetries(t *testing.T) {
 			rows[1].State != "pending" || rows[1].CheckedUnix != start.Unix() {
 			t.Fatalf("incorrect startup snapshots: %v -> %v", first, rows)
 		}
-		time.Sleep(8 * time.Second)
+		time.Sleep(time.Second)
 		synctest.Wait()
-		for i, want := range [][]int{{0, 5, 10}, {0, 5, 10}, {0, 1, 5, 10}, {0, 1, 2, 5, 10}} {
+		if rows[4].State != "unavailable" || m.routes()[4].State != "ok" {
+			t.Fatal("expected recovery on the third retry")
+		}
+		time.Sleep(7 * time.Second)
+		synctest.Wait()
+		for i, want := range [][]int{{0, 5, 10}, {0, 5, 10}, {0, 1, 5, 10}, {0, 1, 2, 3, 5, 10}, {0, 1, 2, 3, 5, 10}} {
 			if got := calls[targets[i]]; !slices.Equal(got, want) {
 				t.Errorf("%v sampled at %v, want %v", targets[i], got, want)
 			}
 		}
 		if row := m.routes()[1]; row.State != "mismatch" || row.LastMismatchUnix != start.Unix() {
 			t.Fatal(row)
+		}
+	})
+}
+
+func TestRouteWatchSkipsThirdRetryWithoutBudget(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var m routeMonitor
+		start := time.Now()
+		var calls []int64
+		targets := []netip.Addr{netip.MustParseAddr("2001:db8::1")}
+		go m.runRouteWatch(ctx, targets, func(_ context.Context, dst netip.Addr) *apiv1.RouteWatchStatus {
+			calls = append(calls, time.Since(start).Milliseconds())
+			time.Sleep(400 * time.Millisecond)
+			return &apiv1.RouteWatchStatus{Destination: dst.String()}
+		})
+		time.Sleep(5500 * time.Millisecond)
+		synctest.Wait()
+		// At 4.2s a third retry would have only 800ms before the first tick.
+		if !slices.Equal(calls, []int64{0, 1400, 2800, 5000}) {
+			t.Fatalf("unexpected sample times (ms): %v", calls)
 		}
 	})
 }

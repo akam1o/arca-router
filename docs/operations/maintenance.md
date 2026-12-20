@@ -674,7 +674,7 @@ destination has a one-second budget. This does not compare next hops,
 VRFs or reachability. An absent or unreadable match is `unavailable`.
 
 After the initial sample, the daemon retries only destinations still marked
-`unavailable`, waiting one second between rounds. It runs at most two extra
+`unavailable`, waiting one second between rounds. It runs at most three extra
 rounds and skips a retry if its one-second query budget would overlap the
 first scheduled check. A valid comparison ends retries for that destination,
 including a `pending` difference. Skipped destinations keep their timestamps

@@ -148,7 +148,7 @@ func (m *routeMonitor) runRouteWatch(ctx context.Context, targets []netip.Addr, 
 	defer ticker.Stop()
 	// Zebra may not have learned the connected IPv6 prefix at daemon startup.
 	// Keep the regular ticker anchored and serialize all queries.
-	retries := 2
+	retries := 3
 	retrying := false
 	for ctx.Err() == nil {
 		prev := m.routes()

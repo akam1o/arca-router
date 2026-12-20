@@ -353,7 +353,7 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 
 `arca-routerd` に `--route-watch=192.0.2.5,2001:db8::5` を指定します。例の IP は経路が存在する監視対象のユニキャスト宛先に置き換えます（重複なし、最大 8 件）。5 秒周期、各宛先 1 秒以内で zebra の選択経路、Linux の main テーブルの `ip route get fibmatch`、VPP テーブル 0 のプレフィックスを比較します。ネクストホップ、VRF、疎通は対象外です。経路がない場合や読み取れない場合は `unavailable` です。
 
-初回の採取後も `unavailable` の宛先だけを、各回の終了から 1 秒待って最大 2 回再確認します。最初の定期採取までに 1 秒の問い合わせ時間を確保できない場合は省略します。比較できた宛先は、不一致の判定待ち（`pending`）も含めて再確認を終了します。再確認しない宛先の採取時刻と状態は維持します。通常運用中の取得失敗は従来どおり 5 秒周期で確認します。
+初回の採取後も `unavailable` の宛先だけを、各回の終了から 1 秒待って最大 3 回再確認します。最初の定期採取までに 1 秒の問い合わせ時間を確保できない場合は省略します。比較できた宛先は、不一致の判定待ち（`pending`）も含めて再確認を終了します。再確認しない宛先の採取時刻と状態は維持します。通常運用中の取得失敗は従来どおり 5 秒周期で確認します。
 
 `arca show lcp` は最初の不一致で `pending`、2 回連続で `mismatch` と表示し、最初の検出時刻を保持します。3 表の一致を確認した時だけ復旧を記録します。Prometheus では `arca_router_route_watch_state{state="mismatch"} == 1` と `state="unavailable"` を別々に確認します。`arca_router_route_watch_` に続く `checked_timestamp_seconds`、`last_mismatch_timestamp_seconds`、`last_recovery_timestamp_seconds` は Unix 秒で、0 は起動後に該当記録がないことを示します。Netlink のカウンターとは独立した観測です。
 
