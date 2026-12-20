@@ -1055,6 +1055,55 @@ are point samples, not peaks or total VM memory. Before increasing to
 and larger IPv4 pools, and budget separately for transient allocations,
 kernel routes and evidence collection on a dedicated VM.
 
+### Measure SQLite storage and reload time
+
+Use a disposable machine with several GiB free on the filesystem holding
+`TMPDIR`. The test creates temporary databases, writes several GiB and
+deletes them after each profile. It does not connect to a running router.
+Without the environment variable, CI runs only three 4 KiB commits.
+
+```bash
+ARCA_SQLITE_BASELINE=1 go test -count=1 -v -timeout=15m \
+  -run '^TestSQLiteStorageBaseline$' ./internal/store/sqlite
+```
+
+On 2026-12-20 JST we ran the same Linux amd64 Go test binary on Debian
+12.15 and 13.8 VMs (4 vCPUs, 8 GiB each; Go 1.26.12, SQLite 3.50.4,
+schema 2, WAL). The datastore and parser at `73c2520` match v1.5.2.
+Each profile used one sequential writer, a different hostname per commit
+and fixed static `/32` routes. We verified that both `running_config`
+and `commit_history` held identical full text for every generation.
+
+| OS | Text × commits | Closed DB (MiB) | Max sampled WAL (MiB) | Commit p50 / p95 / p99 (ms) | Lock + save + commit p99 (ms) | Rollback (ms) |
+|---|---|---:|---:|---:|---:|---:|
+| 12 | 100 KiB × 1,000 | 197.27 | 4.24 | 1.896 / 6.851 / 8.362 | 12.270 | 2.931 |
+| 13 | 100 KiB × 1,000 | 197.27 | 4.24 | 2.161 / 6.675 / 8.571 | 12.742 | 2.618 |
+| 12 | 1 MiB × 1,000 | 2004.54 | 5.39 | 20.780 / 47.671 / 85.899 | 171.481 | 14.683 |
+| 13 | 1 MiB × 1,000 | 2004.55 | 5.40 | 21.443 / 48.666 / 88.178 | 179.100 | 27.794 |
+| 12 | 10 MiB × 100 | 2012.52 | 20.25 | 130.346 / 217.321 / 282.424 | 556.368 | 116.106 |
+| 13 | 10 MiB × 100 | 2012.52 | 20.25 | 140.862 / 209.143 / 277.442 | 453.606 | 123.142 |
+
+These are single instrumented runs per OS. Both VMs ran concurrently.
+Percentiles use nearest ranks within each run. An earlier run gave
+100 KiB commit p99 of 38.787 / 38.159 ms on Debian 12 / 13; repeat on
+the same storage before using latency as a regression threshold.
+`Commit` excludes locking and candidate persistence. WAL file length
+was sampled after each commit; the closed DB was measured before rollback.
+The test checks the ID, text, hostname, route count and version on reopen,
+then rolls back one generation and reopens again. Versions advanced
+1,000 → 1,001 and 100 → 101. Schema 2 derives the version from history
+count; this must change before pruning history.
+
+| Static routes | Reopen + cleanup + latest snapshot (ms), 12 / 13 | Parser within that time (ms), 12 / 13 | Subsequent warm GetRunning (ms), 12 / 13 |
+|---:|---:|---:|---:|
+| 1,561 | 10.822 / 10.684 | 5.082 / 5.772 | 0.168 / 0.117 |
+| 15,789 | 359.550 / 346.601 | 326.406 / 314.463 | 0.590 / 0.924 |
+| 156,429 | 111814.741 / 111876.793 | 111716.170 / 111789.195 | 8.032 / 6.163 |
+
+The parser scans previous static routes for duplicate prefixes on every
+insertion. Investigate this quadratic work separately from SQLite growth.
+These times exclude VPP/FRR application, daemon startup and crash recovery.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
