@@ -2,9 +2,11 @@ package vpp
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,13 +19,15 @@ import (
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vpe"
 	"github.com/akam1o/arca-router/pkg/vpp/binapi/vxlan"
 	"go.fd.io/govpp/adapter/mock"
+	"go.fd.io/govpp/api"
+	"go.fd.io/govpp/codec"
 	"go.fd.io/govpp/core"
 )
 
 // Exercise the production channel and RPC clients without opening a VPP socket.
-func transportFixture(t *testing.T) (*govppClient, *mock.VppAdapter) {
+func transportFixture(t *testing.T) (*govppClient, *recordingAdapter) {
 	t.Helper()
-	adapter := mock.NewVppAdapter()
+	adapter := &recordingAdapter{VppAdapter: mock.NewVppAdapter()}
 	conn, err := core.Connect(adapter)
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +40,42 @@ func transportFixture(t *testing.T) (*govppClient, *mock.VppAdapter) {
 	}
 	c.ch.SetReplyTimeout(time.Second)
 	return c, adapter
+}
+
+type recordingAdapter struct {
+	*mock.VppAdapter
+	mu       sync.Mutex
+	requests [][]byte
+}
+
+func (a *recordingAdapter) SendMsg(id uint32, data []byte) error {
+	a.mu.Lock()
+	a.requests = append(a.requests, append([]byte(nil), data...))
+	a.mu.Unlock()
+	return a.VppAdapter.SendMsg(id, data)
+}
+
+// Decode the actual request on the wire, including fields that aren't echoed
+// back by the canned replies. Check the message ID before decoding.
+func (a *recordingAdapter) request(t *testing.T, n int, msg api.Message) {
+	t.Helper()
+	id, err := a.GetMsgID(msg.GetMessageName(), msg.GetCrcString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if n >= len(a.requests) || binary.BigEndian.Uint16(a.requests[n]) != id {
+		t.Fatalf("expected %s at request %d (%d sent)", msg.GetMessageName(), n, len(a.requests))
+	}
+	if err := codec.DefaultCodec.DecodeMsg(a.requests[n], msg); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (a *recordingAdapter) dump(rows ...api.Message) {
+	a.MockReply(rows...)
+	a.MockReply(&memclnt.ControlPingReply{})
 }
 
 func TestGovppTransportVersionAndRestart(t *testing.T) {
