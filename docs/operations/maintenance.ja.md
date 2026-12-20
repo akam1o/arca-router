@@ -774,6 +774,26 @@ ARCA_SQLITE_VALIDATED=1 ARCA_SQLITE_REPEATED_SWEEPS=1 \
 
 検証済み候補の試験では、1 MiB の設定を毎回経路を変えて 300 回コミットし、保持数に対応する UUID と再オープン後のバージョン 300 を確認しました。最終コミットから 154 / 52 ms で 100 世代に収まりました。回収枠を 2 回更新する試験では、30 世代の投入後、保持数 5 で 10 MiB の設定を 2 秒間隔で保存しました。累計回収量は 64、128、192 MiB と推移し、約 604 秒後の再オープン時のバージョンは両 VM で 332 でした。
 
+#### オフライン移行と daemon 復旧の統合試験
+
+使い捨ての Debian amd64 VM に readiness 試験の依存パッケージ（VPP、FRR、OpenSSH など）を用意します。信頼できる v1.5.2 タグを含む作業ツリーを使用し、ビルド先は `/tmp` と `/run` の外に置いてください。名前空間内で実行時ディレクトリやルーティングサービスのディレクトリに一時ファイルシステムをマウントします。Go のオーバーレイで作る専用 daemon は `/run/lab/router.db` のスキーマ 3 のみ開きます。オフライン移行はテストバイナリで実行します。これらのバイナリは配布パッケージに含めないでください。
+
+```bash
+set -e
+work=$(mktemp -d "$HOME/arca-sqlite.XXXXXXXX")
+mkdir "$work/source"
+git archive v1.5.2 | tar -xf - -C "$work/source"
+go -C "$work/source" build -o "$work/old/usr/sbin/arca-routerd" ./cmd/arca-routerd
+go -C "$work/source" build -o "$work/old/usr/bin/arca" ./cmd/arca
+python3 scripts/build-sqlite-lab.py "$work/v3"
+sudo unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
+  python3 -u scripts/sqlite-upgrade-lab.py "$work/old" "$work/v3"
+```
+
+確認待ちの状態で移行し、全履歴の世代番号・UUID・設定本文を照合します。CLI／gRPC と NETCONF からのコミット、保持数、切り戻し、FRR・Linux 経路表・VPP IPv4 FIB を確認します。スキーマ 3 は稼働中にバックアップを作成し、daemon 停止後に空のパスへ復元します。旧版に戻す際は **移行前のスキーマ 2 のバックアップ** を使用します。確認期限も元の時刻に戻り、バックアップ以降の変更は含まれません。試験対象はソースからビルドしたバイナリです。パッケージの導入・systemd の更新処理・本番自動移行は対象外です。
+
+Debian 12.15 / 13.8（amd64、VPP 26.10、FRR は順に 8.4.4 / 10.3）で合格しました。両 OS で v1.5.2 はスキーマ 3 の直接起動を拒否しました。経路を削除し保持数を 1 に下げた確認待ちの状態で、再起動後も全 4 世代が残りました。1 分の確認期限による切り戻しを CLI 起動から 61.03 / 60.64 秒後に観測し、経路の復旧と元の保持数 3 での GC 再開を確認しました。通常ビルドは引き続きスキーマ 2 を使用します。
+
 <a id="test-static-route-scale"></a>
 
 ### 静的経路数を増やして測る

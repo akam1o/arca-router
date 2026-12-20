@@ -1453,6 +1453,44 @@ two-renewal test, 30 seed revisions followed by 10 MiB writes every
 two seconds with a limit of five produced cumulative reclamation of
 64, 128 and 192 MiB. Both VMs reopened at version 332 after about 604 s.
 
+#### Offline upgrade and daemon recovery lab
+
+Use a disposable Debian amd64 VM with the readiness lab dependencies
+(including VPP, FRR and OpenSSH), a trusted checkout with the v1.5.2 tag,
+and a private build directory outside `/tmp` and `/run`. The namespace
+mounts temporary filesystems over the runtime and routing service directories.
+The Go overlay builds a separate daemon that only reopens schema 3 at
+`/run/lab/router.db`. Only the test executable runs the offline rebuild.
+Keep these binaries out of release packages.
+
+```bash
+set -e
+work=$(mktemp -d "$HOME/arca-sqlite.XXXXXXXX")
+mkdir "$work/source"
+git archive v1.5.2 | tar -xf - -C "$work/source"
+go -C "$work/source" build -o "$work/old/usr/sbin/arca-routerd" ./cmd/arca-routerd
+go -C "$work/source" build -o "$work/old/usr/bin/arca" ./cmd/arca
+python3 scripts/build-sqlite-lab.py "$work/v3"
+sudo unshare --net --mount --propagation private --pid --fork --kill-child --mount-proc \
+  python3 -u scripts/sqlite-upgrade-lab.py "$work/old" "$work/v3"
+```
+
+The lab compares every revision number, UUID and configuration before and
+after migration with a pending confirmation. It exercises CLI/gRPC and
+NETCONF commits, retention, rollback, FRR, the Linux routing table and
+VPP's IPv4 FIB. It restores a live schema 3 snapshot to an empty path
+while the daemon is stopped. For downgrade, it restores the **pre-upgrade
+schema 2 backup**, including its original confirmation deadline. Changes
+made after the backup are absent. This tests source builds, not package
+installation, systemd upgrade hooks or automatic production migration.
+
+Debian 12.15 and 13.8 (amd64, VPP 26.10, FRR 8.4.4 and 10.3 respectively)
+passed. Both v1.5.2 daemons refused a direct schema 3 open. With a pending
+route deletion and a temporary limit of one, all four revisions survived
+restart. The one-minute timeout was observed at 61.03 / 60.64 seconds
+from CLI launch. The route returned and GC resumed at the restored limit
+of three. The normal build still uses schema 2.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
