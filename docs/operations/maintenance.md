@@ -245,6 +245,32 @@ the upgrade traffic measurement and reinstallation of the candidate:
 The durations include the probes. The uninterrupted traffic result covers only
 the earlier upgrade and rollback window. The lab does not measure BGP convergence.
 
+Use `--require-vpp-phases` to require the recovery sequence and its timeline.
+`recovery.vpp_elapsed_seconds` records cumulative seconds from the kill request
+to first observing a replacement VPP PID, reading the original configuration,
+verifying LCP and both connected routes, and receiving three consecutive ICMP
+replies. Checks run in order, so these are observation times, not independent
+service startup durations. Older logs remain readable with `--require-recovery`.
+
+For a separate view of forwarding, pass `--require-independent`. After the
+configuration is readable, the guest starts three checks in parallel:
+
+- `direct`: query zebra, Linux and VPP for both expected connected prefixes.
+- `replies`: receive three consecutive IPv4 replies between the client namespaces.
+- `routes`: wait for `arca show lcp` to report consistent LCP and matching
+  route-watch samples. The daemon samples at startup and every five seconds,
+  with limited startup retries for unavailable destinations.
+
+All three times use the same origin. `forwarding` is the final combined
+recheck after all three succeed. Probing can populate neighbor caches; these
+times include retries and do not measure the exact outage or passive convergence.
+
+The lab derives the AF_PACKET MAC from the host veth using the same `02:fe`
+prefix and last four octets as the daemon. It checks both VPP interfaces and
+both clients' dynamically learned gateway addresses before and after recovery.
+Changing the MAC can leave clients forwarding to the old address until ARP
+refreshes, even when the routes already agree.
+
 The wrapper boots a temporary overlay and streams the serial console.
 `scripts/package-upgrade-lab.sh` is cloud-init user-data for this guest only.
 It installs the first router DEB (v1.0.0 here), starts the packaged unit, commits a hostname, exports
@@ -646,6 +672,13 @@ The optional check compares the selected zebra prefix, Linux `ip route get
 fibmatch` in the main table and VPP table 0 every five seconds. Each
 destination has a one-second budget. This does not compare next hops,
 VRFs or reachability. An absent or unreadable match is `unavailable`.
+
+After the initial sample, the daemon retries only destinations still marked
+`unavailable`, waiting one second between rounds. It runs at most three extra
+rounds and skips a retry if its one-second query budget would overlap the
+first scheduled check. A valid comparison ends retries for that destination,
+including a `pending` difference. Skipped destinations keep their timestamps
+and state. Later failures follow the regular five-second schedule.
 
 VPP can install a host entry after neighbor discovery. When zebra and
 Linux agree, the watch reports the connected prefix only if VPP confirms
