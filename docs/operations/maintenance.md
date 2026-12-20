@@ -1327,7 +1327,72 @@ The active worker reclaimed 64 MiB in every run. All commits succeeded.
 
 The third run on both VMs showed high tail latency. These samples do
 not establish a production latency bound or isolate the cause. The
-combined effect of pruning and vacuum on commit latency remains unverified.
+combined workload is measured separately below.
+
+#### Combined SQLite maintenance and recovery tests
+
+These are datastore tests on Debian 12.15 and 13.8 amd64, without device
+application. Normal startup still uses schema 2. Use disposable storage:
+
+```bash
+ARCA_SQLITE_COMPARISON=1 go test -v -count=1 -timeout=45m \
+  -run '^TestMaintenanceComparison$' ./pkg/datastore
+ARCA_SQLITE_RUNNING_POLICY=1 go test -v -count=3 -timeout=15m \
+  -run '^TestMaintenance(RunningPolicy|Crash)$' ./pkg/datastore
+ARCA_SQLITE_LARGE=1 ARCA_SQLITE_LARGE_OVERRIDE=1 ARCA_SQLITE_SWEEP=1 \
+  go test -v -count=1 -timeout=15m -run '^TestMaintenance(Large.*|Sweep)$' ./pkg/datastore
+ARCA_SQLITE_TRACE=1 go test -tags sqlite_trace -v -count=5 \
+  -run '^TestMaintenanceTrace$' ./pkg/datastore
+```
+
+Each 1 MiB run commits 1,000 revisions. After 200 seed commits, active
+workers prune to 100 before the measured phase. We time the remaining
+800 `Commit()` calls, pausing 15 ms after each. The first three profiles
+rotate order over three rounds; the default policy runs separately.
+All commits succeeded. Reopen checks cover integrity, latest text, ID,
+version 1,000 and, with maintenance, the final 100 sequence numbers and sizes.
+
+| Profile | Debian 12 p99 (ms), three runs | Debian 13 p99 (ms), three runs |
+|---|---|---|
+| Schema 2 | 54.04 / 62.21 / 58.84 | 56.34 / 57.91 / 57.80 |
+| Schema 3, worker off | 52.89 / 57.60 / 52.58 | 46.91 / 51.60 / 58.02 |
+| Schema 3, startup limit 100 | 57.32 / 54.56 / 50.99 | 47.13 / 54.40 / 58.01 |
+| Schema 3, default 100 | 53.42 / 52.04 / 68.81 | 52.23 / 51.65 / 71.74 |
+
+Median p99 changes from schema 2 were −10.1% / −10.7% with the worker
+off, −7.3% / −5.9% with an override and −9.2% / −9.6% with the default
+(Debian 12 / 13). These medians meet the provisional +5% / +10% targets.
+The third default run exceeded the active target on both systems. This
+paced workload does not replace the earlier unpaced comparison.
+
+At 100 retained revisions the median main file length was 137.62 / 157.00
+MiB with an override and 713.51 / 773.66 MiB with the default. This
+measurement precedes further reclamation. In a separate 10 MiB test
+(200 commits, last 100 timed, one run per condition), the default worker
+deleted only 2 / 1 revisions during writes and took another 11.31 / 11.37 s
+to converge. The override deleted 99 / 97 and took 0.04 / 0.34 s. Without
+an override, the worker parses the running configuration and defers deletion
+if that revision has changed. Allow space for backlog. An override also
+takes precedence over future configuration changes.
+
+With 10 MiB writes every two seconds and a limit of five, both workers
+reclaimed 64 MiB before the real five-minute tick and another 64 MiB after
+it. Both reopened at version 173. This covers one budget renewal.
+
+Tracing the 4 KiB vacuum test showed two sources of delay. Some calls
+spent about 18 ms in `BEGIN IMMEDIATE`. In the fifth active run, p99
+was 91.00 / 86.78 ms, including 90.57 / 86.22 ms in SQL `COMMIT` and
+under 0.02 ms acquiring the writer. The underlying I/O cause remains
+unconfirmed. Traced timings are diagnostic only.
+
+On each VM, three repetitions of abrupt child exit after pending expiry
+was staged, pruning or vacuum preserved the last committed state despite
+an uncommitted pointer deletion. Expiry restored the previous text as
+revision 4. `TestMaintenanceFullFilesystem` and `TestRebuildFullFilesystem`
+require `ARCA_SQLITE_FULL_TEST=1` and a private 8 MiB tmpfs as `TMPDIR`.
+Commit, pruning, expiry rollback and rebuild each returned `SQLITE_FULL`
+and recovered after space was released (three runs per OS). These tests
+do not simulate physical power loss.
 
 ### Test static route scale
 
