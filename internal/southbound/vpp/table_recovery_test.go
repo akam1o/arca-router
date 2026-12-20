@@ -17,6 +17,14 @@ type vrfFault struct {
 
 var errVRFChange = errors.New("VRF operation failed")
 
+func (c *vrfFault) EnsureLinuxVRFTracked(ctx context.Context, name string, id uint32) (bool, error) {
+	created, err := c.MockClient.EnsureLinuxVRFTracked(ctx, name, id)
+	if c.fail == "up" && created {
+		return true, errVRFChange
+	}
+	return created, err
+}
+
 func (c *vrfFault) SetLinuxVRFMaster(ctx context.Context, port, name string) error {
 	if c.fail == "master" && name == "red" {
 		return errVRFChange
@@ -59,7 +67,7 @@ func TestVRFMoveRollback(t *testing.T) {
 		return cfg
 	}
 	old, next := snapshot("blue", "65000:10", "192.0.2.1/24"), snapshot("red", "65000:20", "198.51.100.1/24")
-	for _, failure := range []string{"create6", "bind6", "master", "delete", "delete6", "delete4", "later", "renumber", "adopt"} {
+	for _, failure := range []string{"create6", "up", "bind6", "master", "delete", "delete6", "delete4", "later", "renumber", "adopt", "downstream"} {
 		t.Run(failure, func(t *testing.T) {
 			ctx := t.Context()
 			c := &vrfFault{MockClient: v.NewMockClient()}
@@ -78,7 +86,8 @@ func TestVRFMoveRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.fail = failure
-			if failure == "adopt" {
+			adopted := failure == "adopt" || failure == "downstream"
+			if adopted {
 				if err := c.EnsureLinuxVRF(ctx, "red", 20); err != nil {
 					t.Fatal(err)
 				}
@@ -88,15 +97,25 @@ func TestVRFMoveRollback(t *testing.T) {
 			if failure == "renumber" {
 				target, name = snapshot("blue", "65000:20", "198.51.100.1/24"), "blue"
 			}
-			_, err = p.applyRoutingInstanceChanges(ctx, engine.ComputeDiff(old, target), &undo, true)
-			if failure == "later" || failure == "renumber" || failure == "adopt" {
+			diff := engine.ComputeDiff(old, target)
+			if failure == "downstream" {
+				err = p.ApplyChanges(ctx, diff)
+			} else {
+				_, err = p.applyRoutingInstanceChanges(ctx, diff, &undo, true)
+			}
+			if failure == "later" || failure == "renumber" || adopted {
 				if err != nil || !p.interfaceInTable(ctx, port, 20) || c.LinuxVRFMasters["ge0-0-0"] != name || c.LinuxVRFs[name] != 20 {
 					t.Errorf("move: %v %v", err, c.LinuxVRFs)
 				}
 			} else if !errors.Is(err, errVRFChange) {
 				t.Fatalf("expected %s error, got %v", failure, err)
 			}
-			if err := p.executeRollback(ctx, undo); err != nil {
+			if failure == "downstream" {
+				err = p.RollbackChanges(ctx, diff)
+			} else {
+				err = p.executeRollback(ctx, undo)
+			}
+			if err != nil {
 				t.Errorf("restore: %v", err)
 			}
 			for _, v6 := range []bool{false, true} {
@@ -107,7 +126,7 @@ func TestVRFMoveRollback(t *testing.T) {
 			if c.LinuxVRFs["blue"] != 10 || c.LinuxVRFMasters["ge0-0-0"] != "blue" {
 				t.Errorf("lost Linux VRF: %v %v", c.LinuxVRFs, c.LinuxVRFMasters)
 			}
-			if id, exists := c.LinuxVRFs["red"]; exists != (failure == "adopt") || exists && id != 20 {
+			if id, exists := c.LinuxVRFs["red"]; exists != adopted || exists && id != 20 {
 				t.Errorf("changed initial Linux VRF inventory: %v", c.LinuxVRFs)
 			}
 			addrs := p.existingInterfaceAddresses(ctx, idx)

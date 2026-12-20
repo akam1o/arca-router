@@ -542,7 +542,8 @@ func (p *VPPPlugin) ApplyChanges(ctx context.Context, diff *engine.ConfigDiff) e
 		}
 		rollbackOps = append(rollbackOps, func(context.Context) error { return p.saveSegments(diff.OldConfig) })
 	}
-	if drainVPN || ether || diff.VRRPChanged || diff.SegmentRoutingChanged || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
+	// A reverse diff cannot distinguish adopted Linux VRFs from new devices.
+	if drainVPN || ether || diff.RoutingInstancesChanged || diff.VRRPChanged || diff.SegmentRoutingChanged || diff.NAT64Changed || diff.NAT44Changed || diff.IPFIXChanged || diff.ClassOfServiceChanged {
 		p.etherUndo = rollbackOps
 		p.checkpointCounters(ctx)
 	}

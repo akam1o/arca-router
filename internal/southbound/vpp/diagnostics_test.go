@@ -66,6 +66,44 @@ func (*diagnosticVPP) RouteNetlinkSocket(context.Context) (v.RouteSocket, error)
 	return v.RouteSocket{Inode: 42, Drops: 1 << 34}, nil
 }
 
+type interruptedNAT struct {
+	*diagnosticVPP
+	cancel context.CancelFunc
+}
+
+func (d *interruptedNAT) ChangeNAT44(ctx context.Context, old, next *v.NAT44Binding, adopt bool) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	changed, err := d.diagnosticVPP.ChangeNAT44(ctx, old, next, adopt)
+	if changed && next != nil {
+		d.cancel()
+		return true, ctx.Err()
+	}
+	return changed, err
+}
+
+func TestCanceledNATApplyRestoresBothFamilies(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := &interruptedNAT{&diagnosticVPP{MockClient: v.NewMockClient()}, cancel}
+	p := NewVPPPlugin(d, nil, testLogger())
+	p.ifaceIndex["in"], p.ifaceIndex["out"] = 7, 8
+	next := model.NewRouterConfig()
+	next.NAT44 = &config.NAT44{Inside: "in", Outside: "out", Pool: []string{"192.0.2.1"}}
+	next.NAT64 = &config.NAT64{Inside: "in", Outside: "out", Pool: []string{"192.0.2.2"}}
+	diff := engine.ComputeDiff(model.NewRouterConfig(), next)
+	if err := p.ApplyChanges(ctx, diff); !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected cancellation after NAT44 install: %v", err)
+	}
+	if !p.applyFailureRolledBack || d.n44 != nil || d.n64 != nil {
+		t.Fatalf("partial NAT state: %+v %+v", d.n44, d.n64)
+	}
+	if err := p.RollbackChanges(t.Context(), diff); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPluginNATApplyAndUndo(t *testing.T) {
 	ctx := t.Context()
 	d := &diagnosticVPP{MockClient: v.NewMockClient()}
