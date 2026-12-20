@@ -2,7 +2,9 @@ package grpc
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"path/filepath"
 	"slices"
@@ -131,6 +133,34 @@ func operationalClient(t *testing.T, srv *Server) *Client {
 	return client
 }
 
+func checkTelemetryStream(t *testing.T, c *Client, want map[string]string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	var paths []string
+	for path := range want {
+		paths = append(paths, path)
+	}
+	stream, err := c.SubscribeTelemetry(ctx, paths, 0, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range len(paths) {
+		e, err := stream.Recv()
+		if err != nil {
+			t.Fatalf("event %d: %v", i, err)
+		}
+		value, ok := want[e.Path]
+		if !ok || e.Sequence != uint64(i+1) || e.Timestamp.IsZero() || e.PayloadBytes != len(e.JSONPayload) || e.PayloadSchema == "" || !json.Valid([]byte(e.JSONPayload)) || !strings.Contains(e.JSONPayload, value) {
+			t.Errorf("expected %q in snapshot: %+v", value, e)
+		}
+		delete(want, e.Path)
+	}
+	if _, err := stream.Recv(); err != io.EOF {
+		t.Errorf("expected EOF, got %v", err)
+	}
+}
+
 func TestOperationalStateRoundTrip(t *testing.T) {
 	eng := engine.NewEngine(nil, testLogger())
 	eng.InitializeRunning(&model.RouterConfig{
@@ -166,6 +196,9 @@ func TestOperationalStateRoundTrip(t *testing.T) {
 	}})
 	c := operationalClient(t, srv)
 	ctx := t.Context()
+	checkTelemetryStream(t, c, map[string]string{
+		"/interfaces": "1099511627779", "/routing-instances": "blue-in", "/bfd": "expired", "/ha": "peer down", "/lcp": "missing pair",
+	})
 	if info, err := c.GetSystemInfo(ctx); err != nil || info.Hostname != "edge" {
 		t.Fatalf("system: %+v, %v", info, err)
 	}
@@ -212,6 +245,8 @@ func TestFRRClientRoundTrip(t *testing.T) {
 			return `{"2001:db8::/64":[{"protocol":"bgp","selected":true,"metric":20,"nexthops":[{"ip":"fe80::1","interfaceName":"eth0","active":true}]}]}`, nil
 		case "show bgp summary json":
 			return `{"ipv6Unicast":{"peers":{"2001:db8::1":{"remoteAs":4200000000,"state":"Established","pfxRcd":42}}}}`, nil
+		case "show ip ospf neighbor json":
+			return `{"neighbors":{"10.0.0.2":[{"ifaceAddress":"192.0.2.2","ifaceName":"eth0","state":"Full/DR"}]}}`, nil
 		case "show ipv6 ospf6 neighbor json":
 			return `{"neighbors":[{"neighborId":"10.0.0.3","linkLocalAddress":"fe80::1","interfaceName":"eth0","state":"Full","role":"Backup","duration":"00:01:05"}]}`, nil
 		case "show bgp summary", "show bgp neighbor 192.0.2.1", "show bgp ipv6 unicast neighbors 2001:db8::1 routes",
@@ -223,6 +258,7 @@ func TestFRRClientRoundTrip(t *testing.T) {
 	}
 	c := operationalClient(t, NewServer(engine.NewEngine(nil, testLogger()), &fakeStore{}, testLogger()))
 	ctx := t.Context()
+	checkTelemetryStream(t, c, map[string]string{"/routing/bgp/neighbors": "4200000000", "/routing/ospf/neighbors": "10.0.0.2", "/routing/ospf3/neighbors": "10.0.0.3"})
 	routes, err := c.GetRoutes(ctx, "", "bgp")
 	if err != nil || len(routes) != 1 || routes[0].Prefix != "2001:db8::/64" ||
 		routes[0].NextHop != "fe80::1" || routes[0].Metric != 20 || !routes[0].Active {
