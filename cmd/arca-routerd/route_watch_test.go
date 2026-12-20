@@ -1,12 +1,106 @@
 package main
 
 import (
+	"context"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	apiv1 "github.com/akam1o/arca-router/api/v1"
 )
+
+func TestRouteWatchStartupRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		targets, err := parseRouteWatch("192.0.2.1,192.0.2.2,2001:db8::1,2001:db8::2")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m routeMonitor
+		start := time.Now()
+		calls := make(map[netip.Addr][]int)
+		go m.runRouteWatch(ctx, targets, func(query context.Context, dst netip.Addr) *apiv1.RouteWatchStatus {
+			if deadline, ok := query.Deadline(); !ok || time.Until(deadline) != time.Second {
+				t.Error("missing per-target deadline")
+			}
+			at := int(time.Since(start) / time.Second)
+			calls[dst] = append(calls[dst], at)
+			prefix := netip.PrefixFrom(dst, dst.BitLen()).String()
+			row := &apiv1.RouteWatchStatus{CheckedUnix: time.Now().Unix(), ZebraPrefix: prefix, KernelPrefix: prefix, VppPrefix: prefix}
+			switch dst {
+			case targets[0]:
+				if at >= 5 {
+					row.ZebraPrefix = ""
+				}
+			case targets[1]:
+				row.VppPrefix = "0.0.0.0/0"
+			case targets[2]:
+				if at == 0 {
+					row.ZebraPrefix = ""
+				}
+			case targets[3]:
+				row.ZebraPrefix = ""
+			}
+			return row
+		})
+		synctest.Wait()
+		first := m.routes()
+		time.Sleep(2 * time.Second)
+		synctest.Wait()
+		rows := m.routes()
+		if first[2].State != "unavailable" || rows[2].State != "ok" || rows[2].CheckedUnix != start.Unix()+1 ||
+			rows[1].State != "pending" || rows[1].CheckedUnix != start.Unix() {
+			t.Fatalf("incorrect startup snapshots: %v -> %v", first, rows)
+		}
+		time.Sleep(8 * time.Second)
+		synctest.Wait()
+		for i, want := range [][]int{{0, 5, 10}, {0, 5, 10}, {0, 1, 5, 10}, {0, 1, 2, 5, 10}} {
+			if got := calls[targets[i]]; !slices.Equal(got, want) {
+				t.Errorf("%v sampled at %v, want %v", targets[i], got, want)
+			}
+		}
+		if row := m.routes()[1]; row.State != "mismatch" || row.LastMismatchUnix != start.Unix() {
+			t.Fatal(row)
+		}
+	})
+}
+
+func TestRouteWatchSlowStartupAndCancellation(t *testing.T) {
+	for _, stop := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var m routeMonitor
+			targets, _ := parseRouteWatch("192.0.2.1,192.0.2.2,192.0.2.3,192.0.2.4")
+			start := time.Now()
+			var calls []int
+			go m.runRouteWatch(ctx, targets, func(query context.Context, dst netip.Addr) *apiv1.RouteWatchStatus {
+				calls = append(calls, int(time.Since(start)/time.Second))
+				if !stop {
+					<-query.Done()
+				}
+				return &apiv1.RouteWatchStatus{Destination: dst.String()}
+			})
+			synctest.Wait()
+			if stop {
+				cancel()
+			}
+			time.Sleep(5500 * time.Millisecond)
+			synctest.Wait()
+			want := []int{0, 1, 2, 3, 5}
+			if stop {
+				want = []int{0, 0, 0, 0}
+			}
+			if !slices.Equal(calls, want) {
+				t.Fatalf("stop=%t: got %v, want %v", stop, calls, want)
+			}
+		})
+	}
+}
 
 func TestRouteWatchTargetsAndPrefixes(t *testing.T) {
 	targets, err := parseRouteWatch("192.0.2.5, 2001:db8::5")

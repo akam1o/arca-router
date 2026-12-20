@@ -136,29 +136,61 @@ func classifyRoute(row, prev *apiv1.RouteWatchStatus) {
 }
 
 func (m *routeMonitor) watchRoutes(ctx context.Context, targets []netip.Addr, reader prefixReader) {
-	ticker := time.NewTicker(5 * time.Second)
+	m.runRouteWatch(ctx, targets, func(ctx context.Context, dst netip.Addr) *apiv1.RouteWatchStatus {
+		return sampleRoute(ctx, dst, reader)
+	})
+}
+
+func (m *routeMonitor) runRouteWatch(ctx context.Context, targets []netip.Addr, sample func(context.Context, netip.Addr) *apiv1.RouteWatchStatus) {
+	const period = 5 * time.Second
+	firstTick := time.Now().Add(period)
+	ticker := time.NewTicker(period)
 	defer ticker.Stop()
+	// Zebra may not have learned the connected IPv6 prefix at daemon startup.
+	// Keep the regular ticker anchored and serialize all queries.
+	retries := 2
+	retrying := false
 	for ctx.Err() == nil {
 		prev := m.routes()
 		rows := make([]*apiv1.RouteWatchStatus, len(targets))
+		unavailable := false
 		for i, dst := range targets {
 			if ctx.Err() != nil {
 				return
 			}
-			query, cancel := context.WithTimeout(ctx, time.Second)
-			rows[i] = sampleRoute(query, dst, reader)
-			cancel()
 			var last *apiv1.RouteWatchStatus
 			if i < len(prev) {
 				last = prev[i]
 			}
+			// Published rows are immutable. Reuse skipped rows without
+			// advancing their timestamps or confirming a pending mismatch.
+			if retrying && (last.GetState() != "unavailable" || time.Until(firstTick) < time.Second) {
+				rows[i] = last
+				continue
+			}
+			query, cancel := context.WithTimeout(ctx, time.Second)
+			rows[i] = sample(query, dst)
+			cancel()
 			classifyRoute(rows[i], last)
+			unavailable = unavailable || rows[i].State == "unavailable"
+		}
+		if ctx.Err() != nil {
+			return
 		}
 		m.watches.Store(&rows)
+		var retry <-chan time.Time
+		if retries > 0 && unavailable && time.Until(firstTick) >= 2*time.Second {
+			retry = time.After(time.Second)
+		}
 		select {
 		case <-ctx.Done():
 			return
+		case <-retry:
+			retries--
+			retrying = true
 		case <-ticker.C:
+			retries = 0
+			retrying = false
 		}
 	}
 }
