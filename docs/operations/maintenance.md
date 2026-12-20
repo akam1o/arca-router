@@ -1195,6 +1195,54 @@ Both VMs passed process-exit and uncheckpointed WAL tests. An isolated
 source and backup remained readable and retry succeeded after freeing
 space. Physical power loss was not tested.
 
+#### SQLite history retention (experimental schema 3)
+
+**The daemon still uses schema 2 and keeps all history.** Only schema 3
+tests exercise deletion. The new parser accepts the following example;
+older binaries cannot read this setting. Keep a compatible export before
+testing a downgrade.
+
+```text
+set system configuration-database max-configurations 100
+```
+
+In schema 3, `--datastore-max-configurations` overrides the running
+configuration, which overrides the default of 100. Values 1–10,000 include
+the current revision; 0 disables pruning. With 100 revisions, up to 99
+previous configurations remain. With 1, manual rollback becomes unavailable
+after pruning. CLI warnings compare configured values; a daemon override
+may change the effective limit. A rollback also restores the limit in the
+selected revision. Back up before lowering the limit: raising it later
+cannot recover deleted revisions. Audit records are separate.
+
+The worker starts after startup recovery and initial apply. Commit,
+rollback and confirmation signal it; it also checks every five minutes.
+An outstanding or inconsistent confirmation suspends deletion, as does
+an in-progress prepared rollback. The worker rechecks the running revision
+and confirmation in each write transaction. A batch deletes up to ten
+oldest revisions, targeting 16 MiB of text (one larger revision may run
+alone). Batches are at least 100 ms apart. A busy writer defers maintenance;
+failed cleanup does not undo a successful commit. The limit is eventual.
+Freed pages can be reused; the database file may stay large.
+
+```bash
+ARCA_SQLITE_GC_SCALE=1 go test -count=1 -v -timeout=15m \
+  -run '^TestHistoryWorkerScale$' ./pkg/datastore
+```
+
+On fresh schema 3 databases with 10,000 sequential 4 KiB commits, both
+VMs retained revisions 9,901–10,000 and restored version 10,000. All
+commits succeeded. One run per OS, with a 75 ms maintenance busy timeout
+and a one-second cap on contention backoff:
+
+| Debian | Lock + save + commit p99 | Busy retries | Time from last commit to 100 revisions |
+|---|---:|---:|---:|
+| 12.15 | 67.42 ms | 433 | 105.84 s |
+| 13.8 | 68.56 ms | 438 | 105.45 s |
+
+These timings include candidate persistence. They cannot establish the
+relative `Commit()` p99 overhead without a matched GC-disabled run.
+
 ### Test static route scale
 
 For large updates, allow more than 90 seconds for the HTTP client and
