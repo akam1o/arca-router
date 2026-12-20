@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -32,6 +33,11 @@ func (kv *probeKV) Range(_ context.Context, req *etcdserverpb.RangeRequest) (*et
 
 func (kv *probeKV) serve(t *testing.T) string {
 	t.Helper()
+	return serveTestKV(t, kv)
+}
+
+func serveTestKV(t *testing.T, kv etcdserverpb.KVServer) string {
+	t.Helper()
 	lis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -41,6 +47,57 @@ func (kv *probeKV) serve(t *testing.T) string {
 	t.Cleanup(srv.Stop)
 	go func() { _ = srv.Serve(lis) }()
 	return "http://" + lis.Addr().String()
+}
+
+type startupKV struct {
+	etcdserverpb.UnimplementedKVServer
+	failIndex atomic.Bool
+}
+
+func (s *startupKV) Range(_ context.Context, req *etcdserverpb.RangeRequest) (*etcdserverpb.RangeResponse, error) {
+	switch string(req.Key) {
+	case "/test/":
+		if req.Limit != 1 || string(req.RangeEnd) != clientv3.GetPrefixRangeEnd("/test/") {
+			return nil, status.Error(codes.InvalidArgument, "wrong prefix probe")
+		}
+	case "/test/metadata/commit-history-index-version", "/test/commits/":
+	default:
+		return nil, status.Error(codes.InvalidArgument, "unexpected startup read")
+	}
+	return &etcdserverpb.RangeResponse{Header: &etcdserverpb.ResponseHeader{Revision: 1}}, nil
+}
+
+func (s *startupKV) Txn(_ context.Context, req *etcdserverpb.TxnRequest) (*etcdserverpb.TxnResponse, error) {
+	if s.failIndex.Load() {
+		return nil, status.Error(codes.FailedPrecondition, "index offline")
+	}
+	if len(req.Success) != 1 {
+		return nil, status.Error(codes.InvalidArgument, "unexpected write count")
+	}
+	put := req.Success[0].GetRequestPut()
+	if put == nil || string(put.Key) != "/test/metadata/commit-history-index-version" || string(put.Value) != commitHistoryIndexVersion {
+		return nil, status.Error(codes.InvalidArgument, "invalid index marker")
+	}
+	return &etcdserverpb.TxnResponse{Succeeded: true, Header: &etcdserverpb.ResponseHeader{Revision: 2}}, nil
+}
+
+func TestEtcdStartupIndexFailureAndRetry(t *testing.T) {
+	srv := &startupKV{}
+	cfg := &Config{Backend: BackendEtcd, EtcdEndpoints: []string{serveTestKV(t, srv)}, EtcdPrefix: "/test"}
+	srv.failIndex.Store(true)
+	if ds, err := NewEtcdDatastore(cfg); ds != nil || err == nil || !strings.Contains(err.Error(), "index offline") {
+		t.Fatalf("failed index startup: %v", err)
+	}
+	srv.failIndex.Store(false)
+	ds, err := NewEtcdDatastore(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := ds.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func TestEtcdProbesExcludeReachableMinorityAndReadmit(t *testing.T) {

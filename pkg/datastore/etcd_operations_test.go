@@ -3,6 +3,7 @@ package datastore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -103,10 +104,9 @@ func TestEtcdCandidateAndRevisionConsistency(t *testing.T) {
 }
 
 func TestEtcdIndexedHistoryAcrossPages(t *testing.T) {
-	ds, kv := newFixtureEtcd()
+	ds, kv := transactionStore()
 	ctx := t.Context()
 	base := time.Unix(1700000000, 0).UTC()
-	index := map[string]string{}
 	for i := 0; i < commitHistoryIndexPageSize+2; i++ {
 		id := fmt.Sprintf("commit-%04d", i)
 		entry := commitEntry{CommitID: id, Timestamp: base.Add(time.Duration(i) * time.Second), ConfigText: id, User: "alice"}
@@ -115,11 +115,30 @@ func TestEtcdIndexedHistoryAcrossPages(t *testing.T) {
 			t.Fatal(err)
 		}
 		kv.data["/test/commits/"+id] = string(data)
-		index[ds.commitHistoryIndexKey(entry)] = string(data)
 	}
 	for _, indexed := range []bool{false, true} {
 		if indexed {
-			maps.Copy(kv.data, index)
+			const version = "/test/metadata/commit-history-index-version"
+			kv.data["/test/commits/malformed"] = "{"
+			kv.data["/test/commits/empty"] = "{}"
+			// Fail after the first full batch, then retry from the legacy records.
+			kv.beforeCommit = func() { kv.txnErr = errors.New("interrupted backfill") }
+			err := ds.ensureCommitHistoryIndex(ctx)
+			requireStoreCode(t, err, ErrCodeInternal)
+			if !errors.Is(err, kv.txnErr) || kv.data[version] != "" {
+				t.Fatal("backfill masked failure or marked a partial index complete")
+			}
+			kv.txnErr = nil
+			if err := ds.ensureCommitHistoryIndex(ctx); err != nil || kv.data[version] != commitHistoryIndexVersion {
+				t.Fatalf("index recovery: %v", err)
+			}
+			if got, want := len(kv.data), 2*(commitHistoryIndexPageSize+2)+3; got != want {
+				t.Fatalf("after recovery got %d keys, want %d", got, want)
+			}
+			kv.txnErr = errors.New("current index must not trigger writes")
+			if err := ds.ensureCommitHistoryIndex(ctx); err != nil {
+				t.Fatal(err)
+			}
 		}
 		page, err := ds.ListCommitHistory(ctx, &HistoryOptions{Offset: commitHistoryIndexPageSize - 1, Limit: 2})
 		if err != nil || len(page) != 2 || page[0].CommitID != "commit-0002" || page[1].CommitID != "commit-0001" {

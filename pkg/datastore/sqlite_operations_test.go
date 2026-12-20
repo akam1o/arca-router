@@ -55,6 +55,45 @@ func TestSQLiteRevisionDiff(t *testing.T) {
 	}
 }
 
+func TestSQLiteLegacyTimestampScan(t *testing.T) {
+	var stamp sqliteUnixTime
+	for _, raw := range []any{int(60), int32(60), int64(60), float64(60.5), []byte(" 60 "), time.Unix(60, 0),
+		"1970-01-01 00:01", "1970-01-01T09:01:00.123+09:00", "1970-01-01 09:01:00 +0900 JST"} {
+		if err := stamp.Scan(raw); err != nil || stamp.Unix() != 60 || stamp.Time().Location() != time.UTC {
+			t.Errorf("timestamp %v: %v, %v", raw, stamp.Time(), err)
+		}
+	}
+	for _, raw := range []any{nil, true, " ", "1970-02-30", []byte("broken")} {
+		if err := stamp.Scan(raw); err == nil || stamp.Unix() != 60 {
+			t.Errorf("bad timestamp %v: %v, %v", raw, stamp.Time(), err)
+		}
+	}
+}
+
+func TestSQLiteDeleteCandidateIsolation(t *testing.T) {
+	ds := newV3TestStore(t)
+	ctx := t.Context()
+	if !ds.UsesRunningRetention() || !ds.ConfirmationSupported() {
+		t.Fatal("missing persistent schema 3 capabilities")
+	}
+	for _, id := range []string{"a", "b"} {
+		if err := ds.SaveCandidate(ctx, id, "set system host-name "+id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireStoreCode(t, ds.DeleteCandidate(ctx, confirmationSlot), ErrCodeValidation)
+	for range 2 {
+		if err := ds.DeleteCandidate(ctx, "a"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := ds.GetCandidate(ctx, "a")
+	requireStoreCode(t, err, ErrCodeNotFound)
+	if other, err := ds.GetCandidate(ctx, "b"); err != nil || other.ConfigText != "set system host-name b" {
+		t.Fatalf("unrelated candidate: %+v, %v", other, err)
+	}
+}
+
 func TestSQLiteLockOwnershipAndExpiry(t *testing.T) {
 	ctx := t.Context()
 	ds := newV3TestStore(t)
