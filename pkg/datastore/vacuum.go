@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"time"
 )
 
 const (
@@ -11,6 +12,7 @@ const (
 	vacuumLargeFree  = 256 << 20
 	vacuumReserve    = 8 << 20
 	vacuumBatchBytes = 4 << 20
+	vacuumBusyBytes  = 512 << 10
 	vacuumCycleBytes = 64 << 20
 )
 
@@ -70,12 +72,36 @@ func (g *historyGC) passiveCheckpoint(ctx context.Context, db *sql.DB) (bool, er
 	return w.complete(), nil
 }
 
+// Wait outside SQLite, without holding a reservation. Rechecking the count
+// handles stale notifications. Returning to the 100 ms timer immediately
+// on every collision can repeatedly miss short gaps between writers.
+func (g *historyGC) waitForWriters(ctx context.Context) bool {
+	if g.writers.Load() == 0 {
+		return true
+	}
+	timer := time.NewTimer(75 * time.Millisecond)
+	defer timer.Stop()
+	for g.writers.Load() != 0 {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return false
+		case <-g.writerIdle:
+		}
+	}
+	return true
+}
+
 // Run at most one step on the existing worker. A partial checkpoint leaves
 // maintenance pending for the next notification or sweep, without spinning.
 func (ds *sqliteDatastore) vacuumStep(ctx context.Context, db *sql.DB, c *vacuumCycle) (bool, error) {
 	g := ds.historyGC
 	if g == nil {
 		return false, nil
+	}
+	if !g.waitForWriters(ctx) {
+		return true, nil
 	}
 	p, err := readSQLitePages(ctx, db)
 	if err != nil {
@@ -96,10 +122,19 @@ func (ds *sqliteDatastore) vacuumStep(ctx context.Context, db *sql.DB, c *vacuum
 	if err != nil || !complete || !eligible {
 		return false, err
 	}
+	// Check again after checkpoint I/O. Cap just this transaction when
+	// writes are frequent; keep the remaining cycle budget intact.
+	if !g.waitForWriters(ctx) {
+		return true, nil
+	}
+	step := *c
+	if g.running.Load() && time.Since(g.started)-time.Duration(g.lastWrite.Load()) < historyBatchDelay {
+		step.remaining = min(step.remaining, vacuumBusyBytes)
+	}
 	if !g.reservations.TryLock() {
 		return false, nil
 	}
-	reclaimed, err := ds.vacuumBatch(ctx, db, *c)
+	reclaimed, err := ds.vacuumBatch(ctx, db, step)
 	g.reservations.Unlock()
 	if err != nil || reclaimed == 0 {
 		return false, err

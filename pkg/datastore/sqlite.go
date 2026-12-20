@@ -661,6 +661,20 @@ func (ds *sqliteDatastore) beginTx(ctx context.Context, readOnly bool) (*sql.Tx,
 
 // withTx executes a function within a transaction, handling commit/rollback automatically.
 func (ds *sqliteDatastore) withTx(ctx context.Context, readOnly bool, fn func(*sql.Tx) error) error {
+	if g := ds.historyGC; !readOnly && g != nil {
+		// Include time waiting to acquire the writer, so maintenance yields
+		// to queued foreground work as well as an open transaction.
+		g.writers.Add(1)
+		defer func() {
+			g.lastWrite.Store(int64(time.Since(g.started)))
+			if g.writers.Add(-1) == 0 {
+				select {
+				case g.writerIdle <- struct{}{}:
+				default:
+				}
+			}
+		}()
+	}
 	tx, err := ds.beginTx(ctx, readOnly)
 	if err != nil {
 		return err

@@ -54,6 +54,35 @@ func vacuumPages(t *testing.T, ds *sqliteDatastore) sqlitePages {
 	return p
 }
 
+func TestVacuumYieldsToWriters(t *testing.T) {
+	ds := newV3TestStore(t)
+	ctx := t.Context()
+	seedVacuum(t, ds)
+	mustExec(t, ds.db, "DELETE FROM commit_history WHERE commit_id='old'")
+	c := newVacuumCycle()
+	g := ds.historyGC
+	err := ds.withTx(ctx, false, func(*sql.Tx) error {
+		if more, err := ds.vacuumStep(ctx, ds.db, &c); err != nil || !more || g.checkpoint.Load() != nil || c.remaining != vacuumCycleBytes {
+			t.Fatalf("did not defer during write: %+v %v", c, err)
+		}
+		return nil
+	})
+	if err != nil || g.writers.Load() != 0 {
+		t.Fatalf("writer did not finish: %v", err)
+	}
+	g.running.Store(true)
+	defer g.running.Store(false)
+	// Use synthetic timestamps to avoid wall-clock assertions under load.
+	g.lastWrite.Store(int64(time.Since(g.started) + time.Minute))
+	if more, err := ds.vacuumStep(ctx, ds.db, &c); err != nil || !more || c.remaining != vacuumCycleBytes-vacuumBusyBytes {
+		t.Fatalf("expected reduced step: %+v %v", c, err)
+	}
+	g.lastWrite.Store(int64(time.Since(g.started) - time.Minute))
+	if more, err := ds.vacuumStep(ctx, ds.db, &c); err != nil || !more || c.remaining != vacuumCycleBytes-vacuumBusyBytes-vacuumBatchBytes {
+		t.Fatalf("expected full step after idle: %+v %v", c, err)
+	}
+}
+
 func TestVacuumWorker(t *testing.T) {
 	ds := newV3TestStore(t)
 	seedVacuum(t, ds)
