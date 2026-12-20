@@ -2,6 +2,7 @@ package main
 
 import (
 	"log/slog"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -88,6 +89,60 @@ func TestEffectiveSNMPCommunityUsesConfig(t *testing.T) {
 func TestEffectiveSNMPCommunityRequiresExplicitCommunity(t *testing.T) {
 	if got := effectiveSNMPCommunity("", nil); got != "" {
 		t.Fatalf("effectiveSNMPCommunity() = %q, want empty community", got)
+	}
+}
+
+func TestSNMPStartupMetrics(t *testing.T) {
+	// Poll all objects before the first running snapshot or protocol sample.
+	seen := map[string]bool{}
+	for _, item := range snmpOIDs(metricsSource{}) {
+		if seen[item.OID] {
+			t.Errorf("duplicate OID %s", item.OID)
+		}
+		seen[item.OID] = true
+		value, err := item.OnGet()
+		if err != nil || value == nil {
+			t.Errorf("%s: %v %v", item.Document, value, err)
+		}
+		switch item.OID {
+		case snmpOIDSysUpTime, snmpOIDDaemonUptime:
+			if item.Type != gosnmp.TimeTicks || snmpUintValue(t, value) != 0 {
+				t.Errorf("%s: %v", item.Document, value)
+			}
+		case snmpOIDNETCONFTotal, snmpOIDNETCONFSuccess, snmpOIDNETCONFFailures, snmpOIDFRRBFDSessionDown, snmpOIDFRRBFDRxFail:
+			if item.Type != gosnmp.Counter64 || snmpUintValue(t, value) != 0 {
+				t.Errorf("%s: %v", item.Document, value)
+			}
+		case snmpOIDConfigVersion, snmpOIDNETCONFSessions, snmpOIDNETCONFConns:
+			if item.Type != gosnmp.Gauge32 || snmpUintValue(t, value) != 0 {
+				t.Errorf("%s: %v", item.Document, value)
+			}
+		}
+	}
+	for i := 1; i <= 49; i++ {
+		if !seen[arcaSNMPBaseOID+"."+strconv.Itoa(i)+".0"] {
+			t.Errorf("missing object %d", i)
+		}
+	}
+	if snmpUptimeTicks(time.Now().Add(time.Hour)) != 0 || snmpUptimeTicks(time.Now().Add(-600*24*time.Hour)) != math.MaxUint32 || clampUint32(1<<32) != math.MaxUint32 {
+		t.Error("SNMP 32-bit range not clamped")
+	}
+}
+
+func TestSNMPListenerConflict(t *testing.T) {
+	server := newSNMPServer(metricsSource{}, "test-community")
+	if err := server.ListenUDP("udp4", "127.0.0.1:65536"); err == nil {
+		t.Fatal("accepted invalid port")
+	}
+	if err := server.ListenUDP("udp4", "127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	defer server.Shutdown()
+	if err := server.ListenUDP("udp4", "127.0.0.1:0"); err == nil {
+		t.Error("double listen succeeded")
+	}
+	if ch, err := startSNMPServer(t.Context(), server.Address().String(), "test-community", metricsSource{}, nil); err == nil || ch != nil || !strings.Contains(err.Error(), "listen SNMP") {
+		t.Errorf("listener conflict: %v", err)
 	}
 }
 
