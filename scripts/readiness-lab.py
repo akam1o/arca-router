@@ -874,7 +874,12 @@ def interruption(node, name, evidence, *, vpp_phases=None, batch_links=False, ro
 
 
 def durable_state(db):
+    schema = db.execute("SELECT max(version) FROM schema_version").fetchone()[0]
+    assert schema in (1, 2, 3)
     running = db.execute(
+        "SELECT r.commit_id, h.config_text FROM running_config r "
+        "JOIN commit_history h USING(commit_id) WHERE r.id=1 "
+        "AND h.seq=(SELECT max(seq) FROM commit_history)" if schema == 3 else
         "SELECT commit_id, config_text FROM running_config WHERE is_current=1"
     ).fetchall()
     history = db.execute("SELECT * FROM commit_history ORDER BY commit_id").fetchall()

@@ -55,6 +55,48 @@ class SnapshotTest(unittest.TestCase):
             [("committed",)],
         )
 
+    def test_schema_three(self):
+        source = self.source.with_name("v3.db")
+        db = sqlite3.connect(source, isolation_level=None)
+        self.addCleanup(db.close)
+        db.execute("PRAGMA auto_vacuum=INCREMENTAL")
+        db.executescript((ROOT / "pkg/datastore/schema_v3.sql").read_text())
+        db.executescript("""
+            PRAGMA journal_mode=WAL;
+            PRAGMA wal_autocheckpoint=0;
+            INSERT INTO commit_history(seq,commit_id,user,config_text)
+            VALUES (7,'old','lab','a'), (9,'previous','lab','b'), (10,'current','lab','c');
+            INSERT INTO running_config VALUES (1,'current');
+            INSERT INTO pending_confirmation VALUES (1,'current','previous',12345);
+        """)
+        receipt = self.target.with_suffix(".json")
+        result = backup(source, self.target)
+        self.assertEqual((result["schema"], result["commit_id"]), (3, "current"))
+        receipt.write_text(json.dumps(result))
+        restored = source.with_name("restored.db")
+        self.assertEqual(helper["restore"](self.target, receipt, restored), result)
+        copy = sqlite3.connect(restored)
+        self.addCleanup(copy.close)
+        self.assertEqual(copy.execute("SELECT * FROM pending_confirmation").fetchall(),
+                         [(1, "current", "previous", 12345)])
+        self.assertEqual(copy.execute("SELECT seq,config_text FROM commit_history ORDER BY seq").fetchall(),
+                         [(7, "a"), (9, "b"), (10, "c")])
+        for sql in ("UPDATE pending_confirmation SET previous_id='old'",
+                    "DELETE FROM commit_history WHERE seq=9",
+                    "UPDATE running_config SET commit_id='previous'",
+                    "UPDATE sqlite_sequence SET seq=1 WHERE name='commit_history'"):
+            db.execute(sql)
+            bad = source.with_name("invalid.db")
+            with self.assertRaises(ValueError):
+                backup(source, bad)
+            self.assertFalse(bad.exists())
+            if "previous_id" in sql:
+                db.execute("UPDATE pending_confirmation SET previous_id='previous'")
+            elif "DELETE" in sql:
+                db.execute("INSERT INTO commit_history(seq,commit_id,user,config_text) VALUES(9,'previous','lab','b')")
+            elif "running_config" in sql:
+                db.execute("UPDATE running_config SET commit_id='current'")
+
     def test_concurrent_destination_creation(self):
         link = os.link
 

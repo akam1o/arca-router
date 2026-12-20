@@ -12,6 +12,34 @@ from contextlib import closing
 from pathlib import Path
 
 
+def verify_v3(db):
+    if (db.execute("SELECT version FROM schema_version").fetchall() != [(3,)]
+            or db.execute("PRAGMA auto_vacuum").fetchone() != (2,)
+            or db.execute("PRAGMA foreign_key_check").fetchone() is not None):
+        raise ValueError("inconsistent schema 3 database")
+    for table, columns in (("running_config", {"commit_id"}),
+                           ("pending_confirmation", {"commit_id", "previous_id"})):
+        keys = db.execute(f"PRAGMA foreign_key_list({table})").fetchall()
+        if len(keys) != len(columns) or {
+            (row[2], row[3], row[4], row[6]) for row in keys
+        } != {("commit_history", col, "commit_id", "RESTRICT") for col in columns}:
+            raise ValueError("invalid schema 3 history references")
+    current = db.execute("""
+        SELECT r.commit_id, r.id=1 AND h.seq=(SELECT max(seq) FROM commit_history)
+            AND h.seq <= (SELECT seq FROM sqlite_sequence WHERE name='commit_history')
+        FROM running_config r LEFT JOIN commit_history h USING(commit_id)
+    """).fetchall()
+    if db.execute("""
+        SELECT 1 FROM pending_confirmation p WHERE p.id<>1
+          OR p.commit_id IS NOT (SELECT commit_id FROM running_config WHERE id=1)
+          OR p.previous_id IS NOT (
+              SELECT commit_id FROM commit_history ORDER BY seq DESC LIMIT 1 OFFSET 1)
+          OR typeof(p.deadline_ns)<>'integer' OR p.deadline_ns<=0 LIMIT 1
+    """).fetchone():
+        raise ValueError("invalid pending confirmation")
+    return current
+
+
 def verify(path):
     # Read only the published bytes, without relying on a WAL or SHM file.
     uri = path.absolute().as_uri() + "?mode=ro&immutable=1"
@@ -19,9 +47,9 @@ def verify(path):
         if db.execute("PRAGMA integrity_check(1)").fetchone() != ("ok",):
             raise ValueError("SQLite integrity check failed")
         schema = db.execute("SELECT max(version) FROM schema_version").fetchone()[0]
-        if schema not in (1, 2):
+        if schema not in (1, 2, 3):
             raise ValueError("unsupported datastore schema")
-        current = db.execute(
+        current = verify_v3(db) if schema == 3 else db.execute(
             """SELECT r.commit_id, r.config_text = h.config_text
                FROM running_config r LEFT JOIN commit_history h USING (commit_id)
                WHERE r.is_current = 1"""
