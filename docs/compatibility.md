@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v1.6.x candidate compatibility policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v1.6.x compatibility policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-The v1.6 candidate lists these direct upgrade sources for preflight:
+The v1.6.0 release lists these direct upgrade sources for preflight:
 
 - v0.10.x
 - v0.11.x

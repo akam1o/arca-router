@@ -86,7 +86,7 @@ Resolve preflight errors first. Also save `hardware.yaml`, VPP startup settings,
 
 ### Save the SQLite database
 
-**Before upgrading to the v1.6 candidate**, read the [first-start procedure](#sqlite-startup).
+**Before upgrading to v1.6.0**, read the [first-start procedure](#sqlite-startup).
 Startup upgrades the file format and enables retention of 100 revisions by default.
 
 For a standalone SQLite router, also save the full database to preserve
@@ -1166,7 +1166,7 @@ on Debian 13. Debian 12 missed the provisional +5% limit without GC.
 See the later combined workload results for the tuned build.
 
 <a id="sqlite-startup"></a>
-#### First SQLite startup with the v1.6 candidate
+#### First SQLite startup with v1.6.0
 
 1. Before installing, run `arca check upgrade`, resolve outstanding confirmations,
    and save a verified SQLite snapshot and manifest outside the data directory.

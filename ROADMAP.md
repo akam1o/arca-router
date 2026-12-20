@@ -2,7 +2,7 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-**Latest stable release: [v1.5.2](https://github.com/akam1o/arca-router/releases/tag/v1.5.2) (2026-12-20 JST)**
+**Latest stable release: [v1.6.0](https://github.com/akam1o/arca-router/releases/tag/v1.6.0) (2026-12-20 JST)**
 
 Target platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 3. Read the [SQLite upgrade procedure](docs/operations/maintenance.md#sqlite-startup) before first start. The [v1.x compatibility policy](docs/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
 
@@ -21,12 +21,13 @@ Route diagnostics, IPv6 punt order checks and some HA and BGP tests originally p
 | v1.5.0 | Configuration backups and certificate management | P1 | May 2027 | Released 2026-12-20 |
 | v1.5.1 | CLI filters and confirmed commits | P1 | — | Released 2026-12-20 |
 | v1.5.2 | Management recovery, candidate locks and rollback staging | P1 | — | Released 2026-12-20 |
-| v1.6.0 | Service provider networking | P2 | Jun 2027 | Proposed |
+| v1.6.0 | SQLite migration and configuration history | P1 | — | Released 2026-12-20 |
+| TBD | Service provider networking | P2 | Jun 2027 | Proposed |
 | v2.0.0 | Next-generation architecture and large deployments | P2 | Second half of 2027 | Design exploration |
 
 Release dates use JST. Future versions, dates and performance targets are proposals subject to test results and hardware availability.
 
-## Near-term priorities after v1.5.2
+## Near-term priorities after v1.6.0
 
 After v1.5.2, we corrected the [FRR startup race in the recovery lab](docs/operations/backup-certificates.md) and measured VPP exit detection separately from configuration replay using the released packages. Continue to use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes.
 
@@ -119,7 +120,7 @@ Start hardware tests alongside VM work as soon as equipment is available.
 
 The [security inventory](docs/v1.5-security.md) tracks later work including AAA, extended RBAC, audit, routing security, SBOMs and signing.
 
-## v1.6.0 — Service provider networking
+## Service provider networking proposal
 
 - Test large MPLS L3VPN deployments, BGP route reflectors, many VRFs and tenant isolation.
 - Exercise EVPN/VXLAN multihoming failures and SR-MPLS and SRv6 interoperability with other vendors' routers.

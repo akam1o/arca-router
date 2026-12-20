@@ -33,7 +33,7 @@ const (
 )
 
 type metricsSource struct {
-	database datastore.SQLiteStatusSource
+	database         datastore.SQLiteStatusSource
 	identity         *serverIdentity
 	netlink          *routeMonitor
 	startedAt        time.Time
