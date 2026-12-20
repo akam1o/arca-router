@@ -1100,9 +1100,25 @@ count; this must change before pruning history.
 | 15,789 | 359.550 / 346.601 | 326.406 / 314.463 | 0.590 / 0.924 |
 | 156,429 | 111814.741 / 111876.793 | 111716.170 / 111789.195 | 8.032 / 6.163 |
 
-The parser scans previous static routes for duplicate prefixes on every
-insertion. Investigate this quadratic work separately from SQLite growth.
+The v1.5.2 parser scanned previous static routes for duplicate prefixes
+on every insertion. At `131e0d8`, a temporary set of literal prefixes
+replaces that scan. It uses memory proportional to the number of routes
+while parsing and preserves input order and duplicate errors.
+
+We repeated the same profiles on both VMs with schema 2 unchanged.
+Each cell lists Debian 12 / 13 times in milliseconds, one run per OS.
+
+| Static routes | Reopen + cleanup + latest snapshot | Parser within that time | Reopen + load after rollback |
+|---:|---:|---:|---:|
+| 1,561 | 7.443 / 8.389 | 2.510 / 3.375 | 7.110 / 7.081 |
+| 15,789 | 106.890 / 99.076 | 27.518 / 30.553 | 68.540 / 62.055 |
+| 156,429 | 371.883 / 371.403 | 299.640 / 297.782 | 384.678 / 365.630 |
+
+For 156,429 routes, reload was about 301 times faster on both VMs.
+All six profiles passed the same checks before and after rollback.
 These times exclude VPP/FRR application, daemon startup and crash recovery.
+To measure the parser separately, run
+`go test -run '^$' -bench '^BenchmarkParseStaticRoutes$' -benchmem ./pkg/config`.
 
 ### Test static route scale
 
