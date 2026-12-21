@@ -130,7 +130,16 @@ def report(rows, state, wait_links):
         for channel in ("links", "routes"):
             if row["sockets"].get(channel, {}).get("drops") != state["zebra_before"][channel]["drops"]:
                 raise ValueError("zebra lost notifications")
-    result["peak_sampled_route_bytes"] = max(r["sockets"]["routes"]["bytes"] for r in rows)
+    capacity = state["zebra_before"]["routes"]["effective_bytes"]
+    sizes = [r["sockets"]["routes"]["bytes"] for r in rows]
+    if type(capacity) is not int or capacity <= 0 or any(type(s) is not int or s < 0 for s in sizes):
+        raise ValueError("invalid zebra route socket measurement")
+    result["peak_sampled_route_bytes"] = max(sizes)
+    # Receive accounting can overshoot the limit by a datagram. A sampled
+    # maximum below the limit is not proof of sufficient headroom.
+    result["peak_sampled_route_pct"] = round(100 * max(sizes) / capacity, 2)
+    result["max_sample_gap_ms"] = round(1000 * max(
+        b["start"] - a["start"] for a, b in zip(rows, rows[1:])), 3)
     return result
 
 

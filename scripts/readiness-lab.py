@@ -223,7 +223,7 @@ def zebra_ready():
     ).returncode == 0
 
 
-def start_frr(*extra, zebra_log=None):
+def start_frr(*extra, zebra_log=None, zebra_rcvbuf=None):
     procs = []
     directory = next(
         path
@@ -239,6 +239,8 @@ def start_frr(*extra, zebra_log=None):
             args += ["-f", "/dev/null"]
         if daemon == "zebra" and zebra_log is not None:
             args += ["--log", "stdout", "--log-level", "err"]
+        if daemon == "zebra" and zebra_rcvbuf is not None:
+            args += ["-s", str(zebra_rcvbuf)]
         proc = sp.Popen(args, stdout=zebra_log if daemon == "zebra" and zebra_log is not None else sys.stderr)
         path = Path("/run/frr", daemon + ".vty")
         wait(lambda path=path: vty_ready(path), daemon, proc, interval=0.01)
@@ -1341,6 +1343,9 @@ def zebra_subscription(groups, channel):
     raise ValueError("unknown zebra channel")
 
 
+ZEBRA_ROUTE_BUFFERS = ("default", "16m", "64m", "128m", "160m", "192m", "224m", "256m")
+
+
 def netlink_sample(vpp, mode="default", *, zebra_channel=None):
     rows = [
         line.split() for line in Path("/proc/net/netlink").read_text().splitlines()[1:]
@@ -1370,7 +1375,7 @@ def netlink_sample(vpp, mode="default", *, zebra_channel=None):
         ):
             raise RuntimeError("VPP Netlink socket changed during measurement")
         before = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
-        if zebra_channel == "routes" and mode in ("128m", "256m"):
+        if zebra_channel == "routes" and mode in ZEBRA_ROUTE_BUFFERS and mode != "default":
             requested = int(mode[:-1]) << 20
         else:
             requested = None if mode in NETLINK_STARTUP_BYTES else NETLINK_BUFFER_BYTES[mode]

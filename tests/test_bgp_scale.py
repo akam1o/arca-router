@@ -180,6 +180,24 @@ class RecoveryDetection(unittest.TestCase):
 
 
 class ZebraRecovery(unittest.TestCase):
+    def test_startup_capacity_requires_both_sockets(self):
+        check = recovery["check_zebra_startup"]
+        check({}, "128m", False)
+        for size in (160, 192, 224):
+            mode = f"{size}m"
+            self.assertIn(mode, recovery["lab"]["ZEBRA_ROUTE_BUFFERS"])
+            state = {point: {k: dict(initial_bytes=size << 21) for k in ("links", "routes")}
+                     for point in ("zebra_before", "zebra_after")}
+            state["zebra_args"] = ["zebra", "-s", str(size << 20)]
+            check(state, mode, True)
+            with self.assertRaisesRegex(ValueError, "mode"):
+                check(state, mode, False)
+            with self.assertRaisesRegex(ValueError, "arguments"):
+                check(state, "256m", True)
+            state["zebra_after"]["links"]["initial_bytes"] = 8 << 20
+            with self.assertRaisesRegex(ValueError, "capacity"):
+                check(state, mode, True)
+
     @staticmethod
     def sample(t, base):
         row = {"start": t, "end": t + 0.5, "exit": None, "linux": [], "interfaces": {},
@@ -200,10 +218,18 @@ class ZebraRecovery(unittest.TestCase):
         rows = [self.sample(1, 5), self.sample(5, 9), self.sample(6, 9), self.sample(8, 9)]
         gate = {"lo": {}, "ge0-0-0": {"pseudoInterface": True}}
         state = dict(fault=2, ready=4, removed=dict(at=3, interfaces=gate), opens=[7, 7.5],
-                     restored={"at": 9}, links_ready=6.5, zebra_before=rows[0]["sockets"])
+                     restored={"at": 9}, links_ready=6.5,
+                     zebra_before={k: dict(drops=0, effective_bytes=10) for k in ("links", "routes")})
         check = links["report"]
         self.assertEqual(check(rows, state, True)["new_indices"], [10, 11])
         self.assertEqual(check(rows, state, True)["removal_ms"], 1000)
+        self.assertEqual(check(rows, state, True)["peak_sampled_route_pct"], 80)
+        self.assertEqual(check(rows, state, True)["max_sample_gap_ms"], 4000)
+        rows[1]["sockets"]["routes"]["bytes"] = -1
+        with self.assertRaisesRegex(ValueError, "measurement"):
+            check(rows, state, True)
+        rows[1]["sockets"]["routes"]["bytes"] = 11
+        self.assertEqual(check(rows, state, True)["peak_sampled_route_pct"], 110)
         for bad in ({}, {"error": "timeout"}, gate | {"ge0-0-1": {"index": 7}}):
             self.assertFalse(links["removed"](bad))
         for bad in (rows[:-2], [*rows[:-1], self.sample(8, 5)],

@@ -137,11 +137,16 @@ class UpgradeReport(unittest.TestCase):
                 report(bad, "debian12", require_recovery=True)
 
     def test_schema_paths(self):
-        for old, new in (("1.6.0", "1.6.1"), ("1.6.1", "1.6.2~dev"), ("1.6.2", "1.6.3~dev")):
+        for old, new in (("1.6.0", "1.6.1"), ("1.6.1", "1.6.2~dev"), ("1.6.2", "1.6.3~dev"),
+                         ("1.6.3", "1.7.0~dev"), ("1.6.3", "1.7.0")):
             result = report(transcript(old, new), "debian12", require_online=True)
             self.assertEqual(result["sqlite_schema_retained"], 3)
             self.assertNotIn("sqlite_migration", result)
         self.assertEqual(report(transcript("1.5.2"), "debian12")["sqlite_migration"], "2 to 3")
+        self.assertEqual(report(transcript("1.5.2", "1.7.0~dev"), "debian12")["sqlite_migration"], "2 to 3")
+        for version in ("1.6.3~dev", "1.6.2", "1.8.0"):
+            with self.assertRaises(ValueError):
+                report(transcript("1.6.3", version), "debian12")
 
     def test_reject_inconsistent_evidence(self):
         for before, after in (

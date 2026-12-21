@@ -105,12 +105,13 @@ def record_rejection(directory, af, attempt):
     (directory / f"reject-{af}-{attempt}.json").write_text(json.dumps(diagnostic))
 
 
-def setup(root, directory, trace_zebra=False, test_route=False):
+def setup(root, directory, trace_zebra=False, test_route=False, zebra_rcvbuf=None):
     nodes = lab["fabric"]()
     if trace_zebra:
         with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
             with (Path(tmp) / "zebra.log").open("x") as log:
-                procs = bgp["setup"](nodes, root, directory, zebra_log=log, watch_test_route=test_route)
+                procs = bgp["setup"](nodes, root, directory, zebra_log=log, watch_test_route=test_route,
+                                     zebra_rcvbuf=zebra_rcvbuf)
                 Path(log.name).rename(directory / "zebra.log")
     else:
         procs = bgp["setup"](nodes, root, directory, watch_test_route=test_route)
@@ -137,9 +138,12 @@ def setup(root, directory, trace_zebra=False, test_route=False):
 
 
 def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False, trace_zebra=False,
-            wait_links=False, detection=None, test_route=False, scrape_ms=500):
+            wait_links=False, detection=None, test_route=False, scrape_ms=500, zebra_startup=False):
     lock = lab["isolate"]()
-    procs, cli, state, client, connect, peers, baseline = setup(root, directory, trace_zebra, test_route)
+    requested = int(zebra_buffer[:-1]) << 20 if zebra_startup else None
+    procs, cli, state, client, connect, peers, baseline = setup(root, directory, trace_zebra, test_route, requested)
+    if zebra_startup:
+        state["zebra_args"] = list(map(str, procs["zebra"].args))
     state["kind"] = kind
     state["initial"] = lab["netlink_sample"](procs["vpp"], "16m")
 
@@ -182,8 +186,9 @@ def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr
         state["old"] = {k: p.pid for k, p in procs.items()}
         if zebra_buffer:
             state["zebra_buffer"] = zebra_buffer
+            route_mode = "default" if zebra_startup else zebra_buffer
             state["zebra_before"] = {
-                channel: lab["netlink_sample"](procs["zebra"], zebra_buffer if channel == "routes" else "default",
+                channel: lab["netlink_sample"](procs["zebra"], route_mode if channel == "routes" else "default",
                                               zebra_channel=channel) for channel in ("links", "routes")}
             print("zebra before", state["zebra_before"])
         if trace_zebra:
@@ -392,8 +397,21 @@ def resume_report(directory, state):
                for key, row in report.items() if key.startswith(("v4_", "v6_"))}}
 
 
+def check_zebra_startup(state, mode, startup):
+    if startup != ("zebra_args" in state):
+        raise ValueError("specify the recorded --zebra-startup mode")
+    if startup:
+        requested = int(mode[:-1]) << 20
+        if state["zebra_args"][-2:] != ["-s", str(requested)]:
+            raise ValueError("unexpected zebra startup arguments")
+        for point in ("zebra_before", "zebra_after"):
+            for channel in ("routes", "links"):
+                if state[point][channel]["initial_bytes"] != 2 * requested:
+                    raise ValueError("unexpected zebra startup capacity")
+
+
 def replay(directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False, trace_zebra=False,
-           wait_links=False, detection=None, test_route=False, scrape_ms=500):
+           wait_links=False, detection=None, test_route=False, scrape_ms=500, zebra_startup=False):
     state = json.loads((directory / "restart.json").read_text())
     validate_restart(state, kind)
     result = {"kind": kind, "audit_complete_s": round(state["after"]["ended"] - state["fault"], 3)}
@@ -422,6 +440,7 @@ def replay(directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False,
         result["vpp_restored_ms"] = round((state["vpp_restored"] - state["fault"]) * 1000, 3)
     if zebra_buffer != state.get("zebra_buffer"):
         raise ValueError("specify the recorded --zebra-buffer")
+    check_zebra_startup(state, zebra_buffer, zebra_startup)
     if zebra_buffer:
         if state["zebra_before"]["links"]["inode"] == state["zebra_before"]["routes"]["inode"]:
             raise ValueError("expected distinct zebra sockets")
@@ -483,14 +502,18 @@ if __name__ == "__main__":
                         help="test a disposable VPP-only /32 before the restart")
     parser.add_argument("--resume-delay-ms", type=int, choices=(0, 2000),
                         help="time path recovery with an immediate or delayed reconnect")
-    parser.add_argument("--zebra-buffer", choices=("default", "16m", "64m", "128m", "256m"),
-                        help="measure or enlarge only the isolated zebra route socket before VPP loss")
+    parser.add_argument("--zebra-buffer", choices=lab["ZEBRA_ROUTE_BUFFERS"],
+                         help="measure or enlarge only the isolated zebra route socket before VPP loss")
+    parser.add_argument("--zebra-startup", action="store_true",
+                        help="pass the buffer request to isolated zebra via -s instead of setting one socket")
     parser.add_argument("--trace-zebra", action="store_true", help="record connected routes across VPP replacement")
     parser.add_argument("--wait-links", action="store_true",
                         help="wait for zebra to drop old LCP indices, then verify both links before peer OPEN")
     parser.add_argument("--restart-frr-after-vpp", action="store_true",
                         help="compare restarting the isolated FRR daemons after VPP replay")
     args = parser.parse_args()
+    if args.zebra_startup and (not args.trace_zebra or args.zebra_buffer in (None, "default")):
+        parser.error("--zebra-startup requires --trace-zebra and an explicit --zebra-buffer size")
     if args.scrape_ms and not args.observe_recovery:
         parser.error("--scrape-ms requires --observe-recovery")
     if args.test_watch_route and args.observe_recovery != "current":
@@ -511,7 +534,7 @@ if __name__ == "__main__":
     if not args.replay:
         capture(args.package.resolve(), evidence, args.kind, args.resume_delay_ms, args.zebra_buffer,
                 args.restart_frr_after_vpp, args.trace_zebra, args.wait_links, args.observe_recovery,
-                args.test_watch_route, args.scrape_ms or 500)
+                args.test_watch_route, args.scrape_ms or 500, args.zebra_startup)
     print(json.dumps(replay(evidence, args.kind, args.resume_delay_ms, args.zebra_buffer,
                             args.restart_frr_after_vpp, args.trace_zebra, args.wait_links,
-                            args.observe_recovery, args.test_watch_route, args.scrape_ms or 500), indent=2))
+                            args.observe_recovery, args.test_watch_route, args.scrape_ms or 500, args.zebra_startup), indent=2))

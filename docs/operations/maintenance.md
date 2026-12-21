@@ -1596,6 +1596,48 @@ exited with status 255. [FRR 10.3 calls exit(-1) on this error](https://github.c
 The earlier Debian 12 exit had no matching log; its cause remains
 unconfirmed. Missing connected routes also occurred without an exit.
 
+#### Compare zebra receive capacity without restarting FRR
+
+Repeat the `--wait-links` example with each request below. Keep
+`--trace-zebra --resume-delay-ms 0` and the same options on replay.
+The first five rows change only the private route socket before the
+fault. The last row adds `--zebra-startup`, passing `-s 167772160` to
+zebra at launch. FRR applies this to multiple sockets. Replay checks
+the arguments and both measured capacities before and after VPP loss.
+The links socket stayed at 8 MiB in the first five rows and reached
+320 MiB in the last. Capacity is a limit, not resident memory.
+
+`74887bd`, 500k routes, automatic placement, VPP effective 32 MiB.
+Each cell gives Debian 12 / 13, three trials per OS and row. Peak is
+the highest sampled zebra route queue across trials. Recovery is the
+median time from VPP loss to stable replies on both learned destinations.
+
+| Request | Effective MiB | Peak MiB | Recovery (s) |
+|---|---:|---:|---:|
+| `128m` | 256 | 170.7 / 178.2 | 14.965 / 17.724 |
+| `160m` | 320 | 192.2 / 214.0 | 15.384 / 18.535 |
+| `192m` | 384 | 171.0 / 179.7 | 15.286 / 19.583 |
+| `224m` | 448 | 233.8 / 176.8 | 16.618 / 19.644 |
+| `256m` | 512 | 155.4 / 206.4 | 15.755 / 18.604 |
+| `160m --zebra-startup` | 320 | 146.2 / 180.8 | 14.920 / 17.074 |
+
+All 36 trials reconnected both peers without OPEN retries, verified the
+full tables and withdrew all routes. The startup comparison's median
+worst connected reply gap was 5.292 / 1.456 s. `peak_sampled_route_pct`
+uses the effective capacity. `max_sample_gap_ms` reached 1,117 ms across
+the runs; bursts between observations can be larger. The earlier loss
+at 256 MiB rules out treating the smallest passing size as a safe minimum.
+These trials retain the lab link waits and do not change service defaults.
+
+Separately, `LAB_RECOVERY=1` in disposable systemd guests verified the
+published 1.6.3 → 1.7.0~dev (`74887bd`) upgrade and downgrade. Both kept
+Schema 3 and received 1,500/1,500 probes during the upgrade window.
+After reinstalling the candidate, VPP loss involved a routerd restart
+on both guests. Recovery checks took 4.37 / 5.90 s for VPP and 2.19 /
+2.16 s for FRR. Confirmed commit rolled back after 61.19 / 60.82 s.
+This guest test uses connected routes only; systemd recovery with
+500k learned routes remains unverified.
+
 #### Measure what monitoring sees during recovery
 
 Use the timed restart examples above with the candidate build and add
