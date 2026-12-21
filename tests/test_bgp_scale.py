@@ -43,6 +43,39 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_management_replay(self):
+        report = lab["management_report"]
+        stages = [dict(started=10, received_ms=1000, ended=12, per_family=100),
+                  dict(started=13, received_ms=1000, ended=15, per_family=0, metrics_observed=16, idle_at=26)]
+        rows = {name: [[10 + i / 2, 0.01, [100, 0] if name == "metrics" else "readiness"]
+                       for i in range(32)] for name in lab["MANAGEMENT"]}
+        rows["cli"][1][1] = 0.125
+        result = report(rows, stages)
+        self.assertEqual(result["cli"]["add"], dict(count=2, p50=10, p95=125, p99=125, p100=125))
+        self.assertEqual(result["netconf"]["audit"]["count"], 4)
+        self.assertEqual(result["metrics"]["idle"]["count"], 20)
+        for key, bad in (("cli", []), ("cli", rows["cli"][:-6]), ("netconf", rows["netconf"][2:]),
+                         ("metrics", rows["metrics"][:6] + rows["metrics"][8:]),
+                         ("cli", [[10, 0.1, "bad"], *rows["cli"][1:]]),
+                         ("netconf", [[10, 6, "readiness"], *rows["netconf"][1:]]),
+                         ("metrics", [[10, 0.05, [101, 0]], *rows["metrics"][1:]]),
+                         ("metrics", [[10, 0.05, [0]], *rows["metrics"][1:]])):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                report(rows | {key: bad}, stages)
+        with self.assertRaisesRegex(ValueError, "bgpd"):
+            report(rows, [dict(stages[0], received_ms=None), stages[1]])
+
+    def test_management_clients_reject_invalid_responses(self):
+        read = lab["management_read"]
+        with patch("subprocess.check_output", return_value="set system host-name readiness-other"):
+            with self.assertRaisesRegex(ValueError, "hostname"):
+                read(Path("."), "cli")
+        with patch("subprocess.run", return_value=Mock(stdout="not a NETCONF reply")):
+            with self.assertRaisesRegex(ValueError, "NETCONF"):
+                read(Path("."), "netconf")
+        with self.assertRaisesRegex(ValueError, "invalid BGP metric"):
+            lab["bgp_samples"]("arca_router_frr_bgp_available 1\n" * 2)
+
     def test_path_profiles(self):
         check = lab["check_profile"]
         with tempfile.TemporaryDirectory() as tmp:

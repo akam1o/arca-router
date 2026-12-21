@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import ipaddress
 import json
+import multiprocessing
 import os
 import re
 import runpy
@@ -915,7 +916,7 @@ def netlink_loss_summary(trace):
     )
 
 
-def check_bgp_metrics(text, count, started, observed):
+def bgp_samples(text):
     samples = {}
     for line in text.splitlines():
         if line.startswith("arca_router_frr_bgp_"):
@@ -923,6 +924,11 @@ def check_bgp_metrics(text, count, started, observed):
             if key in samples or not value.isdecimal():
                 raise ValueError(f"invalid BGP metric {key}")
             samples[key] = int(value)
+    return samples
+
+
+def check_bgp_metrics(text, count, started, observed):
+    samples = bgp_samples(text)
     for family in ("ipv4", "ipv6"):
         for name, expected in (("configured_peers", 1), ("available", 1),
                                ("established_peers", 1), ("received_prefixes", count),
@@ -934,6 +940,114 @@ def check_bgp_metrics(text, count, started, observed):
                     raise ValueError(f"missing or stale {key}: {value}")
             elif value != expected:
                 raise ValueError(f"{key}: got {value}, expected {expected}")
+
+
+MANAGEMENT = ("cli", "netconf", "metrics")
+
+
+def management_read(root, name):
+    if name == "cli":
+        text = sp.check_output([root / "usr/bin/arca", "show", "configuration"], text=True, timeout=5)
+        if not re.search(r"\bhost-name readiness(?:;|\s|$)", text):
+            raise ValueError("unexpected CLI hostname")
+        return "readiness"
+    if name == "netconf":
+        command, data = lab["netconf_request"](
+            "<get-config><source><running/></source></get-config>", "<close-session/>")
+        reply = sp.run(command, input=data, text=True, capture_output=True, check=True, timeout=5)
+        lab["check_netconf"](reply.stdout, None)
+        return "readiness"
+    with urllib.request.urlopen("http://127.0.0.1:9090/metrics", timeout=5) as reply:
+        samples = bgp_samples(reply.read().decode())
+    return [samples[f'arca_router_frr_bgp_received_prefixes{{family="ipv{af}"}}'] for af in (4, 6)]
+
+
+def management_worker(root, evidence, ready, stop):
+    rows = {name: [] for name in MANAGEMENT}
+
+    def probe(name):
+        while not stop.is_set():
+            started = time.time()
+            before = time.monotonic()
+            value = management_read(root, name)
+            elapsed = time.monotonic() - before
+            rows[name].append([started, elapsed, value])
+            stop.wait(0.25)
+
+    with ThreadPoolExecutor(max_workers=len(MANAGEMENT)) as pool:
+        tasks = [pool.submit(probe, name) for name in MANAGEMENT]
+        ready.set()
+        for task in tasks:
+            task.result()
+    (evidence / "management.json").write_text(json.dumps(rows))
+
+
+@contextmanager
+def management_probes(root, evidence, enabled):
+    if not enabled:
+        yield
+        return
+    # Large JSON dumps and Python table verification can hold the GIL.
+    # Keep the latency clock and all three clients in a separate process.
+    ctx = multiprocessing.get_context("spawn")
+    ready, stop = ctx.Event(), ctx.Event()
+    worker = ctx.Process(target=management_worker, args=(root, evidence, ready, stop))
+    worker.start()
+    try:
+        if not ready.wait(10):
+            raise RuntimeError("management probes failed to start")
+        yield
+    finally:
+        stop.set()
+        worker.join(10)
+        if worker.is_alive():
+            worker.kill()
+            worker.join()
+    if worker.exitcode:
+        raise RuntimeError("management probes failed")
+
+
+def management_report(rows, stages):
+    if set(rows) != set(MANAGEMENT):
+        raise ValueError("unexpected management probe set")
+    limit = stages[0]["per_family"]
+    intervals = []
+    for stage in stages:
+        start = stage["started"]
+        if not stage["received_ms"]:
+            raise ValueError("missing bgpd count observation")
+        split = start + stage["received_ms"] / 1000
+        intervals.append((start, split, "add" if stage["per_family"] else "withdraw"))
+        intervals.append((split, stage["ended"], "audit"))
+        if not stage["per_family"]:
+            intervals.append((stage["metrics_observed"], stage["idle_at"], "idle"))
+    result = {}
+    for name in MANAGEMENT:
+        groups = {key: [] for key in ("add", "withdraw", "audit", "idle", "other")}
+        previous = None
+        for start, elapsed, value in rows[name]:
+            if (not 0 < elapsed <= 5 or not stages[0]["started"] - 2 <= start <= stages[-1]["idle_at"] + 2
+                    or (previous is not None and not 0.2 <= start - previous <= 2)):
+                raise ValueError(f"invalid {name} probe timing")
+            previous = start + elapsed
+            if name == "metrics":
+                if not isinstance(value, list) or len(value) != 2 or any(
+                        type(n) is not int or not 0 <= n <= limit for n in value):
+                    raise ValueError("invalid management BGP counts")
+            elif value != "readiness":
+                raise ValueError(f"invalid {name} result")
+            phase = next((key for lo, hi, key in intervals if lo <= start < hi), "other")
+            groups[phase].append(elapsed * 1000)
+        if (previous is None or rows[name][0][0] > stages[0]["started"] + 1
+                or previous < stages[-1]["idle_at"] - 2 or any(
+                    not any(lo <= row[0] < hi for row in rows[name])
+                    for lo, hi, key in intervals if key != "audit")):
+            raise ValueError(f"incomplete {name} probes")
+        result[name] = {
+            key: {"count": len(values), **{p: round(ms, 3) for p, ms in lab["latency_summary"](values).items()}}
+            for key, values in groups.items() if values
+        }
+    return result
 
 
 def capture_bgp_metrics(directory, result):
@@ -1088,7 +1202,7 @@ def forwarding_onset(text, target, stage):
 
 def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False, reconnect=False,
            full_cycles=0, require_forwarding=False, require_paths=False, path_profile=None,
-           summarize_memory=False):
+           summarize_memory=False, require_management=False):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -1096,6 +1210,10 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     from ha_quorum import ping_trace
 
     env = json.loads((evidence / "environment.json").read_text())
+    management = "--probe-management" in env.get("arguments", [])
+    if (management != (evidence / "management.json").exists() or (require_management and not management)
+            or (management and not full_cycles)):
+        raise ValueError("missing or inconsistent management capture")
     paths = "--probe-paths" in env.get("arguments", [])
     if paths != (evidence / "paths.json.gz").exists():
         raise ValueError("missing or unexpected path observations")
@@ -1118,7 +1236,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         if matches != [digest]:
             raise ValueError(f"package mismatch: {relative}")
     stages = json.loads((evidence / "stages.json").read_text())
-    require_metrics = require_metrics or summarize_memory or "--check-bgp-metrics" in env.get("arguments", [])
+    require_metrics = require_metrics or management or summarize_memory or "--check-bgp-metrics" in env.get("arguments", [])
     split_cpu = "--split-cpu" in env.get("arguments", [])
     expected_affinity = {"vpp": [1], "zebra": [0], "reader": [0]} if split_cpu else None
     profile = check_profile(evidence, env.get("arguments", []), stages, path_profile)
@@ -1261,6 +1379,8 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
             raise ValueError("unexpected scheduler evidence")
     return {
         "os": env["os"],
+        **({"management_ms": management_report(json.loads((evidence / "management.json").read_text()), stages)}
+           if management else {}),
         **({"path_observations": path_summary} if paths else {}),
         **({"path_profile": profile} if profile else {}),
         "max_per_family": counts[-2],
@@ -1349,6 +1469,8 @@ def main():
     parser.add_argument("--replay", action="store_true")
     parser.add_argument("--probe-forwarding", action="store_true",
                         help="measure or require first and third consecutive learned-route replies")
+    parser.add_argument("--probe-management", action="store_true",
+                        help="probe CLI, fresh NETCONF sessions and metrics during --full-cycles")
     parser.add_argument("--probe-paths", action="store_true",
                         help="observe zebra, Linux and VPP for the final prefix of one burst; includes forwarding")
     parser.add_argument("--path-profile", choices=PATH_PROFILES,
@@ -1380,6 +1502,10 @@ def main():
         help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
+    if args.probe_management:
+        if not args.full_cycles:
+            parser.error("--probe-management requires --full-cycles")
+        args.check_bgp_metrics = True
     if args.memory_windows and (not args.replay or args.full_cycles < 8):
         parser.error("--memory-windows requires --replay and at least eight --full-cycles")
     if args.path_profile and (args.split_cpu or not args.probe_paths):
@@ -1406,7 +1532,8 @@ def main():
         result = report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
                         flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles,
                         require_forwarding=args.probe_forwarding, require_paths=args.probe_paths,
-                        path_profile=args.path_profile, summarize_memory=args.memory_windows)
+                        path_profile=args.path_profile, summarize_memory=args.memory_windows,
+                        require_management=args.probe_management)
         if args.timing_log:
             with args.timing_log.open() as log:
                 result["collection_timings"] = collection_timings(log, result["stages"])
@@ -1456,6 +1583,8 @@ def main():
                 run(*client, "ping", "-c", "3", "-i", "0.2", "-W", "1", edge(family, 2))
             )
             peers.append(connect(family))
+        if args.probe_management:
+            capture_bgp_metrics(evidence, {"per_family": 0, "started": time.time()})
         before = lab["netlink_sample"](procs["vpp"], args.netlink_buffer)
         baseline = None
         if max(args.levels) >= 50000:
@@ -1475,7 +1604,8 @@ def main():
         samples = []
         try:
             time.sleep(1)
-            with lab["watch_netlink"](procs["vpp"], before, True) as samples:
+            with (lab["watch_netlink"](procs["vpp"], before, True) as samples,
+                  management_probes(root, evidence, args.probe_management)):
                 for index, count in enumerate(counts):
                     directory = evidence
                     if args.flap_cycles or args.reconnect or args.full_cycles:
@@ -1547,7 +1677,8 @@ def main():
         (evidence / "stages.json").write_text(json.dumps(results, indent=2) + "\n")
     result = report(evidence, root, require_sessions=not args.reconnect, flap_cycles=args.flap_cycles,
                     reconnect=args.reconnect, full_cycles=args.full_cycles, require_forwarding=args.probe_forwarding,
-                    require_paths=args.probe_paths, path_profile=args.path_profile)
+                    require_paths=args.probe_paths, path_profile=args.path_profile,
+                    require_management=args.probe_management)
     print(json.dumps(result["traffic"]))
     os.close(lock)
 

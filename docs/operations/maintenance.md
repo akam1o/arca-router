@@ -1303,6 +1303,57 @@ The observation window ends before the full table audit. A busy core
 before launch and high runnable wait during the burst suggest contention.
 The samples cannot identify which other task ran during a particular wait.
 
+#### Measure management reads during BGP changes
+
+Use a fresh directory for each run. The following command uses automatic
+VPP placement and the lab-only 32 MiB effective receive buffer.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 750 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 250000 \
+  --netlink-buffer 16m --full-cycles 3 --probe-management \
+  --evidence-dir "$lab/reads" >"$lab/reads.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --full-cycles 3 \
+  --require-sessions --probe-management --evidence-dir "$lab/reads" \
+  --timing-log "$lab/reads.log"
+```
+
+`--probe-management` enables the usual BGP metrics checks. A separate
+Python process keeps the clients independent of the table reader's
+interpreter lock. Each client waits 250 ms after each request. CLI time
+includes launching `arca show configuration`; NETCONF includes a fresh
+SSH connection, hello, running `get-config` and close. Both check the lab
+hostname. The HTTP client reads `/metrics` and checks both received-prefix
+counts are in range during transitions. Stage checks still require fresh,
+exact counts. The lab records timings and validated hostnames or counts
+in `management.json`, without saving configuration responses.
+
+Replay groups requests by start time in `management_ms`: `add` and
+`withdraw` end when bgpd counts are observed, `audit` runs until full
+verification ends, `idle` covers the ten-second post-withdrawal wait,
+and `other` covers intervening work. Each client must start a request
+during every addition, withdrawal and idle window. Use sufficiently large
+bursts for these probes. A failed read, latency over five seconds or an
+inter-request pause over two seconds fails the run.
+
+Published v1.6.3, one run per OS and scale, three cycles each. Both
+100,000 prefixes per family (`8m`) and 250,000 (`16m`) passed, with 6,762
+successful management reads in total. Below are median milliseconds for
+250,000 per family, pooled by phase across three cycles.
+
+| Debian | Client | Add | Withdraw | Audit | Idle |
+|---|---|---:|---:|---:|---:|
+| 12 | CLI | 36.129 | 40.320 | 13.230 | 10.883 |
+| 12 | NETCONF | 109.500 | 110.074 | 98.368 | 97.066 |
+| 12 | Metrics | 1.035 | 0.933 | 1.007 | 1.009 |
+| 13 | CLI | 21.032 | 20.708 | 13.176 | 9.748 |
+| 13 | NETCONF | 107.106 | 100.614 | 98.920 | 94.531 |
+| 13 | Metrics | 1.003 | 1.054 | 1.153 | 1.008 |
+
+These are local read latencies under concurrent probing. They do not
+measure remote network delay, persistent sessions, writes or commit time.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding
