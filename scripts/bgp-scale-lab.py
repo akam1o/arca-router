@@ -12,6 +12,7 @@ import runpy
 import select
 import signal
 import socket
+import statistics
 import struct
 import subprocess as sp
 import sys
@@ -961,7 +962,40 @@ def full_plan(levels, cycles):
     return stage_plan(levels, 0) * cycles
 
 
-def memory_summary(stages, scrapes):
+def runtime_sample(text, metric):
+    matches = re.findall(rf"^arca_routerd_go_{metric} ([0-9]+)$", text, re.MULTILINE)
+    if len(matches) != 1:
+        raise ValueError(f"missing or duplicate {metric}")
+    return int(matches[0])
+
+
+def memory_windows(idle, scrapes, collections):
+    """Group by complete burst/withdrawal pairs, not by wall time."""
+    cycles = len(idle)
+    if cycles < 8 or len(scrapes) != 2 * cycles:
+        raise ValueError("memory windows require at least eight cycles with metrics")
+    goroutines = [runtime_sample(text, "goroutines") for text in scrapes[1::2]]
+    if min(goroutines) < 1:
+        raise ValueError("invalid goroutine count")
+    windows = []
+    for q in range(4):
+        lo, hi = q * cycles // 4, (q + 1) * cycles // 4
+        # The first scrape can describe startup, before any routes arrived.
+        # Count only advances seen after that baseline, never interpolating
+        # skipped GC cycles or carrying the last heap into the next window.
+        heap = [c["heap_live_bytes"] for c in collections if max(1, 2 * lo) <= c["step"] < 2 * hi]
+        windows.append({
+            "first_cycle": lo + 1, "last_cycle": hi,
+            "idle_rss_kib_median": statistics.median(idle[lo:hi]),
+            "idle_rss_kib_max": max(idle[lo:hi]),
+            "withdrawal_goroutines_median": statistics.median(goroutines[lo:hi]),
+            "fresh_heap_samples": len(heap),
+            "heap_live_bytes_median": statistics.median(heap) if heap else None,
+        })
+    return windows
+
+
+def memory_summary(stages, scrapes, *, windows=False):
     """Compare equivalent empty-table checkpoints, keeping warm-up separate."""
     result = {}
     for name in RSS_PROCESSES:
@@ -987,13 +1021,8 @@ def memory_summary(stages, scrapes):
         previous = None
         collections = []
         for index, text in enumerate(scrapes):
-            values = []
-            for metric in ("gc_cycles_total", "heap_live_bytes"):
-                matches = re.findall(rf"^arca_routerd_go_{metric} ([0-9]+)$", text, re.MULTILINE)
-                if len(matches) != 1:
-                    raise ValueError(f"missing or duplicate {metric}")
-                values.append(int(matches[0]))
-            gc, heap = values
+            gc = runtime_sample(text, "gc_cycles_total")
+            heap = runtime_sample(text, "heap_live_bytes")
             if previous is not None and (gc < previous[0] or (gc == previous[0] and heap != previous[1])):
                 raise ValueError("inconsistent Go collection samples")
             # A repeated scrape of the same collection adds no new heap data.
@@ -1001,6 +1030,9 @@ def memory_summary(stages, scrapes):
                 collections.append({"step": index, "gc_cycles": gc, "heap_live_bytes": heap})
             previous = gc, heap
         result["observed_collections"] = collections
+    if windows:
+        result["routerd_windows"] = memory_windows(result["routerd"]["idle_kib"], scrapes,
+                                                    result.get("observed_collections", []))
     return result
 
 
@@ -1055,7 +1087,8 @@ def forwarding_onset(text, target, stage):
 
 
 def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False, reconnect=False,
-           full_cycles=0, require_forwarding=False, require_paths=False, path_profile=None):
+           full_cycles=0, require_forwarding=False, require_paths=False, path_profile=None,
+           summarize_memory=False):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -1085,7 +1118,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         if matches != [digest]:
             raise ValueError(f"package mismatch: {relative}")
     stages = json.loads((evidence / "stages.json").read_text())
-    require_metrics = require_metrics or "--check-bgp-metrics" in env.get("arguments", [])
+    require_metrics = require_metrics or summarize_memory or "--check-bgp-metrics" in env.get("arguments", [])
     split_cpu = "--split-cpu" in env.get("arguments", [])
     expected_affinity = {"vpp": [1], "zebra": [0], "reader": [0]} if split_cpu else None
     profile = check_profile(evidence, env.get("arguments", []), stages, path_profile)
@@ -1233,7 +1266,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         "max_per_family": counts[-2],
         "stages": stages,
         **({"forwarding_onset": onset} if forwarding else {}),
-        **({"memory": memory_summary(stages, scrapes)} if full_cycles else {}),
+        **({"memory": memory_summary(stages, scrapes, windows=summarize_memory)} if full_cycles else {}),
         "traffic": traffic,
         "netlink": before,
         "peak_sampled_netlink_bytes": max(s[1] for s in samples),
@@ -1324,6 +1357,8 @@ def main():
                         help="on replay, summarize collector operations from the original lab log")
     parser.add_argument("--full-cycles", type=int, default=0,
                         help="repeat a single burst and complete withdrawal with 10 s idle RSS samples")
+    parser.add_argument("--memory-windows", action="store_true",
+                        help="on replay, compare routerd RSS, goroutines and live heap across four cycle groups")
     parser.add_argument("--reconnect", action="store_true",
                         help="drop both speakers at a single level, verify removal, restore and withdraw")
     parser.add_argument("--check-bgp-metrics", action="store_true", help="compare Prometheus with every BGP stage")
@@ -1345,6 +1380,8 @@ def main():
         help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
+    if args.memory_windows and (not args.replay or args.full_cycles < 8):
+        parser.error("--memory-windows requires --replay and at least eight --full-cycles")
     if args.path_profile and (args.split_cpu or not args.probe_paths):
         parser.error("--path-profile requires --probe-paths and excludes --split-cpu")
     if args.probe_paths:
@@ -1369,7 +1406,7 @@ def main():
         result = report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
                         flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles,
                         require_forwarding=args.probe_forwarding, require_paths=args.probe_paths,
-                        path_profile=args.path_profile)
+                        path_profile=args.path_profile, summarize_memory=args.memory_windows)
         if args.timing_log:
             with args.timing_log.open() as log:
                 result["collection_timings"] = collection_timings(log, result["stages"])

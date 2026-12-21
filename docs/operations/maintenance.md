@@ -856,6 +856,25 @@ the initial allocation. `memory.observed_collections` uses the last completed
 Go GC at each scrape and skips repeated readings of the same GC. Scrapes
 precede the idle period and can miss intermediate collections. No GC is forced.
 
+For a longer run, use `timeout 1800`, `--full-cycles 20` and a fresh
+directory in the capture above. Keep `--check-bgp-metrics`. Replay with:
+
+```bash
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --full-cycles 20 \
+  --require-sessions --check-bgp-metrics --memory-windows \
+  --evidence-dir "$lab/full-20"
+```
+
+Use `"$lab/full-20"` as the capture directory too. `--memory-windows`
+requires 8–20 cycles. `memory.routerd_windows` divides complete cycles
+into four consecutive groups (five cycles each for 20). Compare the
+median and maximum RSS after ten seconds idle with the median goroutine
+count scraped just after withdrawal. The heap median uses only new GC
+observations at addition or withdrawal after the first scrape. A skipped
+GC number contributes no inferred sample. A group with no new observation
+has `fresh_heap_samples: 0` and a null median. Compare later groups for
+growth after warm-up; RSS also includes memory outside the live Go heap.
+
 The v1.5.2 packages passed six cycles of 100,000 prefixes per family per OS
 on 2026-12-20 JST. All three tables, BGP metrics and the original sessions
 passed replay. Netlink recorded zero drops and no socket replacement.

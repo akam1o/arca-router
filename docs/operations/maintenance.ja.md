@@ -434,6 +434,16 @@ sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --full-cycles 6 \
 
 UPDATE 送信前の `before_rss_kib`、bgpd の事前確認後の `before_dump_rss_kib`、全表照合後の `rss_kib` を比較します。全撤回時は照合と任意のメトリクス取得後、経路更新を 10 秒間止めて `idle_rss_kib` も記録します。疎通確認は継続します。再検証では、初期割り当ての影響を分けるため、初回と最終回の待機後の差を示します。`memory.observed_collections` は待機前に観測した直近の Go GC の生存ヒープを記録し、同じ GC の重複を除きます。観測間の GC をすべて捕捉するものではありません。GC は強制しません。
 
+長めの試験では上の取得例を `timeout 1800`、`--full-cycles 20`、新しい証跡ディレクトリ `"$lab/full-20"` に変更し、`--check-bgp-metrics` を維持します。再検証例です。
+
+```bash
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --full-cycles 20 \
+  --require-sessions --check-bgp-metrics --memory-windows \
+  --evidence-dir "$lab/full-20"
+```
+
+`--memory-windows` は 8～20 回の反復に対応します。`memory.routerd_windows` は追加・全撤回の組を時系列で 4 区間（20 回なら各 5 回）に分けます。撤回後 10 秒待った RSS の中央値・最大値と、撤回確認直後に取得した goroutine 数の中央値を示します。生存ヒープの中央値には初回採取後、追加・撤回のいずれかで GC 回数が進んだときの観測だけを使います。飛んだ GC 番号は補間せず、新たな観測がない区間は `fresh_heap_samples: 0`、中央値は null です。RSS には Go の生存ヒープ以外のメモリーも含むため、起動直後を除いた各区間の推移を比較します。
+
 2026-12-20 JST に v1.5.2 正式版で IPv4・IPv6 各 10 万経路を両 OS で 6 回ずつ追加・全撤回しました。3 表の経路、BGP メトリクス、両セッションの維持は再検証に合格しました。Netlink 欠損・ソケット交換はゼロでした。直結 CE の最大応答間隔は Debian 12 で 677.357 ms、13 で 380.839 ms でした。Debian 13 の IPv4 は終了時に 1 件応答待ちでした。
 
 | 全撤回・10 秒待機後の RSS（KiB） | 1 回目 | 2 回目 | 3 回目 | 4 回目 | 5 回目 | 6 回目 |

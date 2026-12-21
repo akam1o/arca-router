@@ -474,6 +474,36 @@ class BGPScale(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "idle_rss_kib"):
             summarize(stages, scrapes)
 
+    def test_memory_windows_do_not_carry_forward_heap(self):
+        summarize = lab["memory_summary"]
+        stages, scrapes = [], []
+        for i in range(18):
+            rss = dict.fromkeys(lab["RSS_PROCESSES"], 100 + i)
+            stage = dict(per_family=0 if i % 2 else 100, before_rss_kib=rss,
+                         before_dump_rss_kib=rss, rss_kib=rss, idle_rss_kib=rss)
+            stages.append(stage)
+            gc = 2 if i < 4 else 5 if i < 6 else 6 if i < 15 else 7
+            scrapes.append(f"arca_routerd_go_gc_cycles_total {gc}\n"
+                           f"arca_routerd_go_heap_live_bytes {gc * 100}\n"
+                           f"arca_routerd_go_goroutines {10 + i if i % 2 else 99}\n")
+        result = summarize(stages, scrapes, windows=True)
+        windows = result.pop("routerd_windows")
+        self.assertEqual(result, summarize(stages, scrapes))
+        self.assertEqual([(w["first_cycle"], w["last_cycle"]) for w in windows],
+                         [(1, 2), (3, 4), (5, 6), (7, 9)])
+        self.assertEqual([w["fresh_heap_samples"] for w in windows], [0, 2, 0, 1])
+        self.assertEqual([w["heap_live_bytes_median"] for w in windows], [None, 550, None, 700])
+        self.assertEqual(windows[0]["idle_rss_kib_median"], 102)
+        self.assertEqual(windows[-1]["idle_rss_kib_max"], 117)
+        self.assertEqual(windows[-1]["withdrawal_goroutines_median"], 25)
+        for bad in ("", "arca_routerd_go_goroutines 0\n", "arca_routerd_go_goroutines 1\n" * 2):
+            with self.assertRaisesRegex(ValueError, "goroutine"):
+                summarize(stages, [*scrapes[:-1], scrapes[-1].split("arca_routerd_go_goroutines")[0] + bad],
+                          windows=True)
+        for rows, metrics in ((stages, []), (stages[:14], scrapes[:14])):
+            with self.assertRaisesRegex(ValueError, "eight cycles"):
+                summarize(rows, metrics, windows=True)
+
     def test_both_speakers_must_finish_clearing(self):
         peers = [{"state": "Active", "connectionsEstablished": 1, "connectionsDropped": 1}
                  for _ in (4, 6)]
