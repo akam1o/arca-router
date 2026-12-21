@@ -1815,6 +1815,27 @@ from 2.57 to 2.65 MiB, median goroutines stayed at 49 and FD counts were
 65.2 MiB on Debian 13, leveling off in the last three holds. Replay
 recorded 13 and 11 failed attempts respectively before eventual success.
 
+**Two-hour follow-up (`74887bd`).** Use `--rounds 3 --hold-seconds 1800
+--vpp-buffer 8m` and increase the outer timeout to 8,500 seconds. The
+four holds total two hours per OS. This test restarts private FRR with
+its default 8 MiB zebra socket and uses 16 MiB effective VPP capacity.
+It does not test the larger zebra startup sizes above.
+
+| Debian | Hold RSS medians (MiB), in order | Fresh live heap medians (MiB) | Median learned recovery (s) | Zebra candidate drops |
+|---|---|---|---:|---:|
+| 12 | 37.67 → 62.85 → 63.17 → 63.55 | 2.596–2.617 | 10.192 | 417,378 |
+| 13 | 40.06 → 59.72 → 59.90 → 60.27 | 2.588–2.609 | 13.277 | 632,467 |
+
+All 1,444 samples per OS showed 250k routes per family. Median goroutine
+count was 48 in every hold and FD counts ranged from 19 to 24. RSS
+increased by less than 1 MiB between the first and last post-fault
+holds on each OS; slower growth remains possible. All six recoveries
+and both withdrawals passed full route checks. Neither run passed strict
+recovery checks. Candidate counters increased between holds only. On
+Debian 12 the first fault logged a zebra receive overrun and exit 255
+without a sampled drop increase. Neither fast VPP trace showed loss or
+socket replacement during table updates.
+
 **Proposed v1.7.0 recovery sign-off.** Require repeated full recovery
 and withdrawal on both Debian releases under packaged limits, no unexpected
 daemon exits, no notification loss or unexplained socket replacement,
