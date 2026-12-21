@@ -1596,6 +1596,69 @@ exited with status 255. [FRR 10.3 calls exit(-1) on this error](https://github.c
 The earlier Debian 12 exit had no matching log; its cause remains
 unconfirmed. Missing connected routes also occurred without an exit.
 
+#### Measure what monitoring sees during recovery
+
+Use the timed restart examples above with the candidate build and add
+`--observe-recovery current` to capture and replay. Keep `bgp_detection.py`
+beside the lab script. For comparison use `--observe-recovery baseline`
+with a build predating the zebra metrics. Both builds must support
+`--route-watch`. The mode selects the expected metrics, not a binary.
+Record the binaries and use a fresh directory per trial.
+
+After the first full audit the harness holds 500,000 routes for at least
+15 seconds before the fault. It fetches `/metrics`, records routerd CPU
+and RSS from procfs, then waits 500 ms between requests through the
+post-restart audit. `detection.jsonl` retains failed requests. Times in
+`signals_ms` end at the first completed scrape showing a change after
+fault injection. They include polling and scrape latency. Route checks
+are counted once per destination and check timestamp. The two watched
+peers are directly connected; neither measures learned-route reachability.
+CPU is a percentage of one core. Compare the quiet interval separately
+from the first 20 seconds of recovery. RSS is the sampled process peak.
+
+For a separate positive control, add `--test-watch-route` in current mode.
+After the initial audit, this adds a VPP-only route for `10.42.2.99/32`
+in the private namespace. Replay requires `ok → pending → mismatch → ok`,
+both VPP pairs differing, and both real peer controls remaining `ok`.
+The harness removes the test route before measuring restart behavior.
+`test_route` reports milliseconds from addition to each detection and
+from removal to recovery. Use `sudo python3 scripts/bgp_detection.py
+"$lab/links"` for a diagnostic summary after an aborted restart.
+Only full replay verifies route restoration and withdrawal.
+
+**500k-route comparison.** Source builds `adeac12` → `5c380b1`, automatic
+CPU placement. Medians of three successful trials per cell. VPP trials
+used both link waits and the lab-only 512 MiB effective zebra buffer.
+The traffic column uses the later third reply after the final observed
+gap across both learned destinations. One additional Debian 12 FRR trial
+on the newer build failed socket identification at withdrawal.
+
+| Debian | Restart | Quiet CPU % | Recovery CPU % | Peak RSS MiB | Learned traffic (s) |
+|---|---|---:|---:|---:|---:|
+| 12 | FRR | 1.27 → 1.09 | 1.28 → 1.13 | 137.91 → 143.83 | 14.520 → 13.809 |
+| 12 | VPP | 1.17 → 1.17 | 1.25 → 1.26 | 139.91 → 146.15 | 14.936 → 15.304 |
+| 13 | FRR | 1.15 → 1.15 | 1.28 → 1.23 | 136.00 → 142.48 | 12.764 → 12.553 |
+| 13 | VPP | 1.06 → 1.35 | 1.26 → 1.36 | 142.28 → 150.47 | 17.084 → 19.510 |
+
+In the 13 newer-build attempts including the withdrawal failure, all
+110 pre-fault destination checks were `ok`. All six VPP exits appeared
+within 0.390–0.472 s. Zebra identity changes appeared in all seven FRR
+trials after 3.097–6.563 s from the start of FRR shutdown. The process
+visibility gauge caught only one absence. On Debian 13 the five-second
+route checks missed the brief VPP outage on both peers in two of three
+runs. During zebra absence the comparison may expose an adjacency host
+route because VPP normalization requires a matching zebra/Linux prefix.
+Use the counters and comparison state together.
+
+In four separate injection trials the VPP-only difference was confirmed
+in 5.021–9.526 s and cleared in 5.015–5.018 s. In four immediate VPP
+restarts with the default buffer, the candidate drop increments matched
+the lab socket counts (188,137–229,707) in 0.895–1.515 s. All four
+failed strict replay: Debian 12 failed IPv4 reconnect twice and Debian
+13 lost notifications twice. These small samples cannot establish
+socket ownership or explain the slower Debian 13 IPv4 recovery between
+Linux and VPP. Recheck that delay before deployment.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

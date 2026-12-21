@@ -18,6 +18,7 @@ lab = runpy.run_path(
 zebra_lab = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/zebra-memory-lab.py"))
 recovery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp-recovery-lab.py"))
 links = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_zebra.py"))
+detection = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_detection.py"))
 
 
 def snapshot(family):
@@ -42,6 +43,64 @@ def snapshot(family):
         kernel.append({"dst": dst, "gateway": hop, "dev": "ge0-0-1"})
         fib += f"{key}\n  buckets:1 uRPF:1\n  ipv{family} via {hop} host-link2: mtu:1500 {rewrite}\n"
     return {"zebra": json.dumps(rib), "linux": json.dumps(kernel), "vpp": fib}
+
+
+class RecoveryDetection(unittest.TestCase):
+    @staticmethod
+    def sample(t, state="ok"):
+        metrics = dict(vpp_process_exits_total=0, vpp_replay_successes_total=0,
+                       zebra_process_changes_total=int(t >= 21), zebra_netlink_candidate_observed_drops_total=0,
+                       zebra_process_observed=1, zebra_netlink_candidate_available=1,
+                       zebra_checked_timestamp_seconds=t)
+        for dst in (*detection["DESTINATIONS"], detection["TEST_IP"]):
+            label = f'destination="{dst}"'
+            status = state if dst == detection["TEST_IP"] else "ok"
+            metrics[f"route_watch_checked_timestamp_seconds{{{label}}}"] = t - t % 5
+            for name in ("ok", "pending", "mismatch", "unavailable"):
+                metrics[f'route_watch_state{{{label},state="{name}"}}'] = int(name == status)
+            for name in detection["SOURCES"]:
+                metrics[f'route_watch_prefix_available{{{label},source="{name}"}}'] = 1
+            for pair in ("zebra_linux", "zebra_vpp", "linux_vpp"):
+                metrics[f'route_watch_prefix_equal{{{label},pair="{pair}"}}'] = int(
+                    status == "ok" or pair == "zebra_linux")
+        return dict(start=t, end=t+0.1, cpu=t/10, rss=2**20, metrics=metrics)
+
+    def test_detection_timing(self):
+        rows = [self.sample(t) for t in range(5, 26)]
+        state = dict(fault=19.9, detection="current")
+        result = detection["summarize"](rows, state)
+        self.assertEqual(result["idle_cpu_pct"], 10)
+        self.assertEqual(result["signals_ms"]["zebra_process_changes_total"], 1200)
+        self.assertEqual(result["routes"]["10.42.2.2"]["idle_checks"], 3)
+        for bad in (rows[10:], rows[::-1], rows[:10]):
+            with self.assertRaises(ValueError):
+                detection["summarize"](bad, state)
+        rows[-1]["metrics"]["zebra_process_changes_total"] = 0
+        with self.assertRaisesRegex(ValueError, "counter"):
+            detection["summarize"](rows, state)
+
+    def test_missing_source_not_a_mismatch(self):
+        metrics = self.sample(10, "unavailable")["metrics"]
+        dst = detection["TEST_IP"]
+        metrics[f'route_watch_prefix_available{{destination="{dst}",source="vpp"}}'] = 0
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            detection["route"](metrics, dst, True)
+        for pair in ("zebra_vpp", "linux_vpp"):
+            del metrics[f'route_watch_prefix_equal{{destination="{dst}",pair="{pair}"}}']
+        self.assertEqual(detection["route"](metrics, dst, True)[2:], (["vpp"], []))
+
+    def test_vpp_only_transition(self):
+        state = dict(before={"metrics_observed": 4}, test_route=dict(add=6, remove=16), fault=30)
+        rows = [self.sample(5), self.sample(10, "pending"), self.sample(15, "mismatch"), self.sample(20)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            def verify(samples):
+                (path / "injection.jsonl").write_text("".join(json.dumps(r) + "\n" for r in samples))
+                return detection["verify_injection"](path, state)
+            self.assertEqual(verify(rows)["mismatch"], 9100)
+            for i in range(len(rows)):
+                with self.assertRaises(ValueError):
+                    verify(rows[:i] + rows[i+1:])
 
 
 class ZebraRecovery(unittest.TestCase):

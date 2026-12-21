@@ -213,7 +213,8 @@ def check_profile(evidence, arguments, stages, expected=None):
     return options[0]
 
 
-def setup(nodes, root, evidence, *, split_cpu=False, metrics=True, path_profile=None, zebra_log=None):
+def setup(nodes, root, evidence, *, split_cpu=False, metrics=True, path_profile=None, zebra_log=None,
+          watch_test_route=False):
     for i, node in enumerate(nodes, 1):
         ns = ["nsenter", "-t", str(node.pid), "-n"]
         run(*ns, "sysctl", "-qw", "net.ipv6.conf.edge.disable_ipv6=0")
@@ -273,7 +274,8 @@ set protocols bgp group FEED neighbor 10.42.2.2 peer-as 65002
 set protocols bgp group FEED neighbor 2001:db8:2::2 peer-as 65002
 """)
     extra = [] if metrics else ["--metrics-listen="]
-    daemon = lab["start_router"](root, "--route-watch=10.42.2.2,2001:db8:2::2", *extra)
+    watch = "--route-watch=10.42.2.2,2001:db8:2::2"
+    daemon = lab["start_router"](root, watch + (",10.42.2.99" if watch_test_route else ""), *extra)
     lab["wait"](
         lambda: "Idle" not in run("vtysh", "-c", "show bgp summary"),
         "BGP peers to leave Idle",

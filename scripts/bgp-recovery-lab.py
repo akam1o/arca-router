@@ -91,17 +91,17 @@ def record_rejection(directory, af, attempt):
 
 
 def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False, trace_zebra=False,
-            wait_links=False):
+            wait_links=False, detection=None, test_route=False):
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     if trace_zebra:
         import bgp_zebra
         with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
             with (Path(tmp) / "zebra.log").open("x") as log:
-                procs = bgp["setup"](nodes, root, directory, zebra_log=log)
+                procs = bgp["setup"](nodes, root, directory, zebra_log=log, watch_test_route=test_route)
                 Path(log.name).rename(directory / "zebra.log")
     else:
-        procs = bgp["setup"](nodes, root, directory)
+        procs = bgp["setup"](nodes, root, directory, watch_test_route=test_route)
     cli = root / "usr/bin/arca"
     state = commit["begin"](cli)
     state["kind"] = kind
@@ -141,7 +141,15 @@ def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr
         state[name] = result
 
     audit("before", COUNT)
+    if test_route:
+        import bgp_detection
+        state["test_route"] = bgp_detection.inject(directory, procs["routerd"].pid, lab["cli"])
     with ExitStack() as stack:
+        if detection:
+            import bgp_detection
+            state["detection"] = detection
+            stack.enter_context(bgp_detection.observe(directory, procs["routerd"].pid))
+            time.sleep(15)
         for key, addr in targets():
             log = stack.enter_context((directory / f"{key}.ping").open("w"))
             ping = stack.enter_context(sp.Popen([*client, "ping", "-n", "-D", "-i", "0.05", addr],
@@ -161,7 +169,11 @@ def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr
         if trace_zebra:
             watcher = stack.enter_context(ExitStack())
             wait_ready = watcher.enter_context(bgp_zebra.observe(directory, procs["zebra"], state["zebra_before"]))
-        restart(kind, procs, root, state, restart_frr, wait_links)
+        try:
+            restart(kind, procs, root, state, restart_frr, wait_links)
+        finally:
+            if detection:
+                (directory / "fault.json").write_text(json.dumps(state))
         state["new"] = {k: p.pid for k, p in procs.items()}
         if kind == "routerd":
             state["resumed"] = commit["checkpoint"](cli, "temporary", True)
@@ -351,10 +363,19 @@ def resume_report(directory, state):
 
 
 def replay(directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False, trace_zebra=False,
-           wait_links=False):
+           wait_links=False, detection=None, test_route=False):
     state = json.loads((directory / "restart.json").read_text())
     validate_restart(state, kind)
     result = {"kind": kind, "audit_complete_s": round(state["after"]["ended"] - state["fault"], 3)}
+    if detection != state.get("detection") or bool(detection) != (directory / "detection.jsonl").exists():
+        raise ValueError("specify the recorded --observe-recovery mode")
+    if detection:
+        import bgp_detection
+        result["detection"] = bgp_detection.report(directory, state)
+    if test_route != ("test_route" in state):
+        raise ValueError("specify the recorded --test-watch-route")
+    if test_route:
+        result["test_route"] = bgp_detection.verify_injection(directory, state)
     if trace_zebra != (directory / "links.jsonl").exists() or wait_links != ("removed" in state):
         raise ValueError("specify the recorded zebra trace and link wait options")
     if trace_zebra:
@@ -422,6 +443,10 @@ if __name__ == "__main__":
     parser.add_argument("kind", choices=("routerd", "vpp", "frr"))
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--observe-recovery", choices=("baseline", "current"),
+                        help="sample route-watch, zebra and routerd resources during a timed restart")
+    parser.add_argument("--test-watch-route", action="store_true",
+                        help="test a disposable VPP-only /32 before the restart")
     parser.add_argument("--resume-delay-ms", type=int, choices=(0, 2000),
                         help="time path recovery with an immediate or delayed reconnect")
     parser.add_argument("--zebra-buffer", choices=("default", "16m", "64m", "128m", "256m"),
@@ -432,6 +457,10 @@ if __name__ == "__main__":
     parser.add_argument("--restart-frr-after-vpp", action="store_true",
                         help="compare restarting the isolated FRR daemons after VPP replay")
     args = parser.parse_args()
+    if args.test_watch_route and args.observe_recovery != "current":
+        parser.error("--test-watch-route requires --observe-recovery current")
+    if args.observe_recovery and (args.resume_delay_ms is None or args.restart_frr_after_vpp):
+        parser.error("--observe-recovery requires a timed single restart")
     if args.trace_zebra and not args.zebra_buffer:
         parser.error("--trace-zebra requires --zebra-buffer")
     if args.wait_links and not args.trace_zebra:
@@ -445,6 +474,8 @@ if __name__ == "__main__":
     evidence = args.evidence_dir.resolve()
     if not args.replay:
         capture(args.package.resolve(), evidence, args.kind, args.resume_delay_ms, args.zebra_buffer,
-                args.restart_frr_after_vpp, args.trace_zebra, args.wait_links)
+                args.restart_frr_after_vpp, args.trace_zebra, args.wait_links, args.observe_recovery,
+                args.test_watch_route)
     print(json.dumps(replay(evidence, args.kind, args.resume_delay_ms, args.zebra_buffer,
-                            args.restart_frr_after_vpp, args.trace_zebra, args.wait_links), indent=2))
+                            args.restart_frr_after_vpp, args.trace_zebra, args.wait_links,
+                            args.observe_recovery, args.test_watch_route), indent=2))
