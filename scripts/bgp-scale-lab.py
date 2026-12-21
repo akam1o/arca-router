@@ -776,7 +776,7 @@ def path_report(trace, stage, samples, index):
 
 
 def stage(count, peers, procs, evidence, *, record_affinity=False, reconnected=False, restart=None, paged=False,
-          baseline=None, path_index=None, record_scheduler=False):
+          baseline=None, path_index=None, record_scheduler=False, commit_probe=None):
     initial = rss(procs)
     started = time.time()
     start = time.monotonic()
@@ -800,6 +800,10 @@ def stage(count, peers, procs, evidence, *, record_affinity=False, reconnected=F
     with observe_paths(path_index, start, procs, evidence, record_scheduler):
         for peer in peers:
             print(count, file=peer.stdin, flush=True)
+        if commit_probe:
+            import bgp_commit
+            arca, client, state = commit_probe
+            bgp_commit.during_updates(arca, count, state)
         for peer in peers:
             assert peer.stdout.readline().strip() == str(count)
         # Avoid competing with installation until the cheap checks finish.
@@ -809,6 +813,10 @@ def stage(count, peers, procs, evidence, *, record_affinity=False, reconnected=F
                 received_ms = round((time.monotonic() - start) * 1000, 3)
                 break
             time.sleep(0.2)
+    if commit_probe:
+        if received_ms is None:
+            raise TimeoutError("BGP receipt during confirmed commit")
+        bgp_commit.finish(arca, client, [str(destination(f, count - 1)) for f in (4, 6)], evidence, state)
     before_dump = rss(procs)
     for family in (4, 6):
         while True:
@@ -1202,7 +1210,7 @@ def forwarding_onset(text, target, stage):
 
 def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_metrics=False, reconnect=False,
            full_cycles=0, require_forwarding=False, require_paths=False, path_profile=None,
-           summarize_memory=False, require_management=False):
+           summarize_memory=False, require_management=False, require_commits=False):
     if (evidence / "failure.json").exists() or (
         evidence / "partial-stages.json"
     ).exists():
@@ -1210,6 +1218,11 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
     from ha_quorum import ping_trace
 
     env = json.loads((evidence / "environment.json").read_text())
+    commits = "--probe-commits" in env.get("arguments", [])
+    if commits != (evidence / "commits.json").exists() or (require_commits and not commits):
+        raise ValueError("missing or inconsistent commit capture")
+    if commits:
+        require_sessions = require_metrics = True
     management = "--probe-management" in env.get("arguments", [])
     if (management != (evidence / "management.json").exists() or (require_management and not management)
             or (management and not full_cycles)):
@@ -1269,6 +1282,11 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         expected_counts = stage_plan(counts[:-1], 0)
     if counts != expected_counts or any(type(count) is not int for count in counts):
         raise ValueError("invalid levels or missing withdrawal")
+    if commits:
+        import bgp_commit
+        if len(stages) != 2:
+            raise ValueError("commit probes require one burst")
+        commit_summary = bgp_commit.replay(evidence, stages[0], [str(destination(f, counts[0] - 1)) for f in (4, 6)])
     last = 0
     sessions = []
     scrapes = []
@@ -1379,6 +1397,7 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
             raise ValueError("unexpected scheduler evidence")
     return {
         "os": env["os"],
+        **({"commits": commit_summary} if commits else {}),
         **({"management_ms": management_report(json.loads((evidence / "management.json").read_text()), stages)}
            if management else {}),
         **({"path_observations": path_summary} if paths else {}),
@@ -1471,6 +1490,8 @@ def main():
                         help="measure or require first and third consecutive learned-route replies")
     parser.add_argument("--probe-management", action="store_true",
                         help="probe CLI, fresh NETCONF sessions and metrics during --full-cycles")
+    parser.add_argument("--probe-commits", action="store_true",
+                        help="test confirmed timeout, commit, rollback and history GC during one burst")
     parser.add_argument("--probe-paths", action="store_true",
                         help="observe zebra, Linux and VPP for the final prefix of one burst; includes forwarding")
     parser.add_argument("--path-profile", choices=PATH_PROFILES,
@@ -1502,6 +1523,11 @@ def main():
         help="default observes startup; sizes force only the disposable socket",
     )
     args = parser.parse_args()
+    if args.probe_commits:
+        if (args.full_cycles or args.flap_cycles or args.reconnect or args.probe_paths or args.probe_forwarding
+                or (not args.replay and len(args.levels) != 1)):
+            parser.error("--probe-commits requires one burst without other probes")
+        args.check_bgp_metrics = True
     if args.probe_management:
         if not args.full_cycles:
             parser.error("--probe-management requires --full-cycles")
@@ -1532,7 +1558,7 @@ def main():
         result = report(evidence, root, require_sessions=args.require_sessions, require_metrics=args.check_bgp_metrics,
                         flap_cycles=args.flap_cycles, reconnect=args.reconnect, full_cycles=args.full_cycles,
                         require_forwarding=args.probe_forwarding, require_paths=args.probe_paths,
-                        path_profile=args.path_profile, summarize_memory=args.memory_windows,
+                        path_profile=args.path_profile, summarize_memory=args.memory_windows, require_commits=args.probe_commits,
                         require_management=args.probe_management)
         if args.timing_log:
             with args.timing_log.open() as log:
@@ -1585,6 +1611,11 @@ def main():
             peers.append(connect(family))
         if args.probe_management:
             capture_bgp_metrics(evidence, {"per_family": 0, "started": time.time()})
+        commit_probe = None
+        if args.probe_commits:
+            import bgp_commit
+            arca = root / "usr/bin/arca"
+            commit_probe = (arca, client, bgp_commit.begin(arca))
         before = lab["netlink_sample"](procs["vpp"], args.netlink_buffer)
         baseline = None
         if max(args.levels) >= 50000:
@@ -1613,6 +1644,7 @@ def main():
                         directory.mkdir()
                     with forwarding_probes(client, directory, probes[index]):
                         results.append(stage(count, peers, procs, directory,
+                                             commit_probe=commit_probe if count else None,
                                              record_affinity=args.split_cpu or bool(args.path_profile),
                                              record_scheduler=args.path_profile in CORE_PROFILES,
                                              path_index=probes[index][-1] if args.probe_paths and count else None,
@@ -1678,7 +1710,7 @@ def main():
     result = report(evidence, root, require_sessions=not args.reconnect, flap_cycles=args.flap_cycles,
                     reconnect=args.reconnect, full_cycles=args.full_cycles, require_forwarding=args.probe_forwarding,
                     require_paths=args.probe_paths, path_profile=args.path_profile,
-                    require_management=args.probe_management)
+                    require_management=args.probe_management, require_commits=args.probe_commits)
     print(json.dumps(result["traffic"]))
     os.close(lock)
 

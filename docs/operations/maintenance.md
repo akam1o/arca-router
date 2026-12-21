@@ -1354,6 +1354,50 @@ successful management reads in total. Below are median milliseconds for
 These are local read latencies under concurrent probing. They do not
 measure remote network delay, persistent sessions, writes or commit time.
 
+#### Check commits and rollback during a BGP burst
+
+Run from the repository with `bgp_commit.py` and `backup-sqlite.py` beside
+the lab script. Use a fresh directory and only the isolated lab database.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 500 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 250000 \
+  --netlink-buffer 16m --probe-commits --evidence-dir "$lab/commits" \
+  >"$lab/commits.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --probe-commits \
+  --evidence-dir "$lab/commits" --timing-log "$lab/commits.log"
+```
+
+`--probe-commits` requires one burst and checks the original sessions and
+BGP metrics. When both peers have received some but not all prefixes, the
+lab changes the hostname with `commit confirmed 1`. After full receipt it
+probes the last learned address in each family through expiry, another
+hostname commit and `rollback 1`. It then verifies all paths and withdraws
+the routes. The stage includes the timeout and the receipt check waits for
+the CLI, so these timings cannot be used as convergence measurements.
+
+`commits.json` records five checkpoints. The live test checks schema 3 and
+the current and pending references in a read-only transaction. Replay checks
+the CLI and stored configuration hashes, revision sequence, deadline and GC
+counters. With a limit of two, retained counts were 2 → 3 → 2 → 2 → 2 and
+cumulative deletions were 0 → 0 → 2 → 3 → 4. Both rollbacks restored the
+original configuration. This small workload does not test vacuum reclamation.
+
+Published v1.6.3, automatic placement, one trial per OS. Times include CLI
+startup. The last column measures detection after the stored deadline with
+500 ms polling.
+
+| Debian | Confirmed commit (ms) | Commit (ms) | Rollback (ms) | Detection (s) |
+|---|---:|---:|---:|---:|
+| 12 | 2395.858 | 309.796 | 315.105 | 0.629 |
+| 13 | 2377.027 | 230.841 | 230.709 | 0.604 |
+
+Connected probes covered the burst and withdrawal. Learned probes began
+after initial reachability, so they exclude the initial confirmed change.
+Neither stream had an internal sequence gap. One learned IPv4 request on
+Debian 12 and one connected IPv6 request on Debian 13 were outstanding at stop.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

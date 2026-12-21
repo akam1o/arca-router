@@ -43,6 +43,39 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_commit_history_and_deadline(self):
+        validate = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_commit.py"))["validate"]
+        stage = dict(started=10, received_ms=3000, per_family=250000, ended=90)
+        state = dict(partial=[100, 200], confirmed=[11, 12], expired=72.5,
+                     commit=[74, 75], rollback=[77, 78])
+        history = [[1, "initial", "initial"]]
+        for i, (name, host, at, deleted) in enumerate([
+                ("base", "stable", 9, 0), ("pending", "temporary", 12.5, 0),
+                ("restored", "stable", 73, 2), ("changed", "changed", 76, 3),
+                ("final", "stable", 79, 4)]):
+            history.append([i + 2, name, host])
+            n = 3 if i == 1 else 2
+            status = (f"SQLite schema: 3   Running version: {i + 2}\n"
+                      f"Revisions: {n}   Limit including current: 2   Confirmation pending: {str(i == 1).lower()}\n"
+                      f"Worker running: true   GC deleted: {deleted}   Maintenance failures: 0\n")
+            state[name] = dict(at=at, host=host, running=host, status=status,
+                               deadline=72 if i == 1 else None, history=history[-n:])
+        self.assertEqual(validate(state, stage)["gc_deleted"], 4)
+        for change in (dict(partial=[0, 1]), dict(partial=[1, 250000]), dict(expired=71),
+                       dict(pending=state["pending"] | {"deadline": 68}),
+                       dict(pending=state["pending"] | {"history": history[1:3]}),
+                       dict(restored=state["restored"] | {"running": "temporary"}),
+                       dict(final=state["final"] | {"history": [history[-2], [6, "final", "changed"]]}),
+                       dict(final=state["final"] | {"status": status.replace("deleted: 4", "deleted: 3")}),
+                       dict(final=state["final"] | {"status": status.replace("failures: 0", "failures: 1")})):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate(state | change, stage)
+
+    def test_commit_probe_requires_isolation(self):
+        begin = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_commit.py"))["begin"]
+        with patch("os.getpid", return_value=42), self.assertRaisesRegex(RuntimeError, "isolated"):
+            begin("arca")
+
     def test_management_replay(self):
         report = lab["management_report"]
         stages = [dict(started=10, received_ms=1000, ended=12, per_family=100),
