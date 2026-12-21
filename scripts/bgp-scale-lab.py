@@ -213,7 +213,7 @@ def check_profile(evidence, arguments, stages, expected=None):
     return options[0]
 
 
-def setup(nodes, root, evidence, *, split_cpu=False, metrics=True, path_profile=None):
+def setup(nodes, root, evidence, *, split_cpu=False, metrics=True, path_profile=None, zebra_log=None):
     for i, node in enumerate(nodes, 1):
         ns = ["nsenter", "-t", str(node.pid), "-n"]
         run(*ns, "sysctl", "-qw", "net.ipv6.conf.edge.disable_ipv6=0")
@@ -256,7 +256,7 @@ def setup(nodes, root, evidence, *, split_cpu=False, metrics=True, path_profile=
         # The FRR children and each table reader inherit CPU 0. This
         # changes only the private lab processes, not the host scheduler.
         os.sched_setaffinity(0, {0})
-    frr = lab["start_frr"]()
+    frr = lab["start_frr"](zebra_log=zebra_log)
     lab["record_environment"](evidence, [root])
     if path_profile:
         (evidence / "path-startup.conf").write_bytes(Path("vpp.conf").read_bytes())

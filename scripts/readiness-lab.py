@@ -223,7 +223,7 @@ def zebra_ready():
     ).returncode == 0
 
 
-def start_frr(*extra):
+def start_frr(*extra, zebra_log=None):
     procs = []
     directory = next(
         path
@@ -237,7 +237,9 @@ def start_frr(*extra):
         args = [executable, "-P", "0"]
         if daemon in ("zebra", "bgpd"):
             args += ["-f", "/dev/null"]
-        proc = sp.Popen(args, stdout=sys.stderr)
+        if daemon == "zebra" and zebra_log is not None:
+            args += ["--log", "stdout", "--log-level", "err"]
+        proc = sp.Popen(args, stdout=zebra_log if daemon == "zebra" and zebra_log is not None else sys.stderr)
         path = Path("/run/frr", daemon + ".vty")
         wait(lambda path=path: vty_ready(path), daemon, proc, interval=0.01)
         if daemon == "zebra":
@@ -1368,8 +1370,8 @@ def netlink_sample(vpp, mode="default", *, zebra_channel=None):
         ):
             raise RuntimeError("VPP Netlink socket changed during measurement")
         before = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
-        if zebra_channel == "routes" and mode == "256m":
-            requested = 256 << 20
+        if zebra_channel == "routes" and mode in ("128m", "256m"):
+            requested = int(mode[:-1]) << 20
         else:
             requested = None if mode in NETLINK_STARTUP_BYTES else NETLINK_BUFFER_BYTES[mode]
         if requested is not None:

@@ -786,6 +786,39 @@ v1.6.3 正式版、各系統 25 万経路での FRR 再起動結果です。各�
 
 別条件の `--restart-frr-after-vpp` は VPP 設定復元後に隔離 FRR も再起動します。Debian 13 は 3 回とも完了し、Debian 12 は 3 回中 1 回完了しました。残り 2 回は試験側の停止操作前に zebra が終了コード 255 で終了しました。バッファ増量と連動再起動は本番に推奨しません。別試験の `frr-ha-lab.py` では両 OS で bgpd 再起動中に対向側が IPv4 経路 1 件を stale として保持しました。VPP や FRR 全体の再起動中にローカル転送を維持できるかは未検証です。大規模試験のピアは Graceful Restart をネゴシエートしません。
 
+#### VPP 停止後の zebra を診断する
+
+試験用ゲストで毎回新しいディレクトリを使い、`bgp_zebra.py` を復旧試験スクリプトと同じ場所に置きます。試験側が起動した VPP 子プロセスを強制終了します。この比較では FRR を再起動しません。
+
+```bash
+args=(vpp --resume-delay-ms 0 --zebra-buffer 256m --trace-zebra --wait-links
+      --evidence-dir "$lab/links")
+sudo systemd-run --scope -p MemoryMax=3400M timeout 500 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-recovery-lab.py "$lab/dev" "${args[@]}" \
+  >"$lab/links.log" 2>&1
+sudo python3 scripts/bgp-recovery-lab.py "$lab/dev" "${args[@]}" --replay
+# 記録開始後の失敗でも診断情報を集計できます。
+sudo python3 scripts/bgp_zebra.py "$lab/links"
+```
+
+`--trace-zebra` は障害前からピア再接続まで `zebra.log` と `links.jsonl` を記録します。Netlink のキュー容量・ドロップ数、Linux のアドレス、zebra のインターフェースと直結経路を順番に読み、次の採取まで 100 ms 待ちます。各項目の取得時刻は異なり、キューのピークや終了直前のドロップを取りこぼす場合があります。診断集計だけでは復旧合格と判定できません。
+
+`--wait-links` は両方の旧インターフェース番号が zebra から消えるまで最大 20 秒待って VPP を起動します。番号を持たない疑似インターフェースは残っても構いません。設定復元後は両リンク・両系統で Linux と zebra の新しい番号とアドレスが一致し、直結経路が有効で転送表に反映されたことを 2 回連続で確認してから BGP を再接続します。こちらも上限 20 秒で、超過時は試験失敗です。即時起動との比較では取得・再検証の両方から `--wait-links` を外します。再通知を促すためのアドレス削除は行いません。
+
+v1.6.3 正式版、各系統 25 万経路、CPU 自動配置で試験しました。Linux では zebra の経路通知ソケットの実効容量は指定値の 2 倍です。`128m`（実効 256 MiB）で即時起動した場合、Debian 12 は 0/3 回、Debian 13 は 2/3 回合格しました。Debian 12 ではドロップを観測せず、Linux と zebra の新しい番号が一致しても、zebra に直結経路がなく bgpd が `Waiting for NHT` を示しました。Debian 13 の不合格例では最終採取時に IPv6 の直結経路が 1 件欠けていました。両方の待機を有効にすると 4/5 回、5/5 回合格しました。Debian 12 の残り 1 回は 18,691 件の通知欠落があり、待機終了まで旧番号が残りました。
+
+`256m`（実効 512 MiB）で両方の待機を有効にした場合は、全 10 回で全撤回まで合格しました。各 OS 5 回の中央値（秒）です。
+
+| Debian | 旧番号消失 | 両リンク確認 | BGP 接続 | 直結先の最大応答間隔 | 学習先の最終欠落後の 3 連続応答 |
+|---|---:|---:|---:|---:|---:|
+| 12 | 5.251 | 7.919 | 8.150 | 5.952 | 16.141 |
+| 13 | 0.826 | 3.678 | 4.099 | 1.640 | 17.479 |
+
+応答間隔以外は障害発生からの時間です。通信の 2 列は毎回の遅い系統を集計しました。VPP の起動待ちは直結通信の再開も遅らせ、大きいソケットは負荷時にメモリー消費が増える可能性があります。本番の既定値は維持します。
+
+別の測定では、Debian 13 の既定の実効 8 MiB で zebra が `netlink-listen (NS 0) recvmsg overrun: No buffer space available` を記録し、終了コード 255 で停止しました。[FRR 10.3 の該当処理は exit(-1) を呼びます](https://github.com/FRRouting/frr/blob/frr-10.3/zebra/kernel_netlink.c#L937-L943)。以前の Debian 12 の終了時には同じログがなく、原因は未確定です。直結経路の欠落は zebra が終了しない場合にも発生しました。
+
 ### SQLite の容量と再読み込み時間を測る
 
 `TMPDIR` のあるファイルシステムに数 GiB の空きがある検証機を使います。試験は一時 DB に数 GiB を書き込み、条件ごとに削除します。稼働中のルーターには接続しません。環境変数を指定しない通常の CI は 4 KiB の設定を 3 回だけコミットします。

@@ -1510,6 +1510,69 @@ route on the surviving peer during a bgpd restart on both OSes. It
 does not prove local forwarding survives a VPP or full FRR restart.
 The scale speakers do not negotiate Graceful Restart.
 
+#### Diagnose zebra after VPP loss
+
+In the disposable guest, use a new directory for every run. Keep
+`bgp_zebra.py` alongside the recovery script. The harness kills its own
+VPP child. It never restarts FRR in this comparison.
+
+```bash
+args=(vpp --resume-delay-ms 0 --zebra-buffer 256m --trace-zebra --wait-links
+      --evidence-dir "$lab/links")
+sudo systemd-run --scope -p MemoryMax=3400M timeout 500 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-recovery-lab.py "$lab/dev" "${args[@]}" \
+  >"$lab/links.log" 2>&1
+sudo python3 scripts/bgp-recovery-lab.py "$lab/dev" "${args[@]}" --replay
+# Diagnostic summary also works after a failure if tracing had started.
+sudo python3 scripts/bgp_zebra.py "$lab/links"
+```
+
+`--trace-zebra` records `zebra.log` and `links.jsonl` from before the
+fault through peer reconnection. Each sample reads Netlink queue sizes
+and drop counters, Linux addresses, zebra interfaces and connected
+routes in sequence. These are separate observations, spaced by a
+100 ms pause between samples. Queue peaks and drops before an exit can
+be underestimated. The diagnostic summary alone cannot certify recovery.
+
+`--wait-links` allows up to 20 seconds for zebra to forget both old
+interface indices before starting VPP. Named pseudo-interfaces can
+remain. After replay, it allows another 20 seconds for two consecutive
+samples with matching new indices, addresses and active, installed
+connected paths on both links and both families before opening BGP.
+A timeout fails the trial. Omit `--wait-links` on both commands for the
+immediate control. No addresses are removed to force a refresh.
+
+Published v1.6.3, 250k routes per family, automatic placement. Linux
+doubles the requested zebra route socket buffer. With `128m` (256 MiB
+effective), immediate replay passed 0/3 on Debian 12 and 2/3 on Debian 13.
+On Debian 12, the new Linux and zebra indices agreed but zebra had no
+connected prefixes and bgpd reported `Waiting for NHT`, even without
+observed drops. The Debian 13 failure lacked a connected IPv6 prefix
+at the last monitored sample. With both waits, 4/5 and 5/5 passed.
+The remaining Debian 12 run dropped 18,691 notifications and retained
+an old index for the entire wait.
+
+With `256m` (512 MiB effective) and both waits, all ten runs passed
+through full withdrawal. Medians in seconds, five runs per OS:
+
+| Debian | Old indices gone | Both links verified | BGP sessions | Worst connected reply gap | Learned third reply after last gap |
+|---|---:|---:|---:|---:|---:|
+| 12 | 5.251 | 7.919 | 8.150 | 5.952 | 16.141 |
+| 13 | 0.826 | 3.678 | 4.099 | 1.640 | 17.479 |
+
+Times start at fault injection except for the reply gap, which is an
+interval. The two traffic columns use the slower family per run.
+These are lab comparisons. Delaying VPP also delays directly connected
+traffic, and the larger socket can consume more memory under load.
+Keep production defaults.
+
+Separately, on Debian 13 with the default 8 MiB socket, zebra logged
+`netlink-listen (NS 0) recvmsg overrun: No buffer space available` and
+exited with status 255. [FRR 10.3 calls exit(-1) on this error](https://github.com/FRRouting/frr/blob/frr-10.3/zebra/kernel_netlink.c#L937-L943).
+The earlier Debian 12 exit had no matching log; its cause remains
+unconfirmed. Missing connected routes also occurred without an exit.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

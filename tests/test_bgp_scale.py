@@ -17,6 +17,7 @@ lab = runpy.run_path(
 )
 zebra_lab = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/zebra-memory-lab.py"))
 recovery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp-recovery-lab.py"))
+links = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_zebra.py"))
 
 
 def snapshot(family):
@@ -41,6 +42,68 @@ def snapshot(family):
         kernel.append({"dst": dst, "gateway": hop, "dev": "ge0-0-1"})
         fib += f"{key}\n  buckets:1 uRPF:1\n  ipv{family} via {hop} host-link2: mtu:1500 {rewrite}\n"
     return {"zebra": json.dumps(rib), "linux": json.dumps(kernel), "vpp": fib}
+
+
+class ZebraRecovery(unittest.TestCase):
+    @staticmethod
+    def sample(t, base):
+        row = {"start": t, "end": t + 0.5, "exit": None, "linux": [], "interfaces": {},
+               "v4": {}, "v6": {}, "sockets": {k: {"bytes": t, "drops": 0} for k in ("links", "routes")}}
+        for i in (1, 2):
+            name = f"ge0-0-{i-1}"
+            addresses = [f"10.42.{i}.1", f"2001:db8:{i}::1"]
+            row["linux"].append(dict(ifname=name, ifindex=base+i, flags=["UP"],
+                                     addr_info=[dict(local=a, prefixlen=n) for a, n in zip(addresses, (24, 64))]))
+            row["interfaces"][name] = dict(index=base+i, operationalStatus="up",
+                                           ipAddresses=[dict(address=f"{a}/{n}") for a, n in zip(addresses, (24, 64))])
+            hop = dict(interfaceName=name, interfaceIndex=base+i, active=True, fib=True)
+            for af, prefix in (("v4", f"10.42.{i}.0/24"), ("v6", f"2001:db8:{i}::/64")):
+                row[af][prefix] = [dict(protocol="connected", selected=True, installed=True, nexthops=[hop])]
+        return row
+
+    def test_zebra_link_replacement(self):
+        rows = [self.sample(1, 5), self.sample(5, 9), self.sample(6, 9), self.sample(8, 9)]
+        gate = {"lo": {}, "ge0-0-0": {"pseudoInterface": True}}
+        state = dict(fault=2, ready=4, removed=dict(at=3, interfaces=gate), opens=[7, 7.5],
+                     restored={"at": 9}, links_ready=6.5, zebra_before=rows[0]["sockets"])
+        check = links["report"]
+        self.assertEqual(check(rows, state, True)["new_indices"], [10, 11])
+        self.assertEqual(check(rows, state, True)["removal_ms"], 1000)
+        for bad in ({}, {"error": "timeout"}, gate | {"ge0-0-1": {"index": 7}}):
+            self.assertFalse(links["removed"](bad))
+        for bad in (rows[:-2], [*rows[:-1], self.sample(8, 5)],
+                    [rows[0], rows[2], rows[-1]], [rows[0], dict(rows[1], exit=255), *rows[2:]]):
+            with self.assertRaises(ValueError):
+                check(bad, state, True)
+        rows[1]["sockets"]["routes"]["drops"] = 1
+        with self.assertRaisesRegex(ValueError, "notifications"):
+            check(rows, state, True)
+
+    def test_connected_agreement_needs_both_families(self):
+        for mutate in (
+            lambda r: r["linux"][1]["addr_info"].pop(),
+            lambda r: r["interfaces"]["ge0-0-1"].update(index=7),
+            lambda r: r["interfaces"]["ge0-0-0"].update(ipAddresses=[]),
+            lambda r: r["v4"].clear(),
+            lambda r: r["v6"]["2001:db8:1::/64"][0].update(selected=False),
+            lambda r: r["v4"]["10.42.2.0/24"][0]["nexthops"][0].update(interfaceIndex=7),
+        ):
+            row = self.sample(3, 9)
+            mutate(row)
+            self.assertIsNone(links["connected_indices"](row))
+
+    def test_zebra_exit_diagnostics_without_final_report(self):
+        rows = [self.sample(1, 5), self.sample(2, 5), dict(self.sample(3, 5), exit=255, sockets={})]
+        rows[1]["sockets"]["routes"]["drops"] = 200
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            (path / "links.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+            (path / "zebra.log").write_text("netlink-listen recvmsg overrun: No buffer space available\n")
+            result = links["diagnose"](path)
+            self.assertEqual(result["exit"], 255)
+            self.assertEqual(result["routes"]["drop_delta"], 200)
+            self.assertIn("recvmsg overrun", result["overrun"])
+            self.assertIsNone(result["last_matching_indices"])
 
 
 class BGPScale(unittest.TestCase):
