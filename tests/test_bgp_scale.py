@@ -53,7 +53,8 @@ class BGPScale(unittest.TestCase):
                 check(evidence, [], [{}], "shared")
             for profile, (size, delay, pinned) in lab["PATH_PROFILES"].items():
                 reader = [0, 1, 2] if pinned else [0, 1, 2, 3]
-                affinity = {"vpp": [3], "reader": reader, "zebra": reader}
+                core = int(profile[-1]) if profile.startswith("cpu") else 3
+                affinity = {"vpp": [core], "reader": reader, "zebra": reader}
                 stages = [{"cpu_affinity": affinity}] * 2
                 args = ["--probe-paths", "--path-profile", profile]
                 text = "linux-cp { lcp-sync }\n"
@@ -67,7 +68,7 @@ class BGPScale(unittest.TestCase):
                         check(evidence, invalid, stages)
                 with self.assertRaises(ValueError):
                     check(evidence, args, stages, "shared" if pinned else "pinned")
-                for change in ({"reader": [0]}, {"zebra": [1]}, {"vpp": [2]}):
+                for change in ({"reader": [0]}, {"zebra": [1]}, {"vpp": [(core + 1) % 4]}):
                     with self.assertRaisesRegex(ValueError, "affinity"):
                         check(evidence, args, [stages[0], {"cpu_affinity": affinity | change}])
                 for wrong in (text + "linux-nl { nl-batch-size 256 }\n", "", text.replace("ms ", "ms 5")):
@@ -78,6 +79,27 @@ class BGPScale(unittest.TestCase):
                 conf.unlink()
                 with self.assertRaises(ValueError):
                     check(evidence, args, stages)
+
+    def test_scheduler_observations(self):
+        report = lab["scheduler_report"]
+        start = {f"cpu{i}": [10] * 8 for i in range(4)}
+        end = {f"cpu{i}": [60, 10, 20, 35, 15, 12, 13, 15] for i in range(4)}
+        a = {"cores": start, "affinity": [2], "schedstat": [10, 20, 30]}
+        b = {"cores": end, "affinity": [2], "schedstat": [800000010, 150000020, 50]}
+        trace = {"start": 10, "end": 11, "scheduler": [a, b]}
+        result = report(trace, [start, end], [2])
+        self.assertEqual(result["during"]["cpu2"], {"busy_pct": 65, "steal_pct": 5})
+        self.assertEqual(result["run_ms"], 800)
+        self.assertEqual(result["wait_ms"], 150)
+        self.assertEqual(result["timeslices"], 20)
+        for change in ({"affinity": [3]}, {"cores": start}, {"cores": {}},
+                       {"schedstat": [0, 20, 30]}, {"schedstat": [11, 1, 40]},
+                       {"schedstat": [11, 21]}, {"cores": dict(end, cpu2=[0] * 8)},
+                       {"schedstat": [2000000000, 20, 50]}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                report(dict(trace, scheduler=[a, b | change]), [start, end], [2])
+        with self.assertRaises(ValueError):
+            report(trace, [start], [2])
 
     def test_path_observations(self):
         report = lab["path_report"]

@@ -166,8 +166,10 @@ def speaker(family):
             print(new, flush=True)
 
 
+CORE_PROFILES = {"auto": None, **{f"cpu{i}": i for i in range(4)}}
 # (messages per batch, queued notification timeout in ms, keep FRR off CPU 3)
 PATH_PROFILES = {
+    **dict.fromkeys(CORE_PROFILES, (None, None, False)),
     "shared": (None, None, False),
     "pinned": (None, None, True),
     "2048-50": (2048, 50, False),
@@ -197,7 +199,13 @@ def check_profile(evidence, arguments, stages, expected=None):
         raise ValueError("unexpected VPP path startup configuration")
     shared = [0, 1, 2, 3]
     reader = [0, 1, 2] if pinned else shared
-    affinity = {"vpp": [3], "zebra": reader, "reader": reader}
+    core = CORE_PROFILES.get(options[0], 3)
+    if core is None:
+        observed = stages[0].get("cpu_affinity", {}).get("vpp")
+        if not isinstance(observed, list) or len(observed) != 1 or type(observed[0]) is not int or observed[0] not in shared:
+            raise ValueError("invalid automatic VPP CPU affinity")
+        core = observed[0]
+    affinity = {"vpp": [core], "zebra": reader, "reader": reader}
     if any(stage.get("cpu_affinity") != affinity for stage in stages):
         raise ValueError("unexpected path CPU affinity")
     return options[0]
@@ -232,9 +240,13 @@ def setup(nodes, root, evidence, *, split_cpu=False, metrics=True, path_profile=
     size, delay, pinned = PATH_PROFILES.get(path_profile, (None, None, False))
     if path_profile and os.sched_getaffinity(0) != {0, 1, 2, 3}:
         raise RuntimeError("path profile comparison requires CPUs 0-3")
-    if path_profile:
+    if path_profile in CORE_PROFILES:
+        baseline = [core_ticks()]
+        time.sleep(1)
+        baseline.append(core_ticks())
+    if path_profile and path_profile != "auto":
         # Otherwise VPP can choose a different main CPU on each launch.
-        os.sched_setaffinity(0, {3})
+        os.sched_setaffinity(0, {CORE_PROFILES.get(path_profile, 3)})
     vpp = lab["start_vpp"](nl_batch_size=size, nl_delay_ms=delay)
     if path_profile:
         os.sched_setaffinity(0, {0, 1, 2} if pinned else {0, 1, 2, 3})
@@ -246,6 +258,8 @@ def setup(nodes, root, evidence, *, split_cpu=False, metrics=True, path_profile=
     lab["record_environment"](evidence, [root])
     if path_profile:
         (evidence / "path-startup.conf").write_bytes(Path("vpp.conf").read_bytes())
+    if path_profile in CORE_PROFILES:
+        (evidence / "core-baseline.json").write_text(json.dumps(baseline))
     lab["prepare"]()
     with Path("router.conf").open("a") as conf:
         conf.write("""set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:1::1/64
@@ -646,17 +660,74 @@ def cpu_ticks(procs):
 PATH_SOURCES = ("zebra", "linux", "vpp")
 
 
+def core_ticks():
+    # guest and guest_nice are already included in user and nice.
+    with open("/proc/stat") as stream:
+        return {fields[0]: list(map(int, fields[1:9])) for line in stream
+                if (fields := line.split()) and re.fullmatch(r"cpu\d+", fields[0])}
+
+
+def scheduler_sample(vpp):
+    # The leader is VPP's main thread; schedstat values are nanoseconds.
+    return {"cores": core_ticks(), "affinity": sorted(os.sched_getaffinity(vpp.pid)),
+            "schedstat": list(map(int, Path(f"/proc/{vpp.pid}/schedstat").read_text().split()))}
+
+
+def core_load(before, after):
+    cores = {f"cpu{i}" for i in range(4)}
+    if set(before) != cores or set(after) != cores:
+        raise ValueError("expected CPU 0-3 counters")
+    result = {}
+    for key in sorted(cores):
+        a, b = before[key], after[key]
+        if len(a) != 8 or len(b) != 8 or any(type(x) is not int or x < 0 for x in a + b):
+            raise ValueError("invalid CPU counters")
+        delta = [y - x for x, y in zip(a, b)]
+        delta[4] = max(0, delta[4])  # Linux iowait can decrease.
+        total = sum(delta)
+        if min(delta) < 0 or not total:
+            raise ValueError("invalid CPU tick delta")
+        busy = total - delta[3] - delta[4] - delta[7]
+        result[key] = {"busy_pct": round(100 * busy / total, 2),
+                       "steal_pct": round(100 * delta[7] / total, 2)}
+    return result
+
+
+def scheduler_report(trace, baseline, affinity):
+    if len(trace.get("scheduler", [])) != 2 or len(baseline) != 2:
+        raise ValueError("missing CPU observation endpoints")
+    a, b = trace["scheduler"]
+    if a["affinity"] != affinity or b["affinity"] != affinity:
+        raise ValueError("VPP CPU changed during observation")
+    for sample in (a, b):
+        values = sample["schedstat"]
+        if len(values) != 3 or any(type(x) is not int or x < 0 for x in values):
+            raise ValueError("invalid schedstat")
+    run, wait, slices = [y - x for x, y in zip(a["schedstat"], b["schedstat"])]
+    # The most recent scheduling interval can straddle either snapshot.
+    if run <= 0 or wait < 0 or slices < 0 or run + wait > (trace["end"] - trace["start"] + 0.1) * 1e9:
+        raise ValueError("invalid VPP scheduling delta")
+    return {"vpp_cpu": affinity[0], "before_vpp": core_load(*baseline),
+            "during": core_load(a["cores"], b["cores"]),
+            "run_ms": round(run / 1e6, 3), "wait_ms": round(wait / 1e6, 3),
+            "timeslices": slices}
+
+
 @contextmanager
-def observe_paths(index, start, procs, evidence):
+def observe_paths(index, start, procs, evidence, record_scheduler=False):
     if index is None:
         yield
         return
     trace = {"start": start, "index": index, "hz": os.sysconf("SC_CLK_TCK"), "before": cpu_ticks(procs)}
+    if record_scheduler:
+        trace["scheduler"] = [scheduler_sample(procs["vpp"])]
     with ThreadPoolExecutor(max_workers=6) as pool:
         tasks = {f"v{family}_{source}": pool.submit(poll_path, source, family, index)
                  for family in (4, 6) for source in PATH_SOURCES}
         yield
         trace["queries"] = {key: future.result() for key, future in tasks.items()}
+    if record_scheduler:
+        trace["scheduler"].append(scheduler_sample(procs["vpp"]))
     trace.update(after=cpu_ticks(procs), end=time.monotonic())
     with gzip.open(evidence / "paths.json.gz", "wt") as f:
         json.dump(trace, f)
@@ -703,7 +774,7 @@ def path_report(trace, stage, samples, index):
 
 
 def stage(count, peers, procs, evidence, *, record_affinity=False, reconnected=False, restart=None, paged=False,
-          baseline=None, path_index=None):
+          baseline=None, path_index=None, record_scheduler=False):
     initial = rss(procs)
     started = time.time()
     start = time.monotonic()
@@ -724,7 +795,7 @@ def stage(count, peers, procs, evidence, *, record_affinity=False, reconnected=F
                 raise TimeoutError(f"peers did not return to Active/Connect: {summary}")
             time.sleep(0.2)
         peers[:] = [restart(family) for family in (4, 6)]
-    with observe_paths(path_index, start, procs, evidence):
+    with observe_paths(path_index, start, procs, evidence, record_scheduler):
         for peer in peers:
             print(count, file=peer.stdin, flush=True)
         for peer in peers:
@@ -1148,7 +1219,13 @@ def report(evidence, root, *, require_sessions=False, flap_cycles=0, require_met
         if len(stages) != 2:
             raise ValueError("path probes require a single burst")
         with gzip.open(evidence / "paths.json.gz", "rt") as f:
-            path_summary = path_report(json.load(f), stages[0], samples, advertised_ends(0, counts[0])[-1])
+            path_trace = json.load(f)
+        path_summary = path_report(path_trace, stages[0], samples, advertised_ends(0, counts[0])[-1])
+        if profile in CORE_PROFILES:
+            baseline = json.loads((evidence / "core-baseline.json").read_text())
+            path_summary["scheduler"] = scheduler_report(path_trace, baseline, stages[0]["cpu_affinity"]["vpp"])
+        elif "scheduler" in path_trace or (evidence / "core-baseline.json").exists():
+            raise ValueError("unexpected scheduler evidence")
     return {
         "os": env["os"],
         **({"path_observations": path_summary} if paths else {}),
@@ -1370,6 +1447,7 @@ def main():
                     with forwarding_probes(client, directory, probes[index]):
                         results.append(stage(count, peers, procs, directory,
                                              record_affinity=args.split_cpu or bool(args.path_profile),
+                                             record_scheduler=args.path_profile in CORE_PROFILES,
                                              path_index=probes[index][-1] if args.probe_paths and count else None,
                                              paged=max(args.levels) >= 50000,
                                              baseline=baseline,

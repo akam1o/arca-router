@@ -1256,6 +1256,34 @@ buffer applies only to the original socket. Reject a socket change even
 if the final tables agree. Always check connected CE traffic throughout
 the run as well as learned-route response times.
 
+#### Measure VPP main-thread contention on four vCPUs
+
+For the same single burst, run `--probe-paths --path-profile auto` and
+repeat with `cpu0`, `cpu1`, `cpu2` and `cpu3`. Use the same profile on
+replay. `auto` lets VPP choose a CPU from 0–3 and records its choice.
+The fixed profiles restrict the lab VPP to the named CPU at launch.
+All five leave FRR and the reader on CPUs 0–3 and omit the Linux-CP batch
+overrides. Rotate trial order and use fresh evidence for every run.
+Use a disposable VM: namespaces still share CPU time with other services.
+
+`path_observations.scheduler` reports:
+
+- `vpp_cpu`: VPP main-thread affinity, checked at both observation endpoints
+  and after addition and withdrawal.
+- `before_vpp` and `during`: per-vCPU `/proc/stat` deltas over one second
+  before launching VPP (`core-baseline.json`) and over the path observation
+  window (`paths.json.gz`). `busy_pct` excludes idle, I/O wait and steal.
+  `steal_pct` is hypervisor steal time as reported by the guest. These
+  counters cover the entire VM, including other workloads.
+- `run_ms`, `wait_ms` and `timeslices`: deltas from the VPP main thread's
+  `/proc/PID/schedstat`. Compare runnable wait with `window_ms`. A zero
+  wait counter can also mean missing kernel accounting. The aggregate
+  process CPU percentage includes other VPP threads.
+
+The observation window ends before the full table audit. A busy core
+before launch and high runnable wait during the burst suggest contention.
+The samples cannot identify which other task ran during a particular wait.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding
