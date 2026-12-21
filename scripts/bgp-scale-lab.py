@@ -716,7 +716,7 @@ def scheduler_report(trace, baseline, affinity):
 
 
 @contextmanager
-def observe_paths(index, start, procs, evidence, record_scheduler=False):
+def observe_paths(index, start, procs, evidence, record_scheduler=False, *, confirm_vpp=False):
     if index is None:
         yield
         return
@@ -726,8 +726,18 @@ def observe_paths(index, start, procs, evidence, record_scheduler=False):
     with ThreadPoolExecutor(max_workers=6) as pool:
         tasks = {f"v{family}_{source}": pool.submit(poll_path, source, family, index)
                  for family in (4, 6) for source in PATH_SOURCES}
+        if confirm_vpp:
+            # During an FRR restart the old VPP route may still answer
+            # before the replacement has even reached the kernel.
+            def confirm(family):
+                tasks[f"v{family}_linux"].result()
+                return poll_path("vpp", family, index)
+
+            confirmations = {f"v{af}_vpp_confirm": pool.submit(confirm, af) for af in (4, 6)}
         yield
         trace["queries"] = {key: future.result() for key, future in tasks.items()}
+        if confirm_vpp:
+            trace["queries"].update({key: future.result() for key, future in confirmations.items()})
     if record_scheduler:
         trace["scheduler"].append(scheduler_sample(procs["vpp"]))
     trace.update(after=cpu_ticks(procs), end=time.monotonic())
@@ -776,7 +786,7 @@ def path_report(trace, stage, samples, index):
 
 
 def stage(count, peers, procs, evidence, *, record_affinity=False, reconnected=False, restart=None, paged=False,
-          baseline=None, path_index=None, record_scheduler=False, commit_probe=None):
+          baseline=None, path_index=None, record_scheduler=False, commit_probe=None, confirm_vpp=False):
     initial = rss(procs)
     started = time.time()
     start = time.monotonic()
@@ -797,7 +807,7 @@ def stage(count, peers, procs, evidence, *, record_affinity=False, reconnected=F
                 raise TimeoutError(f"peers did not return to Active/Connect: {summary}")
             time.sleep(0.2)
         peers[:] = [restart(family) for family in (4, 6)]
-    with observe_paths(path_index, start, procs, evidence, record_scheduler):
+    with observe_paths(path_index, start, procs, evidence, record_scheduler, confirm_vpp=confirm_vpp):
         for peer in peers:
             print(count, file=peer.stdin, flush=True)
         if commit_probe:

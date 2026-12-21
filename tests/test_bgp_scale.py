@@ -44,6 +44,27 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_resume_excludes_transient_replies(self):
+        addr = "10.42.2.2"
+        text = "".join(f"[{n}.0] 64 bytes from {addr}: icmp_seq={n} ttl=63 time=1 ms\n"
+                       for n in [*range(1, 10), 15, 16, 17])
+        trace = recovery["trace"]
+        result = trace(text + "17 packets transmitted, 12 received,\n", addr, 3, 17, 5)
+        self.assertEqual((result["third_ms"], result["stable_third_ms"]), (4000, 14000))
+        self.assertEqual(result["missing"], 5)
+        with self.assertRaisesRegex(ValueError, "consecutive"):
+            trace(text + "17 packets transmitted, 12 received,\n", addr, 3, 17, 16)
+
+    def test_zebra_channels_on_both_frr_versions(self):
+        match = lab["lab"]["zebra_subscription"]
+        for groups in (0x800405F5, 0x800404EC):
+            self.assertTrue(match(groups, "routes"))
+            self.assertFalse(match(groups, "links"))
+        self.assertTrue(match(0x11800111, "links"))
+        self.assertFalse(match(0x11800111, "routes"))
+        with self.assertRaises(ValueError):
+            match(1, "other")
+
     def test_recovery_trace_separates_loss_and_shutdown(self):
         addr = "2001:db8:2::2"
         lines = [f"[{i}.00] 64 bytes from {addr}: icmp_seq={i} ttl=63 time=1 ms\n"
@@ -232,6 +253,28 @@ class BGPScale(unittest.TestCase):
         self.assertEqual(result["peak_netlink_bytes"], 200)
         self.assertEqual(result["max_sample_gap_ms"], 500)
         self.assertEqual(result["v6_vpp"], {"match_ms": 500, "last_miss_start_ms": 100, "queries": 2})
+        state = dict(kind="frr", ready=2, configured=3, disconnected=5, delay_ms=2000, opens=[6, 7],
+                     reconnected=False, retries=[], restored={"at": 8}, fault=1,
+                     after=dict(stage, started=9, received_ms=400, socket={"inode": 123}))
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(recovery["resume_report"].__globals__, COUNT=2):
+            path = Path(tmp) / "after"
+            path.mkdir()
+            with gzip.open(path / "netlink.json.gz", "wt") as stream:
+                json.dump([[t, size, 0, 123] for t, size in samples], stream)
+            for begin in (10.6, 10.4):
+                for af in (4, 6):
+                    queries[f"v{af}_vpp_confirm"] = [[begin, 10.8, queries[f"v{af}_vpp"][-1][2]]]
+                with gzip.open(path / "paths.json.gz", "wt") as stream:
+                    json.dump(trace, stream)
+                if begin == 10.6:
+                    timing = recovery["resume_report"](Path(tmp), state)
+                    self.assertEqual(timing["v6_vpp_confirm_ms"], 8800)
+                    self.assertEqual(timing["received_ms"], 8400)
+                else:
+                    with self.assertRaisesRegex(ValueError, "VPP confirmation"):
+                        recovery["resume_report"](Path(tmp), state)
+            with self.assertRaisesRegex(ValueError, "timeline"):
+                recovery["resume_report"](Path(tmp), dict(state, disconnected=4))
         miss, hit = queries["v4_linux"]
         for rows in ([], [miss], [miss, [10.15, 10.5, hit[2]]], [hit, [11, 11.1, hit[2]]],
                      [miss, [11, 12.1, hit[2]]]):

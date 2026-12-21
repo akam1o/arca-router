@@ -1453,6 +1453,63 @@ during FRR restart. Up to one outstanding echo per stream at shutdown is
 reported separately. The learned gaps include speaker behaviour and do
 not establish a convergence bound for real peers.
 
+#### Separate BGP reconnect time from forwarding recovery
+
+Use the restart commands above with `kind=frr` or `kind=vpp`. Append
+`--resume-delay-ms 0` to both invocations (before the capture redirection).
+Repeat in a new directory with `--resume-delay-ms 2000` for the control.
+Omitting the option preserves the earlier procedure. The delay starts
+after peer configuration is visible. Zero skips the artificial pause;
+disconnect detection, FRR cleanup, OPEN retries and re-advertisement still
+take time. Failed OPEN diagnostics include Linux, zebra and peer state.
+
+`resume` reports milliseconds since fault injection. `sessions_ms` ends
+when both speakers complete the handshake. `received_ms` requires both
+bgpd counts. Each last prefix is polled in zebra, Linux and VPP. The extra
+`v*_vpp_confirm_ms` query starts after a Linux match. `third_ms` is the
+third consecutive echo reply after re-advertisement begins. An old path
+can still answer before disappearing. `stable_third_ms` also requires
+the three replies to follow the last observed sequence gap. It covers
+only the recorded interval.
+
+FRR restart, published v1.6.3, 250k per family. Median seconds across
+three runs per row, taking the slower family per run for each column.
+All 12 runs passed the route and withdrawal checks.
+
+| Debian | Pause (s) | Sessions | Received | Zebra | Linux | VPP confirmation | Third reply after last gap |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 12 | 0 | 7.276 | 9.969 | 14.638 | 14.678 | 14.793 | 14.846 |
+| 12 | 2 | 7.721 | 10.187 | 14.572 | 14.517 | 14.882 | 14.913 |
+| 13 | 0 | 4.662 | 7.550 | 11.492 | 11.489 | 13.637 | 13.717 |
+| 13 | 2 | 5.304 | 8.167 | 12.222 | 12.240 | 14.296 | 14.430 |
+
+Each immediate trial needed two OPEN retries; controls needed none.
+In all 12 IPv6 traces the first three replies preceded a later loss.
+The two third-reply timestamps differed by 5.914–9.296 seconds.
+
+**VPP restart remains unreliable.** In the first two paired trials per
+delay, Debian 12 failed IPv4 OPEN in all four; Debian 13 completed three
+of four. On Debian 12, Linux could reach `10.42.2.2` via `ge0-0-1` while
+zebra lacked `10.42.2.0/24` and bgpd reported `Waiting for NHT`.
+
+For a separate VPP trial with zero delay, add `--zebra-buffer default`
+to capture and replay. It compares both zebra Netlink sockets before
+the fault and after peer cleanup. A new drop fails replay even if routes
+recover. `16m`, `64m` and `256m` request a larger **lab-only** receive
+buffer on the route socket. With the default effective 8 MiB, two runs
+per OS recorded 191,758–216,323 dropped notifications. At 512 MiB
+effective, both counters stayed flat in one run per OS, yet Debian 12
+still failed OPEN. Drops alone do not explain the failure.
+
+Alternatively `--restart-frr-after-vpp` restarts the private FRR daemons
+after VPP replay. Three of three trials completed on Debian 13 and one
+of three on Debian 12: zebra exited with status 255 before the harness
+could stop it in the other two. Neither workaround is recommended for
+production. The separate `frr-ha-lab.py` GR test retained a stale IPv4
+route on the surviving peer during a bgpd restart on both OSes. It
+does not prove local forwarding survives a VPP or full FRR restart.
+The scale speakers do not negotiate Graceful Restart.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

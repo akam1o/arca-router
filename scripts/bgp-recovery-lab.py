@@ -28,7 +28,7 @@ def targets():
         yield f"last{af}", str(bgp["destination"](af, COUNT - 1))
 
 
-def restart(kind, procs, root, state):
+def restart(kind, procs, root, state, restart_frr=False):
     state["fault"] = time.time()
     if kind == "routerd":
         procs[kind].kill()
@@ -48,10 +48,14 @@ def restart(kind, procs, root, state):
                     lab["cli"](f"set ip neighbor host-link{i} {addr} {mac} static")
                     run("ip", "neigh", "replace", addr, "lladdr", mac, "nud", "permanent",
                         "dev", f"ge0-0-{i - 1}")
-    else:
+        if restart_frr:
+            state["vpp_restored"] = time.time()
+    if kind == "frr" or restart_frr:
         for name in reversed(list(procs)):
             if name not in ("routerd", "vpp"):
                 proc = procs[name]
+                if proc.poll() is not None:
+                    raise RuntimeError(f"{name} exited before coordinated restart: {proc.returncode}")
                 proc.terminate()
                 proc.wait(timeout=30)
         for proc in lab["start_frr"]():
@@ -60,7 +64,29 @@ def restart(kind, procs, root, state):
     state["ready"] = time.time()
 
 
-def capture(root, directory, kind):
+def record_rejection(directory, af, attempt):
+    """Keep failed lookups too: zebra may have lost its connected route."""
+    address = bgp["edge"](af, 2)
+    family = "ip" if af == 4 else "ipv6"
+    commands = {"reject": ["vtysh", "-d", "bgpd", "-c", f"show bgp neighbors {address} json"]}
+    if attempt in (0, 10):
+        commands.update({
+            "linux": ["ip", "-j", f"-{af}", "route", "get", address],
+            "zebra": ["vtysh", "-d", "zebra", "-c", f"show {family} route {address} json"],
+            "connected": ["vtysh", "-d", "zebra", "-c", f"show {family} route connected json"],
+            "interfaces": ["ip", "-j", "addr", "show", "dev", "ge0-0-1"],
+        })
+    diagnostic = {}
+    for name, args in commands.items():
+        try:
+            p = sp.run(args, text=True, capture_output=True, timeout=5)
+            diagnostic[name] = {"status": p.returncode, "stdout": p.stdout, "stderr": p.stderr}
+        except sp.TimeoutExpired:
+            diagnostic[name] = {"timeout": True}
+    (directory / f"reject-{af}-{attempt}.json").write_text(json.dumps(diagnostic))
+
+
+def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False):
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     procs = bgp["setup"](nodes, root, directory)
@@ -89,8 +115,15 @@ def capture(root, directory, kind):
     def audit(name, count):
         path = directory / name
         path.mkdir()
-        result = bgp["stage"](count, peers, procs, path, paged=True, baseline=baseline,
-                              reconnected=state.get("reconnected", False))
+        probe = name == "after" and delay_ms is not None
+        socket = lab["netlink_sample"](procs["vpp"]) if probe else None
+        with lab["watch_netlink"](procs["vpp"], socket, probe) as samples:
+            result = bgp["stage"](count, peers, procs, path, paged=True, baseline=baseline,
+                                  path_index=COUNT - 1 if probe else None, confirm_vpp=probe,
+                                  reconnected=state.get("reconnected", False))
+        if probe:
+            with gzip.open(path / "netlink.json.gz", "wt") as stream:
+                json.dump(samples, stream)
         bgp["capture_bgp_metrics"](path, result)
         result["socket"] = lab["netlink_sample"](procs["vpp"])
         state[name] = result
@@ -107,7 +140,13 @@ def capture(root, directory, kind):
             commit["session"](cli, "set system host-name temporary\ncommit confirmed 1")
             state["pending"] = commit["checkpoint"](cli, "temporary", True)
         state["old"] = {k: p.pid for k, p in procs.items()}
-        restart(kind, procs, root, state)
+        if zebra_buffer:
+            state["zebra_buffer"] = zebra_buffer
+            state["zebra_before"] = {
+                channel: lab["netlink_sample"](procs["zebra"], zebra_buffer if channel == "routes" else "default",
+                                              zebra_channel=channel) for channel in ("links", "routes")}
+            print("zebra before", state["zebra_before"])
+        restart(kind, procs, root, state, restart_frr)
         state["new"] = {k: p.pid for k, p in procs.items()}
         if kind == "routerd":
             state["resumed"] = commit["checkpoint"](cli, "temporary", True)
@@ -122,32 +161,51 @@ def capture(root, directory, kind):
                 return all(bgp["edge"](af, 2) in data.get(f"ipv{af}Unicast", {}).get("peers", {})
                            for af in FAMILIES)
             lab["wait"](configured, "BGP configuration replay")
-            time.sleep(2)
-            if kind == "frr" or any(p.poll() is not None for p in peers):
+            if delay_ms is None:
+                time.sleep(2)
+            else:
+                state["configured"] = time.time()
+                state["delay_ms"] = delay_ms
+                if delay_ms:
+                    time.sleep(delay_ms / 1000)
+                if kind == "vpp" and not restart_frr:
+                    # Do not manufacture a session reset on a surviving peer.
+                    lab["wait"](lambda: all(p.poll() is not None for p in peers), "speaker disconnect")
+                state["disconnected"] = time.time()
+            if kind == "frr" or restart_frr or any(p.poll() is not None for p in peers):
                 for p in peers:
                     p.terminate()
                     p.wait(timeout=5)
-                if kind == "vpp":
+                if kind == "vpp" and not restart_frr:
                     def cleared():
                         data = json.loads(run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"))
                         (directory / "cleared.json").write_text(json.dumps(data))
                         return bgp["ready_to_reconnect"](data)
                     lab["wait"](cleared, "both BGP peers to clear")
+                    if zebra_buffer:
+                        state["zebra_after"] = {channel: lab["netlink_sample"](procs["zebra"], zebra_channel=channel)
+                                                for channel in ("links", "routes")}
+                        print("zebra after", state["zebra_after"])
+                        (directory / "restart.json").write_text(json.dumps(state, indent=2))
                 # FRR can still reject an OPEN with FSM error 5/0 after
                 # reporting Active. Include all retries in the outage.
                 peers.clear()
                 state["retries"] = []
+                state["opens"] = []
                 for af in FAMILIES:
                     for attempt in range(11):
                         try:
                             peers.append(connect(af))
+                            state["opens"].append(time.time())
                             break
                         except RuntimeError:
+                            if delay_ms is not None:
+                                record_rejection(directory, af, attempt)
                             if attempt == 10 or time.time() - state["ready"] > 30:
                                 raise
                             state["retries"].append([af, time.time()])
                             time.sleep(0.5)
-                state["reconnected"] = kind == "vpp"
+                state["reconnected"] = kind == "vpp" and not restart_frr
         state["restored"] = commit["checkpoint"](cli, "stable")
         (directory / "restart.json").write_text(json.dumps(state, indent=2))
         audit("after", COUNT)
@@ -158,7 +216,7 @@ def capture(root, directory, kind):
     (directory / "restart.json").write_text(json.dumps(state, indent=2))
 
 
-def trace(text, addr, fault, end):
+def trace(text, addr, fault, end, advertisement=None):
     rows = [(float(t), int(n)) for t, n in re.findall(
         rf"^\[(\d+\.\d+)\] \d+ bytes from {re.escape(addr)}: icmp_seq=(\d+) ttl=63 ", text, re.M)]
     summary = re.findall(r"^(\d+) packets transmitted, (\d+) received,", text, re.M)
@@ -173,14 +231,28 @@ def trace(text, addr, fault, end):
         if u <= t or m <= n:
             raise ValueError("reordered replies")
         gaps.append(u - t)
-    return {"received": len(rows), "missing": rows[-1][1] - len(rows),
-            "outstanding": sent - rows[-1][1], "max_gap_ms": round(max(gaps) * 1000, 3)}
+    result = {"received": len(rows), "missing": rows[-1][1] - len(rows),
+              "outstanding": sent - rows[-1][1], "max_gap_ms": round(max(gaps) * 1000, 3)}
+    if advertisement is not None:
+        last_loss = max((i for i in range(1, len(rows)) if rows[i][1] != rows[i-1][1] + 1), default=0)
+        for key, start in (("third_ms", 0), ("stable_third_ms", last_loss)):
+            for (first, n), (third, m) in zip(rows[start:], rows[start+2:]):
+                if first >= advertisement and m == n + 2:
+                    result[key] = round((third - fault) * 1000, 3)
+                    break
+            else:
+                raise ValueError("missing consecutive replies after re-advertisement")
+    return result
 
 
 def validate_restart(state, kind):
     old, new = state["old"], state["new"]
     required = {"routerd", "vpp", "zebra", "bgpd", "staticd"}
     expected = set(old) - {"routerd", "vpp"} if kind == "frr" else {kind}
+    if "vpp_restored" in state:
+        if kind != "vpp" or not state["fault"] < state["vpp_restored"] < state["ready"]:
+            raise ValueError("invalid combined restart")
+        expected = set(old) - {"routerd"}
     if (state["kind"] != kind or not required <= old.keys() or old.keys() != new.keys()
             or {k for k in old if old[k] != new[k]} != expected
             or (kind != "frr" and state["exit"] != -signal.SIGKILL)
@@ -220,10 +292,71 @@ def validate_restart(state, kind):
             raise ValueError("confirmation or rollback mismatch")
 
 
-def replay(directory, kind):
+def resume_report(directory, state):
+    stage = state["after"]
+    fault = state["fault"]
+    v4, v6 = state["opens"]
+    if not (state["kind"] in ("vpp", "frr") and state["delay_ms"] in (0, 2000)
+            and state["reconnected"] is (state["kind"] == "vpp" and "vpp_restored" not in state)
+            and state["ready"] <= state["configured"]
+            <= state["disconnected"] <= v4 <= v6 <= state["restored"]["at"]
+            and state["disconnected"] - state["configured"] >= state["delay_ms"] / 1000
+            and 0 < stage["received_ms"] <= stage["verified_ms"]):
+        raise ValueError("invalid reconnection timeline")
+    with gzip.open(directory / "after/paths.json.gz") as stream:
+        paths = json.load(stream)
+    with gzip.open(directory / "after/netlink.json.gz") as stream:
+        samples = json.load(stream)
+    if any(drops or inode != stage["socket"]["inode"] for _, _, drops, inode in samples):
+        raise ValueError("Netlink loss during recovery")
+    report = bgp["path_report"](paths, stage, samples, COUNT - 1)
+    for af in FAMILIES:
+        key = f"v{af}_vpp_confirm"
+        rows = paths["queries"][key]
+        previous = paths["queries"][f"v{af}_linux"][-1][1]
+        if not rows:
+            raise ValueError("missing VPP confirmation")
+        for i, (begin, finish, text) in enumerate(rows):
+            if not previous <= begin <= finish <= paths["end"] or (
+                    bgp["path_match"]("vpp", text, af, COUNT - 1) != (i == len(rows) - 1)):
+                raise ValueError("invalid VPP confirmation")
+            previous = finish
+        report[key] = {"match_ms": (previous - paths["start"]) * 1000}
+    offset = (stage["started"] - fault) * 1000
+    return {"delay_ms": state["delay_ms"], "retries": len(state["retries"]),
+            "ready_ms": round((state["ready"] - fault) * 1000, 3),
+            "sessions_ms": round((v6 - fault) * 1000, 3), "advertise_ms": round(offset, 3),
+            "received_ms": round(offset + stage["received_ms"], 3),
+            **{key + "_ms": round(offset + row["match_ms"], 3)
+               for key, row in report.items() if key.startswith(("v4_", "v6_"))}}
+
+
+def replay(directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False):
     state = json.loads((directory / "restart.json").read_text())
     validate_restart(state, kind)
     result = {"kind": kind, "audit_complete_s": round(state["after"]["ended"] - state["fault"], 3)}
+    if restart_frr != ("vpp_restored" in state):
+        raise ValueError("specify the recorded --restart-frr-after-vpp")
+    if restart_frr:
+        result["vpp_restored_ms"] = round((state["vpp_restored"] - state["fault"]) * 1000, 3)
+    if zebra_buffer != state.get("zebra_buffer"):
+        raise ValueError("specify the recorded --zebra-buffer")
+    if zebra_buffer:
+        if state["zebra_before"]["links"]["inode"] == state["zebra_before"]["routes"]["inode"]:
+            raise ValueError("expected distinct zebra sockets")
+        for channel in ("links", "routes"):
+            a, b = state["zebra_before"][channel], state["zebra_after"][channel]
+            expected = a["initial_bytes"]
+            if channel == "routes" and zebra_buffer != "default":
+                expected = int(zebra_buffer[:-1]) * 2**21
+            if (a["inode"] != b["inode"] or a["drops"] != b["drops"]
+                    or not a["effective_bytes"] == b["effective_bytes"] == expected):
+                raise ValueError("zebra Netlink socket change or loss")
+            result[channel + "_bytes"] = a["effective_bytes"]
+    if state.get("delay_ms") != delay_ms or (directory / "after/paths.json.gz").exists() != (delay_ms is not None):
+        raise ValueError("specify the recorded --resume-delay-ms")
+    if delay_ms is not None:
+        result["resume"] = resume_report(directory, state)
     if kind == "routerd":
         result["expiry_detection_s"] = round(state["expired"] - state["pending"]["deadline"], 3)
     if kind == "vpp":
@@ -244,8 +377,10 @@ def replay(directory, kind):
             with gzip.open(path / f"{count}-v{af}.json.gz") as stream:
                 reconnect = name != "before" and state.get("reconnected", False)
                 bgp["verify"](json.load(stream), af, count, uninterrupted=not reconnect, reconnected=reconnect)
+    advertisement = state["after"]["started"] if delay_ms is not None else None
     result["traffic"] = {key: trace((directory / f"{key}.ping").read_text(), addr, state["fault"],
-                                    state["after"]["ended"]) for key, addr in targets()}
+                                    state["after"]["ended"], advertisement if key.startswith("last") else None)
+                         for key, addr in targets()}
     for key, traffic in result["traffic"].items():
         if kind == "routerd" or (kind == "frr" and key.startswith("ce")):
             if traffic["missing"] or traffic["max_gap_ms"] > 1000:
@@ -259,8 +394,22 @@ if __name__ == "__main__":
     parser.add_argument("kind", choices=("routerd", "vpp", "frr"))
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--replay", action="store_true")
+    parser.add_argument("--resume-delay-ms", type=int, choices=(0, 2000),
+                        help="time path recovery with an immediate or delayed reconnect")
+    parser.add_argument("--zebra-buffer", choices=("default", "16m", "64m", "256m"),
+                        help="measure or enlarge only the isolated zebra route socket before VPP loss")
+    parser.add_argument("--restart-frr-after-vpp", action="store_true",
+                        help="compare restarting the isolated FRR daemons after VPP replay")
     args = parser.parse_args()
+    if args.restart_frr_after_vpp and (args.kind != "vpp" or args.resume_delay_ms is None or args.zebra_buffer):
+        parser.error("combined restart requires timed vpp without --zebra-buffer")
+    if args.zebra_buffer and (args.kind != "vpp" or args.resume_delay_ms is None):
+        parser.error("--zebra-buffer requires vpp and --resume-delay-ms")
+    if args.resume_delay_ms is not None and args.kind == "routerd":
+        parser.error("resume timing requires VPP or FRR restart")
     evidence = args.evidence_dir.resolve()
     if not args.replay:
-        capture(args.package.resolve(), evidence, args.kind)
-    print(json.dumps(replay(evidence, args.kind), indent=2))
+        capture(args.package.resolve(), evidence, args.kind, args.resume_delay_ms, args.zebra_buffer,
+                args.restart_frr_after_vpp)
+    print(json.dumps(replay(evidence, args.kind, args.resume_delay_ms, args.zebra_buffer,
+                            args.restart_frr_after_vpp), indent=2))
