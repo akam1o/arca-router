@@ -91,7 +91,7 @@ def record_rejection(directory, af, attempt):
 
 
 def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False, trace_zebra=False,
-            wait_links=False, detection=None, test_route=False):
+            wait_links=False, detection=None, test_route=False, scrape_ms=500):
     lock = lab["isolate"]()
     nodes = lab["fabric"]()
     if trace_zebra:
@@ -148,7 +148,8 @@ def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr
         if detection:
             import bgp_detection
             state["detection"] = detection
-            stack.enter_context(bgp_detection.observe(directory, procs["routerd"].pid))
+            state["scrape_ms"] = scrape_ms
+            stack.enter_context(bgp_detection.observe(directory, procs["routerd"].pid, scrape_ms))
             time.sleep(15)
         for key, addr in targets():
             log = stack.enter_context((directory / f"{key}.ping").open("w"))
@@ -353,8 +354,17 @@ def resume_report(directory, state):
                 raise ValueError("invalid VPP confirmation")
             previous = finish
         report[key] = {"match_ms": (previous - paths["start"]) * 1000}
+    if "scrape_ms" in state:
+        report["profile"] = {
+            "cpu_percent": report["cpu_percent"], "window_ms": report["window_ms"],
+            "peak_netlink_bytes": report["peak_netlink_bytes"],
+            "max_sample_gap_ms": report["max_sample_gap_ms"],
+            **{f"v{af}_linux_to_vpp_ms": round(report[f"v{af}_vpp_confirm"]["match_ms"]
+                                               - report[f"v{af}_linux"]["match_ms"], 3)
+               for af in FAMILIES}}
     offset = (stage["started"] - fault) * 1000
     return {"delay_ms": state["delay_ms"], "retries": len(state["retries"]),
+            **({"profile": report["profile"]} if "profile" in report else {}),
             "ready_ms": round((state["ready"] - fault) * 1000, 3),
             "sessions_ms": round((v6 - fault) * 1000, 3), "advertise_ms": round(offset, 3),
             "received_ms": round(offset + stage["received_ms"], 3),
@@ -363,7 +373,7 @@ def resume_report(directory, state):
 
 
 def replay(directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False, trace_zebra=False,
-           wait_links=False, detection=None, test_route=False):
+           wait_links=False, detection=None, test_route=False, scrape_ms=500):
     state = json.loads((directory / "restart.json").read_text())
     validate_restart(state, kind)
     result = {"kind": kind, "audit_complete_s": round(state["after"]["ended"] - state["fault"], 3)}
@@ -371,6 +381,8 @@ def replay(directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False,
         raise ValueError("specify the recorded --observe-recovery mode")
     if detection:
         import bgp_detection
+        if state.get("scrape_ms", 500) != scrape_ms:
+            raise ValueError("specify the recorded --scrape-ms")
         result["detection"] = bgp_detection.report(directory, state)
     if test_route != ("test_route" in state):
         raise ValueError("specify the recorded --test-watch-route")
@@ -443,8 +455,10 @@ if __name__ == "__main__":
     parser.add_argument("kind", choices=("routerd", "vpp", "frr"))
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--replay", action="store_true")
-    parser.add_argument("--observe-recovery", choices=("baseline", "current"),
+    parser.add_argument("--observe-recovery", choices=("baseline", "pairs", "current"),
                         help="sample route-watch, zebra and routerd resources during a timed restart")
+    parser.add_argument("--scrape-ms", type=int, choices=(500, 2500),
+                        help="pause between recovery scrapes in milliseconds (default 500)")
     parser.add_argument("--test-watch-route", action="store_true",
                         help="test a disposable VPP-only /32 before the restart")
     parser.add_argument("--resume-delay-ms", type=int, choices=(0, 2000),
@@ -457,6 +471,8 @@ if __name__ == "__main__":
     parser.add_argument("--restart-frr-after-vpp", action="store_true",
                         help="compare restarting the isolated FRR daemons after VPP replay")
     args = parser.parse_args()
+    if args.scrape_ms and not args.observe_recovery:
+        parser.error("--scrape-ms requires --observe-recovery")
     if args.test_watch_route and args.observe_recovery != "current":
         parser.error("--test-watch-route requires --observe-recovery current")
     if args.observe_recovery and (args.resume_delay_ms is None or args.restart_frr_after_vpp):
@@ -475,7 +491,7 @@ if __name__ == "__main__":
     if not args.replay:
         capture(args.package.resolve(), evidence, args.kind, args.resume_delay_ms, args.zebra_buffer,
                 args.restart_frr_after_vpp, args.trace_zebra, args.wait_links, args.observe_recovery,
-                args.test_watch_route)
+                args.test_watch_route, args.scrape_ms or 500)
     print(json.dumps(replay(evidence, args.kind, args.resume_delay_ms, args.zebra_buffer,
                             args.restart_frr_after_vpp, args.trace_zebra, args.wait_links,
-                            args.observe_recovery, args.test_watch_route), indent=2))
+                            args.observe_recovery, args.test_watch_route, args.scrape_ms or 500), indent=2))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -542,6 +543,9 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	metrics := s.snapshot(time.Now())
 
 	var b strings.Builder
+	// A dual-stack route-watch scrape is about 24 KiB. Reserve once;
+	// larger configurations can still grow without retaining a shared buffer.
+	b.Grow(24 << 10)
 	writeMetricHelp(&b, "arca_routerd_up", "Whether arca-routerd is serving metrics.")
 	writeMetricType(&b, "arca_routerd_up", "gauge")
 	writeMetricValue(&b, "arca_routerd_up", 1)
@@ -764,7 +768,7 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	writeMetricValue(&b, "arca_router_netconf_failed_handshakes", float64(metrics.NETCONFFailures))
 	writeMetricBool(&b, "arca_router_netconf_listening", metrics.NETCONFListening)
 
-	_, _ = w.Write([]byte(b.String()))
+	_, _ = io.WriteString(w, b.String())
 }
 
 func writeBGPMetrics(b *strings.Builder, status sbfrr.BGPStatus) {

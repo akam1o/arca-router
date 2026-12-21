@@ -1607,7 +1607,7 @@ Record the binaries and use a fresh directory per trial.
 
 After the first full audit the harness holds 500,000 routes for at least
 15 seconds before the fault. It fetches `/metrics`, records routerd CPU
-and RSS from procfs, then waits 500 ms between requests through the
+and RSS from procfs, then waits 500 ms (or `--scrape-ms 2500`) between requests through the
 post-restart audit. `detection.jsonl` retains failed requests. Times in
 `signals_ms` end at the first completed scrape showing a change after
 fault injection. They include polling and scrape latency. Route checks
@@ -1658,6 +1658,53 @@ failed strict replay: Debian 12 failed IPv4 reconnect twice and Debian
 13 lost notifications twice. These small samples cannot establish
 socket ownership or explain the slower Debian 13 IPv4 recovery between
 Linux and VPP. Recheck that delay before deployment.
+
+#### Separate scrape overhead from VPP recovery time
+
+Repeat the VPP procedure with both link waits, `--zebra-buffer 256m`
+(lab only), zero resume delay and automatic CPU placement. Pass the
+same mode and scrape pause to capture and replay. `resume.profile`
+includes the interval between observing the last prefix in Linux and
+confirming it in VPP. It includes query latency. `detection.resources`
+reports the first-to-last anonymous RSS change, peak file RSS and the
+last completed GC's live heap. With zero GC cycles during observation
+the heap figure predates the window.
+
+Debian 13, 500k routes, four trials per condition with order rotated.
+`baseline` uses `adeac12`; `current` uses `2dcb3f2`. `pairs` uses a
+lab build of `2dcb3f2` omitting only `go monitor.watchZebra(monitorCtx)`
+from `management_plane.go`, retaining pair comparisons. The option
+verifies the expected metrics; it does not disable a running monitor.
+
+| Build | Pause (ms) | Median IPv4 Linux to VPP (s) | Median learned traffic (s) | Median peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| baseline | 500 | 4.043 | 17.488 | 141.42 |
+| pairs | 500 | 3.139 | 17.146 | 146.28 |
+| current | 500 | 3.983 | 17.514 | 146.89 |
+| current | 2500 | 5.594 | 17.678 | 130.43 |
+
+The earlier 2.43 s slowdown did not repeat consistently. IPv4 confirmation
+varied from 0.002 to 7.128 s after Linux. No single cause was established.
+Less frequent scraping lowered RSS. No GC completed in these Debian 13
+windows, so these measurements cannot establish retained heap growth.
+
+In a separate comparison at 500 ms, reserving 24 KiB for the metrics
+response and writing the string directly reduced allocation from
+144,953 to 31,545 bytes per request (Debian 13, median of three
+`go test -run '^$' -bench BenchmarkRouteWatchScrape -benchmem ./cmd/arca-routerd`
+runs with a reused recorder). Four interleaved trials per build and OS:
+
+| Debian | Peak RSS median, before → after (MiB) | Learned traffic median, before → after (s) |
+|---|---:|---:|
+| 12 | 147.05 → 131.72 | 14.896 → 14.703 |
+| 13 | 144.07 → 130.39 | 16.582 → 15.690 |
+
+All 32 trials passed full replay and all 4,010 recorded scrapes succeeded.
+The VPP exit counter advanced in all 32. Four traces had no observed
+`unavailable` destination. The example `ArcaRouterVPPProcessExit` and
+`ArcaRouterZebraProcessChange` rules warn on counter increases over five
+minutes, including planned restarts. They require samples on both sides
+of the event and do not establish current forwarding health.
 
 ### Measure SQLite storage and reload time
 

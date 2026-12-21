@@ -162,6 +162,8 @@ site-managed copy. A target removed from discovery no longer produces `up`.
 | `EtcdSyncFailed` | critical | Enabled sync lacks a healthy, error-free status for 1 minute |
 | `BGPSummaryUnavailable` | warning | A configured family has incomplete data or a sample at least 45 seconds old for 1 minute |
 | `BGPPeerDown` | critical | A fresh, complete family has fewer established than configured peers for 1 minute |
+| `VPPProcessExit` | warning | VPP exit counter increased in the last 5 minutes |
+| `ZebraProcessChange` | warning | Observed zebra identity changed in the last 5 minutes (`--route-watch`) |
 | `VPPReplayFailed` | critical | Replay failure counter increased in the last 5 minutes |
 | `NetlinkDrops` | warning | Observed drop counter increased in the last 5 minutes |
 | `RouteMismatch` | warning | A `--route-watch` destination remains in mismatch for 1 minute |

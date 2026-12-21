@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	apiv1 "github.com/akam1o/arca-router/api/v1"
 	"github.com/akam1o/arca-router/internal/engine"
 	"github.com/akam1o/arca-router/internal/model"
 	sbfrr "github.com/akam1o/arca-router/internal/southbound/frr"
@@ -22,6 +23,26 @@ import (
 )
 
 type databaseSample struct{ err error }
+
+func BenchmarkRouteWatchScrape(b *testing.B) {
+	m := &routeMonitor{}
+	rows := []*apiv1.RouteWatchStatus{
+		{Destination: "10.42.2.2", State: "ok", ZebraPrefix: "10.42.2.0/24", KernelPrefix: "10.42.2.0/24", VppPrefix: "10.42.2.0/24"},
+		{Destination: "2001:db8:2::2", State: "ok", ZebraPrefix: "2001:db8:2::/64", KernelPrefix: "2001:db8:2::/64", VppPrefix: "2001:db8:2::/64"},
+	}
+	m.watches.Store(&rows)
+	m.zebra.Store(&zebraSample{seen: true, candidate: &apiv1.RouteNetlinkStatus{Available: true}})
+	source := metricsSource{netlink: m, database: databaseSample{}, frr: fakeBGPMonitor{},
+		vpp: fakeVPPReconciliationSource{recovery: sbvpp.RecoveryStatus{LastRestore: time.Now()}}}
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	rec := httptest.NewRecorder()
+	b.ReportAllocs()
+	for b.Loop() {
+		rec.Body.Reset()
+		source.handleMetrics(rec, req)
+	}
+	b.ReportMetric(float64(rec.Body.Len()), "response-B")
+}
 
 func (d databaseSample) SQLiteStatus(context.Context) (datastore.SQLiteStatus, error) {
 	return datastore.SQLiteStatus{Schema: 3, Revisions: 7, Deleted: 4, CheckpointObserved: true, CheckpointFrames: 48, CheckpointCopied: 29}, d.err

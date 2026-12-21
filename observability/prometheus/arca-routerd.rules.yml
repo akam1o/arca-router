@@ -59,6 +59,18 @@ groups:
         annotations:
           summary: 'Check {{ $labels.family }} BGP sessions on {{ $labels.instance }}'
 
+      - alert: ArcaRouterVPPProcessExit
+        expr: increase(arca_router_vpp_process_exits_total[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'VPP exited on {{ $labels.instance }}; verify configuration replay and forwarding'
+
+      - alert: ArcaRouterZebraProcessChange
+        expr: increase(arca_router_zebra_process_changes_total[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'Zebra process changed on {{ $labels.instance }}; verify connected routes and peers'
+
       - alert: ArcaRouterVPPReplayFailed
         expr: increase(arca_router_vpp_replay_failures_total[5m]) > 0
         labels: {severity: critical}

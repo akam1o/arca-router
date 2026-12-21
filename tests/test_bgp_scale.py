@@ -72,12 +72,32 @@ class RecoveryDetection(unittest.TestCase):
         self.assertEqual(result["idle_cpu_pct"], 10)
         self.assertEqual(result["signals_ms"]["zebra_process_changes_total"], 1200)
         self.assertEqual(result["routes"]["10.42.2.2"]["idle_checks"], 3)
+        pairs = [dict(row, metrics={k: v for k, v in row["metrics"].items() if not k.startswith("zebra_")})
+                 for row in rows]
+        self.assertEqual(detection["summarize"](pairs, dict(state, detection="pairs"))["signals_ms"], {})
+        with self.assertRaisesRegex(ValueError, "mode"):
+            detection["summarize"](pairs, dict(state, detection="baseline"))
         for bad in (rows[10:], rows[::-1], rows[:10]):
             with self.assertRaises(ValueError):
                 detection["summarize"](bad, state)
         rows[-1]["metrics"]["zebra_process_changes_total"] = 0
         with self.assertRaisesRegex(ValueError, "counter"):
             detection["summarize"](rows, state)
+
+    def test_scrape_resources(self):
+        rows = [dict(self.sample(t), rss_kib=dict(RssAnon=t*1024, RssFile=1024, RssShmem=0),
+                     runtime=dict(heap_live_bytes=2**20, gc_cycles_total=3)) for t in (5, 8)]
+        check = detection["resources"]
+        self.assertEqual(check(rows, 2500)["anon_growth_mib"], 3)
+        self.assertEqual(check(rows, 2500)["gc_cycles"], 0)
+        with self.assertRaisesRegex(ValueError, "interval"):
+            check([rows[0], dict(rows[1], start=6)], 2500)
+        rows[-1]["runtime"]["gc_cycles_total"] = 0
+        with self.assertRaisesRegex(ValueError, "runtime"):
+            check(rows, 2500)
+        del rows[0]["rss_kib"]["RssAnon"]
+        with self.assertRaisesRegex(ValueError, "resident"):
+            check(rows, 2500)
 
     def test_missing_source_not_a_mismatch(self):
         metrics = self.sample(10, "unavailable")["metrics"]

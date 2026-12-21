@@ -22,23 +22,29 @@ def sample(pid):
                           for line in lines if line.startswith(("arca_router_route_watch_", "arca_router_zebra_",
                                                                 "arca_router_vpp_process_", "arca_router_vpp_replay_"))
                           for k, v in [line.split()]}
+        row["runtime"] = {k.removeprefix("arca_routerd_go_"): float(v)
+                          for line in lines if line.startswith("arca_routerd_go_")
+                          for k, v in [line.split()]}
     except (OSError, ValueError, http.client.HTTPException) as exc:
         row["error"] = str(exc)
     stat = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
     row["cpu"] = (int(stat[11]) + int(stat[12])) / os.sysconf("SC_CLK_TCK")
     row["rss"] = int(stat[21]) * os.sysconf("SC_PAGE_SIZE")
+    row["rss_kib"] = {k.rstrip(":"): int(value) for line in Path(f"/proc/{pid}/status").read_text().splitlines()
+                      if line.startswith(("RssAnon:", "RssFile:", "RssShmem:"))
+                      for k, value, unit in [line.split()] if unit == "kB"}
     row["end"] = time.time()
     return row
 
 
 @contextmanager
-def observe(directory, pid):
+def observe(directory, pid, scrape_ms):
     stop = threading.Event()
     with (directory / "detection.jsonl").open("x") as out:
         def collect():
             while True:
                 print(json.dumps(sample(pid)), file=out, flush=True)
-                if stop.wait(0.5):
+                if stop.wait(scrape_ms / 1000):
                     return
 
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -151,7 +157,7 @@ def route(metrics, dst, current):
 
 def summarize(rows, state):
     fault = state["fault"]
-    if state["detection"] not in ("current", "baseline"):
+    if state["detection"] not in ("current", "baseline", "pairs"):
         raise ValueError("invalid detection mode")
     current = state["detection"] == "current"
     previous = 0
@@ -168,7 +174,8 @@ def summarize(rows, state):
     if len(before) < 2 or before[-1]["end"] - before[0]["end"] < 10 or not after:
         raise ValueError("insufficient detection window")
     base = before[-1]["metrics"]
-    if current != ("zebra_process_observed" in base):
+    has_pairs = any(k.startswith("route_watch_prefix_available{") for k in base)
+    if current != ("zebra_process_observed" in base) or has_pairs != (state["detection"] != "baseline"):
         raise ValueError("wrong detection mode for daemon")
     result = {"scrapes": len(rows), "errors": len(rows) - len(valid),
               "idle_cpu_pct": cpu(before), "peak_rss_mib": round(max(r["rss"] for r in rows) / 2**20, 2),
@@ -208,7 +215,7 @@ def summarize(rows, state):
         # Scrapes can repeat a five-second route sample. Count each check once.
         checks = {}
         for row in valid:
-            checked, status, missing, differing = route(row["metrics"], dst, current)
+            checked, status, missing, differing = route(row["metrics"], dst, state["detection"] != "baseline")
             if not 0 <= row["end"] - checked <= 15:
                 raise ValueError("stale route observation")
             checks.setdefault(checked, (row, status, missing, differing))
@@ -232,10 +239,35 @@ def cpu(rows):
     return round(100 * (b["cpu"] - a["cpu"]) / (b["end"] - a["end"]), 3)
 
 
+def resources(rows, pause):
+    """Describe resident memory separately from Go's last completed GC."""
+    if pause not in (500, 2500) or any(b["start"] - a["end"] < pause / 1000 - 0.01
+                                       for a, b in zip(rows, rows[1:])):
+        raise ValueError("inconsistent scrape interval")
+    valid = [r for r in rows if "metrics" in r]
+    first, last = valid[0], valid[-1]
+    for r in rows:
+        rss = r["rss_kib"]
+        if any(type(rss.get(k)) is not int or rss[k] < 0 for k in ("RssAnon", "RssFile", "RssShmem")):
+            raise ValueError("invalid resident memory")
+    for key in ("heap_live_bytes", "gc_cycles_total"):
+        values = [r["runtime"][key] for r in valid]
+        if (any(v < 0 or not math.isfinite(v) for v in values)
+                or (key == "gc_cycles_total" and values != sorted(values))):
+            raise ValueError("invalid runtime sample")
+    return {"scrape_pause_ms": pause,
+            "anon_growth_mib": round((last["rss_kib"]["RssAnon"] - first["rss_kib"]["RssAnon"]) / 1024, 3),
+            "peak_file_mib": round(max(r["rss_kib"]["RssFile"] for r in rows) / 1024, 3),
+            "last_gc_live_mib": round(last["runtime"]["heap_live_bytes"] / 2**20, 3),
+            "gc_cycles": last["runtime"]["gc_cycles_total"] - first["runtime"]["gc_cycles_total"]}
+
+
 def report(directory, state):
     with (directory / "detection.jsonl").open() as log:
         rows = [json.loads(line) for line in log]
     result = summarize(rows, state)
+    if "scrape_ms" in state:
+        result["resources"] = resources(rows, state["scrape_ms"])
     if "zebra_before" in state and (directory / "links.jsonl").exists():
         with (directory / "links.jsonl").open() as log:
             trace = [json.loads(line) for line in log]
@@ -247,7 +279,7 @@ def report(directory, state):
         result["lab_zebra_exit"] = trace[-1]["exit"]
     if "after" in state:
         if (rows[0]["start"] < state["before"]["metrics_observed"]
-                or rows[-1]["end"] < state["after"]["ended"] - 3
+                or rows[-1]["end"] < state["after"]["ended"] - 3 - state.get("scrape_ms", 500) / 1000
                 or rows[-1]["end"] >= state["withdraw"]["started"]):
             raise ValueError("invalid detection window")
     return result
