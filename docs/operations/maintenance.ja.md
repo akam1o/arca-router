@@ -359,6 +359,12 @@ python3 scripts/churn-report.py churn.log --min-seconds 86400 --require-netconf 
 
 隣接解決によって VPP にホスト経路が自動生成される場合があります。zebra と Linux が一致し、VPP のホスト経路の生成元が `adjacency`、一致するプレフィックスの生成元が `interface` で、両方とも同じインターフェースへの単一路であることを確認できた場合だけ、直結プレフィックスで比較します。CLI・API で明示したホスト経路は区別します。
 
+`--route-watch` 有効時は `arca_router_route_watch_prefix_available` を宛先と `source`（`zebra`、`linux`、`vpp`）別に確認します。0 には経路なしと照会失敗を含みます。`arca_router_route_watch_prefix_equal` は両方を取得できた組（`zebra_linux`、`zebra_vpp`、`linux_vpp`）だけを表示します。各値は単発の観測です。不一致の確定には `state` を使います。zebra だけ取得できない場合は、Linux と VPP が一致していても zebra の選択経路とピアのネクストホップ追跡を確認します。
+
+同じオプションで zebra の PID ファイルと procfs を毎秒読み取ります。`arca_router_zebra_checked_timestamp_seconds` で鮮度を確認します。`arca_router_zebra_process_observed == 0` はファイルを読み取れない場合も含みます。`increase(arca_router_zebra_process_changes_total[5m])` は PID または起動時刻の交代を示します。原因は FRR ログで確認してください。
+
+`arca_router_zebra_netlink_candidate_available` は zebra を観測でき、Debian の FRR で確認した購読マスク（`800405f5` または `800404ec`）に一致する NETLINK_ROUTE ソケットが 1 個の場合に 1 です。所有者は未確認です。同じ接頭辞の `socket_drops` は候補を絞れない場合に非表示になります。`observed_drops_total` は初回を 0 とし、増分と交換後のソケットの初期値を加算します。短時間の欠落は見逃すことがあります。`recvmsg overrun` ログと照合し、これらの値だけで再起動しないでください。
+
 隔離した readiness ラボで `--check-route-watch --evidence-dir "$lab/watch-01"` を指定すると、VPP だけにより長いプレフィックスを追加して撤去し、各段階の CLI とメトリクスを保存します。
 
 別の試行で `--check-netlink-loss --evidence-dir "$lab/loss-01"` を指定すると、使い捨ての VPP だけを一時停止し、テーブル 4242 の更新で小さな受信キューをあふれさせます。ソケット交換後にカーネルの欠損数と CLI・Prometheus を照合し、転送復旧を確認します。デーモンは VPP に現在のソケットを問い合わせる前に、前回の inode のカウンターを読み取ります。1 秒の観測間隔内で欠損と交換が続くと見逃す場合があるため、独立した交換回数も確認します。

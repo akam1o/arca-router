@@ -695,6 +695,29 @@ Only a successful three-way match records recovery. In Prometheus use
 `last_recovery_timestamp_seconds` use Unix seconds (zero means never
 since daemon start). These samples are independent of Netlink counters.
 
+With `--route-watch`, check `arca_router_route_watch_prefix_available`
+by `destination` and `source` (`zebra`, `linux`, `vpp`). Zero includes
+missing routes and failed queries. `arca_router_route_watch_prefix_equal`
+reports `zebra_linux`, `zebra_vpp` and `linux_vpp` pairs only when both
+prefixes are available. These are individual observations; use `state`
+for confirmed mismatches. If only zebra is unavailable, check its selected
+route and peer next-hop tracking even when Linux and VPP agree.
+
+Once per second the same option enables a separate read of the zebra PID
+file and procfs. Check `arca_router_zebra_checked_timestamp_seconds` for
+freshness. `arca_router_zebra_process_observed == 0` can also indicate
+unreadable files. `increase(arca_router_zebra_process_changes_total[5m])`
+counts observed changes of PID or start time. Check FRR logs for the cause.
+
+`arca_router_zebra_netlink_candidate_available` requires a visible zebra
+process and exactly one NETLINK_ROUTE socket with the observed Debian
+FRR subscription mask (`800405f5` or `800404ec`). Ownership is unverified.
+The `socket_drops` gauge under the same candidate prefix disappears on
+ambiguity or loss of visibility. `observed_drops_total` starts at zero,
+counts increases and includes the initial count on replacement sockets.
+Short-lived drops may be missed. Correlate with `recvmsg overrun` logs;
+never trigger a restart solely from these metrics.
+
 To exercise detection and recovery, run the isolated readiness lab with
 `--check-route-watch --evidence-dir "$lab/watch-01"`. It inserts and
 removes a more specific VPP-only route and saves CLI and metrics snapshots.

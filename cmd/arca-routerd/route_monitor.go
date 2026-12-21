@@ -16,6 +16,7 @@ type routeMonitor struct {
 	inode   uint64
 	latest  atomic.Pointer[apiv1.RouteNetlinkStatus]
 	watches atomic.Pointer[[]*apiv1.RouteWatchStatus]
+	zebra   atomic.Pointer[zebraSample]
 }
 
 func (m *routeMonitor) snapshot() *apiv1.RouteNetlinkStatus {

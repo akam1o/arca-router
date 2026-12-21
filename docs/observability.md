@@ -80,6 +80,9 @@ Exported metrics:
 - `arca_router_route_watch_checked_timestamp_seconds{destination}`
 - `arca_router_route_watch_last_mismatch_timestamp_seconds{destination}`
 - `arca_router_route_watch_last_recovery_timestamp_seconds{destination}`
+- `arca_router_route_watch_prefix_available{destination,source}`, `arca_router_route_watch_prefix_equal{destination,pair}` (only available pairs)
+- `arca_router_zebra_process_observed`, `arca_router_zebra_process_changes_total`, `arca_router_zebra_checked_timestamp_seconds` (requires `--route-watch`)
+- `arca_router_zebra_netlink_candidate_available`, `arca_router_zebra_netlink_candidate_socket_drops`, `arca_router_zebra_netlink_candidate_observed_drops_total` (requires `--route-watch`; subscription match only, socket ownership unverified)
 - `arca_router_class_of_service_configured`
 - `arca_router_class_of_service_forwarding_classes`
 - `arca_router_class_of_service_traffic_control_profiles`

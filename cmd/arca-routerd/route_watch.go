@@ -199,6 +199,31 @@ func writeRouteWatchMetrics(b *strings.Builder, rows []*apiv1.RouteWatchStatus) 
 	if len(rows) == 0 {
 		return
 	}
+	const available = "arca_router_route_watch_prefix_available"
+	const equal = "arca_router_route_watch_prefix_equal"
+	names := [...]string{"zebra", "linux", "vpp"}
+	for _, key := range []string{available, equal} {
+		if key == available {
+			writeMetricHelp(b, key, "Whether the source returned a usable covering prefix.")
+		} else {
+			writeMetricHelp(b, key, "Whether two available covering prefixes agree. Absent if either is unavailable.")
+		}
+		writeMetricType(b, key, "gauge")
+		for _, row := range rows {
+			prefixes := [...]string{row.ZebraPrefix, row.KernelPrefix, row.VppPrefix}
+			for i, prefix := range prefixes {
+				if key == available {
+					writeMetricBool(b, fmt.Sprintf(`%s{destination=%q,source=%q}`, key, row.Destination, names[i]), prefix != "")
+					continue
+				}
+				for j := range i {
+					if prefix != "" && prefixes[j] != "" {
+						writeMetricBool(b, fmt.Sprintf(`%s{destination=%q,pair="%s_%s"}`, key, row.Destination, names[j], names[i]), prefix == prefixes[j])
+					}
+				}
+			}
+		}
+	}
 	for _, metric := range []struct {
 		name, help string
 		value      func(*apiv1.RouteWatchStatus) int64

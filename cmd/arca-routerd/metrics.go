@@ -706,6 +706,9 @@ func (s metricsSource) handleMetrics(w http.ResponseWriter, r *http.Request) {
 		writeBGPMetrics(&b, monitor.BGPStatus())
 	}
 	writeRouteWatchMetrics(&b, s.netlink.routes())
+	if s.netlink != nil {
+		writeZebraMetrics(&b, s.netlink.zebra.Load())
+	}
 
 	writeMetricHelp(&b, "arca_router_class_of_service_configured", "Whether class-of-service is configured in the running configuration.")
 	writeMetricType(&b, "arca_router_class_of_service_configured", "gauge")
