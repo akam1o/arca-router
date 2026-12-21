@@ -29,7 +29,25 @@ def targets():
         yield f"last{af}", str(bgp["destination"](af, COUNT - 1))
 
 
-def restart(kind, procs, root, state, restart_frr=False, wait_links=False):
+def restart(kind, procs, root, state, restart_frr=False, wait_links=False, *, stop_before_replay=False,
+            vpp_buffer="16m", zebra_log=None):
+    def stop_frr():
+        children = [(name, procs[name]) for name in reversed(procs) if name not in ("routerd", "vpp")]
+        for name, proc in children:
+            if proc.poll() is not None:
+                if stop_before_replay and name == "zebra" and proc.returncode == 255:
+                    state["early_zebra_exit"] = proc.returncode
+                    continue
+                raise RuntimeError(f"{name} exited before coordinated restart: {proc.returncode}")
+            proc.terminate()
+            if not stop_before_replay:
+                proc.wait(timeout=30)
+        if stop_before_replay:
+            state["stopped"] = {name: proc.wait(timeout=30) for name, proc in children}
+            state["frr_stopped"] = time.time()
+
+    if stop_before_replay and (kind != "vpp" or not restart_frr or wait_links):
+        raise ValueError("invalid FRR stop order")
     state["fault"] = time.time()
     if kind == "routerd":
         procs[kind].kill()
@@ -38,12 +56,14 @@ def restart(kind, procs, root, state, restart_frr=False, wait_links=False):
     elif kind == "vpp":
         state["exit"] = lab["stop_lab_vpp"](procs[kind], True)
         Path("/run/vpp/cli").unlink(missing_ok=True)
+        if stop_before_replay:
+            stop_frr()
         if wait_links:
             import bgp_zebra
             state["removed"] = bgp_zebra.wait_removed(procs["zebra"])
         procs[kind] = lab["start_vpp"]()
         lab["wait"](lambda: "10.42.2.1/24" in lab["cli"]("show interface address"), "VPP replay")
-        lab["netlink_sample"](procs[kind], "16m")
+        lab["netlink_sample"](procs[kind], vpp_buffer)
         # Restore only the synthetic CE neighbours installed by bgp.setup.
         for i in (1, 2):
             for n in ((2,) if i == 1 else (2, 3)):
@@ -55,14 +75,9 @@ def restart(kind, procs, root, state, restart_frr=False, wait_links=False):
         if restart_frr:
             state["vpp_restored"] = time.time()
     if kind == "frr" or restart_frr:
-        for name in reversed(list(procs)):
-            if name not in ("routerd", "vpp"):
-                proc = procs[name]
-                if proc.poll() is not None:
-                    raise RuntimeError(f"{name} exited before coordinated restart: {proc.returncode}")
-                proc.terminate()
-                proc.wait(timeout=30)
-        for proc in lab["start_frr"]():
+        if not stop_before_replay:
+            stop_frr()
+        for proc in lab["start_frr"](zebra_log=zebra_log):
             procs[Path(proc.args[0]).name] = proc
         run("vtysh", "-f", "/etc/frr/frr.conf")
     state["ready"] = time.time()
@@ -90,12 +105,9 @@ def record_rejection(directory, af, attempt):
     (directory / f"reject-{af}-{attempt}.json").write_text(json.dumps(diagnostic))
 
 
-def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False, trace_zebra=False,
-            wait_links=False, detection=None, test_route=False, scrape_ms=500):
-    lock = lab["isolate"]()
+def setup(root, directory, trace_zebra=False, test_route=False):
     nodes = lab["fabric"]()
     if trace_zebra:
-        import bgp_zebra
         with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
             with (Path(tmp) / "zebra.log").open("x") as log:
                 procs = bgp["setup"](nodes, root, directory, zebra_log=log, watch_test_route=test_route)
@@ -104,7 +116,6 @@ def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr
         procs = bgp["setup"](nodes, root, directory, watch_test_route=test_route)
     cli = root / "usr/bin/arca"
     state = commit["begin"](cli)
-    state["kind"] = kind
     client, ce = [["nsenter", "-t", str(node.pid), "-n"] for node in nodes]
 
     def connect(af):
@@ -122,6 +133,14 @@ def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr
         run(*client, "ping", "-c", "3", "-i", "0.2", "-W", "1", bgp["edge"](af, 2))
         peers.append(connect(af))
     baseline = {4: lab["cli"]("show ip fib summary"), 6: lab["cli"]("show ip6 fib summary")}
+    return procs, cli, state, client, connect, peers, baseline
+
+
+def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr=False, trace_zebra=False,
+            wait_links=False, detection=None, test_route=False, scrape_ms=500):
+    lock = lab["isolate"]()
+    procs, cli, state, client, connect, peers, baseline = setup(root, directory, trace_zebra, test_route)
+    state["kind"] = kind
     state["initial"] = lab["netlink_sample"](procs["vpp"], "16m")
 
     def audit(name, count):
@@ -168,6 +187,7 @@ def capture(root, directory, kind, delay_ms=None, zebra_buffer=None, restart_frr
                                               zebra_channel=channel) for channel in ("links", "routes")}
             print("zebra before", state["zebra_before"])
         if trace_zebra:
+            import bgp_zebra
             watcher = stack.enter_context(ExitStack())
             wait_ready = watcher.enter_context(bgp_zebra.observe(directory, procs["zebra"], state["zebra_before"]))
         try:

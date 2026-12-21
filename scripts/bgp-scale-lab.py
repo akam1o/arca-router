@@ -916,7 +916,7 @@ def vpp_snapshot(evidence, label):
         (evidence / f"{label}-{command}.txt").write_text(cli(f"show {command}") + "\n")
 
 
-def netlink_loss_summary(trace):
+def netlink_loss_counts(trace):
     # Each socket has a cumulative counter. Samples may miss its last
     # updates before replacement, so the sum of maxima is a lower bound.
     before, after = trace["before"], trace["after"]
@@ -929,10 +929,15 @@ def netlink_loss_summary(trace):
         peaks[inode] = max(peaks.get(inode, 0), drops)
     changes += after["inode"] != current
     peaks[after["inode"]] = max(peaks.get(after["inode"], 0), after["drops"])
+    return max(peaks.values()), changes, sum(peaks.values()) - before["drops"]
+
+
+def netlink_loss_summary(trace):
+    peak, changes, minimum = netlink_loss_counts(trace)
     return (
-        f"peak sampled drops={max(peaks.values())}, "
+        f"peak sampled drops={peak}, "
         f"observed socket changes={changes}, "
-        f"minimum new drops={sum(peaks.values()) - before['drops']}"
+        f"minimum new drops={minimum}"
     )
 
 

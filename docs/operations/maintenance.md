@@ -1706,6 +1706,81 @@ The VPP exit counter advanced in all 32. Four traces had no observed
 minutes, including planned restarts. They require samples on both sides
 of the event and do not establish current forwarding health.
 
+#### Repeat VPP loss while retaining the same routerd
+
+Use the disposable guest and extracted binaries from the restart example.
+`bgp-soak-lab.py` keeps the same routerd and SQLite database. After each
+full dual-stack audit it holds 250,000 routes per family and samples
+routerd and BGP every five seconds. Each round kills only the private VPP,
+signals the private FRR daemons without waiting between signals, waits
+for them to exit, starts VPP, waits for configuration replay and starts
+fresh FRR daemons. The lab then reconnects the synthetic speakers and
+advertises the routes again. It withdraws all routes after the last hold.
+This interrupts every private BGP session. Do not use this sequence as a
+service restart policy.
+
+```bash
+args=("$lab/dev" --evidence-dir "$lab/soak" --rounds 5 --hold-seconds 300
+      --vpp-buffer default)
+sudo systemd-run --scope -p MemoryMax=3400M timeout 5000 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-soak-lab.py "${args[@]}" >"$lab/soak.log" 2>&1
+sudo python3 scripts/bgp-soak-lab.py "${args[@]}" --replay
+```
+
+Use a new directory for each run. `default` leaves both sockets untouched.
+On these guests `net.core.rmem_max=212992` limited the direct VPP launch
+to 425,984 bytes effective. The DEB pre-start hook normally raises this
+ceiling to at least 8 MiB. `--vpp-buffer 8m` requests 16 MiB effective
+on each private VPP launch for comparison. It does not execute the hook
+or change global sysctls. A socket reopened by VPP can lose this setting.
+Zebra keeps its original receive capacity throughout.
+
+The replay checks PID transitions, configuration replay, dual-stack route
+tables, per-session counters, traffic, Schema 3 history and withdrawal.
+It reports each hold's median RSS and goroutines, FD range and median
+live heap only from samples with a new GC in that hold. A null heap
+means no such sample. Ping covers the restart and table audit; BGP
+metrics cover the hold. A completed audit with nonempty `issues` exits
+nonzero. An early zebra exit 255 is recorded as a failure even if a fresh
+process recovers all routes. Drop totals from the fast VPP trace sum
+per-inode maxima above baseline and are lower bounds. The one-second
+monitor can miss all drops on quickly replaced sockets. Check
+`arca_router_vpp_netlink_replacements_total` alongside the drop counter.
+
+Results with `ec0ddaa` binaries, automatic CPU placement and 8 MiB
+effective zebra sockets. Each row is one independent run. Recovery is
+the median time from VPP loss to the slower family's third consecutive
+reply after re-advertisement and the last observed loss. VPP drops and
+socket changes cover table updates including initial load and withdrawal.
+
+| Debian | VPP effective | Faults × hold seconds (plus initial hold) | Recovery (s) | Minimum VPP drops / changes | Zebra exit 255 |
+|---|---:|---:|---:|---:|---:|
+| 12 | 416 KiB | 3 × 60 | 25.392 | 15,829 / 22 | 0 |
+| 13 | 416 KiB | 3 × 60 | 22.357 | 6,938 / 15 | 0 |
+| 12 | 416 KiB | 5 × 300 | 25.097 | 64,055 / 33 | 2 |
+| 13 | 416 KiB | 5 × 300 | 21.333 | 24,531 / 22 | 1 |
+| 12 | 16 MiB | 3 × 60 | 9.775 | 0 / 0 | 1 |
+| 13 | 16 MiB | 3 × 60 | 12.130 | 0 / 0 | 0 |
+
+All 22 faults recovered with a fresh FRR and all six withdrawals passed.
+All six runs failed strict checks: each recorded zebra candidate drops.
+All four early exits logged `recvmsg overrun: No buffer space available`.
+The 16 MiB comparison did not prevent zebra failure. Across six five-minute
+holds per OS (about 37 minutes including audits), median live heap ranged
+from 2.57 to 2.65 MiB, median goroutines stayed at 49 and FD counts were
+22–24. Median RSS rose from 40.3 to 61.9 MiB on Debian 12 and 41.7 to
+65.2 MiB on Debian 13, leveling off in the last three holds. Replay
+recorded 13 and 11 failed attempts respectively before eventual success.
+
+**Proposed v1.7.0 recovery sign-off.** Require repeated full recovery
+and withdrawal on both Debian releases under packaged limits, no unexpected
+daemon exits, no notification loss or unexplained socket replacement,
+unchanged running configuration and history, and stable resources over
+successive GC windows. Also verify systemd supervision in a disposable
+installed guest. The eight-second normal advertisement target is separate
+from fault recovery. A short soak cannot exclude slow leaks.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

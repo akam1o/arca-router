@@ -19,6 +19,7 @@ zebra_lab = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/ze
 recovery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp-recovery-lab.py"))
 links = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_zebra.py"))
 detection = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_detection.py"))
+soak = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp-soak-lab.py"))
 
 
 def snapshot(family):
@@ -43,6 +44,61 @@ def snapshot(family):
         kernel.append({"dst": dst, "gateway": hop, "dev": "ge0-0-1"})
         fib += f"{key}\n  buckets:1 uRPF:1\n  ipv{family} via {hop} host-link2: mtu:1500 {rewrite}\n"
     return {"zebra": json.dumps(rib), "linux": json.dumps(kernel), "vpp": fib}
+
+
+class RecoverySoak(unittest.TestCase):
+    def test_restart_requires_routerd_continuity_and_order(self):
+        old = {"vpp": 1, "routerd": 2, "bgpd": 3, "zebra": 4, "staticd": 5}
+        new = dict(old, vpp=6, bgpd=7, zebra=8, staticd=9)
+        cycle = dict(pids=new, exit=-9, stopped={"bgpd": 0, "staticd": 0, "zebra": 0},
+                     fault=2, frr_stopped=3, vpp_restored=4, ready=5, audit={"started": 6})
+        log = "VPP configuration restored plugin=vpp old_pid=1 pid=6 vnis=0"
+        previous = dict(pids=old, end=1)
+        soak["validate_cycle"](previous, cycle, log)
+        for bad in (dict(cycle, pids=dict(new, routerd=10)), dict(cycle, frr_stopped=4),
+                    dict(cycle, pids=dict(new, zebra=4)), dict(cycle, exit=0),
+                    dict(cycle, stopped=dict(cycle["stopped"], bgpd=255))):
+            with self.assertRaises(ValueError):
+                soak["validate_cycle"](previous, bad, log)
+        with self.assertRaisesRegex(ValueError, "replay"):
+            soak["validate_cycle"](previous, cycle, "")
+
+    @staticmethod
+    def sample(t, gc):
+        metrics = {"arca_routerd_go_gc_cycles_total": gc, "arca_routerd_go_goroutines": 49,
+                   "arca_routerd_go_heap_live_bytes": (66 if gc == 1 else 3) << 20,
+                   "arca_router_vpp_process_exits_total": 1, "arca_router_vpp_replay_successes_total": 1,
+                   "arca_router_vpp_replay_failures_total": 2, "arca_router_vpp_netlink_replacements_total": 3,
+                   "arca_router_zebra_process_changes_total": 1,
+                   "arca_router_zebra_netlink_candidate_observed_drops_total": 77,
+                   "arca_router_vpp_netlink_observed_drops_total": 0}
+        for af in (4, 6):
+            for name, value in (("configured_peers", 1), ("available", 1), ("established_peers", 1),
+                                ("received_prefixes", 250000), ("last_success_timestamp_seconds", t)):
+                metrics[f'arca_router_frr_bgp_{name}{{family="ipv{af}"}}'] = value
+        return dict(at=t, pid=42, fd=22, rss_kib=40960, metrics=metrics)
+
+    def test_soak_fresh_samples(self):
+        cycle = dict(pids={"routerd": 42}, checkpoint={"at": 10}, end=22, index=1)
+        rows = [self.sample(11, 1), self.sample(16, 1), self.sample(21, 3)]
+        report = soak["hold_report"](rows, cycle, 10)
+        self.assertEqual(report["heap_mib"], 3)
+        self.assertEqual(report["fresh_heap_samples"], 1)
+        self.assertEqual(report["candidate_drops_total"], 77)
+        with self.assertRaisesRegex(ValueError, "counter reset"):
+            soak["hold_report"](rows, cycle, 10, {"arca_routerd_go_gc_cycles_total": 2})
+        self.assertIsNone(soak["hold_report"](rows[:2] + [self.sample(21, 1)], cycle, 10)["heap_mib"])
+        for bad in (rows[:-1], rows[:2] + [self.sample(21, 0)], [rows[0], dict(rows[1], pid=43), rows[2]]):
+            with self.assertRaises(ValueError):
+                soak["hold_report"](bad, cycle, 10)
+        rows[1]["metrics"]['arca_router_frr_bgp_received_prefixes{family="ipv6"}'] = 249999
+        with self.assertRaisesRegex(ValueError, "received_prefixes"):
+            soak["hold_report"](rows, cycle, 10)
+
+    def test_short_lived_socket_drop_lower_bound(self):
+        trace = {"before": {"inode": 10, "drops": 5}, "after": {"inode": 12, "drops": 0},
+                 "samples": [(1, 0, 9, 10), (2, 0, 8, 11), (3, 0, 10, 11), (4, 0, 0, 12)]}
+        self.assertEqual(lab["netlink_loss_counts"](trace), (10, 2, 14))
 
 
 class RecoveryDetection(unittest.TestCase):
