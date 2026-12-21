@@ -16,6 +16,7 @@ lab = runpy.run_path(
     str(Path(__file__).resolve().parents[1] / "scripts/bgp-scale-lab.py")
 )
 zebra_lab = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/zebra-memory-lab.py"))
+recovery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp-recovery-lab.py"))
 
 
 def snapshot(family):
@@ -43,6 +44,43 @@ def snapshot(family):
 
 
 class BGPScale(unittest.TestCase):
+    def test_recovery_trace_separates_loss_and_shutdown(self):
+        addr = "2001:db8:2::2"
+        lines = [f"[{i}.00] 64 bytes from {addr}: icmp_seq={i} ttl=63 time=1 ms\n"
+                 for i in range(1, 15) if i not in (5, 6)]
+        lines.append("15 packets transmitted, 12 received, 20% packet loss\n")
+        trace = recovery["trace"]
+        self.assertEqual(trace("".join(lines), addr, 4.5, 14.1),
+                         dict(received=12, missing=2, outstanding=1, max_gap_ms=3000))
+        for bad in (lines[:-1], lines[1:], [lines[1], lines[0], *lines[2:]],
+                    [*lines[:-1], lines[-1].replace("15 packets", "16 packets")]):
+            with self.assertRaises(ValueError):
+                trace("".join(bad), addr, 4.5, 14.1)
+        with self.assertRaises(ValueError):
+            trace("".join(lines), addr, 4.5, 16)
+
+    def test_recovery_detects_lost_pending_state(self):
+        check = recovery["validate_restart"]
+        pids = dict(vpp=1, routerd=2, zebra=3, staticd=4, bgpd=5)
+        sock = dict(drops=0, effective_bytes=33554432, inode=123)
+        history = [[1, "a", "initial"], [2, "b", "stable"], [3, "c", "temp"], [4, "d", "stable"]]
+        base = dict(at=1, running="A", host="stable", history=history[:2], deadline=None,
+                    status="Maintenance failures: 0\n")
+        pending = dict(at=6, running="B", host="temporary", history=history[:3], deadline=66)
+        restored = dict(base, at=67, history=history[2:], status="GC deleted: 2   Maintenance failures: 0\n")
+        state = dict(kind="routerd", old=pids, new=dict(pids, routerd=6), exit=-9, initial=sock,
+                     base=base, pending=pending, fault=7, ready=8, resumed=dict(pending, at=9),
+                     expired=66.5, restored=restored, final=dict(restored, at=90))
+        for name, t in (("before", 2), ("after", 68), ("withdraw", 80)):
+            state[name] = dict(started=t, ended=t+1, metrics_observed=t+2, socket=sock)
+        check(state, "routerd")
+        for bad in (dict(new=pids), dict(new=dict(pids, routerd=6, bgpd=7)), dict(exit=0),
+                    dict(initial=dict(sock, drops=1)), dict(initial=dict(sock, inode=100)),
+                    dict(resumed=dict(pending, at=9, deadline=69)), dict(expired=65),
+                    dict(restored=dict(restored, running="B")), dict(final=dict(base, at=90))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                check(state | bad, "routerd")
+
     def test_commit_history_and_deadline(self):
         validate = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_commit.py"))["validate"]
         stage = dict(started=10, received_ms=3000, per_family=250000, ended=90)

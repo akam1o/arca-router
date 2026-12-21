@@ -1398,6 +1398,61 @@ after initial reachability, so they exclude the initial confirmed change.
 Neither stream had an internal sequence gap. One learned IPv4 request on
 Debian 12 and one connected IPv6 request on Debian 13 were outstanding at stop.
 
+#### Restart a component with 500,000 learned routes
+
+Use the same disposable guest and extracted package as above. Choose
+`routerd`, `vpp` or `frr` and a new directory for each run. Keep the
+scripts together. The lab uses automatic CPU placement and requests a
+16 MiB receive buffer on the test VPP socket (32 MiB effective).
+
+```bash
+kind=routerd
+sudo systemd-run --scope -p MemoryMax=3400M timeout 600 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-recovery-lab.py "$lab/dev" "$kind" \
+  --evidence-dir "$lab/$kind" >"$lab/$kind.log" 2>&1
+sudo python3 scripts/bgp-recovery-lab.py "$lab/dev" "$kind" \
+  --replay --evidence-dir "$lab/$kind"
+```
+
+The harness relaunches private processes. This does not exercise systemd
+restart policy. It checks 250,000 routes per family before and after the
+restart, then checks complete withdrawal. Replay verifies process changes,
+SQLite checkpoints, sessions, metrics, zebra, Linux and VPP paths, and
+Netlink socket identity and drops at checkpoints.
+
+- `routerd`: send SIGKILL while a one-minute hostname change awaits
+  confirmation. Require the same pending history and deadline, automatic
+  rollback and retention of two revisions. The original sessions must stay
+  up. The audit starts after rollback.
+- `vpp`: send SIGKILL, recreate the lab AF_PACKET links and synthetic CE
+  neighbours, and verify routerd logged configuration restoration for the
+  new PID. Both BGP peers reconnected in the recorded trials.
+- `frr`: terminate the FRR daemons in reverse order, start them and load
+  the generated `/etc/frr/frr.conf` with `vtysh -f`. The test speakers
+  reconnect and advertise the full tables. FRR and VPP trials include a
+  two-second pause before checking the speakers and reconnecting.
+
+Published v1.6.3, one completed trial per cell below. The first three
+measurements are **maximum reply gaps** in seconds at 50 ms probe spacing.
+CE is the worse directly connected target; learned targets are the last
+advertised addresses. The last column is elapsed time from fault injection
+through full verification, including any expiry wait and table collection.
+
+| Debian | Restart | CE | Learned IPv4 | Learned IPv6 | Audit complete |
+|---|---|---:|---:|---:|---:|
+| 12 | routerd | 0.091 | 0.091 | 0.085 | 108.071 |
+| 13 | routerd | 0.079 | 0.079 | 0.077 | 94.841 |
+| 12 | VPP | 2.312 | 10.728 | 11.713 | 62.484 |
+| 13 | VPP | 1.412 | 11.660 | 11.660 | 49.372 |
+| 12 | FRR | 0.173 | 9.779 | 5.357 | 60.306 |
+| 13 | FRR | 0.171 | 10.736 | 6.683 | 47.484 |
+
+There were no internal sequence gaps for routerd or for connected traffic
+during FRR restart. Up to one outstanding echo per stream at shutdown is
+reported separately. The learned gaps include speaker behaviour and do
+not establish a convergence bound for real peers.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding
