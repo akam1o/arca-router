@@ -2026,6 +2026,51 @@ All 12 recovered (21.082–23.643 s) and withdrew all routes. Strict
 replay passed 11/12: one Debian 12 initial load lost at least 4,881
 notifications before socket replacement. Recovery sign-off remains open.
 
+#### Profile page faults during the initial advertisement
+
+Use the same offline guest with `LAB_BGP_PACE_MS=0 LAB_BGP_DUMP_DELAY=15`.
+Include Debian `linux-perf` and its dependencies in both test arms.
+`LAB_BGP_PROFILE=1` adds 99 Hz software CPU-clock samples on VPP's main
+thread, frame-pointer call chains, and guest `/proc/vmstat` counters
+during the initial audit only. Leave it unset for the control. With
+`LAB_KERNEL` and `LAB_INITRD`, `LAB_BGP_THP=never` sets the disposable
+guest kernel's transparent huge page policy. Replay reports the observed
+policy and reads `before/cpu.json.gz` and `before/sched.json.gz` without
+requiring perf locally. `top` counts sampled functions, `inclusive`
+counts each frame once per sample, and `clear_during_realloc` requires
+page clearing, fault handling and VPP heap reallocation in one stack.
+Inspect `perf.log` and `max_gap_ms`: missing frames, sampling gaps and
+guest scheduling limit attribution. Sample fractions do not measure
+wall time. The guest-wide VM counters also include unrelated processes.
+
+The final 24 trials used the preceding 4-vCPU and socket settings.
+Each cell is the median of three runs' longest connected reply gaps
+before the initial table audit (load and hold, seconds).
+
+| Debian | Guest THP | With profiling | Without profiling |
+|---|---|---:|---:|
+| 12 | always | 0.380 | 0.365 |
+| 12 | never | 0.368 | 0.363 |
+| 13 | always | 2.856 | 2.428 |
+| 13 | never | 1.508 | 3.506 |
+
+On Debian 13, `clear_page_rep` appeared in 603/687 samples across
+the three longest load gaps with THP enabled and 365/419 with it
+disabled. Of those, 374 and 240 also included `handle_mm_fault` and
+`clib_mem_heap_realloc_aligned`. Stacks showed huge and ordinary
+anonymous page faults respectively. None of the 12 profiled pre-audit
+windows showed direct or kswapd scans or compaction stalls. First-touch
+page clearing during heap growth is a likely contributor. The controls
+do not support disabling THP; the two OS images also ran on different hosts.
+
+All 24 recovered in 19.904–23.356 s and verified full withdrawal.
+Strict replay passed 23/24; Debian 12 with THP disabled lost at least
+2,061 notifications and changed sockets during one initial load.
+Separate exploratory trials also saw socket changes; one Debian 12 run
+timed out with duplicate IPv6 replies and another failed perf export.
+These remain failures outside the final comparison. Keep production
+settings unchanged and recovery sign-off open.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

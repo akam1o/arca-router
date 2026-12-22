@@ -125,6 +125,55 @@ class GuestBurst(unittest.TestCase):
                 traffic(bad, "127.0.0.1", 2, 2.4, True)
 
 
+class GuestCPUProfile(unittest.TestCase):
+    profile = guest["burst"]["profile_lab"]
+
+    def test_perf_frames(self):
+        text = (" 42 100.021:\n\tabcdef clear_page_rep ([kernel.kallsyms])\n"
+                "\t1234 clib_mem_heap_realloc_aligned (/lib/libvppinfra.so)\n\n"
+                " 42 100.031: 1234 [unknown] ([unknown])\n")
+        samples = self.profile["parse"](text, 42)
+        self.assertEqual(samples[0], [100.021, [("[kernel.kallsyms]", "clear_page_rep"),
+                                                ("libvppinfra.so", "clib_mem_heap_realloc_aligned")]])
+        self.assertEqual(samples[1], [100.031, [("[unknown]", "[unknown]")]])
+        for bad in ("", text.replace("42", "43"), text+"42 101.0:\n", text.replace("abcdef", "?")):
+            with self.assertRaises(ValueError):
+                self.profile["parse"](bad, 42)
+
+    def test_window_counts_and_replay(self):
+        row = dict(started=100, batches=[[250000, 101, 102]], trace_end=106, end=107,
+                   clock_offset=90, dump_start=105, pids={"vpp": 42})
+        scheduler = {"load": dict(start_ms=1000, gap_ms=2000)}
+        frames = [["kernel", "clear_page_rep"], ["kernel", "handle_mm_fault"],
+                  ["vpp", "clib_mem_heap_realloc_aligned"], ["kernel", "handle_mm_fault"]]
+        cpu = dict(pid=42, samples=[[10.5, frames], [12, frames], [14, frames], [16, frames]])
+        data = dict(pid=42, samples=[[101], [102], [104], [106]],
+                    memory=[[0, 0, 0, 0, 8], [1, 2, 3, 4, 7], [4, 5, 6, 7, 6], [5, 6, 7, 8, 5]])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+
+            def replay():
+                for key, payload in (("cpu", cpu), ("sched", data)):
+                    with gzip.open(path / f"{key}.json.gz", "wt") as stream:
+                        json.dump(payload, stream)
+                return self.profile["report"](path, row, scheduler)
+
+            report = replay()
+            self.assertEqual(report["pre_audit"]["count"], 2)
+            load = report["load"]
+            self.assertEqual(load["count"], 1)
+            self.assertEqual(load["clear_during_realloc"], 1)
+            self.assertEqual(load["fault_paths"]["handle_mm_fault"], 1)
+            self.assertEqual(load["vm"]["direct_scan"], 3)
+            self.assertEqual(load["vm"]["min_free_pages"], 6)
+            for bad in (dict(pid=123), dict(samples=cpu["samples"][1:]),
+                        dict(samples=cpu["samples"][:-1]), dict(samples=cpu["samples"][::-1])):
+                with patch.dict(cpu, bad), self.assertRaises(ValueError):
+                    replay()
+            with patch.dict(data, memory=[]), self.assertRaises(ValueError):
+                replay()
+
+
 class GuestScheduler(unittest.TestCase):
     def setUp(self):
         self.row = dict(batches=[[250000, 1, 2]], started=0, received=2, replies=3, per_family=250000,

@@ -11,12 +11,17 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-def collect(pid, output):
+def collect(pid, output, profile):
     # Independent process: Python table parsing in the auditor can hold its GIL.
     sched = Path(f"/proc/{pid}/task/{pid}/schedstat")
     stat = sched.with_name("stat")
     rows = []
+    memory = []
     while True:
+        if profile:
+            counters = dict(line.split() for line in Path("/proc/vmstat").read_text().splitlines())
+            memory.append([int(counters[k]) for k in ("pgscan_direct", "pgscan_kswapd",
+                                                      "compact_stall", "pgmajfault", "nr_free_pages")])
         fields = stat.read_text().rsplit(")", 1)[1].split()
         runtime, waiting, slices = map(int, sched.read_text().split())
         # stat fields 14/15 (user/system ticks), 10/12 (minor/major faults).
@@ -25,12 +30,15 @@ def collect(pid, output):
         if select.select([sys.stdin], [], [], 0.02)[0]:
             break
     with gzip.open(output, "xt", compresslevel=1) as stream:
-        json.dump({"pid": pid, "samples": rows, "hz": os.sysconf("SC_CLK_TCK")}, stream)
+        data = {"pid": pid, "samples": rows, "hz": os.sysconf("SC_CLK_TCK")}
+        if profile:
+            data["memory"] = memory
+        json.dump(data, stream)
 
 
 @contextmanager
-def sample(path, pid):
-    with subprocess.Popen([sys.executable, __file__, str(pid), path / "sched.json.gz"],
+def sample(path, pid, profile=False):
+    with subprocess.Popen([sys.executable, __file__, str(pid), path / "sched.json.gz", str(int(profile))],
                           stdin=subprocess.PIPE) as child:
         try:
             yield
@@ -101,4 +109,4 @@ def report(path, row, timelines):
 
 
 if __name__ == "__main__":
-    collect(int(sys.argv[1]), sys.argv[2])
+    collect(int(sys.argv[1]), sys.argv[2], bool(int(sys.argv[3])))

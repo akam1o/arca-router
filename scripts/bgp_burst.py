@@ -11,6 +11,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 stall = runpy.run_path(str(Path(__file__).with_name("bgp_stall.py")))
+profile_lab = runpy.run_path(str(Path(__file__).with_name("bgp_profile.py")))
 
 
 def levels(count, maximum, pause):
@@ -58,7 +59,10 @@ def observe(path, row, bgp, proc):
         probes = list(targets(bgp, row["per_family"], True))
         if "dump_delay" in row:
             probes.append(("control", "127.0.0.1"))
-            stack.enter_context(stall["sample"](path, proc.pid))
+            enabled = row.get("profile_vpp", False)
+            if enabled:
+                stack.enter_context(profile_lab["record"](path, proc.pid))
+            stack.enter_context(stall["sample"](path, proc.pid, enabled))
         for key, addr in probes:
             output = stack.enter_context((path / f"{key}.trace").open("x"))
             ping = stack.enter_context(sp.Popen(
@@ -161,4 +165,6 @@ def report(path, row, bgp, maximum):
                               timelines.setdefault(key, []) if "dump_delay" in row else None)
     if timelines:
         result["scheduler"] = stall["report"](path, row, timelines)
+    if row.get("profile_vpp"):
+        result["profile"] = profile_lab["report"](path, row, result["scheduler"])
     return result

@@ -144,6 +144,12 @@ def audit(name, peers, count, baseline, reconnected):
     delay = Path("/mnt/packages/dump-delay")
     if delay.exists():
         state["dump_delay"] = int(delay.read_text())
+        thp = Path("/sys/kernel/mm/transparent_hugepage/enabled")
+        state["thp"] = re.search(r"\[(\w+)\]", thp.read_text())[1] if thp.exists() else "unsupported"
+        if Path("/mnt/packages/thp-mode").exists() and state["thp"] != "never":
+            raise RuntimeError("guest THP override not applied")
+    if name == "before" and Path("/mnt/packages/profile-vpp").exists():
+        state["profile_vpp"] = True
     with burst["observe"](path, state, bgp, Service("vpp", state["pids"]["vpp"])):
         transfer(path, state, peers, count)
         if "dump_delay" in state:
@@ -339,11 +345,18 @@ def replay(directory):
     report = validate_sequence(state)
     if "pace_ms" in state["before"]:
         report["bursts"] = {}
+    if "thp" in state["before"]:
+        report["thp"] = state["before"]["thp"]
+        if report["thp"] not in ("always", "madvise", "never", "unsupported"):
+            raise ValueError("invalid THP mode")
     for name in ("before", "after", "withdraw"):
         path, row = directory / name, state[name]
         count = row["per_family"]
+        if "profile_vpp" in row and (row["profile_vpp"] is not True or name != "before"
+                                    or "dump_delay" not in row):
+            raise ValueError("invalid VPP profiling stage")
         if ("dump_delay" in row and "pace_ms" not in row) or any(
-                row.get(k) != state["before"].get(k) for k in ("pace_ms", "dual_connected", "dump_delay")):
+                row.get(k) != state["before"].get(k) for k in ("pace_ms", "dual_connected", "dump_delay", "thp")):
             raise ValueError("mixed pacing modes")
         if "pace_ms" in row:
             profile = burst["report"](path, row, bgp, COUNT)

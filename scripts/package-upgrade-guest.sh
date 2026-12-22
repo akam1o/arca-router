@@ -64,7 +64,7 @@ if [[ -n ${LAB_BGP_RECOVERY_DIR:-} ]]; then
     evidence=(-device virtio-serial-pci
               -chardev "file,id=bgp,path=$destination/recovery.tar"
               -device virtserialport,chardev=bgp,name=org.arca.recovery)
-    cp "$(dirname "$0")"/{readiness-lab,bgp-scale-lab,bgp_zebra,bgp_burst,bgp_stall,package-bgp-recovery}.py "$work/seed/recovery/"
+    cp "$(dirname "$0")"/{readiness-lab,bgp-scale-lab,bgp_zebra,bgp_burst,bgp_stall,bgp_profile,package-bgp-recovery}.py "$work/seed/recovery/"
     if [[ ${LAB_BGP_CPUS:-2} == 4 ]]; then
         cpus=4
     elif [[ ${LAB_BGP_CPUS:-2} != 2 ]]; then
@@ -81,6 +81,17 @@ if [[ -n ${LAB_BGP_DUMP_DELAY:-} ]]; then
     [[ ${LAB_BGP_PACE_MS:-} == 0 && $LAB_BGP_DUMP_DELAY =~ ^(0|15)$ ]] ||
         { echo 'LAB_BGP_DUMP_DELAY=0 or 15 requires LAB_BGP_PACE_MS=0' >&2; exit 2; }
     echo "$LAB_BGP_DUMP_DELAY" >"$work/seed/dump-delay"
+fi
+if [[ -n ${LAB_BGP_PROFILE:-} ]]; then
+    [[ $LAB_BGP_PROFILE == 1 && -n ${LAB_BGP_DUMP_DELAY:-} ]] ||
+        { echo 'LAB_BGP_PROFILE=1 requires LAB_BGP_DUMP_DELAY and offline linux-perf' >&2; exit 2; }
+    echo 1 >"$work/seed/profile-vpp"
+fi
+if [[ -n ${LAB_BGP_THP:-} ]]; then
+    [[ $LAB_BGP_THP == never && -n ${LAB_BGP_DUMP_DELAY:-} && -n ${LAB_KERNEL:-} ]] ||
+        { echo 'LAB_BGP_THP=never requires LAB_KERNEL and LAB_BGP_DUMP_DELAY' >&2; exit 2; }
+    cmdline+=' transparent_hugepage=never'
+    echo never >"$work/seed/thp-mode"
 fi
 if [[ -n ${LAB_BGP_WAIT_LINKS:-} ]]; then
     [[ $LAB_BGP_WAIT_LINKS == 1 && -n ${LAB_BGP_RECOVERY_DIR:-} ]] ||
@@ -112,6 +123,8 @@ if [[ -f wait-links ]]; then sha256sum wait-links >>checksums; fi
 if [[ -f rmem-max ]]; then sha256sum rmem-max >>checksums; fi
 if [[ -f pace-ms ]]; then sha256sum pace-ms >>checksums; fi
 if [[ -f dump-delay ]]; then sha256sum dump-delay >>checksums; fi
+if [[ -f profile-vpp ]]; then sha256sum profile-vpp >>checksums; fi
+if [[ -f thp-mode ]]; then sha256sum thp-mode >>checksums; fi
 if [[ -f bgp-max ]]; then sha256sum bgp-max >>checksums; fi
 if [[ -f bgp-flap ]]; then sha256sum bgp-flap >>checksums; fi
 if [[ -f bgp-split ]]; then sha256sum bgp-split >>checksums; fi
