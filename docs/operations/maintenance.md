@@ -1924,6 +1924,48 @@ and missing connected routes. The nine completed runs replaced VPP
 and routerd while zebra and bgpd retained their PIDs. Only three of
 ten final trials passed strict checks. Recovery sign-off remains open.
 
+#### Trace VPP queues and forwarding during route changes
+
+With `LAB_BGP_RECOVERY_DIR` set, add `LAB_BGP_PACE_MS=0` for a single
+burst or `500` / `1000` for 25 steps of 10,000 routes per family. Both
+speakers must acknowledge each step before the pause starts. Withdrawal
+uses descending targets. Leaving the variable unset disables tracing.
+`sender_ms` measures speaker completion; `received_ms` includes polling
+bgpd for both counts. Neither measures sustained VPP throughput.
+
+Replay reads `queue.json.gz` and the timestamped `*.trace` files in each
+stage. The watcher requests 1 ms intervals; use `max_sample_gap_ms` to
+judge blind spots. `minimum_drops` sums observed increases by inode.
+Times of first detected drops and replacements are relative to the first
+send. Probes run every 100 ms during each audit, including table dumps,
+on both connected paths and, during advertisements, the first and last
+learned destinations per family. They stop between audits. `third_ms`
+marks the first three consecutive replies. Missing sequence numbers
+through the last reply (for learned routes, starting at first reply)
+fail strict replay. A final outstanding request is allowed at shutdown.
+`max_gap_ms` includes scheduling delays; compare it with `max_rtt_ms`.
+The separate fault-to-reply timer still includes sequential ping checks.
+
+In ten pacing trials (4 vCPUs, 16 MiB VPP, 320 MiB zebra, both link
+waits), connected probes covered IPv4 and learned probes covered both
+families. Times below are seconds. The last column starts at VPP loss.
+
+| Pause | Initial socket changes / trials | Both BGP counts | Both tail destinations, third reply | Recovery |
+|---|---:|---:|---:|---:|
+| None | 4/4 | 2.848–4.220 | 10.193–40.432 | 20.409–22.435 |
+| 500 ms | 2/2 | 16.691–22.184 | 31.040–42.492 | Debian 12 peer disconnect timeout; Debian 13 26.216 |
+| 1000 ms | 1/4 | 25.568–34.427 | 26.198–46.094 | 35.910–41.195 |
+
+All seven exchanges followed a queue reading of 16,776,960 bytes and
+at least 2,509–20,263 dropped notifications per affected run. The same
+VPP PID acquired a new socket 2.001–2.291 s after the last old sample,
+consistent with [Linux-CP's error path and default 2 s wait](https://github.com/FDio/vpp/blob/69027bb09/src/plugins/linux-cp/lcp_nl.c#L577-L620).
+Nine runs verified recovery and withdrawal without another observed
+exchange; three passed strict replay. The longest connected reply gap
+(6.577 s, peak RTT 6.072 s) occurred without an exchange. Other gaps
+overlapped table dumps. No internal sequence gaps were seen. Sampling
+itself paused for up to 8.980 s. Pacing alone cannot ensure recovery.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

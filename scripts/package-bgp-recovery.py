@@ -14,6 +14,7 @@ from pathlib import Path
 speaker = Path(__file__).with_name("bgp-scale-lab.py").resolve()
 bgp = runpy.run_path(str(speaker))
 links = runpy.run_path(str(speaker.with_name("bgp_zebra.py")))
+burst = runpy.run_path(str(speaker.with_name("bgp_burst.py")))
 run = bgp["run"]
 COUNT = 250_000
 FAMILIES = (4, 6)
@@ -75,6 +76,13 @@ def configure():
         run("ip", "-n", "ce2", "addr", "add", f"{addr}/{addr.max_prefixlen}", "dev", "lo")
         # Exclude the guest kernel as a fallback for the two learned probes.
         run("ip", f"-{af}", "rule", "add", "pref", "102", "iif", "ge0-0-0", "to", str(addr), "blackhole")
+        if Path("/mnt/packages/pace-ms").exists():
+            if af == 6:
+                run("ip", "-6", "rule", "add", "pref", "100", "from", "2001:db8:1::2",
+                    "to", "2001:db8:2::2", "blackhole")
+            first = bgp["destination"](af, 0)
+            run("ip", "-n", "ce2", "addr", "add", f"{first}/{first.max_prefixlen}", "dev", "lo")
+            run("ip", f"-{af}", "rule", "add", "pref", "103", "iif", "ge0-0-0", "to", str(first), "blackhole")
     result = run("arca", input="""configure
 set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:1::1/64
 set routing-options router-id 10.42.1.1
@@ -130,12 +138,25 @@ def audit(name, peers, count, baseline, reconnected):
     state = {"started": time.time(), "per_family": count, "pids": processes()}
     state["before"] = sockets(state["pids"])
     print(name, state)
-    for p in peers:
-        print(count, file=p.stdin, flush=True)
-    for p in peers:
-        if p.stdout.readline().strip() != str(count):
-            raise RuntimeError("speaker failed")
+    pace = Path("/mnt/packages/pace-ms")
+    if pace.exists():
+        state["pace_ms"] = int(pace.read_text())
+    with burst["observe"](path, state, bgp, Service("vpp", state["pids"]["vpp"])):
+        transfer(path, state, peers, count)
+        verify_tables(path, count, baseline, reconnected)
+    bgp["capture_bgp_metrics"](path, state)
+    if state["pids"] != processes():
+        raise RuntimeError("process changed during table audit")
+    state["after"] = sockets(state["pids"])
+    state["end"] = time.time()
+    print(name, state)
+    return state
+
+
+def transfer(path, state, peers, count):
+    burst["send"](state, peers, COUNT)
     wait("receipt", lambda: bgp["received_both"](run("vtysh", "-d", "bgpd", "-c", "show bgp summary json"), count))
+    state["received"] = time.time()
     if count:
         for af in FAMILIES:
             def replies(af=af):
@@ -144,6 +165,9 @@ def audit(name, peers, count, baseline, reconnected):
                 return "3 received, 0% packet loss" in text
             wait(f"IPv{af} learned traffic", replies)
         state["replies"] = time.time()
+
+
+def verify_tables(path, count, baseline, reconnected):
     for af in FAMILIES:
         deadline = time.monotonic() + 90
         while True:
@@ -160,13 +184,6 @@ def audit(name, peers, count, baseline, reconnected):
                 time.sleep(1)
         bgp["save_tables"](path / f"v{af}.json.gz", data)
         del data
-    bgp["capture_bgp_metrics"](path, state)
-    if state["pids"] != processes():
-        raise RuntimeError("process changed during table audit")
-    state["after"] = sockets(state["pids"])
-    state["end"] = time.time()
-    print(name, state)
-    return state
 
 
 def require_guest():
@@ -214,7 +231,15 @@ def capture():
     state["replacement"] = time.time()
     wait("configuration replay", lambda: run("arca", "show", "configuration") == original
          and "10.42.2.1/24" in run("vppctl", "show", "interface", "address"))
-    wait("peer disconnect", lambda: all(p.poll() is not None for p in peers))
+    try:
+        wait("peer disconnect", lambda: all(p.poll() is not None for p in peers))
+    except TimeoutError:
+        print("peer exit codes", {af: p.poll() for af, p in zip(FAMILIES, peers)})
+        for af in FAMILIES:
+            target = bgp["edge"](af, 2)
+            Path(f"disconnect-{af}.json").write_text(
+                run("vtysh", "-d", "bgpd", "-c", f"show bgp neighbors {target} json"))
+        raise
     print("after VPP loss", processes(), sockets(processes()))
     if gated:
         state["removed"] = json.loads(Path("removed.json").read_text())
@@ -305,9 +330,22 @@ def check_replies(text, af):
 def replay(directory):
     state = json.loads((directory / "result.json").read_text())
     report = validate_sequence(state)
+    if "pace_ms" in state["before"]:
+        report["bursts"] = {}
     for name in ("before", "after", "withdraw"):
         path, row = directory / name, state[name]
         count = row["per_family"]
+        if any(row.get(k) != state["before"].get(k) for k in ("pace_ms", "dual_connected")):
+            raise ValueError("mixed pacing modes")
+        if "pace_ms" in row:
+            profile = burst["report"](path, row, bgp, COUNT)
+            report["bursts"][name] = profile
+            if (profile["minimum_drops"] or profile["changes"]) and (
+                    f"{name}: vpp socket loss or replacement" not in report["issues"]):
+                report["issues"].append(f"{name}: VPP trace shows loss or replacement")
+            for target, stats in profile.items():
+                if isinstance(stats, dict) and stats["missing"]:
+                    report["issues"].append(f"{name}: missing replies on {target}")
         bgp["check_bgp_metrics"]((path / f"{count}.metrics").read_text(), count, row["started"], row["metrics_observed"])
         reconnected = name != "before" and "bgpd" not in report["changed"]
         for af in FAMILIES:

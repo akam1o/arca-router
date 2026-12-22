@@ -47,6 +47,69 @@ def snapshot(family):
     return {"zebra": json.dumps(rib), "linux": json.dumps(kernel), "vpp": fib}
 
 
+class GuestBurst(unittest.TestCase):
+    def test_pacing(self):
+        levels = guest["burst"]["levels"]
+        self.assertEqual(levels(250000, 250000, 0), [250000])
+        self.assertEqual(levels(0, 250000, 0), [0])
+        self.assertEqual(levels(30000, 30000, 500), [10000, 20000, 30000])
+        self.assertEqual(levels(0, 30000, 1000), [20000, 10000, 0])
+        for args in [(0, 250000, 10), (1, 250000, 500), (0, 250001, 500)]:
+            with self.assertRaises(ValueError):
+                levels(*args)
+
+    def test_send(self):
+        peers = [Mock(stdin=io.StringIO(), stdout=io.StringIO("10000\n20000\n")) for _ in range(2)]
+        row = dict(pace_ms=500, per_family=20000)
+        with patch("time.sleep") as sleep:
+            guest["burst"]["send"](row, peers, 20000)
+            sleep.assert_called_once_with(0.5)
+        for peer in peers:
+            self.assertEqual(peer.stdin.getvalue(), "10000\n20000\n")
+        with self.assertRaises(RuntimeError):
+            guest["burst"]["send"](row, peers, 20000)
+
+    def test_socket_timeline(self):
+        profile = guest["burst"]["profile"]
+        row = dict(pace_ms=500, per_family=20000, started=99, received=102, end=104,
+                   batches=[[10000, 100, 100.5], [20000, 101, 101.5]],
+                   clock_offset=90, clock_drift=0, trace_end=103,
+                   before={"vpp": dict(inode=23, drops=1)}, after={"vpp": dict(inode=24, drops=2)})
+        samples = [[9.5, 0, 1, 23], [11, 200, 6, 23], [12, 100, 0, 24], [13, 0, 2, 24]]
+        result = profile(row, samples, lab, 20000)
+        self.assertEqual(result["minimum_drops"], 7)
+        self.assertEqual(result["changes"], 1)
+        self.assertEqual(result["first_change_ms"], 2000)
+        self.assertEqual(result["first_drop_ms"], 1000)
+        self.assertEqual(result["exchanges"], [dict(old_inode=23, last_seen_ms=1000,
+                                                    last_bytes=200, last_drops=6,
+                                                    new_inode=24, first_seen_ms=2000)])
+        self.assertEqual(result["max_sample_gap_ms"], 1500)
+        for bad in [dict(row, clock_drift=1), dict(row, batches=row["batches"][:1]),
+                    dict(row, batches=[[10000, 100, 100.9], [20000, 101, 101.5]])]:
+            with self.assertRaises(ValueError):
+                profile(bad, samples, lab, 20000)
+        for bad in [samples[1:], samples[:-2], samples[::-1]]:
+            with self.assertRaises(ValueError):
+                profile(row, bad, lab, 20000)
+
+    def test_probe_timeline(self):
+        traffic = guest["burst"]["traffic"]
+        addr = "2001:db8:2::2"
+        text = "".join(f"[{t}] 64 bytes from {addr}: icmp_seq={i} ttl=63 time=1.5 ms\n"
+                       for t, i in [(10.1, 4), (10.2, 5), (10.3, 6), (12.4, 8)])
+        text += "8 packets transmitted, 4 received, 50% packet loss"
+        result = traffic(text, addr, 10, 12.5, False)
+        self.assertEqual(result["third_ms"], 300)
+        self.assertEqual(result["missing"], 1)
+        self.assertEqual(result["max_gap_ms"], 2100)
+        self.assertEqual(traffic(text, addr, 10.2, 12.5, True)["missing"], 4)
+        for bad in [text.replace("ttl=63", "ttl=64"), text.replace("seq=6", "seq=5"),
+                    text.replace("4 received", "3 received"), text.replace("seq=6", "seq=7")]:
+            with self.assertRaises(ValueError):
+                traffic(bad, addr, 10, 12.5, False)
+
+
 class PackagedRecovery(unittest.TestCase):
     def test_guest_learned_replies(self):
         addr = lab["destination"](4, 249999)
