@@ -3,10 +3,14 @@
 import gzip
 import json
 import re
+import runpy
 import signal
 import subprocess as sp
 import time
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
+
+stall = runpy.run_path(str(Path(__file__).with_name("bgp_stall.py")))
 
 
 def levels(count, maximum, pause):
@@ -51,7 +55,11 @@ def observe(path, row, bgp, proc):
         return
     with ExitStack() as stack, ExitStack() as signals:
         row["dual_connected"] = True
-        for key, addr in targets(bgp, row["per_family"], True):
+        probes = list(targets(bgp, row["per_family"], True))
+        if "dump_delay" in row:
+            probes.append(("control", "127.0.0.1"))
+            stack.enter_context(stall["sample"](path, proc.pid))
+        for key, addr in probes:
             output = stack.enter_context((path / f"{key}.trace").open("x"))
             ping = stack.enter_context(sp.Popen(
                 ["ip", "netns", "exec", "ce1", "ping", "-n", "-D", "-i", "0.1", addr], stdout=output))
@@ -71,20 +79,24 @@ def observe(path, row, bgp, proc):
                 json.dump(samples, stream)
 
 
-def traffic(text, addr, start, end, connected):
+def traffic(text, addr, start, end, connected, timeline=None):
+    ttl = 64 if addr == "127.0.0.1" else 63
     matches = re.findall(
-        rf"^\[(\d+\.\d+)\] 64 bytes from {re.escape(addr)}: icmp_seq=(\d+) ttl=63 time[=<]([\d.]+) ms", text, re.M)
+        rf"^\[(\d+\.\d+)\] 64 bytes from {re.escape(addr)}: icmp_seq=(\d+) ttl={ttl} time[=<]([\d.]+) ms", text, re.M)
     replies = [(float(t), int(n)) for t, n, _ in matches]
     totals = re.findall(r"^(\d+) packets transmitted, (\d+) received,", text, re.M)
     if (len(totals) != 1 or len(replies) < 3 or len(replies) != int(totals[0][1])
             or not end - 2 < replies[-1][0] <= end + 2
             or not 0 <= int(totals[0][0]) - replies[-1][1] <= 1
-            or any(u <= t or m <= n for (t, n), (u, m) in zip(replies, replies[1:]))):
+            # ping -D rounds to microseconds; queued replies can share a timestamp.
+            or any(u < t or m <= n for (t, n), (u, m) in zip(replies, replies[1:]))):
         raise ValueError(f"incomplete traffic trace for {addr}")
     first, seq = replies[0]
     if (connected and first >= start) or (not connected and first < start) or replies[-1][0] < start:
         raise ValueError(f"unexpected first response for {addr}")
     gaps = [(u-t, t) for (t, _), (u, _) in zip(replies, replies[1:]) if u >= start]
+    if timeline is not None:
+        timeline.extend((t, t+gap) for gap, t in gaps if t >= start and gap > 0)
     gap, at = max(gaps)
     third = next((c for (_, i), (_, j), (c, k) in zip(replies, replies[1:], replies[2:])
                   if i + 1 == j == k - 1), None)
@@ -139,7 +151,14 @@ def profile(row, samples, bgp, maximum):
 def report(path, row, bgp, maximum):
     with gzip.open(path / "queue.json.gz") as stream:
         result = profile(row, json.load(stream), bgp, maximum)
-    for key, addr in targets(bgp, row["per_family"], row.get("dual_connected", False)):
+    timelines = {}
+    probes = list(targets(bgp, row["per_family"], row.get("dual_connected", False)))
+    if "dump_delay" in row:
+        probes.append(("control", "127.0.0.1"))
+    for key, addr in probes:
         result[key] = traffic((path / f"{key}.trace").read_text(), addr, row["batches"][0][1],
-                              row["trace_end"], key.startswith("connected"))
+                              row["trace_end"], key.startswith("connected") or key == "control",
+                              timelines.setdefault(key, []) if "dump_delay" in row else None)
+    if timelines:
+        result["scheduler"] = stall["report"](path, row, timelines)
     return result

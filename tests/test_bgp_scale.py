@@ -110,6 +110,69 @@ class GuestBurst(unittest.TestCase):
                 traffic(bad, addr, 10, 12.5, False)
 
 
+    def test_loopback_timestamps(self):
+        traffic = guest["burst"]["traffic"]
+        text = "".join(f"[{t}] 64 bytes from 127.0.0.1: icmp_seq={i} ttl=64 time=0.1 ms\n"
+                       for i, t in enumerate(["1.0", "2.1", "2.1", "2.3"], 1))
+        text += "4 packets transmitted, 4 received, 0% packet loss"
+        timeline = []
+        stats = traffic(text, "127.0.0.1", 2, 2.4, True, timeline)
+        self.assertEqual(stats["missing"], 0)
+        self.assertEqual(timeline, [(2.1, 2.3)])
+        for bad in (text.replace("ttl=64", "ttl=63"), text.replace("2.3", "2.0"),
+                    text.replace("seq=3", "seq=2")):
+            with self.assertRaises(ValueError):
+                traffic(bad, "127.0.0.1", 2, 2.4, True)
+
+
+class GuestScheduler(unittest.TestCase):
+    def setUp(self):
+        self.row = dict(batches=[[250000, 1, 2]], started=0, received=2, replies=3, per_family=250000,
+                        pace_ms=0, dual_connected=True, dump_delay=15, dump_start=18, trace_end=20,
+                        end=21, pids={"vpp": 22})
+        self.times = {"connected": [(1, 2), (2, 4), (4, 5), (17, 19), (19, 19.5)],
+                      "connected6": [(1.2, 2.8)], "control": [(1.3, 1.4), (4, 4.2)]}
+        self.data = dict(pid=22, hz=100, samples=[
+            [i, i*900000000, i*50000000, i*2, i*50, i*40, i*3, 0] for i in range(21)])
+
+    def summarize(self):
+        return guest["burst"]["stall"]["summarize"](self.data, self.row, self.times)
+
+    def test_bracket_and_separate_windows(self):
+        result = self.summarize()
+        self.assertEqual(result["load"]["target"], "connected6")
+        self.assertEqual(result["load"]["gap_ms"], 1600)
+        self.assertEqual(result["load"]["control_ms"], 100)
+        self.assertEqual(result["load"]["main"], dict(span_ms=2000, run_ms=1800, wait_ms=100,
+                         slices=4, sample_gap_ms=1000, user_ms=1000, system_ms=800,
+                         minor_faults=6, major_faults=0))
+        self.assertEqual(result["hold"]["gap_ms"], 1000)
+        self.assertEqual(result["boundary"]["gap_ms"], 2000)
+        self.assertEqual(result["audit"]["gap_ms"], 500)
+        self.assertIsNone(result["audit"]["control_ms"])
+
+    def test_withdrawal_and_early_format(self):
+        del self.row["replies"], self.data["hz"]
+        self.row.update(per_family=0, dump_delay=0, dump_start=2)
+        self.data["samples"] = [r[:4] for r in self.data["samples"]]
+        result = self.summarize()
+        self.assertNotIn("hold", result)
+        self.assertNotIn("system_ms", result["load"]["main"])
+
+    def test_reject_inconsistent_evidence(self):
+        for key, val in (("dump_start", 17), ("dump_delay", 5), ("pace_ms", 500), ("replies", 1)):
+            with patch.dict(self.row, {key: val}), self.assertRaises(ValueError):
+                self.summarize()
+        rows = self.data["samples"]
+        for change in (dict(pid=23), dict(hz=0), dict(samples=rows[2:]), dict(samples=rows[:-2]),
+                       dict(samples=rows[:5]+rows[4:])):
+            with patch.dict(self.data, change), self.assertRaises(ValueError):
+                self.summarize()
+        rows[8][2] = 0
+        with self.assertRaises(ValueError):
+            self.summarize()
+
+
 class PackagedRecovery(unittest.TestCase):
     def test_guest_learned_replies(self):
         addr = lab["destination"](4, 249999)

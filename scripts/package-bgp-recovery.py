@@ -141,8 +141,15 @@ def audit(name, peers, count, baseline, reconnected):
     pace = Path("/mnt/packages/pace-ms")
     if pace.exists():
         state["pace_ms"] = int(pace.read_text())
+    delay = Path("/mnt/packages/dump-delay")
+    if delay.exists():
+        state["dump_delay"] = int(delay.read_text())
     with burst["observe"](path, state, bgp, Service("vpp", state["pids"]["vpp"])):
         transfer(path, state, peers, count)
+        if "dump_delay" in state:
+            if state["dump_delay"]:
+                time.sleep(state["dump_delay"])
+            state["dump_start"] = time.time()
         verify_tables(path, count, baseline, reconnected)
     bgp["capture_bgp_metrics"](path, state)
     if state["pids"] != processes():
@@ -335,7 +342,8 @@ def replay(directory):
     for name in ("before", "after", "withdraw"):
         path, row = directory / name, state[name]
         count = row["per_family"]
-        if any(row.get(k) != state["before"].get(k) for k in ("pace_ms", "dual_connected")):
+        if ("dump_delay" in row and "pace_ms" not in row) or any(
+                row.get(k) != state["before"].get(k) for k in ("pace_ms", "dual_connected", "dump_delay")):
             raise ValueError("mixed pacing modes")
         if "pace_ms" in row:
             profile = burst["report"](path, row, bgp, COUNT)
@@ -344,7 +352,7 @@ def replay(directory):
                     f"{name}: vpp socket loss or replacement" not in report["issues"]):
                 report["issues"].append(f"{name}: VPP trace shows loss or replacement")
             for target, stats in profile.items():
-                if isinstance(stats, dict) and stats["missing"]:
+                if isinstance(stats, dict) and stats.get("missing"):
                     report["issues"].append(f"{name}: missing replies on {target}")
         bgp["check_bgp_metrics"]((path / f"{count}.metrics").read_text(), count, row["started"], row["metrics_observed"])
         reconnected = name != "before" and "bgpd" not in report["changed"]

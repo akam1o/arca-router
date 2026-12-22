@@ -1985,6 +1985,47 @@ exchange. No internal probe sequence gaps were observed. Queue samples
 were up to 9.323 s apart during initial load. Across both series, 17/18
 completed and 8/18 passed strict checks. Keep recovery sign-off open.
 
+#### Separate forwarding delays from the table audit
+
+With `LAB_BGP_PACE_MS=0`, add `LAB_BGP_DUMP_DELAY=0` or `15` (seconds).
+Both modes add a CE1 loopback ping and a separate process sampling
+`/proc/PID/task/PID/{schedstat,stat}` for VPP's main thread every 20 ms
+into `sched.json.gz`. The delay follows the sequential learned probes
+(bgpd count confirmation for withdrawal). All table checks still run.
+Replay reports the longest connected reply interval within each of
+`load`, `hold` and `audit`, with crossings under `boundary`. It pairs
+that interval with the longest overlapping loopback interval and the
+nearest enclosing scheduler samples. Compare `span_ms` and `sample_gap_ms`
+with `gap_ms`; counters cover the enclosing window. Missing brackets
+produce `null`. A zero wait delta with `wait_accounted=false` is inconclusive.
+
+Three runs per cell, 500k routes, 4 unpinned vCPUs, 32 MiB VPP, 320 MiB
+zebra and both link checks. Each column shows the largest connected
+reply gap in seconds during the **initial** advertisement and verification.
+
+| Debian | Delay | Load | Hold | Audit |
+|---|---:|---:|---:|---:|
+| 12 | 0 | 1.642 | — | 0.858 |
+| 12 | 15 | 0.423 | 2.253 | 1.084 |
+| 13 | 0 | 5.267 | — | 2.340 |
+| 13 | 15 | 7.418 | 0.218 | 0.559 |
+
+All six Debian 13 loads showed 2.923–7.418 s gaps before the audit
+without observed socket changes. Across the 7.431 s window enclosing
+the longest gap, VPP ran for 7.352 s and waited 0.080 s for CPU; the
+loopback gap was 0.285 s. The final repeat per cell added user/system
+ticks. The two Debian 13 load windows recorded 2.350/2.910 and
+1.180/1.740 s respectively, with no major faults. CPU starvation or
+the audit alone cannot explain this. Busy polling counts as runtime;
+these counters cannot identify a blocking function. During one audit
+the 2.340 s gap overlapped a 2.271 s loopback gap, so guest scheduling
+also matters. No internal sequence gaps were observed. Replay accepts
+equal microsecond timestamps with strictly increasing sequence numbers.
+
+All 12 recovered (21.082–23.643 s) and withdrew all routes. Strict
+replay passed 11/12: one Debian 12 initial load lost at least 4,881
+notifications before socket replacement. Recovery sign-off remains open.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding
