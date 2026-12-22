@@ -20,6 +20,7 @@ recovery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp
 links = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_zebra.py"))
 detection = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp_detection.py"))
 soak = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/bgp-soak-lab.py"))
+guest = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/package-bgp-recovery.py"))
 
 
 def snapshot(family):
@@ -46,7 +47,75 @@ def snapshot(family):
     return {"zebra": json.dumps(rib), "linux": json.dumps(kernel), "vpp": fib}
 
 
+class PackagedRecovery(unittest.TestCase):
+    def test_guest_learned_replies(self):
+        addr = lab["destination"](4, 249999)
+        text = "".join(f"64 bytes from {addr}: icmp_seq={i} ttl=63 time=1 ms\n" for i in range(1, 4))
+        text += "3 packets transmitted, 3 received, 0% packet loss"
+        guest["check_replies"](text, 4)
+        for bad in (text.replace("ttl=63", "ttl=64"), text.replace("seq=2", "seq=1"),
+                    text.replace(str(addr), "10.42.2.2")):
+            with self.assertRaises(ValueError):
+                guest["check_replies"](bad, 4)
+
+    def test_guest_rewrite_is_distinct(self):
+        for af in (4, 6):
+            data = snapshot(af)
+            with self.assertRaisesRegex(ValueError, "VPP path"):
+                lab["verify"](data, af, 2, mac_pair=guest["MAC_PAIR"])
+            data["vpp"] = data["vpp"].replace(lab["LAB_MAC_PAIR"], guest["MAC_PAIR"])
+            lab["verify"](data, af, 2, mac_pair=guest["MAC_PAIR"])
+            with self.assertRaisesRegex(ValueError, "VPP path"):
+                lab["verify"](data, af, 2)
+            with self.assertRaisesRegex(ValueError, "Ethernet"):
+                lab["verify"](data, af, 2, mac_pair=".*")
+
+    def test_systemd_recovery_sequence(self):
+        def stage(start, vpp, count):
+            def sockets():
+                return {k: dict(drops=0, inode=i, effective_bytes=16 << 20 if k == "vpp" else 180000000)
+                        for k, i in (("zebra", 30), ("vpp", vpp + 50))}
+            return dict(started=start, replies=start+1, metrics_observed=start+2, end=start+3,
+                        pids=dict(vpp=vpp, routerd=20, zebra=21, bgpd=22), per_family=count,
+                        before=sockets(), after=sockets())
+        state = dict(before=stage(1, 10, 250000), fault=5, replacement=6, zebra_request=90000000, wait_links=False,
+                     cpus=2, rmem_max=8388608,
+                     after=stage(7, 11, 250000), withdraw=stage(11, 11, 0))
+        check = guest["validate_sequence"]
+        self.assertEqual(check(state), dict(changed=["vpp"], both_replies_s=3, issues=[]))
+        for bad in (dict(state, replacement=8), dict(state, zebra_request=167772160), dict(state, wait_links=True),
+                    dict(state, after=stage(7, 10, 250000)),
+                    dict(state, withdraw=stage(11, 11, 250000))):
+            with self.assertRaises(ValueError):
+                check(bad)
+        state["before"]["pids"]["zebra"] = 25
+        state["after"]["after"]["vpp"]["drops"] = 1
+        self.assertEqual(check(state)["issues"], ["zebra replaced", "after: vpp socket loss or replacement",
+                                                  "socket changed before withdrawal"])
+
+
 class RecoverySoak(unittest.TestCase):
+    def test_retiring_socket(self):
+        previous = dict(end=1, after={"zebra": dict(inode=23, drops=2)})
+        rows = [[2, 23, 100, 2], [4, 23, 900, 8], [5, 23, 10, 8]]
+        cycle = dict(fault=3, ready=6, retiring_zebra=rows)
+        report = soak["retiring_report"](previous, cycle)
+        self.assertEqual((report["drops"], report["peak_bytes"]), (6, 900))
+        for bad in ([], rows[1:], rows[:1], rows[:2] + [[5, 24, 10, 8]], rows[:2] + [[5, 23, 10, 7]]):
+            with self.assertRaises(ValueError):
+                soak["retiring_report"](previous, dict(cycle, retiring_zebra=bad))
+
+    def test_zebra_capacity_each_launch(self):
+        sock = {"zebra": {"effective_bytes": 320 << 20}}
+        cycle = dict(zebra_args=["zebra", "-s", str(160 << 20)], before=sock, after=sock)
+        check = soak["check_zebra_capacity"]
+        check(cycle, "160m")
+        for mode in ("default", "128m"):
+            with self.assertRaises(ValueError):
+                check(cycle, mode)
+        with self.assertRaises(ValueError):
+            check(dict(cycle, after={"zebra": {"effective_bytes": 8 << 20}}), "160m")
+
     def test_restart_requires_routerd_continuity_and_order(self):
         old = {"vpp": 1, "routerd": 2, "bgpd": 3, "zebra": 4, "staticd": 5}
         new = dict(old, vpp=6, bgpd=7, zebra=8, staticd=9)

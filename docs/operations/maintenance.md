@@ -1844,6 +1844,86 @@ successive GC windows. Also verify systemd supervision in a disposable
 installed guest. The eight-second normal advertisement target is separate
 from fault recovery. A short soak cannot exclude slow leaks.
 
+#### Observe the old zebra socket during shutdown
+
+Repeat the four 30-minute holds with `--zebra-buffer 160m` on capture
+and replay. In `bgp-soak-lab.py` this passes `-s 167772160` to every
+private zebra launch. Replay checks the arguments and effective 320 MiB
+route receive limit in each stage. Omitting the flag retains the daemon
+default. Neither choice changes the host's FRR configuration.
+
+New captures follow the original route socket by inode in
+`/proc/net/netlink`, starting just before the fault and pausing 5 ms
+between reads until the socket disappears or restart completes. No
+duplicate descriptor is held. `events[].retiring_zebra` reports the
+sample count, maximum sample gap, peak receive allocation and observed
+drop increase. Loss makes the strict check fail. A socket can disappear
+between reads, so also inspect daemon exit codes and overrun logs. Older
+captures do not contain this trace.
+
+#### Exercise installed services with 500k learned routes
+
+In a disposable offline upgrade guest, include `ethtool` in the dependency
+packages and set `LAB_RECOVERY=1` and `LAB_BGP_RECOVERY_DIR` to a new
+output directory on the host. Leave `LAB_SCALE_DIR` unset. The wrapper
+uses 3,584 MiB and a 30-minute timeout. After the connected-route recovery
+sequence, it configures two synthetic eBGP peers, audits 250k routes per
+family, kills the VPP main process through systemd and waits for service
+recovery. The guest recreates the fake PCI links and synthetic neighbors.
+It then reconnects the peers, checks the tables again and withdraws all
+routes. This test does not force FRR to restart. The time to both ping
+checks includes sequential probes and setup. Compare it only within
+this guest procedure.
+
+The guest streams `recovery.tar` to the output directory, including
+`capture.log` and `units.log` on failure. Extract into a fresh directory
+as an unprivileged user and run `python3 scripts/package-bgp-recovery.py
+--replay DIRECTORY`. Check the upgrade console separately. Replay verifies
+the full zebra, Linux and VPP paths, BGP metrics, session transitions,
+learned traffic and withdrawal. Socket checks at audit boundaries can
+miss transient losses. Inspect the unit logs even if routes return.
+
+**Results (`318a2b2`, VPP 26.10).** The private two-hour soak with
+`--rounds 3 --hold-seconds 1800 --vpp-buffer 8m --zebra-buffer 160m`
+passed strict replay on both OSes. All 2,888 hold samples showed 250k
+routes per family. Across six faults the retiring sockets peaked at
+277.2 / 206.7 MiB (Debian 12 / 13); maximum sampling gaps were 24.0 /
+12.2 ms. No drops were observed. Median learned recovery was 11.904 /
+13.915 s. Median RSS rose from 42.75 / 42.28 MiB to 70.30 / 65.67 MiB
+after the first fault and ended at 70.45 / 66.13 MiB. Fresh live heap
+medians were 2.60–2.62 MiB, median goroutines 48 and FDs 19–24.
+Configuration replay recorded 8 / 6 failed attempts before eventual
+success. This procedure deliberately restarts private FRR.
+
+The installed guest uses Debian's `zebra_options` (`-s 90000000`,
+180,000,000 bytes effective). `LAB_BGP_ZEBRA_BUFFER=160m` changes only
+the guest's zebra request. `LAB_BGP_WAIT_LINKS=1` adds a temporary VPP
+`ExecStartPre` check for removal of the old indices, then requires two
+consistent dual-stack observations before reconnecting. `LAB_BGP_CPUS=4`
+changes the guest from two to four vCPUs without pinning.
+`LAB_BGP_RMEM_MAX=16777216` raises the guest ceiling for the 32 MiB VPP
+comparison. These are experimental settings, not deployment instructions.
+
+One final trial per cell; seconds until both learned ping checks passed.
+**V** means VPP polling errors and socket replacement during initial
+load, **Z** means zebra drops. Both fail strict replay even if all routes
+return. All nine completed audits verified full withdrawal.
+
+| vCPUs | Zebra | Link waits | VPP MiB | Debian 12 | Debian 13 |
+|---:|---|---|---:|---|---|
+| 2 | packaged | off | 16 | OPEN failed, V + Z | 27.128 Z |
+| 2 | 320 MiB | off | 16 | 30.325 V | 26.705 pass |
+| 2 | 320 MiB | on | 16 | 33.627 V | 28.932 pass |
+| 4 | 320 MiB | on | 16 | 19.511 V | 20.695 V |
+| 4 | 320 MiB | on | 32 | 19.391 V | 20.674 pass |
+
+The packaged sockets lost 88,544 / 49,482 notifications. Debian 12
+reported `Waiting for NHT`. A separate preliminary Debian 12 run at
+320 MiB without waits also failed OPEN with no observed zebra drops
+and missing connected routes. The nine completed runs replaced VPP
+and routerd while zebra and bgpd retained their PIDs. Only three of
+ten final trials passed strict checks. Recovery sign-off remains open.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

@@ -59,6 +59,11 @@ plugins {
 linux-cp { lcp-sync }
 EOF
 sed -i -E 's/^(bgpd|ospfd|ospf6d|vrrpd|bfdd)=no$/\1=yes/' /etc/frr/daemons
+if [[ -f zebra-request ]]; then
+    [[ $(cat zebra-request) == 167772160 ]]
+    grep -Eq '^zebra_options=.* -s 90000000"' /etc/frr/daemons
+    sed -i '/^zebra_options=/s/ -s 90000000"/ -s 167772160"/' /etc/frr/daemons
+fi
 systemctl unmask --runtime vpp.service
 dropin=/usr/lib/systemd/system/vpp.service.d/50-arca-netlink.conf
 helper=/usr/lib/arca-router/netlink-buffer-floor
@@ -67,6 +72,10 @@ if dpkg --compare-versions "$old" ge 1.0.0; then
     sha256sum "$dropin" "$helper" >/run/original-netlink.sha256
 else
     [[ ! -e $dropin && ! -e $helper ]]
+fi
+if [[ -f rmem-max ]]; then
+    [[ $(cat rmem-max) == 16777216 ]]
+    sysctl -qw net.core.rmem_max=16777216
 fi
 systemctl restart vpp frr
 for i in {1..50}; do
@@ -98,9 +107,13 @@ EOF
 for i in 1 2; do
     ip netns add "ce$i"
     ip link add "link$i" type veth peer name edge netns "ce$i"
+    if [[ -d /mnt/packages/recovery ]]; then
+        ip link set "link$i" address "02:00:00:00:01:0$i"
+        ip -n "ce$i" link set edge address "02:00:00:00:00:0$i"
+    fi
     ip link set "link$i" arp off up
     ip -n "ce$i" link set edge up
-    if [[ -f /mnt/packages/readiness-lab.py ]]; then
+    if [[ -f /mnt/packages/readiness-lab.py || -d /mnt/packages/recovery ]]; then
         # Match the CE offload settings used by the subsequent scale tests.
         ip netns exec "ce$i" ethtool -K edge tx off
     fi
@@ -387,6 +400,19 @@ print("PASS packaged route watch IPv4 IPv6 Netlink")
 PY
 if [[ -f /mnt/packages/package-recovery.py ]]; then
     python3 -u /mnt/packages/package-recovery.py
+fi
+if [[ -d /mnt/packages/recovery ]]; then
+    modprobe virtio_console
+    port=/dev/virtio-ports/org.arca.recovery
+    [[ -c $port ]]
+    mkdir -m 700 /root/bgp
+    (
+        cd /root/bgp
+        trap 'journalctl -b --no-pager -u frr -u vpp -u arca-routerd >units.log; tar cf - . >"$port"' EXIT
+        python3 -u /mnt/packages/recovery/package-bgp-recovery.py >capture.log 2>&1 ||
+            { tail -20 capture.log | cut -c1-300; exit 1; }
+        tail -1 capture.log
+    )
 fi
 systemctl stop arca-routerd
 for initial in 212992 16777216; do

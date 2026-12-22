@@ -30,7 +30,7 @@ def targets():
 
 
 def restart(kind, procs, root, state, restart_frr=False, wait_links=False, *, stop_before_replay=False,
-            vpp_buffer="16m", zebra_log=None):
+            vpp_buffer="16m", zebra_log=None, zebra_rcvbuf=None):
     def stop_frr():
         children = [(name, procs[name]) for name in reversed(procs) if name not in ("routerd", "vpp")]
         for name, proc in children:
@@ -77,7 +77,7 @@ def restart(kind, procs, root, state, restart_frr=False, wait_links=False, *, st
     if kind == "frr" or restart_frr:
         if not stop_before_replay:
             stop_frr()
-        for proc in lab["start_frr"](zebra_log=zebra_log):
+        for proc in lab["start_frr"](zebra_log=zebra_log, zebra_rcvbuf=zebra_rcvbuf):
             procs[Path(proc.args[0]).name] = proc
         run("vtysh", "-f", "/etc/frr/frr.conf")
     state["ready"] = time.time()

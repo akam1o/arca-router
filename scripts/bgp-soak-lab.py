@@ -8,10 +8,12 @@ import os
 import runpy
 import signal
 import statistics
+import threading
 import subprocess as sp
 import time
 import urllib.request
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 recovery = runpy.run_path(str(Path(__file__).with_name("bgp-recovery-lab.py")))
@@ -50,10 +52,41 @@ def sockets(procs, mode="default"):
             "zebra": lab["netlink_sample"](procs["zebra"], zebra_channel="routes")}
 
 
-def capture(root, directory, rounds, seconds, mode):
+@contextmanager
+def watch_retiring_socket(cycle, inode):
+    """Follow the original socket only, without keeping a descriptor open."""
+    stop = threading.Event()
+    rows = cycle["retiring_zebra"] = []
+
+    def sample():
+        for line in Path("/proc/net/netlink").read_text().splitlines()[1:]:
+            fields = line.split()
+            if int(fields[-1]) == inode:
+                rows.append([time.time(), inode, int(fields[4]), int(fields[8])])
+                return True
+        return False
+
+    def watch():
+        while not stop.wait(0.005) and sample():
+            pass
+
+    if not sample():
+        raise RuntimeError("missing zebra route socket before fault")
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(watch)
+        try:
+            yield
+        finally:
+            stop.set()
+            worker.result()
+
+
+def capture(root, directory, rounds, seconds, mode, zebra_buffer="default"):
     lock = lab["isolate"]()
-    procs, cli, state, client, connect, peers, baseline = recovery["setup"](root, directory, trace_zebra=True)
-    state.update(rounds=rounds, seconds=seconds, mode=mode, stages=[])
+    requested = None if zebra_buffer == "default" else int(zebra_buffer[:-1]) << 20
+    procs, cli, state, client, connect, peers, baseline = recovery["setup"](
+        root, directory, trace_zebra=True, zebra_rcvbuf=requested)
+    state.update(rounds=rounds, seconds=seconds, mode=mode, stages=[], zebra_buffer=zebra_buffer)
     for i in range(rounds + 2):
         path = directory / str(i)
         path.mkdir()
@@ -68,9 +101,10 @@ def capture(root, directory, rounds, seconds, mode):
                                                         stdout=log, env={**os.environ, "LC_ALL": "C"}))
                     stack.callback(ping.send_signal, signal.SIGINT)
                 time.sleep(2)
-                with (path / "zebra.log").open("x") as log:
+                inode = state["stages"][i-1]["after"]["zebra"]["inode"]
+                with (path / "zebra.log").open("x") as log, watch_retiring_socket(cycle, inode):
                     recovery["restart"]("vpp", procs, root, cycle, True, stop_before_replay=True,
-                                        vpp_buffer=mode, zebra_log=log)
+                                        vpp_buffer=mode, zebra_log=log, zebra_rcvbuf=requested)
                 print("round", i, cycle["stopped"], flush=True)
                 for peer in peers:
                     peer.terminate()
@@ -87,7 +121,10 @@ def capture(root, directory, rounds, seconds, mode):
                                 raise
                             time.sleep(0.5)
             cycle["pids"] = {name: p.pid for name, p in procs.items()}
+            cycle["zebra_args"] = list(map(str, procs["zebra"].args))
             cycle["before"] = sockets(procs, mode if not i else "default")
+            if requested and cycle["before"]["zebra"]["effective_bytes"] != requested * 2:
+                raise RuntimeError("zebra startup capacity not granted")
             (directory / "soak.json").write_text(json.dumps(state, indent=2))
             print("stage", i, cycle["before"])
             with lab["watch_netlink"](procs["vpp"], cycle["before"]["vpp"], True) as samples:
@@ -168,10 +205,37 @@ def validate_cycle(previous, cycle, log):
             raise ValueError(f"unexpected exit: {name} {status}")
 
 
-def replay(directory, rounds, seconds, mode):
+def retiring_report(previous, cycle):
+    socket = previous["after"]["zebra"]
+    rows = cycle["retiring_zebra"]
+    if not rows or not previous["end"] < rows[0][0] <= cycle["fault"] < rows[-1][0] <= cycle["ready"]:
+        raise ValueError("incomplete retiring zebra observation")
+    last, drops = previous["end"], socket["drops"]
+    for at, inode, size, value in rows:
+        if (not last < at or inode != socket["inode"] or type(size) is not int or size < 0
+                or type(value) is not int or value < drops):
+            raise ValueError("invalid retiring zebra sample")
+        last, drops = at, value
+    return {"peak_bytes": max(row[2] for row in rows), "drops": drops - socket["drops"],
+            "samples": len(rows), "max_gap_ms": round(1000 * max(b[0] - a[0] for a, b in zip(rows, rows[1:])), 3)}
+
+
+def check_zebra_capacity(cycle, mode):
+    args = cycle["zebra_args"]
+    if mode == "default":
+        if "-s" in args:
+            raise ValueError("unexpected zebra buffer override")
+        return
+    requested = int(mode[:-1]) << 20
+    if (args[-2:] != ["-s", str(requested)] or
+            any(cycle[p]["zebra"]["effective_bytes"] != 2 * requested for p in ("before", "after"))):
+        raise ValueError("zebra startup capacity mismatch")
+
+
+def replay(directory, rounds, seconds, mode, zebra_buffer="default"):
     state = json.loads((directory / "soak.json").read_text())
     stages, base = state["stages"], state["base"]
-    if (len(stages) != rounds + 2 or (rounds, seconds, mode) !=
+    if (state.get("zebra_buffer", "default") != zebra_buffer or len(stages) != rounds + 2 or (rounds, seconds, mode) !=
             (state["rounds"], state["seconds"], state["mode"])):
         raise ValueError("incomplete or different soak plan")
     log = (directory / "router.log").read_text()
@@ -182,6 +246,8 @@ def replay(directory, rounds, seconds, mode):
         path = directory / str(i)
         count = COUNT if i <= rounds else 0
         stage, checkpoint = cycle["audit"], cycle["checkpoint"]
+        if "zebra_buffer" in state:
+            check_zebra_capacity(cycle, zebra_buffer)
         previous = stages[i-1]["end"] if i else base["at"]
         if (cycle["index"] != i or stage["per_family"] != count or not stage["received_ms"]
                 or not previous < stage["started"] < stage["ended"] <= stage["metrics_observed"]
@@ -240,6 +306,11 @@ def replay(directory, rounds, seconds, mode):
                        for key, addr in recovery["targets"]()}
             events.append({"learned_ms": max(traffic[f"last{af}"]["stable_third_ms"] for af in (4, 6)),
                            "ce_gap_ms": max(traffic[f"ce{af}"]["max_gap_ms"] for af in (4, 6))})
+            if "zebra_buffer" in state:
+                trace = retiring_report(stages[i-1], cycle)
+                events[-1]["retiring_zebra"] = trace
+                if trace["drops"]:
+                    issues.append(f"round {i}: retiring zebra socket dropped notifications")
     if minimum or changes or any(h["vpp_reported_drops_total"] for h in holds):
         issues.append("VPP socket loss or replacement during table updates")
     if any(h["candidate_drops_total"] for h in holds):
@@ -255,14 +326,16 @@ if __name__ == "__main__":
     parser.add_argument("--rounds", type=int, choices=range(1, 21), default=3)
     parser.add_argument("--hold-seconds", type=int, default=180)
     parser.add_argument("--vpp-buffer", choices=("default", "8m", "16m"), default="default")
+    parser.add_argument("--zebra-buffer", choices=lab["ZEBRA_ROUTE_BUFFERS"], default="default",
+                        help="set zebra -s at every private FRR launch")
     parser.add_argument("--replay", action="store_true")
     args = parser.parse_args()
     if not 10 <= args.hold_seconds <= 3600:
         parser.error("hold must be 10–3600 seconds")
     directory = args.evidence_dir.resolve()
     if not args.replay:
-        capture(args.package.resolve(), directory, args.rounds, args.hold_seconds, args.vpp_buffer)
-    result = replay(directory, args.rounds, args.hold_seconds, args.vpp_buffer)
+        capture(args.package.resolve(), directory, args.rounds, args.hold_seconds, args.vpp_buffer, args.zebra_buffer)
+    result = replay(directory, args.rounds, args.hold_seconds, args.vpp_buffer, args.zebra_buffer)
     print(json.dumps(result, indent=2))
     if result["issues"]:
         raise SystemExit("route audit complete; strict recovery checks failed")

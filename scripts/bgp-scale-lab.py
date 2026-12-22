@@ -33,6 +33,7 @@ POOLS = {
     6: (ipaddress.ip_network("2001:db8:100::/110"),),
 }
 RSS_PROCESSES = ("vpp", "routerd", "zebra", "bgpd")
+LAB_MAC_PAIR = "020000000002020000000102"
 BUFFER_MODES = ("default", "4m", "8m", "16m", "32m", "64m")
 
 
@@ -430,7 +431,7 @@ def verify_summary(data, count):
         raise ValueError(f"zebra BGP summary expected {count}: {bgp}")
 
 
-def verify(data, family, count, *, uninterrupted=False, reconnected=False):
+def verify(data, family, count, *, uninterrupted=False, reconnected=False, mac_pair=LAB_MAC_PAIR):
     if uninterrupted and reconnected:
         raise ValueError("incompatible BGP session expectations")
     if (uninterrupted or reconnected) and "session" not in data:
@@ -473,7 +474,7 @@ def verify(data, family, count, *, uninterrupted=False, reconnected=False):
             raise ValueError(f"zebra v{family}: {len(rib)}/{count}")
         verify_rib(rib, expected)
         del rib
-    verify_forwarding(data, family, expected)
+    verify_forwarding(data, family, expected, mac_pair=mac_pair)
 
 
 def verify_rib(rib, expected):
@@ -500,7 +501,7 @@ def expected_paths(family, count):
     }
 
 
-def verify_forwarding(data, family, expected):
+def verify_forwarding(data, family, expected, *, mac_pair=LAB_MAC_PAIR):
     count = len(expected)
     if any(key.startswith("fib_") for key in data):
         check_fib_counts(data, family, count)
@@ -524,17 +525,19 @@ def verify_forwarding(data, family, expected):
         seen.add(key)
     del linux
     del seen
-    verify_fib(data["vpp"], family, expected)
+    verify_fib(data["vpp"], family, expected, mac_pair=mac_pair)
 
 
-def verify_fib(fib, family, expected):
+def verify_fib(fib, family, expected, *, mac_pair=LAB_MAC_PAIR):
     seen = set()
     pattern = r"^((?:198\.1[89]|172\.3[01])\.[\d.]+/\d+|2001:db8:100:[a-f0-9:]+/\d+)[^\n]*((?:\n[ \t]+[^\n]*)*)"
     if family == 4 and not re.search(r"^10\.42\.2\.0/24\b", fib, re.MULTILINE):
         raise ValueError("missing connected IPv4 route")
     if family == 6 and not re.search(r"^2001:db8:2::/64\b", fib, re.MULTILINE):
         raise ValueError("missing connected IPv6 route")
-    rewrite = "020000000002020000000102" + ("0800" if family == 4 else "86dd")
+    if not re.fullmatch("[0-9a-f]{24}", mac_pair):
+        raise ValueError("invalid expected Ethernet addresses")
+    rewrite = mac_pair + ("0800" if family == 4 else "86dd")
     for match in re.finditer(pattern, fib, re.MULTILINE):
         key, body = match.groups()
         if (

@@ -3,6 +3,35 @@ rule_files:
 evaluation_interval: 15s
 
 tests:
+  - interval: 15s
+    input_series:
+      - series: 'arca_router_vpp_netlink_replacements_total{instance="a"}'
+        values: '0 0 1+0x21'
+      - series: 'arca_router_vpp_netlink_observed_drops_total{instance="a"}'
+        values: '0+0x23'
+      - series: 'arca_router_zebra_netlink_candidate_observed_drops_total{instance="b"}'
+        values: '0 0 200+0x21'
+      - series: 'arca_router_zebra_netlink_candidate_available{instance="b"}'
+        values: '1 1 0+0x21'
+      - series: 'arca_router_vpp_netlink_replacements_total{instance="c"}'
+        values: '2 2 0+0x21'
+      - series: 'arca_router_zebra_netlink_candidate_observed_drops_total{instance="c"}'
+        values: '1 1 0+0x21'
+    alert_rule_test:
+      - {eval_time: 30s, alertname: ArcaRouterNetlinkDrops, exp_alerts: []}
+      - eval_time: 30s
+        alertname: ArcaRouterVPPNetlinkReplacement
+        exp_alerts:
+          - exp_labels: {instance: a, severity: warning}
+            exp_annotations: {summary: 'VPP Netlink socket replaced on a; check restarts and route installation'}
+      - eval_time: 30s
+        alertname: ArcaRouterZebraCandidateDrops
+        exp_alerts:
+          - exp_labels: {instance: b, severity: warning}
+            exp_annotations: {summary: 'Netlink drops on a possible zebra socket on b; verify zebra logs and routes'}
+      - {eval_time: 345s, alertname: ArcaRouterVPPNetlinkReplacement, exp_alerts: []}
+      - {eval_time: 345s, alertname: ArcaRouterZebraCandidateDrops, exp_alerts: []}
+
   # A process can return before the next scrape. A counter reset alone
   # must not signal a second incident.
   - interval: 15s

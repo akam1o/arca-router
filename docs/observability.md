@@ -166,6 +166,8 @@ site-managed copy. A target removed from discovery no longer produces `up`.
 | `ZebraProcessChange` | warning | Observed zebra identity changed in the last 5 minutes (`--route-watch`) |
 | `VPPReplayFailed` | critical | Replay failure counter increased in the last 5 minutes |
 | `NetlinkDrops` | warning | Observed drop counter increased in the last 5 minutes |
+| `VPPNetlinkReplacement` | warning | VPP route socket changed in the last 5 minutes, including planned VPP restarts |
+| `ZebraCandidateDrops` | warning | Drops increased on a matching route socket in the last 5 minutes (`--route-watch`, ownership unverified) |
 | `RouteMismatch` | warning | A `--route-watch` destination remains in mismatch for 1 minute |
 
 Rules run every 15 seconds. Keep the router and Prometheus clocks synchronized.
@@ -173,6 +175,12 @@ Adjust the freshness threshold for slower scrapes. Event alerts can remain
 active after recovery until the increase leaves the window. VRRP changes
 and zero BGP prefixes alone do not trigger alerts. Run `make prometheus-test`
 in the source tree to check the rules against synthetic samples.
+
+A socket can disappear between samples before the monitor observes its
+final drops. Check process changes and socket replacements even when drop
+counters stay flat. A replacement alone does not prove loss. Correlate
+candidate drops with zebra's `recvmsg overrun` logs and verify both
+families in zebra, Linux and VPP before taking action.
 
 ### BGP unicast summaries (v1.4 development)
 
