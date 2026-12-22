@@ -1966,6 +1966,25 @@ exchange; three passed strict replay. The longest connected reply gap
 overlapped table dumps. No internal sequence gaps were seen. Sampling
 itself paused for up to 8.980 s. Pacing alone cannot ensure recovery.
 
+Eight more unpaced runs added the IPv6 connected probe. Each cell shows
+recovery seconds and VPP socket exchanges (initial / replay / withdrawal).
+
+| vCPUs | VPP MiB | Debian 12 | Debian 13 |
+|---:|---:|---|---|
+| 2 | 16 | 29.473 (3/2/0) | 27.508 (0/0/0) |
+| 2 | 32 | 29.641 (1/2/0) | 27.518 (0/0/0) |
+| 4 | 16 | 21.256 (0/0/0) | 20.815 (1/0/0) |
+| 4 | 32 | 24.575 (0/0/0) | 21.196 (0/0/0) |
+
+All eight recovered and withdrew every route. Five passed strict replay.
+Even at 32 MiB, Debian 12 with two vCPUs reached 33,553,920 queued
+bytes and lost at least 16,095 / 21,302 notifications during initial
+load / replay. Debian 13 with four vCPUs and 32 MiB had a 7.728 s IPv6
+connected reply gap (7.630 s peak RTT) before table dumps, without an
+exchange. No internal probe sequence gaps were observed. Queue samples
+were up to 9.323 s apart during initial load. Across both series, 17/18
+completed and 8/18 passed strict checks. Keep recovery sign-off open.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding
