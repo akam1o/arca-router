@@ -58,6 +58,10 @@ plugins {
 }
 linux-cp { lcp-sync }
 EOF
+if [[ -f heap-mode && $(cat heap-mode) == hugetlb ]]; then
+    grep -Eq '^HugePages_Total: +512$' /proc/meminfo
+    echo 'memory { main-heap-size 1G main-heap-page-size 2M }' >>/etc/vpp/startup.conf
+fi
 sed -i -E 's/^(bgpd|ospfd|ospf6d|vrrpd|bfdd)=no$/\1=yes/' /etc/frr/daemons
 if [[ -f zebra-request ]]; then
     [[ $(cat zebra-request) == 167772160 ]]

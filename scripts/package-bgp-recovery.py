@@ -1,7 +1,6 @@
 """Audit installed services in the offline, disposable package upgrade guest."""
 
 import argparse
-import gzip
 import json
 import os
 import re
@@ -15,6 +14,7 @@ speaker = Path(__file__).with_name("bgp-scale-lab.py").resolve()
 bgp = runpy.run_path(str(speaker))
 links = runpy.run_path(str(speaker.with_name("bgp_zebra.py")))
 burst = runpy.run_path(str(speaker.with_name("bgp_burst.py")))
+heap = runpy.run_path(str(speaker.with_name("bgp_heap.py")))
 run = bgp["run"]
 COUNT = 250_000
 FAMILIES = (4, 6)
@@ -60,6 +60,19 @@ def sockets(pids):
             "zebra": sample(Service("zebra", pids["zebra"]), zebra_channel="routes")}
 
 
+def probe_rules():
+    # Block only the CE probes, in both directions. An LCP interface
+    # index can change during recovery, so match the endpoint addresses.
+    traced = Path("/mnt/packages/pace-ms").exists()
+    for af in FAMILIES:
+        for pref, src, dst in heap["rules"](af, bgp["destination"](af, 0), bgp["destination"](af, COUNT-1)):
+            if pref < 102 and af == 4:  # Already installed by the package fixture.
+                continue
+            if traced or pref in (102, 103):
+                run("ip", f"-{af}", "rule", "add", "pref", str(pref),
+                    "from", src, "to", dst, "blackhole")
+
+
 def configure():
     for i in (1, 2):
         ns = ["ip", "-n", f"ce{i}"]
@@ -74,15 +87,10 @@ def configure():
     for af in FAMILIES:
         addr = bgp["destination"](af, COUNT - 1)
         run("ip", "-n", "ce2", "addr", "add", f"{addr}/{addr.max_prefixlen}", "dev", "lo")
-        # Exclude the guest kernel as a fallback for the two learned probes.
-        run("ip", f"-{af}", "rule", "add", "pref", "102", "iif", "ge0-0-0", "to", str(addr), "blackhole")
         if Path("/mnt/packages/pace-ms").exists():
-            if af == 6:
-                run("ip", "-6", "rule", "add", "pref", "100", "from", "2001:db8:1::2",
-                    "to", "2001:db8:2::2", "blackhole")
             first = bgp["destination"](af, 0)
             run("ip", "-n", "ce2", "addr", "add", f"{first}/{first.max_prefixlen}", "dev", "lo")
-            run("ip", f"-{af}", "rule", "add", "pref", "103", "iif", "ge0-0-0", "to", str(first), "blackhole")
+    probe_rules()
     result = run("arca", input="""configure
 set interfaces ge-0/0/0 unit 0 family inet6 address 2001:db8:1::1/64
 set routing-options router-id 10.42.1.1
@@ -132,6 +140,25 @@ def ping(af):
                str(bgp["destination"](af, COUNT - 1)))
 
 
+def capture_timeout(path):
+    # Preserve the failed forwarding state before the guest is torn down.
+    queries = {"interfaces": ["vppctl", "show interface address"],
+               "neighbors": ["vppctl", "show ip neighbors"],
+               "errors": ["vppctl", "show errors"],
+               "ce1": ["ip", "-n", "ce1", "neigh", "show"],
+               "ce2": ["ip", "-n", "ce2", "neigh", "show"]}
+    for af, prefix in ((4, "ip"), (6, "ip6")):
+        target = str(bgp["destination"](af, COUNT - 1))
+        queries[f"fib{af}"] = ["vppctl", f"show {prefix} fib {target}"]
+        queries[f"route{af}"] = ["ip", f"-{af}", "route", "get", target]
+    for name, command in queries.items():
+        try:
+            result = sp.run(command, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=3)
+            (path / f"timeout-{name}.log").write_bytes(result.stdout)
+        except (OSError, sp.TimeoutExpired) as exc:
+            print("timeout diagnostic", name, exc)
+
+
 def audit(name, peers, count, baseline, reconnected):
     path = Path(name)
     path.mkdir()
@@ -150,8 +177,12 @@ def audit(name, peers, count, baseline, reconnected):
             raise RuntimeError("guest THP override not applied")
     if name == "before" and Path("/mnt/packages/profile-vpp").exists():
         state["profile_vpp"] = True
-    with burst["observe"](path, state, bgp, Service("vpp", state["pids"]["vpp"])):
-        transfer(path, state, peers, count)
+    with heap["observe"](path, state, run), burst["observe"](path, state, bgp, Service("vpp", state["pids"]["vpp"])):
+        try:
+            transfer(path, state, peers, count)
+        except TimeoutError:
+            capture_timeout(path)
+            raise
         if "dump_delay" in state:
             if state["dump_delay"]:
                 time.sleep(state["dump_delay"])
@@ -195,7 +226,7 @@ def verify_tables(path, count, baseline, reconnected):
                     raise
                 del data
                 time.sleep(1)
-        bgp["save_tables"](path / f"v{af}.json.gz", data)
+        bgp["save_tables"](path / f"v{af}.json.gz", data, multiline=True)
         del data
 
 
@@ -345,6 +376,8 @@ def replay(directory):
     report = validate_sequence(state)
     if "pace_ms" in state["before"]:
         report["bursts"] = {}
+    if "heap_mode" in state["before"]:
+        report["heap"] = {}
     if "thp" in state["before"]:
         report["thp"] = state["before"]["thp"]
         if report["thp"] not in ("always", "madvise", "never", "unsupported"):
@@ -352,6 +385,13 @@ def replay(directory):
     for name in ("before", "after", "withdraw"):
         path, row = directory / name, state[name]
         count = row["per_family"]
+        if row.get("heap_mode") != state["before"].get("heap_mode"):
+            raise ValueError("mixed VPP heap modes")
+        if "heap_mode" in row:
+            evidence = heap["report"](path, row, bgp["destination"], COUNT)
+            report["heap"][name] = evidence
+            if evidence["duplicates"] or evidence["forwarded"]:
+                report["issues"].append(f"{name}: excess echoes or kernel forwarding")
         if "profile_vpp" in row and (row["profile_vpp"] is not True or name != "before"
                                     or "dump_delay" not in row):
             raise ValueError("invalid VPP profiling stage")
@@ -372,9 +412,8 @@ def replay(directory):
         for af in FAMILIES:
             if count:
                 check_replies((path / f"v{af}.ping").read_text(), af)
-            with gzip.open(path / f"v{af}.json.gz") as stream:
-                bgp["verify"](json.load(stream), af, count, mac_pair=MAC_PAIR,
-                              reconnected=reconnected, uninterrupted=not reconnected)
+            bgp["verify"](bgp["load_tables"](path / f"v{af}.json.gz"), af, count, mac_pair=MAC_PAIR,
+                          reconnected=reconnected, uninterrupted=not reconnected)
     return report
 
 

@@ -12,7 +12,11 @@ from contextlib import contextmanager
 from pathlib import Path
 
 
-def parse(text, pid):
+class MissingStack(ValueError):
+    """A perf sample header had no following frames."""
+
+
+def parse(text, pid, *, flat=None):
     samples = []
     current = None
     for line in text.splitlines():
@@ -20,8 +24,8 @@ def parse(text, pid):
             continue
         header = re.match(r"\s*(\d+)\s+(\d+\.\d+):\s*", line)
         if header:
-            if int(header[1]) != pid or (current is not None and not current[1]):
-                raise ValueError("unexpected perf thread or empty sample")
+            if int(header[1]) != pid:
+                raise ValueError("unexpected perf thread")
             current = [float(header[2]), []]
             samples.append(current)
             line = line[header.end():]
@@ -31,8 +35,15 @@ def parse(text, pid):
         if current is None or not frame:
             raise ValueError("unexpected perf frame")
         current[1].append((Path(frame[2]).name, frame[1].strip()))
-    if not samples or not samples[-1][1]:
+    if not samples:
         raise ValueError("empty perf sample")
+    if flat is not None and [s[0] for s in flat] != [s[0] for s in samples]:
+        raise ValueError("inconsistent perf sample timestamps")
+    for i, sample in enumerate(samples):
+        if not sample[1]:
+            if flat is None:
+                raise MissingStack("missing perf call chain")
+            sample[1] = flat[i][1]
     return samples
 
 
@@ -58,9 +69,16 @@ def record(path, pid):
                 try:
                     if child.returncode not in (0, -signal.SIGINT, 128 + signal.SIGINT):
                         raise ValueError("perf record failed; see perf.log")
-                    text = sp.check_output(["perf", "script", "-i", raw, "-F", "tid,time,ip,sym,dso"],
-                                           stderr=log, text=True)
-                    samples = parse(text, pid)
+                    command = ["perf", "script", "-i", raw, "-F", "tid,time,ip,sym,dso"]
+                    text = sp.check_output(command, stderr=log, text=True)
+                    try:
+                        samples = parse(text, pid)
+                    except MissingStack:
+                        # Use the actual sampled instruction for empty stacks only.
+                        # Both exports must agree on thread and every timestamp.
+                        flat = sp.check_output([*command, "--no-call-graph"], stderr=log, text=True)
+                        samples = parse(text, pid, flat=parse(flat, pid))
+                        print("Recovered missing stacks as leaf-only samples", file=log)
                     with gzip.open(path / "cpu.json.gz", "xt") as stream:
                         json.dump({"pid": pid, "samples": samples}, stream)
                 except (ValueError, OSError, sp.CalledProcessError):

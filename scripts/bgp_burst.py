@@ -65,8 +65,10 @@ def observe(path, row, bgp, proc):
             stack.enter_context(stall["sample"](path, proc.pid, enabled))
         for key, addr in probes:
             output = stack.enter_context((path / f"{key}.trace").open("x"))
+            # Keep the loopback control out of CE1's IPv4 echo counters.
+            ns = [] if key == "control" and "heap_mode" in row else ["ip", "netns", "exec", "ce1"]
             ping = stack.enter_context(sp.Popen(
-                ["ip", "netns", "exec", "ce1", "ping", "-n", "-D", "-i", "0.1", addr], stdout=output))
+                [*ns, "ping", "-n", "-D", "-i", "0.1", addr], stdout=output))
             signals.callback(ping.send_signal, signal.SIGINT)
         time.sleep(1)
         row["clock_offset"] = time.time() - time.monotonic()

@@ -64,7 +64,7 @@ if [[ -n ${LAB_BGP_RECOVERY_DIR:-} ]]; then
     evidence=(-device virtio-serial-pci
               -chardev "file,id=bgp,path=$destination/recovery.tar"
               -device virtserialport,chardev=bgp,name=org.arca.recovery)
-    cp "$(dirname "$0")"/{readiness-lab,bgp-scale-lab,bgp_zebra,bgp_burst,bgp_stall,bgp_profile,package-bgp-recovery}.py "$work/seed/recovery/"
+    cp "$(dirname "$0")"/{readiness-lab,bgp-scale-lab,bgp_zebra,bgp_burst,bgp_stall,bgp_profile,bgp_heap,package-bgp-recovery}.py "$work/seed/recovery/"
     if [[ ${LAB_BGP_CPUS:-2} == 4 ]]; then
         cpus=4
     elif [[ ${LAB_BGP_CPUS:-2} != 2 ]]; then
@@ -92,6 +92,14 @@ if [[ -n ${LAB_BGP_THP:-} ]]; then
         { echo 'LAB_BGP_THP=never requires LAB_KERNEL and LAB_BGP_DUMP_DELAY' >&2; exit 2; }
     cmdline+=' transparent_hugepage=never'
     echo never >"$work/seed/thp-mode"
+fi
+if [[ -n ${LAB_BGP_HEAP:-} ]]; then
+    [[ $LAB_BGP_HEAP =~ ^(default|hugetlb)$ && -n ${LAB_BGP_DUMP_DELAY:-} && -n ${LAB_KERNEL:-} ]] ||
+        { echo 'LAB_BGP_HEAP=default or hugetlb requires LAB_KERNEL and LAB_BGP_DUMP_DELAY' >&2; exit 2; }
+    if [[ $LAB_BGP_HEAP == hugetlb ]]; then
+        cmdline+=' hugepagesz=2M hugepages=512'
+    fi
+    echo "$LAB_BGP_HEAP" >"$work/seed/heap-mode"
 fi
 if [[ -n ${LAB_BGP_WAIT_LINKS:-} ]]; then
     [[ $LAB_BGP_WAIT_LINKS == 1 && -n ${LAB_BGP_RECOVERY_DIR:-} ]] ||
@@ -125,6 +133,7 @@ if [[ -f pace-ms ]]; then sha256sum pace-ms >>checksums; fi
 if [[ -f dump-delay ]]; then sha256sum dump-delay >>checksums; fi
 if [[ -f profile-vpp ]]; then sha256sum profile-vpp >>checksums; fi
 if [[ -f thp-mode ]]; then sha256sum thp-mode >>checksums; fi
+if [[ -f heap-mode ]]; then sha256sum heap-mode >>checksums; fi
 if [[ -f bgp-max ]]; then sha256sum bgp-max >>checksums; fi
 if [[ -f bgp-flap ]]; then sha256sum bgp-flap >>checksums; fi
 if [[ -f bgp-split ]]; then sha256sum bgp-split >>checksums; fi

@@ -2071,6 +2071,60 @@ timed out with duplicate IPv6 replies and another failed perf export.
 These remain failures outside the final comparison. Keep production
 settings unchanged and recovery sign-off open.
 
+#### Compare the default heap with a reserved 1 GiB VPP heap
+
+Use the same offline guest with `LAB_KERNEL`, `LAB_INITRD`,
+`LAB_BGP_PACE_MS=0` and `LAB_BGP_DUMP_DELAY=15`. Set `LAB_BGP_HEAP=default`
+for the control or `hugetlb` to reserve 512 × 2 MiB pages at guest boot
+and set `memory { main-heap-size 1G main-heap-page-size 2M }` in the
+guest VPP configuration. This is separate from THP. Replay requires
+the full 1,048,576 KiB charged to VPP at both ends of each stage in
+the reserved arm, including after restart. Do not apply these settings
+to production. The reservation competes with FRR and verification for RAM.
+
+The package lab now excludes kernel forwarding in **both directions**
+for each tested address pair, independent of LCP interface indices.
+In a preliminary Debian 12 failure, CE2 sent 1,802 IPv6 echo replies,
+CE1 received 3,604 and the guest kernel forwarded 1,802 packets.
+This implicates a second return path through Linux. Heap trials move
+the loopback control outside CE1 and retain both CE counter snapshots,
+kernel forwarding counts and policy rules in `heap-{start,end}.json`.
+Excess replies or kernel forwarding fail strict replay. None appeared
+in the 23 completed 32 MiB trials below.
+
+Each cell below uses three **unprofiled** 500k trials with four unpinned
+vCPUs, VPP 32 MiB, zebra 320 MiB, both link waits and guest THP `always`.
+Values are medians. Gap is the longest connected reply interval during
+load or hold. Queue is the sampled initial audit peak. Tail measures
+three consecutive replies on both learned tail destinations from first
+send. Recovery measures sequential ping checks from the VPP fault.
+
+| Debian | Heap | Gap s | Queue MiB | Tail s | Recovery s | Available after initial audit MiB |
+|---|---|---:|---:|---:|---:|---:|
+| 12 | default | 0.347 | 15.82 | 10.423 | 23.611 | 945 |
+| 12 | hugetlb | 0.288 | 6.35 | 14.418 | 22.717 | 435 |
+| 13 | default | 3.094 | 28.80 | 19.068 | 23.237 | 898 |
+| 13 | hugetlb | 0.836 | 2.97 | 24.549 | 22.562 | 444 |
+
+All 12 passed strict replay. In 12 matching profiled trials, 11 passed;
+one Debian 12 perf export failed before fault injection. The two
+additional runs after adding a timestamp-checked leaf-only fallback
+passed but did not exercise it. Debian 13 median pre-audit samples
+containing `clear_page_rep` fell from 321 to 53. Both queue and gap
+decreased, but initial tail replies took longer and available RAM fell.
+In preliminary Debian 12 runs the guest killed the verifier twice under
+memory pressure. The lab now reads one command and decodes one Linux
+route at a time. On one identical local replay peak RSS fell from
+1,337,180,160 to 1,032,781,824 bytes. Older compact JSON remains readable.
+
+At VPP 16 MiB, 10/12 additional unprofiled runs recovered and withdrew
+all routes; 6/12 passed strict replay. The default heap had four exchanges
+(three Debian 13 initial loads and one Debian 12 readvertisement).
+With HugeTLB, Debian 13 lost initial connectivity once and Debian 12
+timed out waiting for the IPv6 speaker to exit once. Neither failure
+is resolved. Across the two main comparisons 33/36 completed and 29/36
+passed strict replay. Keep release sign-off open.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

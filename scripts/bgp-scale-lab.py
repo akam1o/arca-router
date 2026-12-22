@@ -466,6 +466,7 @@ def verify(data, family, count, *, uninterrupted=False, reconnected=False, mac_p
             del rib
         if seen != expected.keys():
             raise ValueError(f"zebra v{family}: {len(seen)}/{count}")
+        del seen
     elif any(k.startswith("zebra:") for k in data):
         raise ValueError("missing zebra summary")
     else:
@@ -495,10 +496,33 @@ def verify_rib(rib, expected):
 
 def expected_paths(family, count):
     bits = 32 if family == 4 else 128
+    hops = (edge(family, 2), edge(family, 3))
     return {
-        f"{destination(family, i)}/{bits}": edge(family, 2 + i % 2)
+        f"{destination(family, i)}/{bits}": hops[i % 2]
         for i in range(count)
     }
+
+
+def linux_rows(text):
+    """Decode one iproute2 row at a time while retaining strict array syntax."""
+    decoder = json.JSONDecoder()
+    space = re.compile(r"[ \t\r\n]*")
+    pos = space.match(text).end()
+    if not text.startswith("[", pos):
+        raise ValueError("expected Linux route array")
+    pos = space.match(text, pos + 1).end()
+    if not text.startswith("]", pos):
+        while True:
+            row, pos = decoder.raw_decode(text, pos)
+            if not isinstance(row, dict):
+                raise ValueError("expected Linux route object")
+            yield row
+            pos = space.match(text, pos).end()
+            if not text.startswith(",", pos):
+                break
+            pos = space.match(text, pos + 1).end()
+    if not text.startswith("]", pos) or space.fullmatch(text, pos + 1) is None:
+        raise ValueError("invalid Linux route array ending")
 
 
 def verify_forwarding(data, family, expected, *, mac_pair=LAB_MAC_PAIR):
@@ -506,11 +530,8 @@ def verify_forwarding(data, family, expected, *, mac_pair=LAB_MAC_PAIR):
     if any(key.startswith("fib_") for key in data):
         check_fib_counts(data, family, count)
     bits = 32 if family == 4 else 128
-    linux = json.loads(data["linux"])
-    if len(linux) != count:
-        raise ValueError(f"linux v{family}: {len(linux)}/{count}")
     seen = set()
-    for row in linux:
+    for row in linux_rows(data["linux"]):
         # iproute2 emits canonical host addresses, usually without a mask.
         dst = row["dst"]
         key = dst if "/" in dst else f"{dst}/{bits}"
@@ -523,7 +544,8 @@ def verify_forwarding(data, family, expected, *, mac_pair=LAB_MAC_PAIR):
         ):
             raise ValueError(f"bad kernel path: {row}")
         seen.add(key)
-    del linux
+    if len(seen) != count:
+        raise ValueError(f"linux v{family}: {len(seen)}/{count}")
     del seen
     verify_fib(data["vpp"], family, expected, mac_pair=mac_pair)
 
@@ -571,19 +593,44 @@ def split_fib(stream, outputs):
             target.write(line)
 
 
-def save_tables(path, data):
+def save_tables(path, data, *, multiline=False):
     # Each value is raw command output. Escape it incrementally to avoid
     # allocating an entire additional JSON string and UTF-8 buffer per table.
     with gzip.open(path, "wt", compresslevel=1) as f:
         f.write("{")
         for index, (name, text) in enumerate(data.items()):
+            if multiline:
+                f.write("\n")
             if index:
                 f.write(",")
             f.write(json.dumps(name) + ':"')
             for offset in range(0, len(text), 65536):
                 f.write(json.dumps(text[offset:offset + 65536])[1:-1])
             f.write('"')
-        f.write("}")
+        f.write("\n}" if multiline else "}")
+
+
+def load_tables(path):
+    # The guest can have a full GiB reserved for VPP. Decode a single
+    # command at a time instead of duplicating the whole escaped dump.
+    with gzip.open(path, "rt") as stream:
+        if stream.read(2) != "{\n":
+            stream.seek(0)
+            return json.load(stream)
+        data = {}
+        for line in stream:
+            if line == "}":
+                return data
+            if data:
+                if not line.startswith(","):
+                    raise ValueError("missing table separator")
+                line = line[1:]
+            pairs = json.loads("{" + line + "}", object_pairs_hook=list)
+            if len(pairs) != 1 or pairs[0][0] in data or not isinstance(pairs[0][1], str):
+                raise ValueError("expected a single unique command output")
+            name, text = pairs[0]
+            data[name] = text
+        raise ValueError("truncated table evidence")
 
 
 def received_both(text, count):

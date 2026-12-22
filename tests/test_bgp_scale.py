@@ -125,6 +125,68 @@ class GuestBurst(unittest.TestCase):
                 traffic(bad, "127.0.0.1", 2, 2.4, True)
 
 
+class GuestHeap(unittest.TestCase):
+    heap = guest["heap"]
+
+    def test_streaming_kernel_array(self):
+        rows = lab["linux_rows"]
+        self.assertEqual(list(rows(" \n[ ]\n")), [])
+        self.assertEqual(list(rows('[{"n": 1},\n  {"s": "a,b"} ]')), [{"n": 1}, {"s": "a,b"}])
+        for bad in ("{}", "[{},]", "[{} {}]", "[{}] 1", "[", "[1]", "[{}"):
+            with self.assertRaises(ValueError):
+                list(rows(bad))
+
+    def test_incremental_dump_roundtrip(self):
+        data = {'zebra:"net"': "π\n" * 65000, "vpp": "a\tb", "linux": "[]"}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "dump.gz"
+            for multiline in (False, True):
+                lab["save_tables"](path, data, multiline=multiline)
+                self.assertEqual(lab["load_tables"](path), data)
+                with gzip.open(path) as f:
+                    self.assertEqual(json.load(f), data)
+            for text in ('{\n"x":"1"\n,"x":"2"\n}', '{\n"x":"1"\n', '{\n"x":"1"\n"y":"2"\n}'):
+                with gzip.open(path, "wt") as f:
+                    f.write(text)
+                with self.assertRaises(ValueError):
+                    lab["load_tables"](path)
+
+    def test_echo_sources(self):
+        text = "Ip: Forwarding ForwDatagrams\nIp: 1 20\nIcmp: InEchos InEchoReps\nIcmp: 3 4\n"
+        self.assertEqual(self.heap["ipv4"](text, "Icmp", ("InEchoReps",)), {"InEchoReps": 4})
+        self.assertEqual(self.heap["fields"]("VmRSS: 20 kB\nHugetlbPages: 1024 kB", ["VmRSS"]), {"VmRSS": 20})
+        with self.assertRaises(KeyError):
+            self.heap["ipv4"](text, "Icmp", ("OutEchos",))
+
+    def test_reservation_and_duplicate_detection(self):
+        compare = self.heap["compare"]
+        mem = dict(Hugepagesize=2048, HugePages_Total=512, HugePages_Free=0, HugePages_Rsvd=0)
+        before = dict(at=2, pid=22, memory=mem, vpp=dict(HugetlbPages=1048576),
+                      InEchos=0, OutEchos=0, OutEchoReps=0, InEchoReps=0, ForwDatagrams=0,
+                      Icmp6OutEchos=0, Icmp6InEchos=0, Icmp6OutEchoReplies=0,
+                      Icmp6InEchoReplies=0, Ip6OutForwDatagrams=0)
+        after = dict(before, at=8, InEchos=10, OutEchos=12, OutEchoReps=10, InEchoReps=10,
+                     Icmp6OutEchos=12, Icmp6InEchos=10, Icmp6OutEchoReplies=10, Icmp6InEchoReplies=10)
+        row = dict(heap_mode="hugetlb", started=1, batches=[[250000, 3, 4]], trace_end=7, end=9,
+                   dump_delay=0, pids={"vpp": 22})
+        self.assertFalse(compare(before, after, row)["duplicates"])
+        dup = compare(before, dict(after, Icmp6InEchoReplies=20, Ip6OutForwDatagrams=10), row)
+        self.assertTrue(dup["duplicates"])
+        self.assertTrue(dup["forwarded"])
+        for bad in (dict(before, pid=23), dict(before, at=4), dict(before, InEchos=12),
+                    dict(before, vpp=dict(HugetlbPages=0)), dict(before, memory=dict(mem, HugePages_Free=1))):
+            with self.assertRaises(ValueError):
+                compare(bad, after, row)
+
+    def test_probe_rules(self):
+        for family in (4, 6):
+            targets = [lab["destination"](family, i) for i in (0, 249999)]
+            rules = list(self.heap["rules"](family, *targets))
+            self.assertEqual([pref for pref, _, _ in rules], list(range(100, 106)))
+            for forward, reverse in zip(rules[::2], rules[1::2]):
+                self.assertEqual(forward[1:], reverse[:0:-1])
+
+
 class GuestCPUProfile(unittest.TestCase):
     profile = guest["burst"]["profile_lab"]
 
@@ -136,6 +198,11 @@ class GuestCPUProfile(unittest.TestCase):
         self.assertEqual(samples[0], [100.021, [("[kernel.kallsyms]", "clear_page_rep"),
                                                 ("libvppinfra.so", "clib_mem_heap_realloc_aligned")]])
         self.assertEqual(samples[1], [100.031, [("[unknown]", "[unknown]")]])
+        no_stack = "42 100.021:\n42 100.031: 1234 f (lib.so)\n"
+        flat = self.profile["parse"]("42 100.021: abc f (lib.so)\n42 100.031: abc f (lib.so)", 42)
+        self.assertEqual(self.profile["parse"](no_stack, 42, flat=flat), flat)
+        with self.assertRaises(ValueError):
+            self.profile["parse"](no_stack, 42, flat=flat[::-1])
         for bad in ("", text.replace("42", "43"), text+"42 101.0:\n", text.replace("abcdef", "?")):
             with self.assertRaises(ValueError):
                 self.profile["parse"](bad, 42)
