@@ -17,7 +17,7 @@ arca-router は、高速パケット転送を担う VPP（Vector Packet Processi
 - [既存のルータをアップグレードする](docs/operations/maintenance.ja.md)
 - [マニュアル一覧](docs/README.ja.md)
 
-> **v1.6.0** — Debian 12・13（amd64）、VPP **26.10 系** が対象です。初回起動で SQLite をスキーマ 3 に移行し、既定で **100 世代** を保持します。更新前に[移行・復旧手順](docs/operations/maintenance.ja.md#sqlite-startup)、[バックアップ手順](docs/operations/backup-certificates.ja.md)、[転送性能の制約](docs/operations/readiness.ja.md)を確認してください。
+> **[v1.7.0](CHANGELOG.md)** — Debian 12・13（amd64）、VPP **26.10 系** が対象です。SQLite スキーマ 3 で既定 **100 世代** を保持します。更新前に[移行・復旧手順](docs/operations/maintenance.ja.md#sqlite-startup)、[バックアップ手順](docs/operations/backup-certificates.ja.md)、[転送性能の制約](docs/operations/readiness.ja.md)を確認してください。
 
 経路起点の検証と受信制御には [RPKI と IPv4 FlowSpec](docs/configuration/bgp.ja.md) を使用できます。
 アドレス変換は [NAT44 と NAT64](docs/configuration/advanced.ja.md) を参照してください。

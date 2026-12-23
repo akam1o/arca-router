@@ -2,7 +2,7 @@
 
 [English](ROADMAP.md) | 日本語
 
-**最新安定版：[v1.6.0](https://github.com/akam1o/arca-router/releases/tag/v1.6.0)（2026-12-20 JST）**
+**最新安定版：[v1.7.0](https://github.com/akam1o/arca-router/releases/tag/v1.7.0)（2026-12-23 JST）**
 
 対象は Debian 12・13（amd64）、VPP 26.10、SQLite スキーマ 3 です。初回起動前に [SQLite 移行手順](docs/operations/maintenance.ja.md#sqlite-startup)を確認してください。v1.x では[互換性ポリシー](docs/compatibility.md#compatibility-guarantees)に従い、文書化された `set` 構文と NETCONF 設定 XML の互換性を維持します。
 
@@ -22,12 +22,13 @@
 | v1.5.1 | CLI の絞り込みと自動切り戻し | P1 | — | 2026-12-20 公開 |
 | v1.5.2 | 管理経路の復旧・設定ロックと候補の扱い | P1 | — | 2026-12-20 公開 |
 | v1.6.0 | SQLite 移行と設定履歴管理 | P1 | — | 2026-12-20 公開 |
+| v1.7.0 | 経路監視の拡充と Prometheus のメモリ割り当て削減 | P1 | — | 2026-12-23 公開 |
 | 未定 | サービスプロバイダー機能 | P2 | 2027 年 6 月 | 提案 |
 | v2.0.0 | 次世代アーキテクチャ・大規模運用 | P2 | 2027 年下期 | 設計構想 |
 
 公開日は日本時間です。今後の版番号・時期・性能目標は、検証結果と機材の確保状況に応じて見直します。
 
-## v1.6.0 公開後の優先課題
+## v1.7.0 公開後の優先課題
 
 v1.5.2 公開後に[復旧試験での FRR 起動順序の問題](docs/operations/backup-certificates.ja.md)を修正し、公開済みパッケージで VPP 終了検出と設定復元を個別に計測しました。引き続き既存の Debian 検証 VM で、通信断の短縮と大量経路変更への耐性を優先します。
 
