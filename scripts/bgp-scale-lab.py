@@ -131,8 +131,13 @@ def receive_message(sock, expected):
         raise ValueError(f"unexpected BGP message {kind}: {payload[:32].hex()}")
 
 
-def speaker(family):
+def speaker(family, liveness=None):
     with socket.socket(socket.AF_INET if family == 4 else socket.AF_INET6) as sock:
+        if liveness == "keepalive":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 10)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 3)
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 4)
         sock.settimeout(15)
         sock.bind((edge(family, 2), 0))
         sock.connect((edge(family, 1), 179))
@@ -150,13 +155,25 @@ def speaker(family):
         send(4)
         receive_message(sock, (4,))
         print("ready", flush=True)
+        if liveness:
+            active = sock.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+            timers = [sock.getsockopt(socket.IPPROTO_TCP, option) for option in
+                      (socket.TCP_KEEPIDLE, socket.TCP_KEEPINTVL, socket.TCP_KEEPCNT)] if active else []
+            print(json.dumps(dict(at=time.time(), family=family, port=sock.getsockname()[1],
+                                  timers=timers)), flush=True)
         old = 0
         # The parent submits one level at a time. While it verifies the FIBs,
         # drain FRR's advertisements so TCP backpressure cannot stall bgpd.
         while True:
             ready, _, _ = select.select([sock, sys.stdin], [], [])
             if sock in ready:
-                receive_message(sock, (2, 4))
+                try:
+                    receive_message(sock, (2, 4))
+                except (OSError, ValueError) as error:
+                    if liveness:
+                        print(json.dumps(dict(at=time.time(), error=type(error).__name__,
+                                              reason=str(error))), flush=True)
+                    raise
             if sys.stdin not in ready:
                 continue
             line = sys.stdin.readline()
@@ -1784,6 +1801,6 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--speaker"]:
-        speaker(int(sys.argv[2]))
+        speaker(int(sys.argv[2]), sys.argv[3] if len(sys.argv) == 4 else None)
     else:
         main()

@@ -104,16 +104,21 @@ for attempt in {1..100}; do
 done
 for i in 1 2; do
     mac=$(<"/sys/class/net/link$i/address")
+    if [[ -d /mnt/packages/recovery ]]; then
+        [[ $mac == "02:00:00:00:01:0$i" ]] || { echo "unexpected link$i address: $mac" >&2; exit 1; }
+    fi
     vppctl create host-interface name "link$i" hw-addr "02:fe:${mac#*:*:}"
     vppctl set interface tag "host-link$i" "pci=0000:0$i:00.0"
 done
 EOF
 for i in 1 2; do
     ip netns add "ce$i"
-    ip link add "link$i" type veth peer name edge netns "ce$i"
     if [[ -d /mnt/packages/recovery ]]; then
-        ip link set "link$i" address "02:00:00:00:01:0$i"
-        ip -n "ce$i" link set edge address "02:00:00:00:00:0$i"
+        # Set both addresses in the creation request, before link discovery.
+        ip link add name "link$i" address "02:00:00:00:01:0$i" type veth \
+            peer name edge address "02:00:00:00:00:0$i" netns "ce$i"
+    else
+        ip link add "link$i" type veth peer name edge netns "ce$i"
     fi
     ip link set "link$i" arp off up
     ip -n "ce$i" link set edge up

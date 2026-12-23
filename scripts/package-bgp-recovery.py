@@ -15,6 +15,7 @@ bgp = runpy.run_path(str(speaker))
 links = runpy.run_path(str(speaker.with_name("bgp_zebra.py")))
 burst = runpy.run_path(str(speaker.with_name("bgp_burst.py")))
 heap = runpy.run_path(str(speaker.with_name("bgp_heap.py")))
+live = runpy.run_path(str(speaker.with_name("bgp_liveness.py")))
 run = bgp["run"]
 COUNT = 250_000
 FAMILIES = (4, 6)
@@ -118,9 +119,10 @@ def neighbors():
                 run("ip", "neigh", "replace", addr, "lladdr", mac, "nud", "permanent", "dev", f"ge0-0-{i-1}")
 
 
-def connect(af):
+def connect(af, mode=None):
     for attempt in range(10):
-        proc = sp.Popen(["ip", "netns", "exec", "ce2", sys.executable, "-u", speaker, "--speaker", str(af)],
+        proc = sp.Popen(["ip", "netns", "exec", "ce2", sys.executable, "-u", speaker, "--speaker", str(af),
+                         *([mode] if mode else [])],
                         stdin=sp.PIPE, stdout=sp.PIPE, text=True)
         if proc.stdout.readline().strip() == "ready":
             return proc
@@ -254,12 +256,19 @@ def capture():
     fixture.write_text("[Service]\n" + pre + "ExecStartPost=/bin/bash /run/lab-links.sh\n")
     run("systemctl", "daemon-reload")
     neighbors()
-    peers = [connect(af) for af in FAMILIES]
+    option = Path("/mnt/packages/liveness")
+    mode = option.read_text().strip() if option.exists() else None
+    live["link_snapshot"]("initial")
+    peers = [connect(af, mode) for af in FAMILIES]
+    if mode:
+        live["preflight"]("initial", peers, mode, capture_timeout)
     baseline = {af: run("vppctl", f"show {ip} fib summary") for af, ip in ((4, "ip"), (6, "ip6"))}
     before = audit("before", peers, COUNT, baseline, False)
     requested = 167772160 if Path("/mnt/packages/zebra-request").exists() else 90000000
     state = {"before": before, "zebra_request": requested, "wait_links": gated, "cpus": os.cpu_count(),
              "rmem_max": int(Path("/proc/sys/net/core/rmem_max").read_text())}
+    if mode:
+        state["liveness"] = mode
     if Path("/mnt/packages/rmem-max").exists() and state["rmem_max"] != 16777216:
         raise RuntimeError("unexpected guest receive ceiling")
     if gated:
@@ -276,7 +285,10 @@ def capture():
     wait("configuration replay", lambda: run("arca", "show", "configuration") == original
          and "10.42.2.1/24" in run("vppctl", "show", "interface", "address"))
     try:
-        wait("peer disconnect", lambda: all(p.poll() is not None for p in peers))
+        if mode:
+            live["disconnect"](peers, state["fault"])
+        else:
+            wait("peer disconnect", lambda: all(p.poll() is not None for p in peers))
     except TimeoutError:
         print("peer exit codes", {af: p.poll() for af, p in zip(FAMILIES, peers)})
         for af in FAMILIES:
@@ -299,7 +311,10 @@ def capture():
             Path("links.json").write_text(json.dumps(rows))
         state["connected"] = rows[-2:]
     neighbors()
-    peers = [connect(af) for af in FAMILIES]
+    live["link_snapshot"]("replacement")
+    peers = [connect(af, mode) for af in FAMILIES]
+    if mode:
+        live["preflight"]("replacement", peers, mode, capture_timeout)
     reconnected = processes()["bgpd"] == before["pids"]["bgpd"]
     state["after"] = audit("after", peers, COUNT, baseline, reconnected)
     Path("result.json").write_text(json.dumps(state))
@@ -374,6 +389,8 @@ def check_replies(text, af):
 def replay(directory):
     state = json.loads((directory / "result.json").read_text())
     report = validate_sequence(state)
+    if "liveness" in state:
+        report["liveness"] = live["report"](directory, state)
     if "pace_ms" in state["before"]:
         report["bursts"] = {}
     if "heap_mode" in state["before"]:

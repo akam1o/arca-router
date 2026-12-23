@@ -64,7 +64,7 @@ if [[ -n ${LAB_BGP_RECOVERY_DIR:-} ]]; then
     evidence=(-device virtio-serial-pci
               -chardev "file,id=bgp,path=$destination/recovery.tar"
               -device virtserialport,chardev=bgp,name=org.arca.recovery)
-    cp "$(dirname "$0")"/{readiness-lab,bgp-scale-lab,bgp_zebra,bgp_burst,bgp_stall,bgp_profile,bgp_heap,package-bgp-recovery}.py "$work/seed/recovery/"
+    cp "$(dirname "$0")"/{readiness-lab,bgp-scale-lab,bgp_zebra,bgp_burst,bgp_stall,bgp_profile,bgp_heap,bgp_liveness,package-bgp-recovery}.py "$work/seed/recovery/"
     if [[ ${LAB_BGP_CPUS:-2} == 4 ]]; then
         cpus=4
     elif [[ ${LAB_BGP_CPUS:-2} != 2 ]]; then
@@ -101,6 +101,11 @@ if [[ -n ${LAB_BGP_HEAP:-} ]]; then
     fi
     echo "$LAB_BGP_HEAP" >"$work/seed/heap-mode"
 fi
+if [[ -n ${LAB_BGP_LIVENESS:-} ]]; then
+    [[ $LAB_BGP_LIVENESS =~ ^(observe|keepalive)$ && -n ${LAB_BGP_HEAP:-} ]] ||
+        { echo 'LAB_BGP_LIVENESS=observe or keepalive requires LAB_BGP_HEAP' >&2; exit 2; }
+    echo "$LAB_BGP_LIVENESS" >"$work/seed/liveness"
+fi
 if [[ -n ${LAB_BGP_WAIT_LINKS:-} ]]; then
     [[ $LAB_BGP_WAIT_LINKS == 1 && -n ${LAB_BGP_RECOVERY_DIR:-} ]] ||
         { echo 'LAB_BGP_WAIT_LINKS=1 requires LAB_BGP_RECOVERY_DIR' >&2; exit 2; }
@@ -134,6 +139,7 @@ if [[ -f dump-delay ]]; then sha256sum dump-delay >>checksums; fi
 if [[ -f profile-vpp ]]; then sha256sum profile-vpp >>checksums; fi
 if [[ -f thp-mode ]]; then sha256sum thp-mode >>checksums; fi
 if [[ -f heap-mode ]]; then sha256sum heap-mode >>checksums; fi
+if [[ -f liveness ]]; then sha256sum liveness >>checksums; fi
 if [[ -f bgp-max ]]; then sha256sum bgp-max >>checksums; fi
 if [[ -f bgp-flap ]]; then sha256sum bgp-flap >>checksums; fi
 if [[ -f bgp-split ]]; then sha256sum bgp-split >>checksums; fi

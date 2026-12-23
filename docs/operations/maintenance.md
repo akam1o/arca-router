@@ -2125,6 +2125,35 @@ timed out waiting for the IPv6 speaker to exit once. Neither failure
 is resolved. Across the two main comparisons 33/36 completed and 29/36
 passed strict replay. Keep release sign-off open.
 
+#### Separate guest link failures from BGP disconnect delays
+
+The failed Debian 13 initial probe above had learned `02:fe:d1:35:48:70`
+on CE1 before the BGP fixture installed `02:fe:00:00:01:01` permanently.
+This was the only mismatch in 62 guest logs and explains why even the
+connected probes failed. A preliminary Debian 12 guest also failed a
+link MAC check before BGP. Recovery guests now assign both veth addresses
+at creation and check host, CE, VPP and both gateway entries before each
+advertisement. The cause of the earlier address change remains unconfirmed.
+
+Repeat the 16 MiB experiment above with `LAB_BGP_HEAP=hugetlb` and
+`LAB_BGP_LIVENESS=observe` or `keepalive`. Both require three consecutive
+dual-stack connected replies before each advertisement, adding about
+0.42 s per check. Only the latter enables TCP keepalive on the test
+speakers (idle 10 s, interval 3 s, count 4). Replay checks `*-mac.json`,
+`{initial,replacement}/preflight.json` and `disconnect.jsonl`. After
+configuration replay, the lab samples both TCP endpoints by original
+port, FRR and Linux neighbors sequentially until both speakers exit.
+
+Three 500k runs per mode and OS recovered and withdrew all routes (12/12).
+Strict replay passed 11/12: one Debian 12 keepalive run replaced the VPP
+socket during readvertisement and lost at least 967 notifications.
+In 8/12 runs, IPv6 still showed CE `ESTAB` with router `FIN-WAIT-1`
+and FRR already out of Established. The longest span between such samples
+was 1.636 s. All 24 sessions ended with EOF. Median fault-to-IPv6-EOF
+times (observe → keepalive) were 8.276 → 7.999 s on Debian 12 and
+4.414 → 4.446 s on Debian 13. The prior 60 s timeout did not recur;
+its cause remains open. Keep TCP settings and production defaults unchanged.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

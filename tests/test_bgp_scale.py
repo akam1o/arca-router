@@ -125,6 +125,73 @@ class GuestBurst(unittest.TestCase):
                 traffic(bad, "127.0.0.1", 2, 2.4, True)
 
 
+class GuestLiveness(unittest.TestCase):
+    live = guest["live"]
+
+    def setUp(self):
+        self.links = {}
+        self.data = dict(mode="observe", peers={}, pings={}, start=2, end=3)
+        for i in (1, 2):
+            mac = f"02:fe:00:00:01:0{i}"
+            self.links[str(i)] = dict(link=f"02:00:00:00:01:0{i}", edge=f"02:00:00:00:00:0{i}",
+                                      vpp=mac, gateways=[mac, mac])
+        for af, addr in ((4, "10.42.2.2"), (6, "2001:db8:2::2")):
+            self.data["peers"][str(af)] = dict(at=1, family=af, port=33000, timers=[])
+            self.data["pings"][str(af)] = "".join(
+                f"64 bytes from {addr}: icmp_seq={i} ttl=63 time=1 ms\n" for i in (1, 2, 3)
+            ) + "3 packets transmitted, 3 received, 0% packet loss"
+
+    def test_gateway_mismatch(self):
+        self.live["check_links"](self.links)
+        for key in ("link", "edge", "vpp", "gateways"):
+            bad = dict(self.links)
+            bad["1"] = dict(bad["1"], **{key: "02:fe:d1:35:48:70"})
+            with self.assertRaises(ValueError):
+                self.live["check_links"](bad)
+
+    def test_preflight(self):
+        check = self.live["check_preflight"]
+        check(self.data, "observe")
+        self.data["mode"] = "keepalive"
+        with self.assertRaises(ValueError):
+            check(self.data, "keepalive")
+        for peer in self.data["peers"].values():
+            peer["timers"] = [10, 3, 4]
+        check(self.data, "keepalive")
+        self.data["pings"]["6"] = self.data["pings"]["6"].replace("seq=3", "seq=2")
+        with self.assertRaises(ValueError):
+            check(self.data, "keepalive")
+
+    def test_original_tcp_tuple(self):
+        row = dict(at=5, ce="ESTAB 0 0 [2001:db8:2::2]:33000 [2001:db8:2::1]:179",
+                   router="FIN-WAIT-1 0 1 [2001:db8:2::1]:179 [2001:db8:2::2]:33000",
+                   bgp=json.dumps({"ipv6Unicast": {"peers": {"2001:db8:2::2": {"state": "Idle"}}}}))
+        rows = [row, dict(row, at=5.5), dict(row, at=6, bgp=row["bgp"].replace("Idle", "Established"))]
+        self.assertEqual(self.live["pending"](rows, 6, 33000),
+                         dict(stale_samples=2, fin_wait_samples=2, observed_span_ms=500))
+        self.assertEqual(self.live["pending"](rows, 6, 33001)["stale_samples"], 0)
+
+    def test_disconnect_order(self):
+        state = dict(liveness="observe", before=dict(started=4), fault=5, replacement=6, after=dict(started=12))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            for stage, offset in (("initial", 0), ("replacement", 8)):
+                (path / f"{stage}-mac.json").write_text(json.dumps(self.links))
+                (path / stage).mkdir()
+                for peer in self.data["peers"].values():
+                    peer["at"] += offset
+                (path / stage / "preflight.json").write_text(json.dumps(dict(self.data, start=2+offset, end=3+offset)))
+            event = dict(at=7, code=1, error="ConnectionError")
+            for change in ({}, {"at": 5}, {"at": 9}, {"code": 0}, {"error": "TimeoutError"}):
+                row = dict(at=8, fault=5, closed={"4": event, "6": dict(event, **change)})
+                (path / "disconnect.jsonl").write_text(json.dumps(row))
+                if change:
+                    with self.assertRaises(ValueError):
+                        self.live["report"](path, state)
+                else:
+                    self.assertEqual(self.live["report"](path, state)["6"]["closed_ms"], 2000)
+
+
 class GuestHeap(unittest.TestCase):
     heap = guest["heap"]
 
