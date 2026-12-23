@@ -108,7 +108,13 @@ def traffic(text, addr, start, end, connected, timeline=None):
                   if i + 1 == j == k - 1), None)
     if third is None:
         raise ValueError(f"no consecutive responses for {addr}")
+    # A transient reply train can precede a later sequence gap. Keep
+    # incomplete final trains visible in failed captures.
+    last_loss = max((i for i in range(1, len(replies))
+                     if replies[i][1] != replies[i-1][1] + 1), default=0)
+    stable = next((i for i in range(last_loss, len(replies)-2) if replies[i][0] >= start), None)
     return {"first_ms": round((first-start)*1000, 3), "max_gap_ms": round(gap*1000, 3),
+            "stable_third_ms": None if stable is None else round((replies[stable+2][0]-start)*1000, 3),
             "third_ms": round((third-start)*1000, 3), "max_rtt_ms": max(float(r) for _, _, r in matches),
             "gap_start_ms": round((at-start)*1000, 3),
             "missing": replies[-1][1] - len(replies) - (0 if connected else seq-1)}
@@ -145,7 +151,14 @@ def profile(row, samples, bgp, maximum):
                   "last_drops": a[2], "new_inode": b[3], "first_seen_ms": ms(b[0])}
                  for a, b in zip(samples, samples[1:]) if a[3] != b[3]]
     peak = max(samples, key=lambda s: s[1])
+    # Never divide a replacement socket's queue by the original capacity.
+    capacity = before["effective_bytes"]
+    if capacity <= 0:
+        raise ValueError("invalid VPP receive capacity")
+    original = max((size for _, size, _, inode in samples if inode == before["inode"]), default=None)
     return {"sender_ms": round((finish-start)*1000, 3), "received_ms": round((row["received"]-start)*1000, 3),
+            "original_capacity_bytes": capacity, "original_peak_bytes": original,
+            "original_peak_pct": None if original is None else round(100 * original / capacity, 3),
             "exchanges": exchanges,
             "peak_bytes": peak[1], "peak_ms": ms(peak[0]), "changes": changes, "minimum_drops": drops,
             "max_sample_gap_ms": round(max(b[0]-a[0] for a, b in zip(samples, samples[1:]))*1000, 3),

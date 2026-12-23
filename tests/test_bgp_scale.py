@@ -74,7 +74,7 @@ class GuestBurst(unittest.TestCase):
         row = dict(pace_ms=500, per_family=20000, started=99, received=102, end=104,
                    batches=[[10000, 100, 100.5], [20000, 101, 101.5]],
                    clock_offset=90, clock_drift=0, trace_end=103,
-                   before={"vpp": dict(inode=23, drops=1)}, after={"vpp": dict(inode=24, drops=2)})
+                   before={"vpp": dict(inode=23, drops=1, effective_bytes=250)}, after={"vpp": dict(inode=24, drops=2)})
         samples = [[9.5, 0, 1, 23], [11, 200, 6, 23], [12, 100, 0, 24], [13, 0, 2, 24]]
         result = profile(row, samples, lab, 20000)
         self.assertEqual(result["minimum_drops"], 7)
@@ -85,6 +85,12 @@ class GuestBurst(unittest.TestCase):
                                                     last_bytes=200, last_drops=6,
                                                     new_inode=24, first_seen_ms=2000)])
         self.assertEqual(result["max_sample_gap_ms"], 1500)
+        self.assertEqual(result["original_peak_pct"], 80)
+        samples[2][1] = 400
+        result = profile(row, samples, lab, 20000)
+        self.assertEqual((result["original_peak_bytes"], result["peak_bytes"]), (200, 400))
+        replaced = [[t, size, d, 24] for t, size, d, _ in samples]
+        self.assertIsNone(profile(row, replaced, lab, 20000)["original_peak_pct"])
         for bad in [dict(row, clock_drift=1), dict(row, batches=row["batches"][:1]),
                     dict(row, batches=[[10000, 100, 100.9], [20000, 101, 101.5]])]:
             with self.assertRaises(ValueError):
@@ -101,6 +107,12 @@ class GuestBurst(unittest.TestCase):
         text += "8 packets transmitted, 4 received, 50% packet loss"
         result = traffic(text, addr, 10, 12.5, False)
         self.assertEqual(result["third_ms"], 300)
+        self.assertIsNone(result["stable_third_ms"])
+        resumed = text.replace("8 packets transmitted, 4 received,",
+                               f"[12.5] 64 bytes from {addr}: icmp_seq=9 ttl=63 time=1 ms\n"
+                               f"[12.6] 64 bytes from {addr}: icmp_seq=10 ttl=63 time=1 ms\n"
+                               "10 packets transmitted, 6 received,")
+        self.assertEqual(traffic(resumed, addr, 10, 13, False)["stable_third_ms"], 2600)
         self.assertEqual(result["missing"], 1)
         self.assertEqual(result["max_gap_ms"], 2100)
         self.assertEqual(traffic(text, addr, 10.2, 12.5, True)["missing"], 4)

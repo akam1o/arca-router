@@ -2154,6 +2154,41 @@ times (observe → keepalive) were 8.276 → 7.999 s on Debian 12 and
 4.414 → 4.446 s on Debian 13. The prior 60 s timeout did not recur;
 its cause remains open. Keep TCP settings and production defaults unchanged.
 
+#### Compare VPP receive capacity after fixing guest MAC addresses
+
+Use the preceding guest with `LAB_BGP_HEAP=default`,
+`LAB_BGP_LIVENESS=observe`, `LAB_BGP_CPUS=4`, `LAB_BGP_ZEBRA_BUFFER=160m`,
+`LAB_BGP_WAIT_LINKS=1`, `LAB_BGP_PACE_MS=0` and `LAB_BGP_DUMP_DELAY=15`.
+Leave `LAB_BGP_RMEM_MAX` unset for 16 MiB or set it to `16777216` for
+32 MiB. This changes the guest-wide ceiling. Verify the effective socket
+capacity at both ends of each stage. Five runs per OS and capacity used
+500k routes, automatic CPU placement and no perf recording. Order was
+reversed between OSes and successive pairs.
+
+All 20 recovered and withdrew every route. Times below are medians in
+seconds. Initial tail starts at first send. The next three columns start
+at the VPP fault and end at first readvertisement, stable tail replies
+and completion of the separate sequential ping checks, respectively.
+Stable tail uses the later of the two third consecutive replies after
+the last observed sequence gap on each learned tail destination.
+
+| Debian | VPP MiB | Strict | Initial tail | Readvertise | Stable tail | Sequential checks |
+|---|---:|---:|---:|---:|---:|---:|
+| 12 | 16 | 5/5 | 8.963 | 11.159 | 20.463 | 21.878 |
+| 12 | 32 | 5/5 | 9.191 | 11.062 | 20.301 | 21.603 |
+| 13 | 16 | 1/5 | 23.805 | 8.714 | 19.587 | 20.520 |
+| 13 | 32 | 5/5 | 13.609 | 8.538 | 20.161 | 21.117 |
+
+All four exchanges occurred during initial load on Debian 13. The old
+socket reached 16,776,960 of 16,777,216 bytes each time, with at least
+39,238 drops in total. Last old to first new socket observations were
+2.001–2.006 s apart. Replay reports `original_peak_pct` only for the
+starting inode; an unsampled original socket yields `null`. At 32 MiB
+the highest observed queue was 30.581 MiB, with no observed losses or
+exchanges. Sampling gaps reached 2.947 s, so peaks are lower bounds.
+No initial tail met 8 s. The larger buffer helped initial load on Debian
+13 but did not consistently shorten recovery. Keep it experimental.
+
 ### Measure SQLite storage and reload time
 
 Use a disposable machine with several GiB free on the filesystem holding

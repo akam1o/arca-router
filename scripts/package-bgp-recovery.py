@@ -418,6 +418,16 @@ def replay(directory):
         if "pace_ms" in row:
             profile = burst["report"](path, row, bgp, COUNT)
             report["bursts"][name] = profile
+            if count:
+                tail = [profile[f"last{af}"]["stable_third_ms"] for af in FAMILIES]
+                if None in tail:
+                    report["issues"].append(f"{name}: incomplete final tail replies")
+                else:
+                    profile["stable_tail_ms"] = max(tail)
+                    if name == "after":
+                        delay = (row["batches"][0][1] - state["fault"]) * 1000
+                        report["fault_to_readvertise_ms"] = round(delay, 3)
+                        report["fault_to_stable_tail_ms"] = round(delay + max(tail), 3)
             if (profile["minimum_drops"] or profile["changes"]) and (
                     f"{name}: vpp socket loss or replacement" not in report["issues"]):
                 report["issues"].append(f"{name}: VPP trace shows loss or replacement")
