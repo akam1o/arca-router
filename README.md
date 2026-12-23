@@ -17,7 +17,7 @@ With the `arca` CLI, you can configure VPP and FRR using the same Junos-like `se
 - [Upgrade an existing router](docs/operations/maintenance.md)
 - [Browse the manuals](docs/README.md)
 
-> **v1.6.0** — Debian 12/13 amd64, VPP **26.10** only. First start upgrades SQLite to schema 3 and keeps **100 revisions** by default. Read the [migration and rollback procedure](docs/operations/maintenance.md#sqlite-startup), [backup guide](docs/operations/backup-certificates.md) and [forwarding limitations](docs/operations/readiness.md) before upgrading.
+> **[v1.7.0](CHANGELOG.md)** — Debian 12/13 amd64, VPP **26.10** only. SQLite schema 3 keeps **100 revisions** by default. Read the [migration and rollback procedure](docs/operations/maintenance.md#sqlite-startup), [backup guide](docs/operations/backup-certificates.md) and [forwarding limitations](docs/operations/readiness.md) before upgrading.
 
 Use [RPKI and IPv4 FlowSpec](docs/configuration/bgp.md) to validate route origins and control inbound traffic.
 For address translation, see [NAT44 and NAT64](docs/configuration/advanced.md).

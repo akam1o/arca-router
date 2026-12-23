@@ -80,6 +80,9 @@ Exported metrics:
 - `arca_router_route_watch_checked_timestamp_seconds{destination}`
 - `arca_router_route_watch_last_mismatch_timestamp_seconds{destination}`
 - `arca_router_route_watch_last_recovery_timestamp_seconds{destination}`
+- `arca_router_route_watch_prefix_available{destination,source}`, `arca_router_route_watch_prefix_equal{destination,pair}` (only available pairs)
+- `arca_router_zebra_process_observed`, `arca_router_zebra_process_changes_total`, `arca_router_zebra_checked_timestamp_seconds` (requires `--route-watch`)
+- `arca_router_zebra_netlink_candidate_available`, `arca_router_zebra_netlink_candidate_socket_drops`, `arca_router_zebra_netlink_candidate_observed_drops_total` (requires `--route-watch`; subscription match only, socket ownership unverified)
 - `arca_router_class_of_service_configured`
 - `arca_router_class_of_service_forwarding_classes`
 - `arca_router_class_of_service_traffic_control_profiles`
@@ -159,8 +162,12 @@ site-managed copy. A target removed from discovery no longer produces `up`.
 | `EtcdSyncFailed` | critical | Enabled sync lacks a healthy, error-free status for 1 minute |
 | `BGPSummaryUnavailable` | warning | A configured family has incomplete data or a sample at least 45 seconds old for 1 minute |
 | `BGPPeerDown` | critical | A fresh, complete family has fewer established than configured peers for 1 minute |
+| `VPPProcessExit` | warning | VPP exit counter increased in the last 5 minutes |
+| `ZebraProcessChange` | warning | Observed zebra identity changed in the last 5 minutes (`--route-watch`) |
 | `VPPReplayFailed` | critical | Replay failure counter increased in the last 5 minutes |
 | `NetlinkDrops` | warning | Observed drop counter increased in the last 5 minutes |
+| `VPPNetlinkReplacement` | warning | VPP route socket changed in the last 5 minutes, including planned VPP restarts |
+| `ZebraCandidateDrops` | warning | Drops increased on a matching route socket in the last 5 minutes (`--route-watch`, ownership unverified) |
 | `RouteMismatch` | warning | A `--route-watch` destination remains in mismatch for 1 minute |
 
 Rules run every 15 seconds. Keep the router and Prometheus clocks synchronized.
@@ -168,6 +175,12 @@ Adjust the freshness threshold for slower scrapes. Event alerts can remain
 active after recovery until the increase leaves the window. VRRP changes
 and zero BGP prefixes alone do not trigger alerts. Run `make prometheus-test`
 in the source tree to check the rules against synthetic samples.
+
+A socket can disappear between samples before the monitor observes its
+final drops. Check process changes and socket replacements even when drop
+counters stay flat. A replacement alone does not prove loss. Correlate
+candidate drops with zebra's `recvmsg overrun` logs and verify both
+families in zebra, Linux and VPP before taking action.
 
 ### BGP unicast summaries (v1.4 development)
 

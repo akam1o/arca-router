@@ -223,7 +223,7 @@ def zebra_ready():
     ).returncode == 0
 
 
-def start_frr(*extra):
+def start_frr(*extra, zebra_log=None, zebra_rcvbuf=None):
     procs = []
     directory = next(
         path
@@ -237,7 +237,11 @@ def start_frr(*extra):
         args = [executable, "-P", "0"]
         if daemon in ("zebra", "bgpd"):
             args += ["-f", "/dev/null"]
-        proc = sp.Popen(args, stdout=sys.stderr)
+        if daemon == "zebra" and zebra_log is not None:
+            args += ["--log", "stdout", "--log-level", "err"]
+        if daemon == "zebra" and zebra_rcvbuf is not None:
+            args += ["-s", str(zebra_rcvbuf)]
+        proc = sp.Popen(args, stdout=zebra_log if daemon == "zebra" and zebra_log is not None else sys.stderr)
         path = Path("/run/frr", daemon + ".vty")
         wait(lambda path=path: vty_ready(path), daemon, proc, interval=0.01)
         if daemon == "zebra":
@@ -1315,7 +1319,7 @@ def netlink_config(rx_bytes, batch_size, delay_ms=None):
 def netlink_routes(vpp, rows):
     """Return subscribed route sockets owned by the disposable VPP child."""
     if vpp.poll() is not None:
-        raise RuntimeError("lab VPP exited")
+        raise RuntimeError(f"lab {Path(vpp.args[0]).name} exited: {vpp.returncode}")
     sockets = {}
     for fd in Path(f"/proc/{vpp.pid}/fd").iterdir():
         try:
@@ -1329,13 +1333,28 @@ def netlink_routes(vpp, rows):
     ]
 
 
-def netlink_sample(vpp, mode="default"):
+def zebra_subscription(groups, channel):
+    # FRR 8.4 subscribes both sockets to link notifications. Only the
+    # routing socket subscribes to RTMGRP_IPV4_ROUTE (0x40).
+    if channel == "routes":
+        return bool(groups & 0x40)
+    if channel == "links":
+        return groups & 0x51 == 0x11
+    raise ValueError("unknown zebra channel")
+
+
+ZEBRA_ROUTE_BUFFERS = ("default", "16m", "64m", "128m", "160m", "192m", "224m", "256m")
+
+
+def netlink_sample(vpp, mode="default", *, zebra_channel=None):
     rows = [
         line.split() for line in Path("/proc/net/netlink").read_text().splitlines()[1:]
     ]
     matches = netlink_routes(vpp, rows)
+    if zebra_channel:
+        matches = [(row, fd) for row, fd in matches if zebra_subscription(int(row[3], 16), zebra_channel)]
     if len(matches) != 1:
-        raise RuntimeError("expected one subscribed VPP NETLINK_ROUTE socket")
+        raise RuntimeError(f"expected one subscribed NETLINK_ROUTE socket, found {len(matches)}")
     row, fd = matches[0]
     inode = int(row[-1])
     libc = ctypes.CDLL(None, use_errno=True)
@@ -1356,9 +1375,10 @@ def netlink_sample(vpp, mode="default"):
         ):
             raise RuntimeError("VPP Netlink socket changed during measurement")
         before = sock.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF)
-        requested = (
-            None if mode in NETLINK_STARTUP_BYTES else NETLINK_BUFFER_BYTES[mode]
-        )
+        if zebra_channel == "routes" and mode in ZEBRA_ROUTE_BUFFERS and mode != "default":
+            requested = int(mode[:-1]) << 20
+        else:
+            requested = None if mode in NETLINK_STARTUP_BYTES else NETLINK_BUFFER_BYTES[mode]
         if requested is not None:
             # Linux doubles the requested bytes. No global sysctl changes.
             sock.setsockopt(

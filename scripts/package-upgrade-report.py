@@ -53,7 +53,7 @@ def report(
     versions = re.findall(
         r"^arca (\S+) \(commit ([0-9a-f]{7,40}), built .+\)$", normalized, re.MULTILINE
     )
-    schema3_sources = ("1.6.0", "1.6.1", "1.6.2")
+    schema3_sources = ("1.6.0", "1.6.1", "1.6.2", "1.6.3")
     sources = ("0.20.0",) if rpm else (
         "0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1", "1.5.2",
         *schema3_sources,
@@ -70,9 +70,9 @@ def report(
         )
     retained = versions[0][0] in schema3_sources
     if retained:
-        candidate = re.fullmatch(r"1\.6\.(\d+)(?:~[\w.+-]+)?", versions[1][0])
-        if not candidate or int(candidate[1]) <= int(versions[0][0].split(".")[2]):
-            raise ValueError("expected a newer 1.6 patch for schema 3 retention")
+        candidate = re.fullmatch(r"1\.([67])\.(\d+)(?:~[\w.+-]+)?", versions[1][0])
+        if not candidate or tuple(map(int, candidate.groups())) <= (6, int(versions[0][0].split(".")[2])):
+            raise ValueError("expected a newer 1.6 or 1.7 build for schema 3 retention")
     for version, _ in versions[:2]:
         prefix = ("arca-router-" if rpm else "arca-router_") + version + "-1"
         if not any(prefix + suffix in packages for suffix in suffixes):
@@ -147,7 +147,7 @@ def report(
             raise ValueError("snapshot schema, digest or pre-upgrade commit mismatch")
         expect(f"PASS online SQLite snapshot {digest}")
     stage("before-upgrade", 1)
-    migration = not rpm and not retained and versions[1][0].startswith("1.6.")
+    migration = not rpm and not retained and versions[1][0].startswith(("1.6.", "1.7."))
     retention_marker = "PASS SQLite schema 3 retained without rebuild"
     migration_marker = "PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker"
     if lines.count(retention_marker) != int(retained) or lines.count(migration_marker) != int(migration):

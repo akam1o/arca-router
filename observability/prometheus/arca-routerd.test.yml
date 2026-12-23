@@ -5,6 +5,65 @@ evaluation_interval: 15s
 tests:
   - interval: 15s
     input_series:
+      - series: 'arca_router_vpp_netlink_replacements_total{instance="a"}'
+        values: '0 0 1+0x21'
+      - series: 'arca_router_vpp_netlink_observed_drops_total{instance="a"}'
+        values: '0+0x23'
+      - series: 'arca_router_zebra_netlink_candidate_observed_drops_total{instance="b"}'
+        values: '0 0 200+0x21'
+      - series: 'arca_router_zebra_netlink_candidate_available{instance="b"}'
+        values: '1 1 0+0x21'
+      - series: 'arca_router_vpp_netlink_replacements_total{instance="c"}'
+        values: '2 2 0+0x21'
+      - series: 'arca_router_zebra_netlink_candidate_observed_drops_total{instance="c"}'
+        values: '1 1 0+0x21'
+    alert_rule_test:
+      - {eval_time: 30s, alertname: ArcaRouterNetlinkDrops, exp_alerts: []}
+      - eval_time: 30s
+        alertname: ArcaRouterVPPNetlinkReplacement
+        exp_alerts:
+          - exp_labels: {instance: a, severity: warning}
+            exp_annotations: {summary: 'VPP Netlink socket replaced on a; check restarts and route installation'}
+      - eval_time: 30s
+        alertname: ArcaRouterZebraCandidateDrops
+        exp_alerts:
+          - exp_labels: {instance: b, severity: warning}
+            exp_annotations: {summary: 'Netlink drops on a possible zebra socket on b; verify zebra logs and routes'}
+      - {eval_time: 345s, alertname: ArcaRouterVPPNetlinkReplacement, exp_alerts: []}
+      - {eval_time: 345s, alertname: ArcaRouterZebraCandidateDrops, exp_alerts: []}
+
+  # A process can return before the next scrape. A counter reset alone
+  # must not signal a second incident.
+  - interval: 15s
+    input_series:
+      - series: 'arca_router_vpp_process_exits_total{instance="a"}'
+        values: '0 0 1+0x21'
+      - series: 'arca_router_zebra_process_changes_total{instance="b"}'
+        values: '2 2 3+0x21'
+      - series: 'arca_router_zebra_process_observed{instance="b"}'
+        values: '1+0x23'
+      - series: 'arca_router_vpp_process_exits_total{instance="c"}'
+        values: '3 3 0+0x21'
+      - series: 'arca_router_zebra_process_changes_total{instance="c"}'
+        values: '1 1 0+0x21'
+    alert_rule_test:
+      - {eval_time: 15s, alertname: ArcaRouterVPPProcessExit, exp_alerts: []}
+      - {eval_time: 15s, alertname: ArcaRouterZebraProcessChange, exp_alerts: []}
+      - eval_time: 30s
+        alertname: ArcaRouterVPPProcessExit
+        exp_alerts:
+          - exp_labels: {instance: a, severity: warning}
+            exp_annotations: {summary: 'VPP exited on a; verify configuration replay and forwarding'}
+      - eval_time: 30s
+        alertname: ArcaRouterZebraProcessChange
+        exp_alerts:
+          - exp_labels: {instance: b, severity: warning}
+            exp_annotations: {summary: 'Zebra process changed on b; verify connected routes and peers'}
+      - {eval_time: 345s, alertname: ArcaRouterVPPProcessExit, exp_alerts: []}
+      - {eval_time: 345s, alertname: ArcaRouterZebraProcessChange, exp_alerts: []}
+
+  - interval: 15s
+    input_series:
       - series: 'arca_router_grpc_certificate_not_after_seconds{instance="a"}'
         values: '2592000+0x4 6000000'
       - series: 'arca_router_grpc_certificate_not_after_seconds{instance="b"}'

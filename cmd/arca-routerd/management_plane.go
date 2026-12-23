@@ -131,6 +131,7 @@ func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *da
 		plane.stopMonitor = cancel
 		go monitor.run(monitorCtx, runtime.vppPlugin)
 		if len(f.routeWatch) > 0 {
+			go monitor.watchZebra(monitorCtx)
 			go monitor.watchRoutes(monitorCtx, f.routeWatch, runtime.vppPlugin)
 		}
 	}

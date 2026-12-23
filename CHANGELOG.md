@@ -1,6 +1,24 @@
 # Changelog
 
-## v1.6.0 - SQLite migration and configuration history (current)
+## v1.7.0 - Route monitoring and Prometheus efficiency (current)
+
+Debian 12/13 amd64 with VPP 26.10. Existing configuration, APIs, metric names and forwarding defaults are unchanged.
+
+- With `--route-watch`, Prometheus now reports covering prefix availability and agreement across zebra, Linux and VPP. It also reports zebra process changes and drops on a matching Netlink socket. Socket ownership is unverified. These checks do not repair routes.
+- A dual-stack route-watch benchmark reduced memory allocated per scrape from 144,953 to 31,545 bytes (78%).
+- **Known limits:** In the final 500k-route guest comparison, no run met the eight-second initial reply target. With the default 16 MiB VPP receive capacity, four of five Debian 13 runs lost notifications and replaced a socket. The tests used extra zebra capacity and link checks. Loss-free recovery at packaged defaults remains unverified. The experimental 32 MiB guest setting is not enabled. [Test results](docs/operations/maintenance.md#compare-vpp-receive-capacity-after-fixing-guest-mac-addresses)
+- Verify the `.deb` against `SHA256SUMS` and back up SQLite before upgrading. Upgrades from v1.6.x retain schema 3. For earlier versions, follow the [migration and rollback procedure](docs/operations/maintenance.md#sqlite-startup). Downgrading across the schema change requires the pre-upgrade database.
+
+### v1.7.0 日本語 — 経路監視の拡充と Prometheus のメモリ割り当て削減
+
+Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、メトリクス名、転送の既定値は維持します。
+
+- `--route-watch` 有効時に、宛先を含むプレフィックスの取得可否と zebra・Linux・VPP 間の一致状況、zebra のプロセス交代、Netlink ソケット候補の通知欠落を Prometheus で確認できます。ソケットの所有者は未確認です。経路の自動修復は行いません。
+- IPv4・IPv6 経路監視のベンチマークで、メトリクス取得 1 回あたりのメモリ割り当てを 144,953 バイトから 31,545 バイトに削減しました（約 78%）。
+- **既知の制約：** 50 万経路の最終ゲスト比較では初回応答の 8 秒目標は未達です。VPP 既定の実効 16 MiB では Debian 13 の 5 回中 4 回で通知欠落とソケット交換を観測しました。試験では zebra 受信容量の増量とリンク整合性待機を併用しており、配布時の既定設定で通知欠落なく復旧できることは未確認です。試験用の実効 32 MiB 設定は適用していません。[試験結果](docs/operations/maintenance.ja.md#ゲストの-mac-修正後に-vpp-受信容量を比較する)
+- 更新前に対象の `.deb` を `SHA256SUMS` で検証し、SQLite をバックアップしてください。v1.6.x からの更新ではスキーマ 3 を維持します。それ以前の版からは[移行・復旧手順](docs/operations/maintenance.ja.md#sqlite-startup)を確認してください。旧スキーマへの切り戻しには移行前の DB が必要です。
+
+## v1.6.0 - SQLite migration and configuration history
 
 - **Before first start:** save and verify a full SQLite backup, stop all database clients and allow at least 3× the source size free for schema 2 or 4× for schema 1, plus WAL headroom. Startup automatically rebuilds recognized databases as schema 3. **Downgrade requires the pre-upgrade database.** [Upgrade and recovery](docs/operations/maintenance.md#sqlite-startup)
 - **History defaults to 100 revisions including current.** To keep all revisions, set `--datastore-max-configurations=0` before starting. Otherwise configure `set system configuration-database max-configurations N` (0–10,000). A startup override takes precedence. Confirmed commits suspend pruning.

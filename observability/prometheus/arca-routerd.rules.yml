@@ -59,6 +59,18 @@ groups:
         annotations:
           summary: 'Check {{ $labels.family }} BGP sessions on {{ $labels.instance }}'
 
+      - alert: ArcaRouterVPPProcessExit
+        expr: increase(arca_router_vpp_process_exits_total[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'VPP exited on {{ $labels.instance }}; verify configuration replay and forwarding'
+
+      - alert: ArcaRouterZebraProcessChange
+        expr: increase(arca_router_zebra_process_changes_total[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'Zebra process changed on {{ $labels.instance }}; verify connected routes and peers'
+
       - alert: ArcaRouterVPPReplayFailed
         expr: increase(arca_router_vpp_replay_failures_total[5m]) > 0
         labels: {severity: critical}
@@ -70,6 +82,18 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: 'VPP Netlink drops on {{ $labels.instance }}; verify route installation'
+
+      - alert: ArcaRouterVPPNetlinkReplacement
+        expr: increase(arca_router_vpp_netlink_replacements_total[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'VPP Netlink socket replaced on {{ $labels.instance }}; check restarts and route installation'
+
+      - alert: ArcaRouterZebraCandidateDrops
+        expr: increase(arca_router_zebra_netlink_candidate_observed_drops_total[5m]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: 'Netlink drops on a possible zebra socket on {{ $labels.instance }}; verify zebra logs and routes'
 
       - alert: ArcaRouterRouteMismatch
         expr: arca_router_route_watch_state{state="mismatch"} == 1

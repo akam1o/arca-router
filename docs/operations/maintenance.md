@@ -695,6 +695,29 @@ Only a successful three-way match records recovery. In Prometheus use
 `last_recovery_timestamp_seconds` use Unix seconds (zero means never
 since daemon start). These samples are independent of Netlink counters.
 
+With `--route-watch`, check `arca_router_route_watch_prefix_available`
+by `destination` and `source` (`zebra`, `linux`, `vpp`). Zero includes
+missing routes and failed queries. `arca_router_route_watch_prefix_equal`
+reports `zebra_linux`, `zebra_vpp` and `linux_vpp` pairs only when both
+prefixes are available. These are individual observations; use `state`
+for confirmed mismatches. If only zebra is unavailable, check its selected
+route and peer next-hop tracking even when Linux and VPP agree.
+
+Once per second the same option enables a separate read of the zebra PID
+file and procfs. Check `arca_router_zebra_checked_timestamp_seconds` for
+freshness. `arca_router_zebra_process_observed == 0` can also indicate
+unreadable files. `increase(arca_router_zebra_process_changes_total[5m])`
+counts observed changes of PID or start time. Check FRR logs for the cause.
+
+`arca_router_zebra_netlink_candidate_available` requires a visible zebra
+process and exactly one NETLINK_ROUTE socket with the observed Debian
+FRR subscription mask (`800405f5` or `800404ec`). Ownership is unverified.
+The `socket_drops` gauge under the same candidate prefix disappears on
+ambiguity or loss of visibility. `observed_drops_total` starts at zero,
+counts increases and includes the initial count on replacement sockets.
+Short-lived drops may be missed. Correlate with `recvmsg overrun` logs;
+never trigger a restart solely from these metrics.
+
 To exercise detection and recovery, run the isolated readiness lab with
 `--check-route-watch --evidence-dir "$lab/watch-01"`. It inserts and
 removes a more specific VPP-only route and saves CLI and metrics snapshots.
@@ -855,6 +878,25 @@ continue. Replay reports the first-to-last idle change separately from
 the initial allocation. `memory.observed_collections` uses the last completed
 Go GC at each scrape and skips repeated readings of the same GC. Scrapes
 precede the idle period and can miss intermediate collections. No GC is forced.
+
+For a longer run, use `timeout 1800`, `--full-cycles 20` and a fresh
+directory in the capture above. Keep `--check-bgp-metrics`. Replay with:
+
+```bash
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --full-cycles 20 \
+  --require-sessions --check-bgp-metrics --memory-windows \
+  --evidence-dir "$lab/full-20"
+```
+
+Use `"$lab/full-20"` as the capture directory too. `--memory-windows`
+requires 8–20 cycles. `memory.routerd_windows` divides complete cycles
+into four consecutive groups (five cycles each for 20). Compare the
+median and maximum RSS after ten seconds idle with the median goroutine
+count scraped just after withdrawal. The heap median uses only new GC
+observations at addition or withdrawal after the first scrape. A skipped
+GC number contributes no inferred sample. A group with no new observation
+has `fresh_heap_samples: 0` and a null median. Compare later groups for
+growth after warm-up; RSS also includes memory outside the live Go heap.
 
 The v1.5.2 packages passed six cycles of 100,000 prefixes per family per OS
 on 2026-12-20 JST. All three tables, BGP metrics and the original sessions
@@ -1115,6 +1157,1037 @@ are point samples, not peaks or total VM memory. Before increasing to
 1,000,000 IPv4 plus 250,000 IPv6 routes, support unequal family counts
 and larger IPv4 pools, and budget separately for transient allocations,
 kernel routes and evidence collection on a dedicated VM.
+
+#### v1.6.3 dual-stack BGP baseline
+
+We tested the published amd64 DEBs on Debian 12.15 (FRR 8.4.4) and
+13.8 (FRR 10.3), VPP `26.10.0-27~g69027bb09`, four vCPUs, 8 GiB RAM.
+Each profile used fresh private network, PID and mount namespaces with
+`MemoryMax=3400M`. Counts below are **per family**. Run once per profile
+and OS with a new evidence directory and `--check-bgp-metrics`. Use
+`--netlink-buffer 8m` (16 MiB effective), except `16m` (32 MiB effective)
+for 250,000. This changes only the isolated socket.
+
+| Profile | Capture arguments | Debian 12 (s) | Debian 13 (s) |
+|---|---|---:|---:|
+| Staged, last increment / withdrawal | `--levels 100 10000 50000 100000` | 19.980 / 4.211 | 16.034 / 3.147 |
+| Burst / withdrawal | `--levels 100000` | 21.705 / 5.266 | 17.485 / 3.042 |
+| Disconnect to empty / readvertise | `--levels 100000 --reconnect` | 4.917 / 21.167 | 2.968 / 18.489 |
+| Three bursts, addition range | `--levels 100000 --full-cycles 3` | 21.693–23.702 | 18.149–18.708 |
+| Large burst / withdrawal | `--levels 250000` | 56.284 / 9.625 | 44.349 / 6.554 |
+
+These are `verified_ms` converted to seconds. The reconnect trial reopens
+empty sessions before readvertising. Both peers reached 100,000 in
+1.017 / 1.171 s in the single burst and 250,000 in 2.881 / 2.674 s in the
+large burst. Neither the bgpd counts nor completion of the sequential audit
+identifies when individual learned routes began forwarding.
+
+All ten replays passed path, session, metrics and traffic checks. No
+Netlink drops, socket changes or gaps between ICMP sequence numbers were
+observed. One reply was outstanding at stop for both families in Debian 12
+reconnect, IPv6 in Debian 12 large and IPv4 in Debian 13 large. Maximum
+directly connected CE reply gaps were 122.433 / 118.324 ms. Maximum sampled
+Netlink allocations were 10,090,240 / 9,263,040 bytes; sampling gaps reached
+630.785 / 421.964 ms. Ten seconds after each full withdrawal, routerd RSS
+was 108024 → 114600 → 122792 KiB and 109504 → 115852 → 122208 KiB.
+The GC counter did not advance between scrapes; three cycles cannot establish a leak.
+
+Save the original unbuffered capture output (`> "$lab/burst.log" 2>&1`).
+For example, replay the burst against the unpacked package:
+
+```bash
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
+  --check-bgp-metrics --evidence-dir "$lab/burst" --timing-log "$lab/burst.log"
+```
+
+For reconnect replace `--require-sessions` with `--reconnect`; for repeated
+bursts add `--full-cycles 3`. `collection_timings` follows stage order.
+`retries` counts extra table reads across both families. `operation_ms` sums
+elapsed times including retries, excluding gaps such as sleeps and initial
+bgpd polling. During the large addition, zebra reads took 17.971 / 8.494 s,
+VPP batched queries 17.697 / 16.437 s, Linux reads 1.318 / 1.008 s,
+verification 10.622 / 9.942 s and compression 2.074 / 2.008 s.
+For latency comparisons, probe learned destinations during UPDATE delivery
+separately from the full audit. Continuous CE probes use connected addresses.
+
+#### Observe forwarding during BGP announcements
+
+Add `--probe-forwarding` to the capture and replay commands above. For example:
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 540 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 100000 \
+  --netlink-buffer 8m --check-bgp-metrics --probe-forwarding \
+  --evidence-dir "$lab/onset" > "$lab/onset.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --require-sessions \
+  --check-bgp-metrics --probe-forwarding --evidence-dir "$lab/onset" \
+  --timing-log "$lab/onset.log"
+```
+
+For each addition, including readvertisement, the client starts 50 ms ICMP
+probes 250 ms before the stage. Each family targets the first and last new
+prefix in speaker order (even indices then odd; one probe for a single new
+prefix). Replay checks the recorded `onset-v*.ping` files automatically.
+The flag on replay also rejects captures that lack this measurement.
+
+`forwarding_onset` lists zero-based stage indices and probes in IPv4 then
+IPv6 order. `first_ms` and `third_consecutive_ms` run from stage start,
+just before instructing the speakers, to the first reply and the third
+reply in the first unbroken sequence of three. A pre-stage unanswered
+request is required; any earlier reply invalidates the sample. Times include
+UPDATE generation, polling granularity and return traffic. The probes run
+alongside the audit and add load. They cannot establish when every route
+was installed or the duration of an outage during peer disconnect.
+
+#### Compare zebra selection, Linux and VPP on a single BGP burst
+
+Use the forwarding example above with `--probe-paths` in place of
+`--probe-forwarding` for capture and replay. Specify one `--levels` value
+on capture. This mode includes the ICMP probes and requires a fresh
+directory for each trial. It excludes reconnect, flap and repeated cycles.
+
+Six independent workers query the last advertised host prefix in each
+family, waiting 100 ms after each miss. They look for the selected BGP
+route with the active next hop in zebra (without waiting for `installed`),
+the matching Linux BGP route via `ip route get fibmatch`, and the VPP
+forwarding chain with the expected interface and MAC rewrite. The full
+audit starts after these checks and the preliminary bgpd count check.
+This changes the scheduling of `verified_ms` compared with an unprobed run.
+
+Replay reads `paths.json.gz` and recomputes `path_observations` from the
+query results. Times are relative to stage start, before speaker dispatch.
+`match_ms` ends at completion of the first matching command;
+`last_miss_start_ms` starts the preceding unsuccessful lookup (null on
+first-query success). Overlapping intervals cannot establish order.
+The queries add load, and an ICMP reply may precede a matching CLI result.
+These observations cover two representative prefixes.
+
+`window_ms` covers stage start through completion of the parallel probes
+and preliminary bgpd check. `cpu_percent` uses process user and system
+ticks over that window (100% = one logical CPU); it excludes the collector.
+`peak_netlink_bytes` is sampled VPP route socket receive memory within the
+same window. Check `max_sample_gap_ms` for sampling gaps. The peak may be
+higher between observations. The regular Netlink checks still cover the
+entire run through withdrawal.
+
+#### Compare VPP CPU placement and Linux-CP notification batches
+
+In a disposable four-vCPU VM (allowed CPUs 0–3), use the forwarding
+example with `--levels 250000 --netlink-buffer 16m` and replace
+`--probe-forwarding` with `--probe-paths --path-profile shared` on capture
+and replay. Use a new directory and log for each profile and repetition.
+Replay verifies the profile against the original arguments, the VPP
+startup file (`path-startup.conf`) and the reader, zebra and VPP main
+thread affinity recorded after addition and withdrawal.
+
+| `--path-profile` | VPP CPU | FRR and reader CPUs | `nl-batch-size` | `nl-batch-delay-ms` |
+|---|---|---|---:|---:|
+| `shared` | 3 | 0–3 | omitted | omitted |
+| `pinned` | 3 | 0–2 | omitted | omitted |
+| `2048-50` | 3 | 0–3 | 2048 | 50 |
+| `2048-1` | 3 | 0–3 | 2048 | 1 |
+| `256-1` | 3 | 0–3 | 256 | 1 |
+
+CPU 3 is not reserved on the host. These profiles apply only to lab
+processes. The [tested VPP revision](https://github.com/FDio/vpp/blob/69027bb0929940ae153b3267b9c5c195c0c5a543/src/plugins/linux-cp/lcp_nl.c#L550-L591)
+defaults to 2,048 messages and 50 ms. The timeout applies while queued
+notifications remain; another read can wake the process sooner. Socket
+errors trigger a separate resynchronization. The lab's 32 MiB effective
+buffer applies only to the original socket. Reject a socket change even
+if the final tables agree. Always check connected CE traffic throughout
+the run as well as learned-route response times.
+
+#### Measure VPP main-thread contention on four vCPUs
+
+For the same single burst, run `--probe-paths --path-profile auto` and
+repeat with `cpu0`, `cpu1`, `cpu2` and `cpu3`. Use the same profile on
+replay. `auto` lets VPP choose a CPU from 0–3 and records its choice.
+The fixed profiles restrict the lab VPP to the named CPU at launch.
+All five leave FRR and the reader on CPUs 0–3 and omit the Linux-CP batch
+overrides. Rotate trial order and use fresh evidence for every run.
+Use a disposable VM: namespaces still share CPU time with other services.
+
+`path_observations.scheduler` reports:
+
+- `vpp_cpu`: VPP main-thread affinity, checked at both observation endpoints
+  and after addition and withdrawal.
+- `before_vpp` and `during`: per-vCPU `/proc/stat` deltas over one second
+  before launching VPP (`core-baseline.json`) and over the path observation
+  window (`paths.json.gz`). `busy_pct` excludes idle, I/O wait and steal.
+  `steal_pct` is hypervisor steal time as reported by the guest. These
+  counters cover the entire VM, including other workloads.
+- `run_ms`, `wait_ms` and `timeslices`: deltas from the VPP main thread's
+  `/proc/PID/schedstat`. Compare runnable wait with `window_ms`. A zero
+  wait counter can also mean missing kernel accounting. The aggregate
+  process CPU percentage includes other VPP threads.
+
+The observation window ends before the full table audit. A busy core
+before launch and high runnable wait during the burst suggest contention.
+The samples cannot identify which other task ran during a particular wait.
+
+#### Measure management reads during BGP changes
+
+Use a fresh directory for each run. The following command uses automatic
+VPP placement and the lab-only 32 MiB effective receive buffer.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 750 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 250000 \
+  --netlink-buffer 16m --full-cycles 3 --probe-management \
+  --evidence-dir "$lab/reads" >"$lab/reads.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --full-cycles 3 \
+  --require-sessions --probe-management --evidence-dir "$lab/reads" \
+  --timing-log "$lab/reads.log"
+```
+
+`--probe-management` enables the usual BGP metrics checks. A separate
+Python process keeps the clients independent of the table reader's
+interpreter lock. Each client waits 250 ms after each request. CLI time
+includes launching `arca show configuration`; NETCONF includes a fresh
+SSH connection, hello, running `get-config` and close. Both check the lab
+hostname. The HTTP client reads `/metrics` and checks both received-prefix
+counts are in range during transitions. Stage checks still require fresh,
+exact counts. The lab records timings and validated hostnames or counts
+in `management.json`, without saving configuration responses.
+
+Replay groups requests by start time in `management_ms`: `add` and
+`withdraw` end when bgpd counts are observed, `audit` runs until full
+verification ends, `idle` covers the ten-second post-withdrawal wait,
+and `other` covers intervening work. Each client must start a request
+during every addition, withdrawal and idle window. Use sufficiently large
+bursts for these probes. A failed read, latency over five seconds or an
+inter-request pause over two seconds fails the run.
+
+Published v1.6.3, one run per OS and scale, three cycles each. Both
+100,000 prefixes per family (`8m`) and 250,000 (`16m`) passed, with 6,762
+successful management reads in total. Below are median milliseconds for
+250,000 per family, pooled by phase across three cycles.
+
+| Debian | Client | Add | Withdraw | Audit | Idle |
+|---|---|---:|---:|---:|---:|
+| 12 | CLI | 36.129 | 40.320 | 13.230 | 10.883 |
+| 12 | NETCONF | 109.500 | 110.074 | 98.368 | 97.066 |
+| 12 | Metrics | 1.035 | 0.933 | 1.007 | 1.009 |
+| 13 | CLI | 21.032 | 20.708 | 13.176 | 9.748 |
+| 13 | NETCONF | 107.106 | 100.614 | 98.920 | 94.531 |
+| 13 | Metrics | 1.003 | 1.054 | 1.153 | 1.008 |
+
+These are local read latencies under concurrent probing. They do not
+measure remote network delay, persistent sessions, writes or commit time.
+
+#### Check commits and rollback during a BGP burst
+
+Run from the repository with `bgp_commit.py` and `backup-sqlite.py` beside
+the lab script. Use a fresh directory and only the isolated lab database.
+
+```bash
+sudo systemd-run --scope -p MemoryMax=3400M timeout 500 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-scale-lab.py "$lab/dev" --levels 250000 \
+  --netlink-buffer 16m --probe-commits --evidence-dir "$lab/commits" \
+  >"$lab/commits.log" 2>&1
+sudo python3 scripts/bgp-scale-lab.py "$lab/dev" --replay --probe-commits \
+  --evidence-dir "$lab/commits" --timing-log "$lab/commits.log"
+```
+
+`--probe-commits` requires one burst and checks the original sessions and
+BGP metrics. When both peers have received some but not all prefixes, the
+lab changes the hostname with `commit confirmed 1`. After full receipt it
+probes the last learned address in each family through expiry, another
+hostname commit and `rollback 1`. It then verifies all paths and withdraws
+the routes. The stage includes the timeout and the receipt check waits for
+the CLI, so these timings cannot be used as convergence measurements.
+
+`commits.json` records five checkpoints. The live test checks schema 3 and
+the current and pending references in a read-only transaction. Replay checks
+the CLI and stored configuration hashes, revision sequence, deadline and GC
+counters. With a limit of two, retained counts were 2 → 3 → 2 → 2 → 2 and
+cumulative deletions were 0 → 0 → 2 → 3 → 4. Both rollbacks restored the
+original configuration. This small workload does not test vacuum reclamation.
+
+Published v1.6.3, automatic placement, one trial per OS. Times include CLI
+startup. The last column measures detection after the stored deadline with
+500 ms polling.
+
+| Debian | Confirmed commit (ms) | Commit (ms) | Rollback (ms) | Detection (s) |
+|---|---:|---:|---:|---:|
+| 12 | 2395.858 | 309.796 | 315.105 | 0.629 |
+| 13 | 2377.027 | 230.841 | 230.709 | 0.604 |
+
+Connected probes covered the burst and withdrawal. Learned probes began
+after initial reachability, so they exclude the initial confirmed change.
+Neither stream had an internal sequence gap. One learned IPv4 request on
+Debian 12 and one connected IPv6 request on Debian 13 were outstanding at stop.
+
+#### Restart a component with 500,000 learned routes
+
+Use the same disposable guest and extracted package as above. Choose
+`routerd`, `vpp` or `frr` and a new directory for each run. Keep the
+scripts together. The lab uses automatic CPU placement and requests a
+16 MiB receive buffer on the test VPP socket (32 MiB effective).
+
+```bash
+kind=routerd
+sudo systemd-run --scope -p MemoryMax=3400M timeout 600 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-recovery-lab.py "$lab/dev" "$kind" \
+  --evidence-dir "$lab/$kind" >"$lab/$kind.log" 2>&1
+sudo python3 scripts/bgp-recovery-lab.py "$lab/dev" "$kind" \
+  --replay --evidence-dir "$lab/$kind"
+```
+
+The harness relaunches private processes. This does not exercise systemd
+restart policy. It checks 250,000 routes per family before and after the
+restart, then checks complete withdrawal. Replay verifies process changes,
+SQLite checkpoints, sessions, metrics, zebra, Linux and VPP paths, and
+Netlink socket identity and drops at checkpoints.
+
+- `routerd`: send SIGKILL while a one-minute hostname change awaits
+  confirmation. Require the same pending history and deadline, automatic
+  rollback and retention of two revisions. The original sessions must stay
+  up. The audit starts after rollback.
+- `vpp`: send SIGKILL, recreate the lab AF_PACKET links and synthetic CE
+  neighbours, and verify routerd logged configuration restoration for the
+  new PID. Both BGP peers reconnected in the recorded trials.
+- `frr`: terminate the FRR daemons in reverse order, start them and load
+  the generated `/etc/frr/frr.conf` with `vtysh -f`. The test speakers
+  reconnect and advertise the full tables. FRR and VPP trials include a
+  two-second pause before checking the speakers and reconnecting.
+
+Published v1.6.3, one completed trial per cell below. The first three
+measurements are **maximum reply gaps** in seconds at 50 ms probe spacing.
+CE is the worse directly connected target; learned targets are the last
+advertised addresses. The last column is elapsed time from fault injection
+through full verification, including any expiry wait and table collection.
+
+| Debian | Restart | CE | Learned IPv4 | Learned IPv6 | Audit complete |
+|---|---|---:|---:|---:|---:|
+| 12 | routerd | 0.091 | 0.091 | 0.085 | 108.071 |
+| 13 | routerd | 0.079 | 0.079 | 0.077 | 94.841 |
+| 12 | VPP | 2.312 | 10.728 | 11.713 | 62.484 |
+| 13 | VPP | 1.412 | 11.660 | 11.660 | 49.372 |
+| 12 | FRR | 0.173 | 9.779 | 5.357 | 60.306 |
+| 13 | FRR | 0.171 | 10.736 | 6.683 | 47.484 |
+
+There were no internal sequence gaps for routerd or for connected traffic
+during FRR restart. Up to one outstanding echo per stream at shutdown is
+reported separately. The learned gaps include speaker behaviour and do
+not establish a convergence bound for real peers.
+
+#### Separate BGP reconnect time from forwarding recovery
+
+Use the restart commands above with `kind=frr` or `kind=vpp`. Append
+`--resume-delay-ms 0` to both invocations (before the capture redirection).
+Repeat in a new directory with `--resume-delay-ms 2000` for the control.
+Omitting the option preserves the earlier procedure. The delay starts
+after peer configuration is visible. Zero skips the artificial pause;
+disconnect detection, FRR cleanup, OPEN retries and re-advertisement still
+take time. Failed OPEN diagnostics include Linux, zebra and peer state.
+
+`resume` reports milliseconds since fault injection. `sessions_ms` ends
+when both speakers complete the handshake. `received_ms` requires both
+bgpd counts. Each last prefix is polled in zebra, Linux and VPP. The extra
+`v*_vpp_confirm_ms` query starts after a Linux match. `third_ms` is the
+third consecutive echo reply after re-advertisement begins. An old path
+can still answer before disappearing. `stable_third_ms` also requires
+the three replies to follow the last observed sequence gap. It covers
+only the recorded interval.
+
+FRR restart, published v1.6.3, 250k per family. Median seconds across
+three runs per row, taking the slower family per run for each column.
+All 12 runs passed the route and withdrawal checks.
+
+| Debian | Pause (s) | Sessions | Received | Zebra | Linux | VPP confirmation | Third reply after last gap |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 12 | 0 | 7.276 | 9.969 | 14.638 | 14.678 | 14.793 | 14.846 |
+| 12 | 2 | 7.721 | 10.187 | 14.572 | 14.517 | 14.882 | 14.913 |
+| 13 | 0 | 4.662 | 7.550 | 11.492 | 11.489 | 13.637 | 13.717 |
+| 13 | 2 | 5.304 | 8.167 | 12.222 | 12.240 | 14.296 | 14.430 |
+
+Each immediate trial needed two OPEN retries; controls needed none.
+In all 12 IPv6 traces the first three replies preceded a later loss.
+The two third-reply timestamps differed by 5.914–9.296 seconds.
+
+**VPP restart remains unreliable.** In the first two paired trials per
+delay, Debian 12 failed IPv4 OPEN in all four; Debian 13 completed three
+of four. On Debian 12, Linux could reach `10.42.2.2` via `ge0-0-1` while
+zebra lacked `10.42.2.0/24` and bgpd reported `Waiting for NHT`.
+
+For a separate VPP trial with zero delay, add `--zebra-buffer default`
+to capture and replay. It compares both zebra Netlink sockets before
+the fault and after peer cleanup. A new drop fails replay even if routes
+recover. `16m`, `64m` and `256m` request a larger **lab-only** receive
+buffer on the route socket. With the default effective 8 MiB, two runs
+per OS recorded 191,758–216,323 dropped notifications. At 512 MiB
+effective, both counters stayed flat in one run per OS, yet Debian 12
+still failed OPEN. Drops alone do not explain the failure.
+
+Alternatively `--restart-frr-after-vpp` restarts the private FRR daemons
+after VPP replay. Three of three trials completed on Debian 13 and one
+of three on Debian 12: zebra exited with status 255 before the harness
+could stop it in the other two. Neither workaround is recommended for
+production. The separate `frr-ha-lab.py` GR test retained a stale IPv4
+route on the surviving peer during a bgpd restart on both OSes. It
+does not prove local forwarding survives a VPP or full FRR restart.
+The scale speakers do not negotiate Graceful Restart.
+
+#### Diagnose zebra after VPP loss
+
+In the disposable guest, use a new directory for every run. Keep
+`bgp_zebra.py` alongside the recovery script. The harness kills its own
+VPP child. It never restarts FRR in this comparison.
+
+```bash
+args=(vpp --resume-delay-ms 0 --zebra-buffer 256m --trace-zebra --wait-links
+      --evidence-dir "$lab/links")
+sudo systemd-run --scope -p MemoryMax=3400M timeout 500 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-recovery-lab.py "$lab/dev" "${args[@]}" \
+  >"$lab/links.log" 2>&1
+sudo python3 scripts/bgp-recovery-lab.py "$lab/dev" "${args[@]}" --replay
+# Diagnostic summary also works after a failure if tracing had started.
+sudo python3 scripts/bgp_zebra.py "$lab/links"
+```
+
+`--trace-zebra` records `zebra.log` and `links.jsonl` from before the
+fault through peer reconnection. Each sample reads Netlink queue sizes
+and drop counters, Linux addresses, zebra interfaces and connected
+routes in sequence. These are separate observations, spaced by a
+100 ms pause between samples. Queue peaks and drops before an exit can
+be underestimated. The diagnostic summary alone cannot certify recovery.
+
+`--wait-links` allows up to 20 seconds for zebra to forget both old
+interface indices before starting VPP. Named pseudo-interfaces can
+remain. After replay, it allows another 20 seconds for two consecutive
+samples with matching new indices, addresses and active, installed
+connected paths on both links and both families before opening BGP.
+A timeout fails the trial. Omit `--wait-links` on both commands for the
+immediate control. No addresses are removed to force a refresh.
+
+Published v1.6.3, 250k routes per family, automatic placement. Linux
+doubles the requested zebra route socket buffer. With `128m` (256 MiB
+effective), immediate replay passed 0/3 on Debian 12 and 2/3 on Debian 13.
+On Debian 12, the new Linux and zebra indices agreed but zebra had no
+connected prefixes and bgpd reported `Waiting for NHT`, even without
+observed drops. The Debian 13 failure lacked a connected IPv6 prefix
+at the last monitored sample. With both waits, 4/5 and 5/5 passed.
+The remaining Debian 12 run dropped 18,691 notifications and retained
+an old index for the entire wait.
+
+With `256m` (512 MiB effective) and both waits, all ten runs passed
+through full withdrawal. Medians in seconds, five runs per OS:
+
+| Debian | Old indices gone | Both links verified | BGP sessions | Worst connected reply gap | Learned third reply after last gap |
+|---|---:|---:|---:|---:|---:|
+| 12 | 5.251 | 7.919 | 8.150 | 5.952 | 16.141 |
+| 13 | 0.826 | 3.678 | 4.099 | 1.640 | 17.479 |
+
+Times start at fault injection except for the reply gap, which is an
+interval. The two traffic columns use the slower family per run.
+These are lab comparisons. Delaying VPP also delays directly connected
+traffic, and the larger socket can consume more memory under load.
+Keep production defaults.
+
+Separately, on Debian 13 with the default 8 MiB socket, zebra logged
+`netlink-listen (NS 0) recvmsg overrun: No buffer space available` and
+exited with status 255. [FRR 10.3 calls exit(-1) on this error](https://github.com/FRRouting/frr/blob/frr-10.3/zebra/kernel_netlink.c#L937-L943).
+The earlier Debian 12 exit had no matching log; its cause remains
+unconfirmed. Missing connected routes also occurred without an exit.
+
+#### Compare zebra receive capacity without restarting FRR
+
+Repeat the `--wait-links` example with each request below. Keep
+`--trace-zebra --resume-delay-ms 0` and the same options on replay.
+The first five rows change only the private route socket before the
+fault. The last row adds `--zebra-startup`, passing `-s 167772160` to
+zebra at launch. FRR applies this to multiple sockets. Replay checks
+the arguments and both measured capacities before and after VPP loss.
+The links socket stayed at 8 MiB in the first five rows and reached
+320 MiB in the last. Capacity is a limit, not resident memory.
+
+`74887bd`, 500k routes, automatic placement, VPP effective 32 MiB.
+Each cell gives Debian 12 / 13, three trials per OS and row. Peak is
+the highest sampled zebra route queue across trials. Recovery is the
+median time from VPP loss to stable replies on both learned destinations.
+
+| Request | Effective MiB | Peak MiB | Recovery (s) |
+|---|---:|---:|---:|
+| `128m` | 256 | 170.7 / 178.2 | 14.965 / 17.724 |
+| `160m` | 320 | 192.2 / 214.0 | 15.384 / 18.535 |
+| `192m` | 384 | 171.0 / 179.7 | 15.286 / 19.583 |
+| `224m` | 448 | 233.8 / 176.8 | 16.618 / 19.644 |
+| `256m` | 512 | 155.4 / 206.4 | 15.755 / 18.604 |
+| `160m --zebra-startup` | 320 | 146.2 / 180.8 | 14.920 / 17.074 |
+
+All 36 trials reconnected both peers without OPEN retries, verified the
+full tables and withdrew all routes. The startup comparison's median
+worst connected reply gap was 5.292 / 1.456 s. `peak_sampled_route_pct`
+uses the effective capacity. `max_sample_gap_ms` reached 1,117 ms across
+the runs; bursts between observations can be larger. The earlier loss
+at 256 MiB rules out treating the smallest passing size as a safe minimum.
+These trials retain the lab link waits and do not change service defaults.
+
+Separately, `LAB_RECOVERY=1` in disposable systemd guests verified the
+published 1.6.3 → 1.7.0~dev (`74887bd`) upgrade and downgrade. Both kept
+Schema 3 and received 1,500/1,500 probes during the upgrade window.
+After reinstalling the candidate, VPP loss involved a routerd restart
+on both guests. Recovery checks took 4.37 / 5.90 s for VPP and 2.19 /
+2.16 s for FRR. Confirmed commit rolled back after 61.19 / 60.82 s.
+This guest test uses connected routes only; systemd recovery with
+500k learned routes remains unverified.
+
+#### Measure what monitoring sees during recovery
+
+Use the timed restart examples above with the candidate build and add
+`--observe-recovery current` to capture and replay. Keep `bgp_detection.py`
+beside the lab script. For comparison use `--observe-recovery baseline`
+with a build predating the zebra metrics. Both builds must support
+`--route-watch`. The mode selects the expected metrics, not a binary.
+Record the binaries and use a fresh directory per trial.
+
+After the first full audit the harness holds 500,000 routes for at least
+15 seconds before the fault. It fetches `/metrics`, records routerd CPU
+and RSS from procfs, then waits 500 ms (or `--scrape-ms 2500`) between requests through the
+post-restart audit. `detection.jsonl` retains failed requests. Times in
+`signals_ms` end at the first completed scrape showing a change after
+fault injection. They include polling and scrape latency. Route checks
+are counted once per destination and check timestamp. The two watched
+peers are directly connected; neither measures learned-route reachability.
+CPU is a percentage of one core. Compare the quiet interval separately
+from the first 20 seconds of recovery. RSS is the sampled process peak.
+
+For a separate positive control, add `--test-watch-route` in current mode.
+After the initial audit, this adds a VPP-only route for `10.42.2.99/32`
+in the private namespace. Replay requires `ok → pending → mismatch → ok`,
+both VPP pairs differing, and both real peer controls remaining `ok`.
+The harness removes the test route before measuring restart behavior.
+`test_route` reports milliseconds from addition to each detection and
+from removal to recovery. Use `sudo python3 scripts/bgp_detection.py
+"$lab/links"` for a diagnostic summary after an aborted restart.
+Only full replay verifies route restoration and withdrawal.
+
+**500k-route comparison.** Source builds `adeac12` → `5c380b1`, automatic
+CPU placement. Medians of three successful trials per cell. VPP trials
+used both link waits and the lab-only 512 MiB effective zebra buffer.
+The traffic column uses the later third reply after the final observed
+gap across both learned destinations. One additional Debian 12 FRR trial
+on the newer build failed socket identification at withdrawal.
+
+| Debian | Restart | Quiet CPU % | Recovery CPU % | Peak RSS MiB | Learned traffic (s) |
+|---|---|---:|---:|---:|---:|
+| 12 | FRR | 1.27 → 1.09 | 1.28 → 1.13 | 137.91 → 143.83 | 14.520 → 13.809 |
+| 12 | VPP | 1.17 → 1.17 | 1.25 → 1.26 | 139.91 → 146.15 | 14.936 → 15.304 |
+| 13 | FRR | 1.15 → 1.15 | 1.28 → 1.23 | 136.00 → 142.48 | 12.764 → 12.553 |
+| 13 | VPP | 1.06 → 1.35 | 1.26 → 1.36 | 142.28 → 150.47 | 17.084 → 19.510 |
+
+In the 13 newer-build attempts including the withdrawal failure, all
+110 pre-fault destination checks were `ok`. All six VPP exits appeared
+within 0.390–0.472 s. Zebra identity changes appeared in all seven FRR
+trials after 3.097–6.563 s from the start of FRR shutdown. The process
+visibility gauge caught only one absence. On Debian 13 the five-second
+route checks missed the brief VPP outage on both peers in two of three
+runs. During zebra absence the comparison may expose an adjacency host
+route because VPP normalization requires a matching zebra/Linux prefix.
+Use the counters and comparison state together.
+
+In four separate injection trials the VPP-only difference was confirmed
+in 5.021–9.526 s and cleared in 5.015–5.018 s. In four immediate VPP
+restarts with the default buffer, the candidate drop increments matched
+the lab socket counts (188,137–229,707) in 0.895–1.515 s. All four
+failed strict replay: Debian 12 failed IPv4 reconnect twice and Debian
+13 lost notifications twice. These small samples cannot establish
+socket ownership or explain the slower Debian 13 IPv4 recovery between
+Linux and VPP. Recheck that delay before deployment.
+
+#### Separate scrape overhead from VPP recovery time
+
+Repeat the VPP procedure with both link waits, `--zebra-buffer 256m`
+(lab only), zero resume delay and automatic CPU placement. Pass the
+same mode and scrape pause to capture and replay. `resume.profile`
+includes the interval between observing the last prefix in Linux and
+confirming it in VPP. It includes query latency. `detection.resources`
+reports the first-to-last anonymous RSS change, peak file RSS and the
+last completed GC's live heap. With zero GC cycles during observation
+the heap figure predates the window.
+
+Debian 13, 500k routes, four trials per condition with order rotated.
+`baseline` uses `adeac12`; `current` uses `2dcb3f2`. `pairs` uses a
+lab build of `2dcb3f2` omitting only `go monitor.watchZebra(monitorCtx)`
+from `management_plane.go`, retaining pair comparisons. The option
+verifies the expected metrics; it does not disable a running monitor.
+
+| Build | Pause (ms) | Median IPv4 Linux to VPP (s) | Median learned traffic (s) | Median peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| baseline | 500 | 4.043 | 17.488 | 141.42 |
+| pairs | 500 | 3.139 | 17.146 | 146.28 |
+| current | 500 | 3.983 | 17.514 | 146.89 |
+| current | 2500 | 5.594 | 17.678 | 130.43 |
+
+The earlier 2.43 s slowdown did not repeat consistently. IPv4 confirmation
+varied from 0.002 to 7.128 s after Linux. No single cause was established.
+Less frequent scraping lowered RSS. No GC completed in these Debian 13
+windows, so these measurements cannot establish retained heap growth.
+
+In a separate comparison at 500 ms, reserving 24 KiB for the metrics
+response and writing the string directly reduced allocation from
+144,953 to 31,545 bytes per request (Debian 13, median of three
+`go test -run '^$' -bench BenchmarkRouteWatchScrape -benchmem ./cmd/arca-routerd`
+runs with a reused recorder). Four interleaved trials per build and OS:
+
+| Debian | Peak RSS median, before → after (MiB) | Learned traffic median, before → after (s) |
+|---|---:|---:|
+| 12 | 147.05 → 131.72 | 14.896 → 14.703 |
+| 13 | 144.07 → 130.39 | 16.582 → 15.690 |
+
+All 32 trials passed full replay and all 4,010 recorded scrapes succeeded.
+The VPP exit counter advanced in all 32. Four traces had no observed
+`unavailable` destination. The example `ArcaRouterVPPProcessExit` and
+`ArcaRouterZebraProcessChange` rules warn on counter increases over five
+minutes, including planned restarts. They require samples on both sides
+of the event and do not establish current forwarding health.
+
+#### Repeat VPP loss while retaining the same routerd
+
+Use the disposable guest and extracted binaries from the restart example.
+`bgp-soak-lab.py` keeps the same routerd and SQLite database. After each
+full dual-stack audit it holds 250,000 routes per family and samples
+routerd and BGP every five seconds. Each round kills only the private VPP,
+signals the private FRR daemons without waiting between signals, waits
+for them to exit, starts VPP, waits for configuration replay and starts
+fresh FRR daemons. The lab then reconnects the synthetic speakers and
+advertises the routes again. It withdraws all routes after the last hold.
+This interrupts every private BGP session. Do not use this sequence as a
+service restart policy.
+
+```bash
+args=("$lab/dev" --evidence-dir "$lab/soak" --rounds 5 --hold-seconds 300
+      --vpp-buffer default)
+sudo systemd-run --scope -p MemoryMax=3400M timeout 5000 \
+  unshare -nm --propagation private -pf --kill-child --mount-proc \
+  python3 -u scripts/bgp-soak-lab.py "${args[@]}" >"$lab/soak.log" 2>&1
+sudo python3 scripts/bgp-soak-lab.py "${args[@]}" --replay
+```
+
+Use a new directory for each run. `default` leaves both sockets untouched.
+On these guests `net.core.rmem_max=212992` limited the direct VPP launch
+to 425,984 bytes effective. The DEB pre-start hook normally raises this
+ceiling to at least 8 MiB. `--vpp-buffer 8m` requests 16 MiB effective
+on each private VPP launch for comparison. It does not execute the hook
+or change global sysctls. A socket reopened by VPP can lose this setting.
+Zebra keeps its original receive capacity throughout.
+
+The replay checks PID transitions, configuration replay, dual-stack route
+tables, per-session counters, traffic, Schema 3 history and withdrawal.
+It reports each hold's median RSS and goroutines, FD range and median
+live heap only from samples with a new GC in that hold. A null heap
+means no such sample. Ping covers the restart and table audit; BGP
+metrics cover the hold. A completed audit with nonempty `issues` exits
+nonzero. An early zebra exit 255 is recorded as a failure even if a fresh
+process recovers all routes. Drop totals from the fast VPP trace sum
+per-inode maxima above baseline and are lower bounds. The one-second
+monitor can miss all drops on quickly replaced sockets. Check
+`arca_router_vpp_netlink_replacements_total` alongside the drop counter.
+
+Results with `ec0ddaa` binaries, automatic CPU placement and 8 MiB
+effective zebra sockets. Each row is one independent run. Recovery is
+the median time from VPP loss to the slower family's third consecutive
+reply after re-advertisement and the last observed loss. VPP drops and
+socket changes cover table updates including initial load and withdrawal.
+
+| Debian | VPP effective | Faults × hold seconds (plus initial hold) | Recovery (s) | Minimum VPP drops / changes | Zebra exit 255 |
+|---|---:|---:|---:|---:|---:|
+| 12 | 416 KiB | 3 × 60 | 25.392 | 15,829 / 22 | 0 |
+| 13 | 416 KiB | 3 × 60 | 22.357 | 6,938 / 15 | 0 |
+| 12 | 416 KiB | 5 × 300 | 25.097 | 64,055 / 33 | 2 |
+| 13 | 416 KiB | 5 × 300 | 21.333 | 24,531 / 22 | 1 |
+| 12 | 16 MiB | 3 × 60 | 9.775 | 0 / 0 | 1 |
+| 13 | 16 MiB | 3 × 60 | 12.130 | 0 / 0 | 0 |
+
+All 22 faults recovered with a fresh FRR and all six withdrawals passed.
+All six runs failed strict checks: each recorded zebra candidate drops.
+All four early exits logged `recvmsg overrun: No buffer space available`.
+The 16 MiB comparison did not prevent zebra failure. Across six five-minute
+holds per OS (about 37 minutes including audits), median live heap ranged
+from 2.57 to 2.65 MiB, median goroutines stayed at 49 and FD counts were
+22–24. Median RSS rose from 40.3 to 61.9 MiB on Debian 12 and 41.7 to
+65.2 MiB on Debian 13, leveling off in the last three holds. Replay
+recorded 13 and 11 failed attempts respectively before eventual success.
+
+**Two-hour follow-up (`74887bd`).** Use `--rounds 3 --hold-seconds 1800
+--vpp-buffer 8m` and increase the outer timeout to 8,500 seconds. The
+four holds total two hours per OS. This test restarts private FRR with
+its default 8 MiB zebra socket and uses 16 MiB effective VPP capacity.
+It does not test the larger zebra startup sizes above.
+
+| Debian | Hold RSS medians (MiB), in order | Fresh live heap medians (MiB) | Median learned recovery (s) | Zebra candidate drops |
+|---|---|---|---:|---:|
+| 12 | 37.67 → 62.85 → 63.17 → 63.55 | 2.596–2.617 | 10.192 | 417,378 |
+| 13 | 40.06 → 59.72 → 59.90 → 60.27 | 2.588–2.609 | 13.277 | 632,467 |
+
+All 1,444 samples per OS showed 250k routes per family. Median goroutine
+count was 48 in every hold and FD counts ranged from 19 to 24. RSS
+increased by less than 1 MiB between the first and last post-fault
+holds on each OS; slower growth remains possible. All six recoveries
+and both withdrawals passed full route checks. Neither run passed strict
+recovery checks. Candidate counters increased between holds only. On
+Debian 12 the first fault logged a zebra receive overrun and exit 255
+without a sampled drop increase. Neither fast VPP trace showed loss or
+socket replacement during table updates.
+
+**Proposed v1.7.0 recovery sign-off.** Require repeated full recovery
+and withdrawal on both Debian releases under packaged limits, no unexpected
+daemon exits, no notification loss or unexplained socket replacement,
+unchanged running configuration and history, and stable resources over
+successive GC windows. Also verify systemd supervision in a disposable
+installed guest. The eight-second normal advertisement target is separate
+from fault recovery. A short soak cannot exclude slow leaks.
+
+#### Observe the old zebra socket during shutdown
+
+Repeat the four 30-minute holds with `--zebra-buffer 160m` on capture
+and replay. In `bgp-soak-lab.py` this passes `-s 167772160` to every
+private zebra launch. Replay checks the arguments and effective 320 MiB
+route receive limit in each stage. Omitting the flag retains the daemon
+default. Neither choice changes the host's FRR configuration.
+
+New captures follow the original route socket by inode in
+`/proc/net/netlink`, starting just before the fault and pausing 5 ms
+between reads until the socket disappears or restart completes. No
+duplicate descriptor is held. `events[].retiring_zebra` reports the
+sample count, maximum sample gap, peak receive allocation and observed
+drop increase. Loss makes the strict check fail. A socket can disappear
+between reads, so also inspect daemon exit codes and overrun logs. Older
+captures do not contain this trace.
+
+#### Exercise installed services with 500k learned routes
+
+In a disposable offline upgrade guest, include `ethtool` in the dependency
+packages and set `LAB_RECOVERY=1` and `LAB_BGP_RECOVERY_DIR` to a new
+output directory on the host. Leave `LAB_SCALE_DIR` unset. The wrapper
+uses 3,584 MiB and a 30-minute timeout. After the connected-route recovery
+sequence, it configures two synthetic eBGP peers, audits 250k routes per
+family, kills the VPP main process through systemd and waits for service
+recovery. The guest recreates the fake PCI links and synthetic neighbors.
+It then reconnects the peers, checks the tables again and withdraws all
+routes. This test does not force FRR to restart. The time to both ping
+checks includes sequential probes and setup. Compare it only within
+this guest procedure.
+
+The guest streams `recovery.tar` to the output directory, including
+`capture.log` and `units.log` on failure. Extract into a fresh directory
+as an unprivileged user and run `python3 scripts/package-bgp-recovery.py
+--replay DIRECTORY`. Check the upgrade console separately. Replay verifies
+the full zebra, Linux and VPP paths, BGP metrics, session transitions,
+learned traffic and withdrawal. Socket checks at audit boundaries can
+miss transient losses. Inspect the unit logs even if routes return.
+
+**Results (`318a2b2`, VPP 26.10).** The private two-hour soak with
+`--rounds 3 --hold-seconds 1800 --vpp-buffer 8m --zebra-buffer 160m`
+passed strict replay on both OSes. All 2,888 hold samples showed 250k
+routes per family. Across six faults the retiring sockets peaked at
+277.2 / 206.7 MiB (Debian 12 / 13); maximum sampling gaps were 24.0 /
+12.2 ms. No drops were observed. Median learned recovery was 11.904 /
+13.915 s. Median RSS rose from 42.75 / 42.28 MiB to 70.30 / 65.67 MiB
+after the first fault and ended at 70.45 / 66.13 MiB. Fresh live heap
+medians were 2.60–2.62 MiB, median goroutines 48 and FDs 19–24.
+Configuration replay recorded 8 / 6 failed attempts before eventual
+success. This procedure deliberately restarts private FRR.
+
+The installed guest uses Debian's `zebra_options` (`-s 90000000`,
+180,000,000 bytes effective). `LAB_BGP_ZEBRA_BUFFER=160m` changes only
+the guest's zebra request. `LAB_BGP_WAIT_LINKS=1` adds a temporary VPP
+`ExecStartPre` check for removal of the old indices, then requires two
+consistent dual-stack observations before reconnecting. `LAB_BGP_CPUS=4`
+changes the guest from two to four vCPUs without pinning.
+`LAB_BGP_RMEM_MAX=16777216` raises the guest ceiling for the 32 MiB VPP
+comparison. These are experimental settings, not deployment instructions.
+
+One final trial per cell; seconds until both learned ping checks passed.
+**V** means VPP polling errors and socket replacement during initial
+load, **Z** means zebra drops. Both fail strict replay even if all routes
+return. All nine completed audits verified full withdrawal.
+
+| vCPUs | Zebra | Link waits | VPP MiB | Debian 12 | Debian 13 |
+|---:|---|---|---:|---|---|
+| 2 | packaged | off | 16 | OPEN failed, V + Z | 27.128 Z |
+| 2 | 320 MiB | off | 16 | 30.325 V | 26.705 pass |
+| 2 | 320 MiB | on | 16 | 33.627 V | 28.932 pass |
+| 4 | 320 MiB | on | 16 | 19.511 V | 20.695 V |
+| 4 | 320 MiB | on | 32 | 19.391 V | 20.674 pass |
+
+The packaged sockets lost 88,544 / 49,482 notifications. Debian 12
+reported `Waiting for NHT`. A separate preliminary Debian 12 run at
+320 MiB without waits also failed OPEN with no observed zebra drops
+and missing connected routes. The nine completed runs replaced VPP
+and routerd while zebra and bgpd retained their PIDs. Only three of
+ten final trials passed strict checks. Recovery sign-off remains open.
+
+#### Trace VPP queues and forwarding during route changes
+
+With `LAB_BGP_RECOVERY_DIR` set, add `LAB_BGP_PACE_MS=0` for a single
+burst or `500` / `1000` for 25 steps of 10,000 routes per family. Both
+speakers must acknowledge each step before the pause starts. Withdrawal
+uses descending targets. Leaving the variable unset disables tracing.
+`sender_ms` measures speaker completion; `received_ms` includes polling
+bgpd for both counts. Neither measures sustained VPP throughput.
+
+Replay reads `queue.json.gz` and the timestamped `*.trace` files in each
+stage. The watcher requests 1 ms intervals; use `max_sample_gap_ms` to
+judge blind spots. `minimum_drops` sums observed increases by inode.
+Times of first detected drops and replacements are relative to the first
+send. Probes run every 100 ms during each audit, including table dumps,
+on both connected paths and, during advertisements, the first and last
+learned destinations per family. They stop between audits. `third_ms`
+marks the first three consecutive replies. Missing sequence numbers
+through the last reply (for learned routes, starting at first reply)
+fail strict replay. A final outstanding request is allowed at shutdown.
+`max_gap_ms` includes scheduling delays; compare it with `max_rtt_ms`.
+The separate fault-to-reply timer still includes sequential ping checks.
+
+In ten pacing trials (4 vCPUs, 16 MiB VPP, 320 MiB zebra, both link
+waits), connected probes covered IPv4 and learned probes covered both
+families. Times below are seconds. The last column starts at VPP loss.
+
+| Pause | Initial socket changes / trials | Both BGP counts | Both tail destinations, third reply | Recovery |
+|---|---:|---:|---:|---:|
+| None | 4/4 | 2.848–4.220 | 10.193–40.432 | 20.409–22.435 |
+| 500 ms | 2/2 | 16.691–22.184 | 31.040–42.492 | Debian 12 peer disconnect timeout; Debian 13 26.216 |
+| 1000 ms | 1/4 | 25.568–34.427 | 26.198–46.094 | 35.910–41.195 |
+
+All seven exchanges followed a queue reading of 16,776,960 bytes and
+at least 2,509–20,263 dropped notifications per affected run. The same
+VPP PID acquired a new socket 2.001–2.291 s after the last old sample,
+consistent with [Linux-CP's error path and default 2 s wait](https://github.com/FDio/vpp/blob/69027bb09/src/plugins/linux-cp/lcp_nl.c#L577-L620).
+Nine runs verified recovery and withdrawal without another observed
+exchange; three passed strict replay. The longest connected reply gap
+(6.577 s, peak RTT 6.072 s) occurred without an exchange. Other gaps
+overlapped table dumps. No internal sequence gaps were seen. Sampling
+itself paused for up to 8.980 s. Pacing alone cannot ensure recovery.
+
+Eight more unpaced runs added the IPv6 connected probe. Each cell shows
+recovery seconds and VPP socket exchanges (initial / replay / withdrawal).
+
+| vCPUs | VPP MiB | Debian 12 | Debian 13 |
+|---:|---:|---|---|
+| 2 | 16 | 29.473 (3/2/0) | 27.508 (0/0/0) |
+| 2 | 32 | 29.641 (1/2/0) | 27.518 (0/0/0) |
+| 4 | 16 | 21.256 (0/0/0) | 20.815 (1/0/0) |
+| 4 | 32 | 24.575 (0/0/0) | 21.196 (0/0/0) |
+
+All eight recovered and withdrew every route. Five passed strict replay.
+Even at 32 MiB, Debian 12 with two vCPUs reached 33,553,920 queued
+bytes and lost at least 16,095 / 21,302 notifications during initial
+load / replay. Debian 13 with four vCPUs and 32 MiB had a 7.728 s IPv6
+connected reply gap (7.630 s peak RTT) before table dumps, without an
+exchange. No internal probe sequence gaps were observed. Queue samples
+were up to 9.323 s apart during initial load. Across both series, 17/18
+completed and 8/18 passed strict checks. Keep recovery sign-off open.
+
+#### Separate forwarding delays from the table audit
+
+With `LAB_BGP_PACE_MS=0`, add `LAB_BGP_DUMP_DELAY=0` or `15` (seconds).
+Both modes add a CE1 loopback ping and a separate process sampling
+`/proc/PID/task/PID/{schedstat,stat}` for VPP's main thread every 20 ms
+into `sched.json.gz`. The delay follows the sequential learned probes
+(bgpd count confirmation for withdrawal). All table checks still run.
+Replay reports the longest connected reply interval within each of
+`load`, `hold` and `audit`, with crossings under `boundary`. It pairs
+that interval with the longest overlapping loopback interval and the
+nearest enclosing scheduler samples. Compare `span_ms` and `sample_gap_ms`
+with `gap_ms`; counters cover the enclosing window. Missing brackets
+produce `null`. A zero wait delta with `wait_accounted=false` is inconclusive.
+
+Three runs per cell, 500k routes, 4 unpinned vCPUs, 32 MiB VPP, 320 MiB
+zebra and both link checks. Each column shows the largest connected
+reply gap in seconds during the **initial** advertisement and verification.
+
+| Debian | Delay | Load | Hold | Audit |
+|---|---:|---:|---:|---:|
+| 12 | 0 | 1.642 | — | 0.858 |
+| 12 | 15 | 0.423 | 2.253 | 1.084 |
+| 13 | 0 | 5.267 | — | 2.340 |
+| 13 | 15 | 7.418 | 0.218 | 0.559 |
+
+All six Debian 13 loads showed 2.923–7.418 s gaps before the audit
+without observed socket changes. Across the 7.431 s window enclosing
+the longest gap, VPP ran for 7.352 s and waited 0.080 s for CPU; the
+loopback gap was 0.285 s. The final repeat per cell added user/system
+ticks. The two Debian 13 load windows recorded 2.350/2.910 and
+1.180/1.740 s respectively, with no major faults. CPU starvation or
+the audit alone cannot explain this. Busy polling counts as runtime;
+these counters cannot identify a blocking function. During one audit
+the 2.340 s gap overlapped a 2.271 s loopback gap, so guest scheduling
+also matters. No internal sequence gaps were observed. Replay accepts
+equal microsecond timestamps with strictly increasing sequence numbers.
+
+All 12 recovered (21.082–23.643 s) and withdrew all routes. Strict
+replay passed 11/12: one Debian 12 initial load lost at least 4,881
+notifications before socket replacement. Recovery sign-off remains open.
+
+#### Profile page faults during the initial advertisement
+
+Use the same offline guest with `LAB_BGP_PACE_MS=0 LAB_BGP_DUMP_DELAY=15`.
+Include Debian `linux-perf` and its dependencies in both test arms.
+`LAB_BGP_PROFILE=1` adds 99 Hz software CPU-clock samples on VPP's main
+thread, frame-pointer call chains, and guest `/proc/vmstat` counters
+during the initial audit only. Leave it unset for the control. With
+`LAB_KERNEL` and `LAB_INITRD`, `LAB_BGP_THP=never` sets the disposable
+guest kernel's transparent huge page policy. Replay reports the observed
+policy and reads `before/cpu.json.gz` and `before/sched.json.gz` without
+requiring perf locally. `top` counts sampled functions, `inclusive`
+counts each frame once per sample, and `clear_during_realloc` requires
+page clearing, fault handling and VPP heap reallocation in one stack.
+Inspect `perf.log` and `max_gap_ms`: missing frames, sampling gaps and
+guest scheduling limit attribution. Sample fractions do not measure
+wall time. The guest-wide VM counters also include unrelated processes.
+
+The final 24 trials used the preceding 4-vCPU and socket settings.
+Each cell is the median of three runs' longest connected reply gaps
+before the initial table audit (load and hold, seconds).
+
+| Debian | Guest THP | With profiling | Without profiling |
+|---|---|---:|---:|
+| 12 | always | 0.380 | 0.365 |
+| 12 | never | 0.368 | 0.363 |
+| 13 | always | 2.856 | 2.428 |
+| 13 | never | 1.508 | 3.506 |
+
+On Debian 13, `clear_page_rep` appeared in 603/687 samples across
+the three longest load gaps with THP enabled and 365/419 with it
+disabled. Of those, 374 and 240 also included `handle_mm_fault` and
+`clib_mem_heap_realloc_aligned`. Stacks showed huge and ordinary
+anonymous page faults respectively. None of the 12 profiled pre-audit
+windows showed direct or kswapd scans or compaction stalls. First-touch
+page clearing during heap growth is a likely contributor. The controls
+do not support disabling THP; the two OS images also ran on different hosts.
+
+All 24 recovered in 19.904–23.356 s and verified full withdrawal.
+Strict replay passed 23/24; Debian 12 with THP disabled lost at least
+2,061 notifications and changed sockets during one initial load.
+Separate exploratory trials also saw socket changes; one Debian 12 run
+timed out with duplicate IPv6 replies and another failed perf export.
+These remain failures outside the final comparison. Keep production
+settings unchanged and recovery sign-off open.
+
+#### Compare the default heap with a reserved 1 GiB VPP heap
+
+Use the same offline guest with `LAB_KERNEL`, `LAB_INITRD`,
+`LAB_BGP_PACE_MS=0` and `LAB_BGP_DUMP_DELAY=15`. Set `LAB_BGP_HEAP=default`
+for the control or `hugetlb` to reserve 512 × 2 MiB pages at guest boot
+and set `memory { main-heap-size 1G main-heap-page-size 2M }` in the
+guest VPP configuration. This is separate from THP. Replay requires
+the full 1,048,576 KiB charged to VPP at both ends of each stage in
+the reserved arm, including after restart. Do not apply these settings
+to production. The reservation competes with FRR and verification for RAM.
+
+The package lab now excludes kernel forwarding in **both directions**
+for each tested address pair, independent of LCP interface indices.
+In a preliminary Debian 12 failure, CE2 sent 1,802 IPv6 echo replies,
+CE1 received 3,604 and the guest kernel forwarded 1,802 packets.
+This implicates a second return path through Linux. Heap trials move
+the loopback control outside CE1 and retain both CE counter snapshots,
+kernel forwarding counts and policy rules in `heap-{start,end}.json`.
+Excess replies or kernel forwarding fail strict replay. None appeared
+in the 23 completed 32 MiB trials below.
+
+Each cell below uses three **unprofiled** 500k trials with four unpinned
+vCPUs, VPP 32 MiB, zebra 320 MiB, both link waits and guest THP `always`.
+Values are medians. Gap is the longest connected reply interval during
+load or hold. Queue is the sampled initial audit peak. Tail measures
+three consecutive replies on both learned tail destinations from first
+send. Recovery measures sequential ping checks from the VPP fault.
+
+| Debian | Heap | Gap s | Queue MiB | Tail s | Recovery s | Available after initial audit MiB |
+|---|---|---:|---:|---:|---:|---:|
+| 12 | default | 0.347 | 15.82 | 10.423 | 23.611 | 945 |
+| 12 | hugetlb | 0.288 | 6.35 | 14.418 | 22.717 | 435 |
+| 13 | default | 3.094 | 28.80 | 19.068 | 23.237 | 898 |
+| 13 | hugetlb | 0.836 | 2.97 | 24.549 | 22.562 | 444 |
+
+All 12 passed strict replay. In 12 matching profiled trials, 11 passed;
+one Debian 12 perf export failed before fault injection. The two
+additional runs after adding a timestamp-checked leaf-only fallback
+passed but did not exercise it. Debian 13 median pre-audit samples
+containing `clear_page_rep` fell from 321 to 53. Both queue and gap
+decreased, but initial tail replies took longer and available RAM fell.
+In preliminary Debian 12 runs the guest killed the verifier twice under
+memory pressure. The lab now reads one command and decodes one Linux
+route at a time. On one identical local replay peak RSS fell from
+1,337,180,160 to 1,032,781,824 bytes. Older compact JSON remains readable.
+
+At VPP 16 MiB, 10/12 additional unprofiled runs recovered and withdrew
+all routes; 6/12 passed strict replay. The default heap had four exchanges
+(three Debian 13 initial loads and one Debian 12 readvertisement).
+With HugeTLB, Debian 13 lost initial connectivity once and Debian 12
+timed out waiting for the IPv6 speaker to exit once. Neither failure
+is resolved. Across the two main comparisons 33/36 completed and 29/36
+passed strict replay. Keep release sign-off open.
+
+#### Separate guest link failures from BGP disconnect delays
+
+The failed Debian 13 initial probe above had learned `02:fe:d1:35:48:70`
+on CE1 before the BGP fixture installed `02:fe:00:00:01:01` permanently.
+This was the only mismatch in 62 guest logs and explains why even the
+connected probes failed. A preliminary Debian 12 guest also failed a
+link MAC check before BGP. Recovery guests now assign both veth addresses
+at creation and check host, CE, VPP and both gateway entries before each
+advertisement. The cause of the earlier address change remains unconfirmed.
+
+Repeat the 16 MiB experiment above with `LAB_BGP_HEAP=hugetlb` and
+`LAB_BGP_LIVENESS=observe` or `keepalive`. Both require three consecutive
+dual-stack connected replies before each advertisement, adding about
+0.42 s per check. Only the latter enables TCP keepalive on the test
+speakers (idle 10 s, interval 3 s, count 4). Replay checks `*-mac.json`,
+`{initial,replacement}/preflight.json` and `disconnect.jsonl`. After
+configuration replay, the lab samples both TCP endpoints by original
+port, FRR and Linux neighbors sequentially until both speakers exit.
+
+Three 500k runs per mode and OS recovered and withdrew all routes (12/12).
+Strict replay passed 11/12: one Debian 12 keepalive run replaced the VPP
+socket during readvertisement and lost at least 967 notifications.
+In 8/12 runs, IPv6 still showed CE `ESTAB` with router `FIN-WAIT-1`
+and FRR already out of Established. The longest span between such samples
+was 1.636 s. All 24 sessions ended with EOF. Median fault-to-IPv6-EOF
+times (observe → keepalive) were 8.276 → 7.999 s on Debian 12 and
+4.414 → 4.446 s on Debian 13. The prior 60 s timeout did not recur;
+its cause remains open. Keep TCP settings and production defaults unchanged.
+
+#### Compare VPP receive capacity after fixing guest MAC addresses
+
+Use the preceding guest with `LAB_BGP_HEAP=default`,
+`LAB_BGP_LIVENESS=observe`, `LAB_BGP_CPUS=4`, `LAB_BGP_ZEBRA_BUFFER=160m`,
+`LAB_BGP_WAIT_LINKS=1`, `LAB_BGP_PACE_MS=0` and `LAB_BGP_DUMP_DELAY=15`.
+Leave `LAB_BGP_RMEM_MAX` unset for 16 MiB or set it to `16777216` for
+32 MiB. This changes the guest-wide ceiling. Verify the effective socket
+capacity at both ends of each stage. Five runs per OS and capacity used
+500k routes, automatic CPU placement and no perf recording. Order was
+reversed between OSes and successive pairs.
+
+All 20 recovered and withdrew every route. Times below are medians in
+seconds. Initial tail starts at first send. The next three columns start
+at the VPP fault and end at first readvertisement, stable tail replies
+and completion of the separate sequential ping checks, respectively.
+Stable tail uses the later of the two third consecutive replies after
+the last observed sequence gap on each learned tail destination.
+
+| Debian | VPP MiB | Strict | Initial tail | Readvertise | Stable tail | Sequential checks |
+|---|---:|---:|---:|---:|---:|---:|
+| 12 | 16 | 5/5 | 8.963 | 11.159 | 20.463 | 21.878 |
+| 12 | 32 | 5/5 | 9.191 | 11.062 | 20.301 | 21.603 |
+| 13 | 16 | 1/5 | 23.805 | 8.714 | 19.587 | 20.520 |
+| 13 | 32 | 5/5 | 13.609 | 8.538 | 20.161 | 21.117 |
+
+All four exchanges occurred during initial load on Debian 13. The old
+socket reached 16,776,960 of 16,777,216 bytes each time, with at least
+39,238 drops in total. Last old to first new socket observations were
+2.001–2.006 s apart. Replay reports `original_peak_pct` only for the
+starting inode; an unsampled original socket yields `null`. At 32 MiB
+the highest observed queue was 30.581 MiB, with no observed losses or
+exchanges. Sampling gaps reached 2.947 s, so peaks are lower bounds.
+No initial tail met 8 s. The larger buffer helped initial load on Debian
+13 but did not consistently shorten recovery. Keep it experimental.
 
 ### Measure SQLite storage and reload time
 
