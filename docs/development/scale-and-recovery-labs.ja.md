@@ -997,7 +997,7 @@ ARCA_SQLITE_BASELINE=1 go test -count=3 -v -timeout=15m \
 両方の書き込み接続で `cache_size=-64000` を使用しました。スキーマ 3 は最大 4 接続とし、一時領域と mmap はドライバーの既定値です。`Commit()` の時間にロック取得、候補保存、実機適用は含みません。3 回の p99 の中央値は Debian 12 で 18.3% 増加、Debian 13 で 12.5% 減少しました。Debian 12 は GC 無効時の暫定目標（＋5% 以内）に未達です。改善後の結果は後述の保守処理併用試験を参照してください。
 
 
-スキーマ 3 の初回起動手順と稼働状態の確認方法は、[スキーマ 3 で SQLite を初めて起動する](../operations/maintenance.ja.md#sqlite-startup)および[SQLite の稼働状態を確認する](../operations/maintenance.ja.md#sqlite-の稼働状態を確認する)を参照してください。
+スキーマ 3 の初回起動手順と稼働状態の確認方法は、[スキーマ 3 で SQLite を初めて起動する](../operations/maintenance.ja.md#sqlite-startup)および[SQLite の稼働状態を確認する](../operations/maintenance.ja.md#inspect-sqlite-storage)を参照してください。
 
 #### オフラインでのスキーマ 3 移行を試験する
 

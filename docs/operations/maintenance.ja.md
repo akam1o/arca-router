@@ -6,6 +6,7 @@
 
 パッケージ版は `/etc/arca-router/hardware.yaml` からポートの割り当てを読みます。標準の SQLite 保存先は `/var/lib/arca-router/config.db` です。起動時に running 設定があれば VPP と FRR に再適用し、ない場合にだけ `/etc/arca-router/arca-router.conf` を読みます。自動生成される `/etc/frr/frr.conf` を直接編集しても変更は維持されません。
 
+<a id="collect-local-diagnostics"></a>
 ## ローカル診断情報の収集
 
 ルータ上で Unix ソケットの利用権限があるユーザーとして実行します。出力先には非公開のディレクトリ内の新しいファイル名を指定してください。2 番目の例は `127.0.0.1:9091` で有効化済みの routerd の `/metrics` も読み取ります。
@@ -100,6 +101,7 @@ sudo python3 scripts/backup-sqlite.py --restore "$dest/manifest.json" "$dest/con
 4. daemon を起動します。新規ファイルはスキーマ 3 で作成し、既存のスキーマ 1・2 はプロセスロック下で再構築します。`journalctl -u arca-routerd` でバックアップ先を、`arca show system database` でスキーマ 3、現行バージョン、実効保持数、ワーカーを確認します。初期復旧・設定適用後に GC が始まり、上限を超えた履歴が削除されます。
 5. 再構築失敗時はパッケージのサービスが終了コード 78 で停止します。全ファイルを保全し、ログの `installed` とバックアップ先を確認して原因を解消後、手動で起動します。旧版に戻す場合は全クライアントを停止し、障害時のファイル一式を退避してから検証済みの移行前バックアップを空のパスに復元します。所有者を戻し、モードを `0600` にして旧版を起動します。バックアップ後の変更は含まれません。
 
+<a id="inspect-sqlite-storage"></a>
 ### SQLite の稼働状態を確認する
 
 `arca show system database`（設定モードでは `run show system database`）を実行します。`get` 権限で `StateService.GetDatabaseStatus` を呼び出し、永続化したバージョン、履歴数、実効上限、確認待ちの有無、ファイル長、再利用可能な容量とワーカーの状態を表示します。スキーマ 2 は保持数無制限、ワーカー停止と表示します。対応するデーモンと SQLite バックエンドが必要です。
