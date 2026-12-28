@@ -25,7 +25,9 @@ With the `arca` CLI, you configure VPP and FRR through the same Junos-like `set`
 - **Forwarding, NAT and traffic control**: Configure [NAT44 and NAT64](docs/configuration/advanced.md), stateless IPv4/IPv6 firewall filters, LACP, routed VLANs, [output policing and Linux shaping](docs/configuration/advanced.md#qos), and IPFIX with `arca show top-talkers`.
 - **Automation and observability**: Automate via NETCONF (RFC 6241 with `:xpath`), gRPC (with mTLS and RBAC), Ansible and Web API. Monitor via CLI, Prometheus, Grafana, SNMP and route-watch checks.
 
-## Example: one side of an eBGP link
+## Examples
+
+### eBGP peering
 
 With `ge-0/0/0` mapped to a dedicated port, configure AS 65001 to peer with AS 65002:
 
@@ -38,6 +40,20 @@ set protocols bgp group WAN neighbor 192.0.2.2 peer-as 65002
 ```
 
 See the [BGP guide](docs/configuration/bgp.md) for the peer configuration, routing policies and verification steps.
+
+### EVPN-VXLAN overlay
+
+Create a dynamic L2 VNI that synchronizes FRR-learned VTEPs and MACs into VPP (with an underlay address on `ge-0/0/0` and tenant access on `ge-0/0/1`):
+
+```text
+set protocols evpn vni 10020 type l2
+set protocols evpn vni 10020 bridge-domain br20
+set protocols evpn vni 10020 source-interface ge-0/0/0
+set protocols evpn vni 10020 source-address 192.0.2.1
+set protocols evpn vni 10020 access-interface ge-0/0/1
+```
+
+See [EVPN / VXLAN configuration](docs/configuration/advanced.md#evpn--vxlan) and the [VXLAN and EVPN lab](docs/development/vxlan-lab.md) for dynamic EVPN, symmetric IRB, 802.1Q/QinQ access and multihoming.
 
 ## Architecture
 

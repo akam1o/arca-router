@@ -25,7 +25,9 @@ arca-router は、高速パケット転送を担う VPP（Vector Packet Processi
 - **転送・アドレス変換・帯域制御**：[NAT44・NAT64](docs/configuration/advanced.ja.md)、IPv4/IPv6 ステートレスフィルター、LACP、VRF ごとの L3 VLAN、[VPP 出力ポリシングおよび AF_PACKET での Linux シェーピング](docs/configuration/advanced.ja.md#qos)、IPFIX と `arca show top-talkers` に対応します。
 - **自動化と監視**：NETCONF（RFC 6241・`:xpath` 対応）、gRPC（mTLS・RBAC）、Ansible、Web API で自動化できます。CLI、Prometheus、Grafana、SNMP、経路監視（`--route-watch`）で状態を把握できます。
 
-## 設定例：eBGP 接続の片側
+## 設定例
+
+### eBGP ピア接続
 
 専用ポートを `ge-0/0/0` に割り当て、AS 65001 から AS 65002 に接続する例です。
 
@@ -38,6 +40,20 @@ set protocols bgp group WAN neighbor 192.0.2.2 peer-as 65002
 ```
 
 対向設定、経路ポリシー、確認手順は [BGP 設定ガイド](docs/configuration/bgp.ja.md)を参照してください。
+
+### EVPN-VXLAN オーバーレイ
+
+FRR が学習した VTEP と MAC を VPP に同期する動的 L2 VNI の例です（`ge-0/0/0` にアンダーレイアドレス、`ge-0/0/1` にテナント側ポートを割り当てた構成）。
+
+```text
+set protocols evpn vni 10020 type l2
+set protocols evpn vni 10020 bridge-domain br20
+set protocols evpn vni 10020 source-interface ge-0/0/0
+set protocols evpn vni 10020 source-address 192.0.2.1
+set protocols evpn vni 10020 access-interface ge-0/0/1
+```
+
+動的 EVPN、Symmetric IRB、802.1Q/QinQ アクセス、マルチホーミングの詳細は [EVPN / VXLAN 設定](docs/configuration/advanced.ja.md#evpn--vxlan)と [VXLAN・EVPN ラボ](docs/development/vxlan-lab.ja.md)を参照してください。
 
 ## アーキテクチャ
 
