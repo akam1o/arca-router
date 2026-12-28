@@ -1,10 +1,6 @@
 # arca-router セキュリティモデル
 
-**バージョン**: 2.0.0
-**更新日**: 2025-12-28
-**ステータス**: Phase 3 実装完了
-
----
+[English](security-model.md) | 日本語
 
 ## 概要
 
@@ -89,7 +85,7 @@ postinstall は上記に加えて `/etc/vpp/startup.conf` の `plugins` セク�
 
 #### systemd unit fileへの反映
 
-[build/systemd/arca-routerd.service](../build/systemd/arca-routerd.service):
+[build/systemd/arca-routerd.service](../../build/systemd/arca-routerd.service):
 
 ```ini
 [Service]
@@ -458,7 +454,7 @@ backend permission を確認する。
 make security-audit
 ```
 
-実体は [`scripts/security-audit.sh`](../scripts/security-audit.sh)。
+実体は [`scripts/security-audit.sh`](../../scripts/security-audit.sh)。
 必要に応じて `ARCA_SECURITY_UNIT`、`ARCA_SECURITY_USER`、
 `ARCA_VPP_SOCKET` で確認対象を上書きできる。
 
@@ -685,4 +681,4 @@ journalctl -u arca-routerd | grep "Access denied" | tail -10
 - [OWASP Password Storage Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 - [Argon2 Specification](https://github.com/P-H-C/phc-winner-argon2)
 - [RBAC Guide](rbac-guide.md)
-- [Policy Options Guide](policy-options-guide.md)
+- [Policy Options Guide](../configuration/policy-options-guide.md)

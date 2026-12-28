@@ -42,43 +42,44 @@ nav:
       - reference/feature-matrix.md
       - getting-started/install.md
       - getting-started/quick-start.md
-      - vpp-setup-debian.md
-      - frr-setup-debian.md
+      - getting-started/vpp-setup-debian.md
+      - getting-started/frr-setup-debian.md
   - Configuration:
       - configuration/routing.md
       - configuration/bgp.md
       - configuration/advanced.md
-      - policy-options-guide.md
-      - config-precedence.md
+      - configuration/policy-options-guide.md
+      - configuration/config-precedence.md
   - Operations:
-      - operations/readiness.md
       - operations/maintenance.md
       - operations/backup-certificates.md
       - operations/troubleshooting.md
-      - compatibility.md
-      - observability.md
+      - operations/compatibility.md
+      - operations/observability.md
+      - operations/readiness.md
   - Automation and security:
       - automation/access.md
-      - netconf-xpath-interop.md
-      - ansible-integration.md
-      - security-model.md
-      - rbac-guide.md
-      - key-management.md
+      - automation/netconf-xpath-interop.md
+      - automation/ansible-integration.md
+      - automation/security-model.md
+      - automation/rbac-guide.md
+      - automation/key-management.md
   - Architecture:
-      - datastore-design.md
-      - lcp-design.md
-      - frr-vpp-route-sync.md
+      - architecture/datastore-design.md
+      - architecture/lcp-design.md
+      - architecture/frr-vpp-route-sync.md
   - Development:
-      - development.md
-      - v1.4-monitoring.md
-      - v1.5-security.md
-      - vxlan-lab.md
-      - physical-nic-lab.md
-      - govpp-compatibility.md
-      - json-schema-convention.md
-      - release-process.md
+      - development/development.md
+      - development/scale-and-recovery-labs.md
+      - development/v1.4-monitoring.md
+      - development/v1.5-security.md
+      - development/vxlan-lab.md
+      - development/physical-nic-lab.md
+      - development/govpp-compatibility.md
+      - development/json-schema-convention.md
+      - development/release-process.md
   - Release archive:
-      - v0.11-deferred-gates.md
-      - v0.10-operational-runbook.md
-      - v0.10-release-readiness.md
-      - v0.10-release-signoff.md
+      - archive/v0.11-deferred-gates.md
+      - archive/v0.10-operational-runbook.md
+      - archive/v0.10-release-readiness.md
+      - archive/v0.10-release-signoff.md

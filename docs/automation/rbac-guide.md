@@ -394,7 +394,7 @@ The following RBAC features are planned for future releases:
 
 - **NETCONF RFC 6241**: Network Configuration Protocol
 - **RBAC Design**: `/docs/netconf-rpc-design.md`
-- **Security Model**: `/docs/security-model.md`
+- **Security Model**: [Security Model](security-model.md)
 - **API Documentation**: `/docs/netconf-implementation-plan.md`
 
 ---

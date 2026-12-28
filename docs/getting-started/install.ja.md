@@ -8,8 +8,8 @@
 
 ## Debian 12 / 13
 
-1. [VPP の導入と startup.conf の設定](../vpp-setup-debian.md)をサービス確認まで実施します。両 OS とも `fdio/2610` の bookworm リポジトリを使います。Debian 13 では `fdio/release` の鍵が拒否されます。
-2. [FRR の設定](../frr-setup-debian.md)に従い `frr` と `frr-pythontools` を導入します。`/etc/frr/daemons` で `bgpd`、`ospfd`、`ospf6d`、`vrrpd`、`bfdd` を有効にして FRR を再起動します。
+1. [VPP の導入と startup.conf の設定](vpp-setup-debian.md)をサービス確認まで実施します。両 OS とも `fdio/2610` の bookworm リポジトリを使います。Debian 13 では `fdio/release` の鍵が拒否されます。
+2. [FRR の設定](frr-setup-debian.md)に従い `frr` と `frr-pythontools` を導入します。`/etc/frr/daemons` で `bgpd`、`ospfd`、`ospf6d`、`vrrpd`、`bfdd` を有効にして FRR を再起動します。
 3. DEB を導入し、FRR 用に VPP の VRRP プラグインを無効化する変更を再起動で反映します。
 
 ```bash
@@ -17,7 +17,7 @@ sudo apt-get install -y ./arca-router_*.deb
 sudo systemctl restart vpp
 ```
 
-大量の経路を変更する場合は、VPP の再起動前に [Netlink 受信バッファの設定](../vpp-setup-debian.md#netlink-buffer-sizing)を確認してください。Debian 12 では 1 万経路の変更で既存通信に欠損が発生しました。検証の目安は `net.core.rmem_max` が 4194304 以上、VPP の `nl-rx-buffer-size` が 4194304（実効 8 MiB が目標）です。設定後はソケット再作成時も含めて実効値と連続転送を確認してください。
+大量の経路を変更する場合は、VPP の再起動前に [Netlink 受信バッファの設定](vpp-setup-debian.md#netlink-buffer-sizing)を確認してください。Debian 12 では 1 万経路の変更で既存通信に欠損が発生しました。検証の目安は `net.core.rmem_max` が 4194304 以上、VPP の `nl-rx-buffer-size` が 4194304（実効 8 MiB が目標）です。設定後はソケット再作成時も含めて実効値と連続転送を確認してください。
 
 ## 両サービスの確認
 

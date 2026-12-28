@@ -1,6 +1,6 @@
 # Observability
 
-[v1.4 monitoring plan](v1.4-monitoring.md) · [v1.4 監視計画](v1.4-monitoring.ja.md)
+[v1.4 monitoring plan](../development/v1.4-monitoring.md) · [v1.4 監視計画](../development/v1.4-monitoring.ja.md)
 
 arca-routerd exposes optional read-only observability endpoints. They are disabled by default.
 
@@ -158,7 +158,7 @@ site-managed copy. A target removed from discovery no longer produces `up`.
 |---|---|---|
 | `ScrapeFailed` | critical | Scrapes fail for 1 minute |
 | `GRPCCertificateExpiring` | warning | Active gRPC server leaf has at most 30 days left for 1 minute (v1.5) |
-| `GRPCCertificateReloadFailed` | critical | [Verified rotation](operations/backup-certificates.md) fails for 1 minute (v1.5) |
+| `GRPCCertificateReloadFailed` | critical | [Verified rotation](backup-certificates.md) fails for 1 minute (v1.5) |
 | `EtcdSyncFailed` | critical | Enabled sync lacks a healthy, error-free status for 1 minute |
 | `BGPSummaryUnavailable` | warning | A configured family has incomplete data or a sample at least 45 seconds old for 1 minute |
 | `BGPPeerDown` | critical | A fresh, complete family has fewer established than configured peers for 1 minute |

@@ -29,8 +29,8 @@
 
 日付、コミット、OS・カーネル、VPP、NIC 型番・ファームウェア、ドライバー、リンク速度、MTU、オフロード設定、実測値、ログの場所を項目 ID ごとに記録します。結果を互換性資料に反映し、完了した項目にチェックを入れます。
 
-[設定例](configuration/advanced.ja.md)
+[設定例](../configuration/advanced.ja.md)
 
-[仮想環境の比較データ](compatibility.md#traffic-management-lab-v015-development)
+[仮想環境の比較データ](../operations/compatibility.md#traffic-management-lab-v015-development)
 
 [VPP ハードウェア TM の仕様](https://github.com/FDio/vpp/blob/master/src/vnet/tm/FEATURE.yaml)

@@ -8,8 +8,8 @@ Download the matching package from [Releases](https://github.com/akam1o/arca-rou
 
 ## Debian 12 / 13
 
-1. Follow [VPP installation and startup.conf](../vpp-setup-debian.md) through service verification. Use the `fdio/2610` bookworm repository on both releases. Debian 13 rejects the `fdio/release` key.
-2. Follow [FRR setup](../frr-setup-debian.md): install `frr` and `frr-pythontools`, enable `bgpd`, `ospfd`, `ospf6d`, `vrrpd` and `bfdd` in `/etc/frr/daemons`, then restart FRR.
+1. Follow [VPP installation and startup.conf](vpp-setup-debian.md) through service verification. Use the `fdio/2610` bookworm repository on both releases. Debian 13 rejects the `fdio/release` key.
+2. Follow [FRR setup](frr-setup-debian.md): install `frr` and `frr-pythontools`, enable `bgpd`, `ospfd`, `ospf6d`, `vrrpd` and `bfdd` in `/etc/frr/daemons`, then restart FRR.
 3. Install the DEB and restart VPP to pick up the package change disabling VPP’s VRRP plugin for FRR.
 
 ```bash
@@ -17,7 +17,7 @@ sudo apt-get install -y ./arca-router_*.deb
 sudo systemctl restart vpp
 ```
 
-Before restarting VPP for large route batches, review [Netlink buffer sizing](../vpp-setup-debian.md#netlink-buffer-sizing). Debian 12 lost traffic during 10,000-route changes.
+Before restarting VPP for large route batches, review [Netlink buffer sizing](vpp-setup-debian.md#netlink-buffer-sizing). Debian 12 lost traffic during 10,000-route changes.
 
 ## Check both services
 

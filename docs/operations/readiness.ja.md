@@ -406,9 +406,9 @@ Debian 13 用 DEB の SHA256 は `3dd13a4075c6f0714378fa16b6bacc0acd07045d700e14
 | HA：転送復旧 / 新主系の同期正常 | 2,805 / 3,013 | 3,120 / 3,519 | 2,999 / 3,523 |
 | HA：UDP 受信数 / 切替時の欠損数 | 24,041 / 55 | 24,055 / 62 | 24,076 / 59 |
 
-- [静的経路](maintenance.ja.md#test-static-route-scale)：試験した最大の一括変更は単一ネクストホップの IPv4 `/32` 10,000 件です。zebra・VPP で全件を照合し、3 宛先への 9 件は収束後に全件応答、撤回後は応答ゼロでした。動的 ARP では各 OS で初期学習時に 2 件、Debian 12 では再学習時にも 2 件欠損しました。固定時の記録は変更後の隣接表のみです。
-- [個別再起動](maintenance.ja.md#measure-recovery)：各プロセスの準備完了は 5 秒以内が条件です。routerd・FRR は条件どおり欠損ゼロでした。VPP は最大応答間隔を 5 秒以内とします。直結網での試験であり、ルーティングプロトコルの再収束は別に測定します。
-- [IPv4 VRRP](maintenance.ja.md#test-ipv4-gateway-failover)：転送復旧は 5 秒以内、新主系の同期正常は 15 秒以内が条件です。主系停止中・再参加後の各 10 分間に切替時以外の欠損、逆転、重複はありませんでした。etcd 1 台、片方向 UDP での試験で、定足数喪失・分断・戻り通信は対象外です。
+- [静的経路](../development/scale-and-recovery-labs.ja.md#test-static-route-scale)：試験した最大の一括変更は単一ネクストホップの IPv4 `/32` 10,000 件です。zebra・VPP で全件を照合し、3 宛先への 9 件は収束後に全件応答、撤回後は応答ゼロでした。動的 ARP では各 OS で初期学習時に 2 件、Debian 12 では再学習時にも 2 件欠損しました。固定時の記録は変更後の隣接表のみです。
+- [個別再起動](../development/scale-and-recovery-labs.ja.md#measure-recovery)：各プロセスの準備完了は 5 秒以内が条件です。routerd・FRR は条件どおり欠損ゼロでした。VPP は最大応答間隔を 5 秒以内とします。直結網での試験であり、ルーティングプロトコルの再収束は別に測定します。
+- [IPv4 VRRP](../development/scale-and-recovery-labs.ja.md#test-ipv4-gateway-failover)：転送復旧は 5 秒以内、新主系の同期正常は 15 秒以内が条件です。主系停止中・再参加後の各 10 分間に切替時以外の欠損、逆転、重複はありませんでした。etcd 1 台、片方向 UDP での試験で、定足数喪失・分断・戻り通信は対象外です。
 
 ## 負荷試験中の管理操作
 
@@ -494,7 +494,7 @@ Linux の LCP インターフェースにも同じ固定隣接を設定すると
 
 上限 212,992 バイトのまま VPP の要求だけを 4 MiB にした Debian 12 では、実効値は 425,984 バイトに制限され、追加時にソケット交換と応答 2 件の連番欠損がありました。以前の `73daaf8` と標準の受信バッファ（425,984 バイト）で連続通信を測定した全 12 回で、zebra・Linux・VPP の 3 表は収束しましたが、Netlink エラーが発生しました。動的 ARP の 6 回では既存の CE 間経路で ICMP 応答の連番が計 22 件欠損しました。固定隣接の 6 回ではソケット交換が計 9 回あっても連番欠損はありませんでした。収束後の疎通確認だけでは変更中の障害を検出できません。
 
-ソケット単位で実効 8 MiB に強制設定した追加 12 回は両判定に合格しましたが、ソケットを再作成するとこの設定は失われます。コミットの分割や通知処理の待ち時間短縮だけでは欠損を解消できませんでした。公開判断の前に、配布構成で[経路数試験](maintenance.ja.md#test-static-route-scale)を再実施してください。
+ソケット単位で実効 8 MiB に強制設定した追加 12 回は両判定に合格しましたが、ソケットを再作成するとこの設定は失われます。コミットの分割や通知処理の待ち時間短縮だけでは欠損を解消できませんでした。公開判断の前に、配布構成で[経路数試験](../development/scale-and-recovery-labs.ja.md#test-static-route-scale)を再実施してください。
 
 隔離ラボで `--routes 10000 --dynamic-arp --route-traffic --sample-netlink --netlink-buffer default` と新しい証跡ディレクトリを指定します。標準出力と標準エラー出力を同じログに保存し、次のコマンドで再検証します。
 
@@ -505,7 +505,7 @@ python3 scripts/route-scale-report.py "$lab/scale.log" \
 
 パッケージ内の両バイナリの一致、追加・撤回各 1 コミット、動的 ARP、受信バッファ・処理件数・待ち時間をラボで上書きしていないことを要求します。`--require-kernel-routes`、`--require-netlink-followup`、`--require-clean-netlink`、`--require-lossless-traffic` も同時に有効になります。最後の記録で `verified_default_10k` を確認してください。試験条件の検査とは別に、対象 OS と VPP ビルドを `environment.json` で確認してください。
 
-[起動設定の比較](../vpp-setup-debian.md#netlink-buffer-sizing)には別の証跡ディレクトリで `--netlink-buffer vpp-4m` を指定し、再検証時に `--require-default-10k` を `--require-startup-10k` に置き換えます。経路・疎通の条件に加え、保存した起動設定の要求値 4 MiB と、追加・撤回の各前後で実効 8 MiB を確認します。`verified_startup_10k` は標準設定の合格やホスト再起動後の永続性を示しません。強制設定 `4m` はどちらの判定にも使用できません。
+[起動設定の比較](../getting-started/vpp-setup-debian.md#netlink-buffer-sizing)には別の証跡ディレクトリで `--netlink-buffer vpp-4m` を指定し、再検証時に `--require-default-10k` を `--require-startup-10k` に置き換えます。経路・疎通の条件に加え、保存した起動設定の要求値 4 MiB と、追加・撤回の各前後で実効 8 MiB を確認します。`verified_startup_10k` は標準設定の合格やホスト再起動後の永続性を示しません。強制設定 `4m` はどちらの判定にも使用できません。
 
 同じ `73daaf8` のバイナリと実効 425,984 バイトの受信バッファで、Debian 13 は 3/3 回、Debian 12 は 0/6 回合格しました。Debian 13 の追加 / 撤回の中央値は 13,555 / 4,725 ms で、ソケット交換、Netlink 欠損、ARP 準備中の欠損は観測されませんでした。CE 間の連続通信では 3,405 件中 3,403 件が応答し、残り 2 件は停止時の応答待ちでした。応答間の連番欠損はなく、最大応答間隔は 80.08 ms でした。この比較だけでは環境による差の原因は特定できません。
 
@@ -527,19 +527,19 @@ python3 scripts/route-scale-report.py "$lab/scale.log" \
 
 ## 更新の判断
 
-[互換性ポリシー](../compatibility.md#compatibility-guarantees)
+[互換性ポリシー](compatibility.md#compatibility-guarantees)
 では v1.x 内で文書化された `set` 構文と NETCONF 設定 XML の互換性を維持します。
 更新先の CLI で `arca check upgrade` を実行し、旧パッケージと対応するデータベースのバックアップを保管してください。
-[パッケージ復元試験](maintenance.ja.md#test-debian-package-scripts-and-systemd)
+[パッケージ復元試験](../development/scale-and-recovery-labs.ja.md#test-debian-package-scripts-and-systemd)
 の更新元は上記 3 OS とも v0.20.0 です。
 
 `arca check upgrade` は稼働設定で IPv6 出力フィルターを使う論理インターフェースを列挙します。検証に合格した最新の復元用設定にだけ含まれる対象は、同じ行で `latest rollback archive` として区別します。さらに古い設定を復元する場合は別途確認してください。
 
 ローカル接続では `/usr/bin/vppctl -s /run/vpp/cli.sock show features` を 2 秒の制限付きで実行します。標準構成の `ip6-punt` で ACL、policer、redirect の順に並び、末尾が `error-punt` なら `ok` です。順序違い・必須ノード欠落は `invalid`、対象の一覧を一意に取得できない場合は `unavailable` と警告します。警告時、TCP 接続時、独自ソケット使用時は対象ルーター上で手動確認してください。
-IPFIX 輻輳とネイティブのトラフィック管理は[物理 NIC チェックリスト](../physical-nic-lab.md)を参照してください。
+IPFIX 輻輳とネイティブのトラフィック管理は[物理 NIC チェックリスト](../development/physical-nic-lab.md)を参照してください。
 
 任意で 24 時間試験を行う場合は、同じ候補ビルドを使い、
-[隔離ラボ](maintenance.ja.md#rehearse-a-binary-upgrade-under-traffic)
+[隔離ラボ](../development/scale-and-recovery-labs.ja.md#rehearse-a-binary-upgrade-under-traffic)
 で `--seconds 86400` を指定してコンソールと証跡ディレクトリを保存します。
 別途パッケージを検証し、Python 3.11 以降で照合します。
 

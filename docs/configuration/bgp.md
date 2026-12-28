@@ -54,7 +54,7 @@ set policy-options policy-statement LAB-IN term Z then reject
 set protocols bgp group WAN import LAB-IN
 ```
 
-Compare the received prefix with the installed route. Check both peers’ import/export policies if FRR shows `(Policy)`. For iBGP use `type internal` and the same AS on both ends. See [policy options](../policy-options-guide.md) for match conditions.
+Compare the received prefix with the installed route. Check both peers’ import/export policies if FRR shows `(Policy)`. For iBGP use `type internal` and the same AS on both ends. See [policy options](policy-options-guide.md) for match conditions.
 
 ## RPKI origin validation
 

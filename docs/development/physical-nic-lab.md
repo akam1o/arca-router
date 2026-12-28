@@ -29,8 +29,8 @@
 
 For each ID record the date, commit, OS, kernel, VPP, NIC model, firmware, driver, link speed, MTU, offload settings, measurements and log location. Publish results in the compatibility guide and check off completed items.
 
-[Configuration examples](configuration/advanced.md#qos)
+[Configuration examples](../configuration/advanced.md#qos)
 
-[Virtual lab baseline](compatibility.md#traffic-management-lab-v015-development)
+[Virtual lab baseline](../operations/compatibility.md#traffic-management-lab-v015-development)
 
 [VPP hardware TM framework](https://github.com/FDio/vpp/blob/master/src/vnet/tm/FEATURE.yaml)

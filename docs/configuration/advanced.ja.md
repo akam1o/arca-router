@@ -42,7 +42,7 @@ PE には FRR 10.3 を使います。arca は 3 秒ごとに `show bgp ipv4 vpn 
 
 **ラベル配布を有効にする前に**、[MPLS 経路削除時の上流修正](https://github.com/FDio/vpp/commit/02ee58d565f2322b0f9143ed59a8439668d52d16)を含む VPP 26.10 を用意してください。
 `26.10.0-27~g69027bb09` 標準の Linux netlink プラグインでは最後の MPLS 経路が消えると VPP が異常終了する場合があります。
-[修正の適用手順](../compatibility.md#mpls-prerequisite)を参照してください。
+[修正の適用手順](../operations/compatibility.md#mpls-prerequisite)を参照してください。
 
 ```text
 set protocols mpls interface ge-0/0/0
@@ -80,13 +80,13 @@ sudo vppctl show mpls fib
 
 ## Segment Routing
 
-[ダイヤモンド構成の検証](../compatibility.md#segment-routing-diamond) では、
+[ダイヤモンド構成の検証](../operations/compatibility.md#segment-routing-diamond) では、
 A から D への通常経路は B 経由です。次の例では、指定した 2 宛先だけを
 A → C → D に転送します。IPv4・IPv6 の IGP とタグなし unit 0 を設定し、
 D、C、A の順に投入します。ローカルラベルと Binding SID は専用に確保し、
 LDP や VPN のラベルと重複させないでください。
 
-`srmpls_plugin.so` を有効にし、[MPLS の前提条件](../compatibility.md#mpls-prerequisite) を満たしてください。
+`srmpls_plugin.so` を有効にし、[MPLS の前提条件](../operations/compatibility.md#mpls-prerequisite) を満たしてください。
 ラベル 2 段で 8 バイト、SRv6 の 2 SID で 80 バイト増えます。両方で
 内側 1500 バイトを転送するには、下位回線の MTU を 1580 以上にします。
 
@@ -134,7 +134,7 @@ NETCONF からポリシーを編集するときは、順序を含めてセグメ
 
 ## EVPN / VXLAN
 
-以下は静的な構成例です。FRR と VPP の同期については、[動的 L2 と Symmetric IRB の検証手順](../vxlan-lab.ja.md)を参照してください。
+以下は静的な構成例です。FRR と VPP の同期については、[動的 L2 と Symmetric IRB の検証手順](../development/vxlan-lab.ja.md)を参照してください。
 
 > この例は VPP トンネルの作成までが対象です。FRR が VNI を学習するにはカーネルの VXLAN デバイスが必要なため、この構成では EVPN 経路を交換できません。
 
@@ -229,7 +229,7 @@ VLAN ID の変更や、メンバーを 1 本以上残す構成変更は 1 回の
 
 Debian 12・13、AlmaLinux 10 の各 VM で 3 台ずつ、計 9 台が合格しました。片系停止の検出は 2.211～3.222 秒、各通信の最大損失は 140 回中 60 回でした。
 
-AlmaLinux 10 の VPP `26.10.0-28~gfc97036` では `plugin default { disable }` でプラグインを絞ると出力 ACL 試験中に `ip6-punt-acl` で異常終了しました。標準のプラグイン構成で Linux CP・Linux NL を有効、VRRP を無効にしてください。TAP 検証では DPDK も無効にしています。[OS 別の測定結果](../compatibility.md#ethernet-lab-v0140-candidate)
+AlmaLinux 10 の VPP `26.10.0-28~gfc97036` では `plugin default { disable }` でプラグインを絞ると出力 ACL 試験中に `ip6-punt-acl` で異常終了しました。標準のプラグイン構成で Linux CP・Linux NL を有効、VRRP を無効にしてください。TAP 検証では DPDK も無効にしています。[OS 別の測定結果](../operations/compatibility.md#ethernet-lab-v0140-candidate)
 
 Ethernet 試験では送信側 TAP に対して `vppctl show interface features` を実行します。各ルーターで `acl-plugin-out-ip4-fa` と `acl-plugin-out-ip6-fa` の両方が `enabled=false` → `true` → `false` と遷移することを確認します。疎通試験と併せて、対象インターフェースへの適用とロールバックを検証します。
 
@@ -277,7 +277,7 @@ VPP の `vnet_config_init` は並べ替えた処理列の末尾を既定の終�
 
 ビルドにはルーティングサービスのない使い捨て VM を用意します。マウント名前空間ではメモリーを隔離できません。この版の RPM ビルドでは `ipsec-mb.mk` が並列数を指定せず `make -j` を呼び出し、8 GiB の VM でメモリー不足により VPP が強制終了しました。RPM ビルドは中止し、合格には含めていません。別のビルド VM で再試行する前に、依存ライブラリの並列数とビルドプロセス全体のメモリー使用量に上限を設定してください。
 
-[EL10 隔離ラボでのビルドと検証手順](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate)
+[EL10 隔離ラボでのビルドと検証手順](../operations/compatibility.md#el10-punt-ordering-isolated-vpp-candidate)
 
 各 VPP は VLAN 20 を通す 2 本の Linux bond メンバーと、宛先用の名前空間の間をルーティングします。片系停止後の IPv4・IPv6 転送、入出力の破棄、カウンター、ロールバック、メンバー復帰、起動時の引き継ぎ、管理外 ACL との競合、撤去を検証します。切り替え中は各 family で 140 回の ping を約 50 ms 間隔で送信し、200 ms ごとにメンバー状態を確認します。停止側を使う通信では LACP 収束まで損失が発生することがあります。TCP と UDP の通信で term 順序、ポート条件、暗黙の破棄も検証します。
 

@@ -491,5 +491,5 @@ ansible-playbook -i inventory.py playbook.yml
 - [ansible.netcommon.netconf_config](https://docs.ansible.com/ansible/latest/collections/ansible/netcommon/netconf_config_module.html)
 - [ansible.netcommon.netconf_get](https://docs.ansible.com/ansible/latest/collections/ansible/netcommon/netconf_get_module.html)
 - [ansible.netcommon.netconf_rpc](https://docs.ansible.com/ansible/latest/collections/ansible/netcommon/netconf_rpc_module.html)
-- [arca-router Ansible Integration Guide](../../docs/ansible-integration.md)
+- [arca-router Ansible Integration Guide](../../docs/automation/ansible-integration.md)
 - [RFC 6241: NETCONF Protocol](https://tools.ietf.org/html/rfc6241)

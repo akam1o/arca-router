@@ -60,7 +60,7 @@ zebra and programs it on the MPLS uplink. Check both `show ip6 fib` and
 **Before enabling label distribution**, use a VPP 26.10 build containing
 the [upstream MPLS withdrawal fix](https://github.com/FDio/vpp/commit/02ee58d565f2322b0f9143ed59a8439668d52d16).
 The stock `26.10.0-27~g69027bb09` Linux netlink plugin can crash VPP when
-the last MPLS route disappears. See the [backport instructions](../compatibility.md#mpls-prerequisite).
+the last MPLS route disappears. See the [backport instructions](../operations/compatibility.md#mpls-prerequisite).
 
 ```text
 set protocols mpls interface ge-0/0/0
@@ -110,13 +110,13 @@ sudo vppctl show mpls fib
 
 ## Segment Routing
 
-In the [diamond lab](../compatibility.md#segment-routing-diamond), A normally
+In the [diamond lab](../operations/compatibility.md#segment-routing-diamond), A normally
 reaches D through B. The two host routes below take A–C–D instead. Configure
 D first, then C, then A. The examples assume an existing dual-stack IGP and
 untagged unit 0 links. Reserve all local labels and binding SIDs exclusively
 for these policies. Keep them separate from LDP and VPN labels.
 
-Enable `srmpls_plugin.so` and meet the [MPLS prerequisite](../compatibility.md#mpls-prerequisite).
+Enable `srmpls_plugin.so` and meet the [MPLS prerequisite](../operations/compatibility.md#mpls-prerequisite).
 Allow eight extra bytes for two MPLS labels and 80 bytes for two SRv6 SIDs.
 Use an underlay MTU of at least 1580 to carry 1500-byte inner packets on both paths.
 
@@ -167,7 +167,7 @@ segment list in one edit.
 ## EVPN / VXLAN
 
 For FRR-to-VPP synchronization instead of the static example
-below, see the [dynamic L2 and symmetric IRB lab](../vxlan-lab.md).
+below, see the [dynamic L2 and symmetric IRB lab](../development/vxlan-lab.md).
 
 > This example creates a VPP tunnel. FRR requires kernel VXLAN devices to discover VNIs, so the example cannot exchange EVPN routes end to end.
 
@@ -314,7 +314,7 @@ Switching between untagged and tagged still requires removal first.
 ### Three-router verification
 
 On AlmaLinux 10 use the default plugin set with Linux CP and Linux NL enabled
-and VRRP disabled. See the [measurements and EL10 crash limitation](../compatibility.md#ethernet-lab-v0140-candidate).
+and VRRP disabled. See the [measurements and EL10 crash limitation](../operations/compatibility.md#ethernet-lab-v0140-candidate).
 
 The Ethernet lab runs `vppctl show interface features` on the egress TAP.
 On each router, look for `enabled=false`, `true`, then `false` for both
@@ -418,7 +418,7 @@ then `error-punt`. Each profile returned 18 → 0 → 18 replies and counted
 nine discards per family. Replay rejected all six wrong profile selections,
 including the two that used the correct library but the wrong plugin set.
 
-With the [private EL10 `libvnet` build](../compatibility.md#el10-punt-ordering-isolated-vpp-candidate),
+With the [private EL10 `libvnet` build](../operations/compatibility.md#el10-punt-ordering-isolated-vpp-candidate),
 the same profile without policer passed three runs across three leaves
 (18 punt order and 54 egress state checks). This patch is not part of
 the arca-router package. One additional run each with the standard

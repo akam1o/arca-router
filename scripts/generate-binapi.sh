@@ -84,7 +84,7 @@ if [[ ! -d "$API_DIR" ]]; then
     echo -e "${RED}Error: API directory not found: $API_DIR${NC}" >&2
     echo ""
     echo "Possible solutions:"
-    echo "1. Install VPP 26.10 (see docs/vpp-setup-debian.md)"
+    echo "1. Install VPP 26.10 (see docs/getting-started/vpp-setup-debian.md)"
     echo "2. Specify custom path: --api-dir /path/to/api"
     exit 1
 fi
@@ -145,4 +145,4 @@ else
     echo "4. Run integration tests"
 fi
 echo ""
-echo "For more information, see docs/govpp-compatibility.md"
+echo "For more information, see docs/development/govpp-compatibility.md"

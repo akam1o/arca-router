@@ -6,7 +6,7 @@ Debian 12/13 amd64 with VPP 26.10. Existing configuration, APIs, metric names an
 
 - With `--route-watch`, Prometheus now reports covering prefix availability and agreement across zebra, Linux and VPP. It also reports zebra process changes and drops on a matching Netlink socket. Socket ownership is unverified. These checks do not repair routes.
 - A dual-stack route-watch benchmark reduced memory allocated per scrape from 144,953 to 31,545 bytes (78%).
-- **Known limits:** In the final 500k-route guest comparison, no run met the eight-second initial reply target. With the default 16 MiB VPP receive capacity, four of five Debian 13 runs lost notifications and replaced a socket. The tests used extra zebra capacity and link checks. Loss-free recovery at packaged defaults remains unverified. The experimental 32 MiB guest setting is not enabled. [Test results](docs/operations/maintenance.md#compare-vpp-receive-capacity-after-fixing-guest-mac-addresses)
+- **Known limits:** In the final 500k-route guest comparison, no run met the eight-second initial reply target. With the default 16 MiB VPP receive capacity, four of five Debian 13 runs lost notifications and replaced a socket. The tests used extra zebra capacity and link checks. Loss-free recovery at packaged defaults remains unverified. The experimental 32 MiB guest setting is not enabled. [Test results](docs/development/scale-and-recovery-labs.md#compare-vpp-receive-capacity-after-fixing-guest-mac-addresses)
 - Verify the `.deb` against `SHA256SUMS` and back up SQLite before upgrading. Upgrades from v1.6.x retain schema 3. For earlier versions, follow the [migration and rollback procedure](docs/operations/maintenance.md#sqlite-startup). Downgrading across the schema change requires the pre-upgrade database.
 
 ### v1.7.0 日本語 — 経路監視の拡充と Prometheus のメモリ割り当て削減
@@ -15,7 +15,7 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 
 - `--route-watch` 有効時に、宛先を含むプレフィックスの取得可否と zebra・Linux・VPP 間の一致状況、zebra のプロセス交代、Netlink ソケット候補の通知欠落を Prometheus で確認できます。ソケットの所有者は未確認です。経路の自動修復は行いません。
 - IPv4・IPv6 経路監視のベンチマークで、メトリクス取得 1 回あたりのメモリ割り当てを 144,953 バイトから 31,545 バイトに削減しました（約 78%）。
-- **既知の制約：** 50 万経路の最終ゲスト比較では初回応答の 8 秒目標は未達です。VPP 既定の実効 16 MiB では Debian 13 の 5 回中 4 回で通知欠落とソケット交換を観測しました。試験では zebra 受信容量の増量とリンク整合性待機を併用しており、配布時の既定設定で通知欠落なく復旧できることは未確認です。試験用の実効 32 MiB 設定は適用していません。[試験結果](docs/operations/maintenance.ja.md#ゲストの-mac-修正後に-vpp-受信容量を比較する)
+- **既知の制約：** 50 万経路の最終ゲスト比較では初回応答の 8 秒目標は未達です。VPP 既定の実効 16 MiB では Debian 13 の 5 回中 4 回で通知欠落とソケット交換を観測しました。試験では zebra 受信容量の増量とリンク整合性待機を併用しており、配布時の既定設定で通知欠落なく復旧できることは未確認です。試験用の実効 32 MiB 設定は適用していません。[試験結果](docs/development/scale-and-recovery-labs.ja.md#ゲストの-mac-修正後に-vpp-受信容量を比較する)
 - 更新前に対象の `.deb` を `SHA256SUMS` で検証し、SQLite をバックアップしてください。v1.6.x からの更新ではスキーマ 3 を維持します。それ以前の版からは[移行・復旧手順](docs/operations/maintenance.ja.md#sqlite-startup)を確認してください。旧スキーマへの切り戻しには移行前の DB が必要です。
 
 ## v1.6.0 - SQLite migration and configuration history
@@ -71,26 +71,26 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 ## v1.4.1 - Grafana status corrections
 
 - Dashboard revision 5 displays `Disabled` for inactive etcd sync and `Not configured` for inactive HA and CoS. Related panels stay together. Export local edits before reimporting `/usr/share/arca-router/grafana/arca-routerd-dashboard.json` with the same UID.
-- Include v1.4.0 in upgrade preflight. No changes to forwarding, metric names or types, APIs or SQLite schema 2. [Monitoring overhead, dashboard and webhook tests](docs/v1.4-monitoring.md).
+- Include v1.4.0 in upgrade preflight. No changes to forwarding, metric names or types, APIs or SQLite schema 2. [Monitoring overhead, dashboard and webhook tests](docs/development/v1.4-monitoring.md).
 
 ### v1.4.1 日本語
 
 - Grafana 第 5 版で etcd 同期無効時は `Disabled`、HA・CoS 未設定時は `Not configured` と表示し、関連パネルの配置を修正しました。独自の変更を保存してから、同じ UID の `/usr/share/arca-router/grafana/arca-routerd-dashboard.json` を再インポートしてください。
-- 更新元に v1.4.0 を追加しました。転送処理、メトリクス名・型、API、SQLite スキーマ 2 に変更はありません。[監視負荷・実画面・通知配送の検証結果](docs/v1.4-monitoring.ja.md)
+- 更新元に v1.4.0 を追加しました。転送処理、メトリクス名・型、API、SQLite スキーマ 2 に変更はありません。[監視負荷・実画面・通知配送の検証結果](docs/development/v1.4-monitoring.ja.md)
 
 ## v1.4.0 - Observability and diagnostics
 
 - Track VPP failures and configuration replay, VRRP role changes and BGP unicast peers and received prefixes by family. Prometheus remains opt-in. Scrapes use cached observations.
-- Ship seven optional Prometheus alerts and 12 additional Grafana panels. See the [monitoring guide](docs/observability.md).
+- Ship seven optional Prometheus alerts and 12 additional Grafana panels. See the [monitoring guide](docs/operations/observability.md).
 - Run `arca collect diagnostics incident.json` locally to save a private report, with `metrics-port <port>` for optional loopback metrics. Partial reports retain successful results.
-- Include v1.3.x in direct upgrade preflight. Debian 12/13 amd64, VPP 26.10 and SQLite schema 2 remain supported. [Validation and limits](docs/v1.4-monitoring.md): monitoring overhead, Grafana rendering and Alertmanager delivery remain unverified.
+- Include v1.3.x in direct upgrade preflight. Debian 12/13 amd64, VPP 26.10 and SQLite schema 2 remain supported. [Validation and limits](docs/development/v1.4-monitoring.md): monitoring overhead, Grafana rendering and Alertmanager delivery remain unverified.
 
 ### v1.4.0 日本語
 
 - VPP 障害と設定復元、VRRP 役割遷移、IPv4・IPv6 別の BGP ユニキャストピア数と受信経路数を監視できます。Prometheus は既定で無効です。収集時はキャッシュを参照します。
-- Prometheus アラート 7 件を同梱し、Grafana に 12 パネルを追加しました。[監視ガイド](docs/observability.md)
+- Prometheus アラート 7 件を同梱し、Grafana に 12 パネルを追加しました。[監視ガイド](docs/operations/observability.md)
 - `arca collect diagnostics incident.json` で権限 `0600` の診断資料を保存できます。`metrics-port <port>` でローカルの監視値を追加でき、一部取得失敗時も取得済みの情報を残します。
-- 直接更新元に v1.3.x を追加しました。Debian 12・13 amd64、VPP 26.10、SQLite スキーマ 2 を維持します。監視の有無による負荷差、Grafana 実画面、Alertmanager の通知配送は未検証です。[検証結果と制約](docs/v1.4-monitoring.ja.md)
+- 直接更新元に v1.3.x を追加しました。Debian 12・13 amd64、VPP 26.10、SQLite スキーマ 2 を維持します。監視の有無による負荷差、Grafana 実画面、Alertmanager の通知配送は未検証です。[検証結果と制約](docs/development/v1.4-monitoring.ja.md)
 
 ## v1.3.0 - HA and recovery
 
@@ -124,7 +124,7 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 
 ## v1.0.1 - Bulk routing and datastore timeout fixes
 
-- Raise the Debian VPP startup floor for `net.core.rmem_max` from 4 to 8 MiB to reduce Netlink loss during bulk route changes. Higher values are preserved. Installation does not restart VPP. Schedule a restart to apply the new floor and verify the [effective socket size](docs/vpp-setup-debian.md#netlink-buffer-sizing).
+- Raise the Debian VPP startup floor for `net.core.rmem_max` from 4 to 8 MiB to reduce Netlink loss during bulk route changes. Higher values are preserved. Installation does not restart VPP. Schedule a restart to apply the new floor and verify the [effective socket size](docs/getting-started/vpp-setup-debian.md#netlink-buffer-sizing).
 - Report wrapped etcd 3.4 deadline failures as HTTP 504 instead of HTTP 500 without exposing backend errors. SQLite schema 2 and VPP 26.10 are unchanged.
 
 ## v1.0.0 - Debian production readiness
@@ -135,10 +135,10 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 
 - **Route diagnostics**: optional `arca-routerd --route-watch` compares selected destination prefixes across zebra, Linux and VPP, with incident and recovery times in `arca show lcp`, gRPC and Prometheus.
 
-- **Multi-endpoint etcd**: check each configured endpoint with a linearizable count-only read of the running key at startup and every two seconds. When at least one succeeds, use the responsive endpoints for subsequent operations. Keep probing excluded members for recovery. This does not replay failed commits. See the [partition lab](docs/operations/maintenance.md#test-etcd-partitions-with-bidirectional-traffic).
+- **Multi-endpoint etcd**: check each configured endpoint with a linearizable count-only read of the running key at startup and every two seconds. When at least one succeeds, use the responsive endpoints for subsequent operations. Keep probing excluded members for recovery. This does not replay failed commits. See the [partition lab](docs/development/scale-and-recovery-labs.md#test-etcd-partitions-with-bidirectional-traffic).
 
-- **Debian packaging**: before VPP starts, the systemd drop-in raises the host `net.core.rmem_max` ceiling to 4 MiB if lower. It preserves higher limits and does not restart VPP during installation. See [sizing and opt-out](docs/vpp-setup-debian.md#netlink-buffer-sizing).
-- **Route notifications**: `arca show lcp` and [Prometheus](docs/observability.md#route-notifications) report VPP Netlink socket changes and observed drops separately. The gRPC `GetLCPReconciliation` response gains an optional `netlink` field.
+- **Debian packaging**: before VPP starts, the systemd drop-in raises the host `net.core.rmem_max` ceiling to 4 MiB if lower. It preserves higher limits and does not restart VPP during installation. See [sizing and opt-out](docs/getting-started/vpp-setup-debian.md#netlink-buffer-sizing).
+- **Route notifications**: `arca show lcp` and [Prometheus](docs/operations/observability.md#route-notifications) report VPP Netlink socket changes and observed drops separately. The gRPC `GetLCPReconciliation` response gains an optional `netlink` field.
 
 - **Platform support**: v1.0 targets Debian 12 and 13 (amd64) only. EL9, EL10 and Ubuntu 24.04 packages end with the v0.x line. Plan a separate Debian installation when migrating from those systems.
 
@@ -147,22 +147,22 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 - **Interactive history**: command recall is session-only. The CLI no longer reads or writes `/tmp/.arca-history`. Review any existing file as sensitive data.
 - **Configuration backups**: publish a completed, synced file without overwriting an existing entry. The destination must support hard links. `arca check upgrade backup` checks this requirement. Exports with redacted secrets are rejected.
 - **SQLite rollback**: `scripts/backup-sqlite.py` saves a standalone snapshot including committed WAL changes and checks the running configuration against commit history before publication. Use `--verify` to check an offline copy against the saved JSON manifest. See the [backup procedure](docs/operations/maintenance.md#save-the-sqlite-database).
-- **Upgrade preflight**: `arca check upgrade` flags the FRR daemons, [VPP last-label fix](docs/compatibility.md#mpls-prerequisite) and SR-MPLS plugin needed by the running core configuration.
+- **Upgrade preflight**: `arca check upgrade` flags the FRR daemons, [VPP last-label fix](docs/operations/compatibility.md#mpls-prerequisite) and SR-MPLS plugin needed by the running core configuration.
   Local checks validate package file types and binary execute bits. TCP clients skip local package checks and direct operators to the router.
   Preflight also compares live telemetry schemas with the target CLI and checks local VPP `ip6-punt` order for IPv6 output filters in running and latest rollback configurations. TCP clients retain manual guidance.
-  Local checks warn when `net.core.rmem_max` limits [Netlink buffer sizing](docs/vpp-setup-debian.md#netlink-buffer-sizing) for large route changes.
+  Local checks warn when `net.core.rmem_max` limits [Netlink buffer sizing](docs/getting-started/vpp-setup-debian.md#netlink-buffer-sizing) for large route changes.
 - **IPv4 VRRP on AF_PACKET**: register the virtual MAC in VPP and mirror ARP requests for the virtual IP to the LCP parent. Before upgrading, run the target CLI's `arca check upgrade` and review [the host settings](docs/configuration/routing.md#vrrp) on both routers. An incompatible `arp_ignore` setting prevents applying the group.
 - **NETCONF**: return a successful SSH exit status after `close-session` without disconnecting other channels. Avoid rehashing disabled passwords for unchanged key-only users on unrelated commits.
-- **Monitoring**: expose live Go heap bytes, completed collections and goroutine count in [Prometheus](docs/observability.md#prometheus).
+- **Monitoring**: expose live Go heap bytes, completed collections and goroutine count in [Prometheus](docs/operations/observability.md#prometheus).
 - **Validation**: added [upgrade, recovery, resource and HA tests](docs/operations/maintenance.md)
-  and [dual-stack IRB isolation and recovery checks](docs/vxlan-lab.md#overlapping-vrfs-during-a-daemon-crash).
+  and [dual-stack IRB isolation and recovery checks](docs/development/vxlan-lab.md#overlapping-vrfs-during-a-daemon-crash).
 
 ## v0.20.0 - Path Diagnostics and Optimization
 
 - **Path measurements**: `monitor twamp` measures RTT, jitter and loss from the CLI host to a provisioned TWAMP Light reflector. Compare two paths with three consecutive wins and a 30-second hold-down. Recommendations do not change forwarding.
 - **Forwarding diagnostics**: `show forwarding-path source <ip> destination <ip>` compares FRR and VPP with VRF, ingress, filter, next-hop, SR encapsulation, local MTU and QoS context. See the [operator guide](docs/operations/troubleshooting.md).
 - **Upgrade**: v0.19.x upgrades retain SQLite schema 2 and VPP 26.10. Upgrade the daemon and CLI together for the new read-only `DiagnosticService.GetForwardingPath` RPC.
-- **Validation**: the [path lab](docs/compatibility.md#path-diagnostics-lab) checked netem loss and delay, ACL counters, ARP, MPLS labels and SRv6 headers on the receiving host.
+- **Validation**: the [path lab](docs/operations/compatibility.md#path-diagnostics-lab) checked netem loss and delay, ACL counters, ARP, MPLS labels and SRv6 headers on the receiving host.
 
 ## v0.19.0 - EVPN Multihoming
 
@@ -170,7 +170,7 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 - **Forwarding**: use FRR Type 1 and Type 4 routes, DF election and mass withdrawal to control VPP flooding and per-MAC next hops. Deliver peer-only MACs through either all-active PE.
 - **Single-active**: the CE selects one of two LACP systems. FRR 10.3 uses all-active ESI labels; the single-active bit is not signaled to other PEs.
 - **Upgrade**: direct upgrades from v0.18.x retain SQLite schema 2 and VPP 26.10. Multihoming needs Linux bonding and FRR 10.3 with `mgmtd`, `zebra` and `bgpd`.
-- **Validation**: the [three-leaf lab](docs/compatibility.md#evpn-multihoming-lab) verified worker restarts, link and leaf loss, recovery, MAC aliasing and withdrawal.
+- **Validation**: the [three-leaf lab](docs/operations/compatibility.md#evpn-multihoming-lab) verified worker restarts, link and leaf loss, recovery, MAC aliasing and withdrawal.
 
 ## v0.18.0 - Segment Routing
 
@@ -178,15 +178,15 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 - **SRv6**: configure a locator, End, End.DT4 and End.DT6 local SIDs, an encapsulation source and up to four ordered SIDs.
 - **Steering**: select destination prefixes in the default table with [Junos-style configuration](docs/configuration/advanced.md#segment-routing) or NETCONF. Changes roll back in dependency order.
 - **Upgrade**: direct upgrades from v0.17.x retain SQLite schema 2 and VPP 26.10. Enable `srmpls_plugin.so` for SR-MPLS. File-backed SQLite records SR ownership alongside the database.
-- **Validation**: the [diamond lab](docs/compatibility.md#segment-routing-diamond) captured ordinary and explicit paths before, during and after an IGP link failure. Effective MTUs were 1500, 1492 and 1420 bytes.
+- **Validation**: the [diamond lab](docs/operations/compatibility.md#segment-routing-diamond) captured ordinary and explicit paths before, during and after an IGP link failure. Effective MTUs were 1500, 1492 and 1420 bytes.
 
 ## v0.17.0 - Service Provider Routing
 
 - **IS-IS and LDP**: configure IPv4 level-2 point-to-point and passive interfaces, an LDP transport address and MPLS uplinks. See the [core configuration guide](docs/configuration/advanced.md#mpls).
 - **MPLS L3VPN**: exchange VPNv4 and VPNv6 routes on dedicated iBGP sessions. Export configured member subnets, select VRFs by route target and forward overlapping tenant prefixes through VPP.
 - **PE forwarding**: match local BGP service labels with zebra's installed MPLS entries. Program VPNv6 paths over an IPv4 LDP core and checkpoint managed entries for file-backed SQLite.
-- **Upgrade**: direct upgrades from v0.16.x retain SQLite schema 2 and VPP 26.10. Enable `isisd` and `ldpd` for the corresponding protocols. Before using MPLS, install a VPP build with the [last-label withdrawal fix](docs/compatibility.md#mpls-prerequisite).
-- **Validation**: the [PE–P–PE lab](docs/compatibility.md#mpls-l3vpn-lab) verified overlapping dual-stack networks, service-label counters, link recovery, selective import withdrawal and reconciliation worker restart.
+- **Upgrade**: direct upgrades from v0.16.x retain SQLite schema 2 and VPP 26.10. Enable `isisd` and `ldpd` for the corresponding protocols. Before using MPLS, install a VPP build with the [last-label withdrawal fix](docs/operations/compatibility.md#mpls-prerequisite).
+- **Validation**: the [PE–P–PE lab](docs/operations/compatibility.md#mpls-l3vpn-lab) verified overlapping dual-stack networks, service-label counters, link recovery, selective import withdrawal and reconciliation worker restart.
 
 ## v0.16.0 - Internet Edge
 
@@ -194,7 +194,7 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 - **IPv4 FlowSpec**: accept discard and rate-limit rules from one trusted peer on a filtered ingress port. See the [BGP guide](docs/configuration/bgp.md).
 - **NAT44 and NAT64**: configure NAT44-ED or stateful NAT64 with `64:ff9b::/96`, inspect pools and sessions, and recover configuration after VPP restarts. See the [configuration guide](docs/configuration/advanced.md).
 - **Upgrade**: direct upgrades from v0.15.x retain SQLite schema 2 and VPP 26.10. Enable the FRR RPKI module before configuring an RTR cache. NAT configuration changes clear sessions.
-- **Validation**: [virtual lab results](docs/compatibility.md) cover RTR expiry, dual-stack forwarding, FlowSpec enforcement, NAT pool exhaustion and recovery.
+- **Validation**: [virtual lab results](docs/operations/compatibility.md) cover RTR expiry, dual-stack forwarding, FlowSpec enforcement, NAT pool exhaustion and recovery.
 
 ## v0.15.0 - Traffic management and visibility
 
@@ -202,7 +202,7 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 - **Policing**: apply independent VPP output policers, optionally mark conforming traffic with DSCP and drop excess packets. Reserve the VPP policer pool for arca.
 - **Shaping**: opt in to Linux HTB and FQ-CoDel on AF_PACKET ports with `qdisc: true`. Use the EF preset or select a priority DSCP and reserve bandwidth for both classes. See the [configuration guide](docs/configuration/advanced.md#qos).
 - **Upgrade**: direct upgrades from v0.14.x retain SQLite schema 2 and VPP 26.10. Review existing scheduler maps named `linux-htb` or `linux-htb-ef` before upgrading: these names now select active schedulers. Other maps remain intent-only.
-- **Validation**: [virtual lab results](docs/compatibility.md#traffic-management-lab-v015-development) cover competing flows, export, rollback and process recovery. Physical NIC qualification and native hardware scheduling are deferred.
+- **Validation**: [virtual lab results](docs/operations/compatibility.md#traffic-management-lab-v015-development) cover competing flows, export, rollback and process recovery. Physical NIC qualification and native hardware scheduling are deferred.
 
 ## v0.14.0 - Ethernet and firewall filters
 
@@ -211,14 +211,14 @@ Debian 12・13 amd64、VPP 26.10 に対応します。既存の設定、API、�
 - **Firewall**: apply ordered, stateless IPv4 and IPv6 filters on input or output. Unmatched packets in a filtered family are discarded. Preserve same-name term counters across replacement and rollback, with local restart checkpoints for file-backed SQLite.
 - **Operations**: inspect members and per-term counters with `arca show interfaces`. See the [configuration examples](docs/configuration/advanced.md).
 - **Upgrade**: v0.13.x is a direct upgrade source. SQLite schema 2 and VPP 26.10 remain required. Enable the VPP LACP and ACL plugins for the corresponding features.
-- **EL10**: use the default VPP plugin set for output filters. A reduced plugin set crashed in `ip6-punt-acl` during testing. See the [verified configuration and limitations](docs/compatibility.md#ethernet-lab-v0140-candidate).
+- **EL10**: use the default VPP plugin set for output filters. A reduced plugin set crashed in `ip6-punt-acl` during testing. See the [verified configuration and limitations](docs/operations/compatibility.md#ethernet-lab-v0140-candidate).
 
 ## v0.13.0 - Dynamic EVPN/VXLAN and VPP recovery
 
 - **VPP recovery**: `arca-routerd` detects VPP process replacement, rediscovers interfaces and reapplies committed configuration, including on routers without EVPN.
 - **Dynamic EVPN**: omit `remote-vtep` and `multicast-group` and set an IPv4 `source-address` to synchronize remote VTEPs and MACs from FRR. A dedicated untagged `access-interface` enables kernel VNI provisioning, local MAC advertisement and duplicate suppression.
 - **Symmetric IRB**: pair L2 and L3 VNIs in a routing instance. `gateway-address` and optional `gateway-address-v6` provision gateways and network advertisements. VPP follows installed equal-cost paths and router MACs from zebra.
-- **Operations**: gateway settings are available through CLI, NETCONF/YANG and telemetry. Persisted startup checks ownership before adopting live forwarding state. See the [EVPN lab and limitations](docs/vxlan-lab.md).
+- **Operations**: gateway settings are available through CLI, NETCONF/YANG and telemetry. Persisted startup checks ownership before adopting live forwarding state. See the [EVPN lab and limitations](docs/development/vxlan-lab.md).
 - **Upgrade**: VPP 26.10 and FRR 8.4+ remain required. Static endpoints retain their existing behavior. Remove the development-only `--evpn-sync` flag from launch commands. Withdraw imported routes before removing a managed L3 VNI.
 
 ## v0.12.0 - VPP 26.10

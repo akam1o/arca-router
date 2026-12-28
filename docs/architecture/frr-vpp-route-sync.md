@@ -213,7 +213,7 @@ vrrpd=yes
 bfdd=yes
 ```
 
-`zebra` and `staticd` always run. See [frr-setup-debian.md](frr-setup-debian.md).
+`zebra` and `staticd` always run. See [frr-setup-debian.md](../getting-started/frr-setup-debian.md).
 
 ### zebra Configuration
 
@@ -570,7 +570,7 @@ If no issues, stay with Method A (simpler is better).
 - FRR zebra documentation: https://docs.frrouting.org/en/latest/zebra.html
 - Linux netlink programming guide
 - [lcp-design.md](lcp-design.md) - LCP interface design
-- [Troubleshoot route synchronization](operations/troubleshooting.md)
+- [Troubleshoot route synchronization](../operations/troubleshooting.md)
 
 ---
 

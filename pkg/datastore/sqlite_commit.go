@@ -12,7 +12,7 @@ import (
 
 // Commit promotes the candidate configuration to running configuration.
 // This operation is atomic within the database, but VPP/FRR application
-// happens outside the transaction (see docs/datastore-design.md for details).
+// happens outside the transaction (see docs/architecture/datastore-design.md for details).
 func (ds *sqliteDatastore) Commit(ctx context.Context, req *CommitRequest) (string, error) {
 	if err := validateCommitRequest(req); err != nil {
 		return "", err

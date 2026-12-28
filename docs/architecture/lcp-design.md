@@ -517,7 +517,7 @@ test_lcp_frr_integration() {
 
 ## Security Considerations
 
-1. **Capabilities**: Require CAP_NET_ADMIN (documented in [docs/security-model.md](security-model.md))
+1. **Capabilities**: Require CAP_NET_ADMIN (documented in [Security Model](../automation/security-model.md))
 2. **Mapping file permissions**: `/var/lib/arca-router/interface-mapping.json` → root:arca-router 0640
 3. **VPP socket permissions**: Ensure arca-router user in `vpp` group
 4. **FRR config permissions**: `/etc/frr/frr.conf` → root:frr 0640 (writable by arca-router)
@@ -613,8 +613,8 @@ if len(linuxName) > 15 {
 
 - VPP Linux-CP plugin documentation: https://fd.io/docs/vpp/
 - govpp v0.13.0 documentation: https://pkg.go.dev/go.fd.io/govpp@v0.13.0
-- [security-model.md](security-model.md) - Permissions and capabilities
-- [govpp-compatibility.md](govpp-compatibility.md) - VPP/govpp version compatibility
+- [security-model.md](../automation/security-model.md) - Permissions and capabilities
+- [govpp-compatibility.md](../development/govpp-compatibility.md) - VPP/govpp version compatibility
 
 ---
 

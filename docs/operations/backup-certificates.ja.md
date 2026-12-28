@@ -1,4 +1,4 @@
-# 設定バックアップと証明書管理（v1.5）
+# 設定バックアップと証明書管理
 
 [English](backup-certificates.md) | 日本語
 
@@ -30,7 +30,7 @@ commit check
 
 設定モードでは `run show configuration` で稼働設定を、`show` または `show configuration` で候補設定を表示します。シェルから稼働設定を確認する場合は `arca show configuration` を使います。
 
-### 期限付きで適用する（v1.5.1）
+### 期限付きで適用する（confirmed commit）
 
 永続 SQLite で直前の稼働設定が履歴にある場合、`commit check` の後に次を実行できます。
 
@@ -50,7 +50,7 @@ CLI を終了してもデーモンが UTC の期限を管理します。再起�
 
 設定モードでは `run show bgp summary`、`run show ospf neighbor`、`run show vrrp` も使えます。`run ping 192.0.2.1` と `run traceroute 192.0.2.1` は CLI ホストで実行します（Debian の `iputils-ping` と `traceroute`、上限 35 秒）。宛先は実際の IP アドレスに置き換えます。Tab で補完し、`run ?` や `commit ?` を入力して Enter で候補を確認します。
 
-### 過去の設定を候補に読み込む（v1.5.2）
+### 過去の設定を候補に読み込む
 
 `rollback load 1` は 1 世代前の設定で候補全体を置き換えます。未反映の編集は失われます。**従来の `rollback 1` は即時適用です。** 履歴番号は最新を 0 として数え、最大 999 です。
 

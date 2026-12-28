@@ -3,34 +3,27 @@
 English | [日本語](README.ja.md)
 
 [![Build and Test](https://github.com/akam1o/arca-router/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/akam1o/arca-router/actions/workflows/build.yml)
-
 [![Release](https://github.com/akam1o/arca-router/actions/workflows/release.yml/badge.svg)](https://github.com/akam1o/arca-router/actions/workflows/release.yml)
 
 ## High-Performance Software Router with Junos-like Configuration
 
 arca-router is a Linux software router powered by VPP (Vector Packet Processing) for high-speed packet forwarding and FRR (Free Range Routing) for dynamic routing protocols.
 
-With the `arca` CLI, you can configure VPP and FRR using the same Junos-like `set` commands. This makes high-performance Linux routers easier to deploy and operate. Review and commit changes together, or automate them over NETCONF or gRPC.
+With the `arca` CLI, you configure VPP and FRR through the same Junos-like `set` syntax. Review diffs, validate and commit changes together, or automate them over NETCONF, gRPC or the Web API.
 
 - [Download packages](https://github.com/akam1o/arca-router/releases)
-- [Run your first forwarding test](docs/getting-started/quick-start.md)
+- [Quick start: run your first forwarding test](docs/getting-started/quick-start.md)
 - [Upgrade an existing router](docs/operations/maintenance.md)
-- [Browse the manuals](docs/README.md)
+- [Browse all manuals](docs/README.md)
 
-> **[v1.7.0](CHANGELOG.md)** — Debian 12/13 amd64, VPP **26.10** only. SQLite schema 3 keeps **100 revisions** by default. Read the [migration and rollback procedure](docs/operations/maintenance.md#sqlite-startup), [backup guide](docs/operations/backup-certificates.md) and [forwarding limitations](docs/operations/readiness.md) before upgrading.
-
-Use [RPKI and IPv4 FlowSpec](docs/configuration/bgp.md) to validate route origins and control inbound traffic.
-For address translation, see [NAT44 and NAT64](docs/configuration/advanced.md).
-
-Use IPFIX and `arca show top-talkers` to identify traffic sources. [Traffic management](docs/configuration/advanced.md#qos) supports VPP output policing and two-class Linux shaping on AF_PACKET ports.
-
-Use 802.1Q or QinQ for EVPN access. For per-VRF routed VLANs, active/passive LACP and stateless IPv4/IPv6 filters, see the [Ethernet examples](docs/configuration/advanced.md).
+> **[v1.7.0](CHANGELOG.md)** — Debian 12/13 amd64, VPP **26.10** only. SQLite schema 3 retains **100 revisions** by default. Before upgrading, review the [SQLite migration and rollback procedure](docs/operations/maintenance.md#sqlite-startup), [backup and certificate guide](docs/operations/backup-certificates.md), and [known scale and recovery limits](docs/operations/readiness.md).
 
 ## What you can do
 
-- Review a candidate diff, validate it, commit changes and restore an earlier configuration.
-- Configure IPv4/IPv6 routing, BGP policies, OSPF, BFD, VRRP and routing instances.
-- Inspect interfaces and routes from the CLI. Export metrics through Prometheus or monitor via SNMP and the Web UI.
+- **Safe configuration workflow**: Review candidate diffs, validate with `commit check`, use `commit confirmed` for automatic rollback, and restore previous revisions or managed backups.
+- **Routing and overlays**: Configure IPv4/IPv6 static routes, BGP (with policies, [RPKI and IPv4 FlowSpec](docs/configuration/bgp.md)), OSPF, IS-IS, BFD, VRRP, VRF routing instances, MPLS/SR, and EVPN/VXLAN (including 802.1Q/QinQ access and multihoming).
+- **Forwarding, NAT and traffic control**: Configure [NAT44 and NAT64](docs/configuration/advanced.md), stateless IPv4/IPv6 firewall filters, LACP, routed VLANs, [output policing and Linux shaping](docs/configuration/advanced.md#qos), and IPFIX with `arca show top-talkers`.
+- **Automation and observability**: Automate via NETCONF (RFC 6241 with `:xpath`), gRPC (with mTLS and RBAC), Ansible and Web API. Monitor via CLI, Prometheus, Grafana, SNMP and route-watch checks.
 
 ## Example: one side of an eBGP link
 
@@ -44,7 +37,7 @@ set protocols bgp group WAN type external
 set protocols bgp group WAN neighbor 192.0.2.2 peer-as 65002
 ```
 
-See the [BGP lab](docs/configuration/bgp.md) for the peer, policy and verification steps.
+See the [BGP guide](docs/configuration/bgp.md) for the peer configuration, routing policies and verification steps.
 
 ## Architecture
 
@@ -60,7 +53,7 @@ flowchart TD
     V <--> P["Dataplane NICs"]
 ```
 
-`arca-routerd` manages VPP and FRR as separate services. On startup it reapplies the saved running configuration. The configuration file bootstraps an empty datastore.
+`arca-routerd` manages VPP and FRR as separate services. On startup it reapplies the persisted running configuration; `/etc/arca-router/arca-router.conf` bootstraps an empty datastore only.
 
 ## Supported platforms
 
@@ -71,7 +64,7 @@ flowchart TD
 | [FRRouting (FRR)](https://frrouting.org/) | 8.4+ (`frr-pythontools` on Debian) |
 | NIC | `af_packet` (Linux / virtio), `avf` (Intel VF), `rdma` (Mellanox) |
 
-See the [feature matrix](docs/reference/feature-matrix.md) for the scope of lab verification.
+See the [feature matrix](docs/reference/feature-matrix.md) for implementation scope and lab evidence.
 
 ## Quick start
 
@@ -81,19 +74,19 @@ See the [feature matrix](docs/reference/feature-matrix.md) for the scope of lab 
 
 ## Documentation
 
-- [Configuration guide](docs/configuration/routing.md)
-- [Syntax reference](SPEC.md)
-- [Examples](examples/)
-- [Backups and rollback](docs/operations/maintenance.md)
-- [Troubleshooting](docs/operations/troubleshooting.md)
-- [Automation and monitoring](docs/automation/access.md)
+- [Getting started and feature matrix](docs/getting-started/install.md)
+- [Configuration guides](docs/configuration/routing.md) · [BGP](docs/configuration/bgp.md) · [Advanced (VRF / MPLS / EVPN / NAT / QoS)](docs/configuration/advanced.md)
+- [Configuration syntax reference](SPEC.md) · [Examples](examples/)
+- [Operations: maintenance and upgrades](docs/operations/maintenance.md) · [Backups and certificates](docs/operations/backup-certificates.md) · [Troubleshooting](docs/operations/troubleshooting.md)
+- [Automation, monitoring and security](docs/automation/access.md)
 - [All manuals](docs/README.md)
 
 ## Development
 
 Use the Go toolchain specified in [go.mod](go.mod), then run `make build` and `make test` on Linux.
 
-- [Development guide](docs/development.md)
+- [Development guide](docs/development/development.md)
+- [Scale, recovery and upgrade labs](docs/development/scale-and-recovery-labs.md)
 - [Contributing](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
 - [Roadmap](ROADMAP.md)

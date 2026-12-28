@@ -367,7 +367,7 @@ sudo systemctl restart arca-routerd
 - **RFC 8709**: Ed25519 and Ed448 Public Key Algorithms for SSH
 - **OpenSSH Manual**: ssh-keygen(1), sshd_config(5)
 - **NIST SP 800-57**: Recommendations for Key Management
-- **arca-router Security Model**: `/docs/security-model.md`
+- **arca-router Security Model**: [Security Model](security-model.md)
 
 ---
 

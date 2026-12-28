@@ -1,4 +1,4 @@
-# arca-router Configuration Specification (v0.20.x)
+# arca-router Configuration Specification (v1.x)
 
 This document specifies the configuration syntax and semantics for arca-router.
 
@@ -34,9 +34,9 @@ arca-router uses Junos-like configuration syntax via `set` commands. Configurati
 
 Only the current command names are part of this specification: `arca-routerd` and `arca`. Obsolete command entrypoints are not maintained.
 
-> v0.20.x requires VPP 26.10. Before upgrading:
+> v1.x requires VPP 26.10. Before upgrading:
 >
-> 1. [Check compatibility](docs/compatibility.md)
+> 1. [Check compatibility](docs/operations/compatibility.md)
 > 2. [Back up the configuration](docs/operations/maintenance.md)
 
 ---
@@ -660,7 +660,7 @@ VNI values must be between `1` and `16777215`. `type l2` requires `bridge-domain
 
 **Tagged access (v0.14)**: Without `vlan-id`, the entire access port belongs to one untagged VNI. On a trunk, specify `vlan-id` for 802.1Q or add `inner-vlan-id` for QinQ (outer 802.1ad, inner 802.1Q). Each ID must be 1–4094. Each tag stack must be unique per port. Ingress tags are local to the access circuit and are not carried inside VXLAN.
 
-Pair dynamic L2 and L3 VNIs using the same `routing-instance` and IPv4 VTEP. Setting `gateway-address` on the access VNI provisions kernel VNIs, VPP BVIs and Type 5 network statements. Add `gateway-address-v6` for dual stack. The worker manages remote router MACs and equal-cost paths per tenant. Without a gateway, an L3 VNI imports IPv4 routes from an externally provisioned Linux VNI. See the [EVPN lab](docs/vxlan-lab.md).
+Pair dynamic L2 and L3 VNIs using the same `routing-instance` and IPv4 VTEP. Setting `gateway-address` on the access VNI provisions kernel VNIs, VPP BVIs and Type 5 network statements. Add `gateway-address-v6` for dual stack. The worker manages remote router MACs and equal-cost paths per tenant. Without a gateway, an L3 VNI imports IPv4 routes from an externally provisioned Linux VNI. See the [EVPN lab](docs/development/vxlan-lab.md).
 
 ---
 
@@ -1378,14 +1378,14 @@ sudo vppctl show interface addr
 
 - [Roadmap](ROADMAP.md)
 - [Changelog](CHANGELOG.md)
-- [Observability](docs/observability.md)
-- [Datastore Design](docs/datastore-design.md)
-- [Configuration Precedence Rules](docs/config-precedence.md)
-- [Policy Options Guide](docs/policy-options-guide.md)
-- [RBAC Guide](docs/rbac-guide.md)
-- [Security Model](docs/security-model.md)
-- [VPP Setup Guide](docs/vpp-setup-debian.md)
-- [FRR Setup Guide](docs/frr-setup-debian.md)
+- [Observability](docs/operations/observability.md)
+- [Datastore Design](docs/architecture/datastore-design.md)
+- [Configuration Precedence Rules](docs/configuration/config-precedence.md)
+- [Policy Options Guide](docs/configuration/policy-options-guide.md)
+- [RBAC Guide](docs/automation/rbac-guide.md)
+- [Security Model](docs/automation/security-model.md)
+- [VPP Setup Guide](docs/getting-started/vpp-setup-debian.md)
+- [FRR Setup Guide](docs/getting-started/frr-setup-debian.md)
 
 ---
 

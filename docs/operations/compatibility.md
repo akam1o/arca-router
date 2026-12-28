@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v1.6.x compatibility policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v1.6.x / v1.7.x compatibility policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-The v1.6.0 release lists these direct upgrade sources for preflight:
+v1.6.0 and later list these direct upgrade sources for preflight (with v1.6.x also upgrading directly to v1.7.x while retaining SQLite schema 3):
 
 - v0.10.x
 - v0.11.x
@@ -37,7 +37,7 @@ arca check upgrade backup /var/backups/arca-router/running.conf
 
 The first file-backed SQLite start upgrades recognized schema 1 or 2 to
 schema 3 and retains **100 revisions including current** by default.
-Before starting, read the [backup and migration procedure](operations/maintenance.md#sqlite-startup).
+Before starting, read the [backup and migration procedure](maintenance.md#sqlite-startup).
 Older daemons require a matching pre-upgrade database. Upgrade both CLI and daemon
 for automatic interactive lock cleanup on disconnect. Before downgrading, verify
 with `arca show system commit` that no confirmation is pending. Pre-v1.5.1
@@ -49,9 +49,9 @@ runs on the CLI host. For EVPN multihoming use
 FRR 10.3 with `mgmtd`, `zebra` and `bgpd`, Linux bonding and the VPP
 LACP and VXLAN plugins. Enable `srmpls_plugin.so`
 for SR-MPLS. Enable `isisd` and `ldpd`
-before applying the corresponding [core protocols](configuration/advanced.md#mpls).
+before applying the corresponding [core protocols](../configuration/advanced.md#mpls).
 Enable `flowprobe` for IPFIX
-and `policer` for output policing. Review the [scheduler prerequisites](configuration/advanced.md#qos)
+and `policer` for output policing. Review the [scheduler prerequisites](../configuration/advanced.md#qos)
 if using `linux-htb` or `linux-htb-ef`, which now select active schedulers.
 Remove managed traffic policies and export settings before downgrading.
 Enable the VPP
@@ -61,7 +61,7 @@ configuration and database before bringing an older daemon back into service.
 
 If upgrading from VPP 24.10, upgrade VPP and arca-router in one step. On
 Debian, switch the apt source from `fdio/2410` to `fdio/2610` (see
-`docs/vpp-setup-debian.md`), then keep the existing `/etc/vpp/startup.conf`:
+[VPP Setup Guide](../getting-started/vpp-setup-debian.md)), then keep the existing `/etc/vpp/startup.conf`:
 
 ```bash
 VPP_VERSION=26.10.0-27~g69027bb09
@@ -69,7 +69,7 @@ sudo apt-get update
 sudo apt-get install -o Dpkg::Options::=--force-confold \
   vpp=${VPP_VERSION} vpp-plugin-core=${VPP_VERSION} \
   libvppinfra=${VPP_VERSION} vpp-drivers=${VPP_VERSION} \
-  ./arca-router_1.0.*.deb
+  ./arca-router_*.deb
 sudo systemctl restart vpp arca-routerd
 ```
 
@@ -94,8 +94,8 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 
 | Component | Supported | Required | Notes |
 | --- | --- | --- | --- |
-| Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64 | systemd, dpkg | Only these two DEBs are published for v1.0. |
-| VPP | 26.10 release series | `vpp`, `vpp-plugin-core`, linux-cp plugin; `vpp-drivers` for `avf` | binapi is generated from VPP 26.10; other release series need regenerated binapi. arca-routerd refuses other release series at connect. On Debian, install from the FD.io `fdio/2610` repository (see `docs/vpp-setup-debian.md`). The `avf` driver uses VPP's `iavf` driver, which ships in `vpp-drivers`. |
+| Operating system | Debian 12 (bookworm), Debian 13 (trixie), amd64 | systemd, dpkg | Only these two DEBs are published for v1.x. |
+| VPP | 26.10 release series | `vpp`, `vpp-plugin-core`, linux-cp plugin; `vpp-drivers` for `avf` | binapi is generated from VPP 26.10; other release series need regenerated binapi. arca-routerd refuses other release series at connect. On Debian, install from the FD.io `fdio/2610` repository (see [VPP Setup Guide](../getting-started/vpp-setup-debian.md)). The `avf` driver uses VPP's `iavf` driver, which ships in `vpp-drivers`. |
 | FRR | 8.4+ | `bgpd`, `ospfd`, `ospf6d`, `zebra`, `staticd`, `vrrpd`, `bfdd`, `frr-pythontools` (Debian) | Configuration is applied through `/etc/frr/frr.conf` and `frr-reload.py`. Check feature-specific daemon requirements above, including `mgmtd` for the tested EVPN multihoming setup. |
 | SQLite datastore | schema 1–3 | current schema 3 | Startup rebuilds recognized older layouts. Restore a pre-upgrade snapshot for downgrade. |
 | NETCONF | base:1.0 and base:1.1 | candidate, validate, rollback-on-error, standard `:xpath` | Standard `:xpath` is advertised by default with verified ncclient/libnetconf2 evidence. Startup datastore is intentionally unsupported and unadvertised. |
@@ -109,7 +109,7 @@ The release-series check alone cannot detect this backport. On stock
 last Linux MPLS route disappeared. MPLS has no multicast FIB to unlock.
 
 For source revision `69027bb09`, apply the
-[26.10 backport](../build/vpp/vpp-26.10-mpls-mfib.patch) in the VPP source
+[26.10 backport](../../build/vpp/vpp-26.10-mpls-mfib.patch) in the VPP source
 tree before rebuilding the matching packages:
 
 ```bash
@@ -157,7 +157,7 @@ measured payload limits through the full paths.
 
 ## EVPN multihoming lab
 
-The [isolated EVPN lab](vxlan-lab.md) ran on Debian 13,
+The [isolated EVPN lab](../development/vxlan-lab.md) ran on Debian 13,
 FRR 10.3 and VPP 26.10.0-27~g69027bb09. Each cell shows seconds to
 the expected DF, tunnel count and bidirectional ping, followed by lost
 broadcasts at 50 ms intervals. These are individual runs, not upper bounds.
@@ -181,7 +181,7 @@ single-active label. Only one untagged L2 VNI per segment is supported.
 On Debian 13 with VPP `26.10.0-27~g69027bb09` and FRR 10.3, the
 four VPP routers used OSPFv2 and OSPFv3 over LCP. Linux forwarding was
 disabled. The underlay preferred A–B–D over A–C–D. Two customer hosts
-sent and received probes. The lab used the [configuration parser and VPP plugin](configuration/advanced.md#segment-routing)
+sent and received probes. The lab used the [configuration parser and VPP plugin](../configuration/advanced.md#segment-routing)
 for the SR delta and captured packets on both candidate paths.
 
 | Payload | Initial | B–D down | B–D restored | Maximum inner IP packet |
@@ -534,7 +534,7 @@ after daemon SIGKILL, VPP replacement and restart of both processes.
 ## Ethernet lab (v0.14.0 candidate)
 
 Each VM ran three isolated VPP routers with Linux 802.3ad peers. All nine
-passed the [Ethernet tests](configuration/advanced.md): dual-stack forwarding,
+passed the [Ethernet tests](../configuration/advanced.md): dual-stack forwarding,
 ordered TCP matches, UDP port checks, implicit discard, counters, ACL rollback
 and teardown. The VM tests do not qualify physical switches or NICs.
 The following measurements are from the initial failover run.
@@ -587,7 +587,7 @@ the original profile. Use `--ethernet --reduced-ethernet` to repeat it.
 In `src/vnet/config.c`, `vnet_config_init` uses the last registered
 feature in the sorted arc as its default end node. Without the optional
 policer the ACL lost its ordering constraint relative to redirect.
-The [local VPP patch](../build/vpp/vpp-26.10-punt-acl.patch) orders
+The [local VPP patch](../../build/vpp/vpp-26.10-punt-acl.patch) orders
 each punt ACL directly before its family's redirect in the dependency
 graph. Other features may still appear between them. This changes
 `libvnet`, not the output ACL plugin or the arca-router packages.
@@ -664,12 +664,12 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
 
 - **EVPN/VXLAN**: FRR discovers VNIs through kernel VXLAN devices. Static
   VPP tunnels alone do not exchange EVPN routes. In v0.13 the
-  [EVPN synchronization worker](vxlan-lab.md) automatically imports remote VTEPs and MACs
+  [EVPN synchronization worker](../development/vxlan-lab.md) automatically imports remote VTEPs and MACs
   from zebra. With `access-interface` it also provisions the kernel VNI
   and advertises MACs learned on that VPP port. Paired access and L3 VNIs
   support dual-stack symmetric IRB over an IPv4 underlay.
 - **Class-of-service**: v0.14.x stores intent only. v0.15 supports
-  [output policing and DSCP marking](configuration/advanced.md#qos)
+  [output policing and DSCP marking](../configuration/advanced.md#qos)
   with the VPP policer plugin. AF_PACKET ports with Linux scheduling enabled
   also support the fixed `linux-htb-ef` and configurable `linux-htb` maps.
   VPP's [hardware traffic management framework](https://github.com/FDio/vpp/blob/master/src/vnet/tm/FEATURE.yaml)
@@ -679,7 +679,7 @@ mTLS with role mapping, Web/API RBAC, SNMP, and Prometheus.
 ## Development upgrade evidence
 
 The following historical runs used SQLite schema 2 and the VPP 26.10 API.
-The [maintenance lab](operations/maintenance.md) switched from extracted
+The [maintenance lab](maintenance.md) switched from extracted
 v0.20.0 binaries on Debian 12, Debian 13 and AlmaLinux 10 and restored the
 original binaries and database under traffic. Use a matching database
 backup for rollback. These runs do not exercise package scripts, systemd
@@ -693,23 +693,23 @@ AlmaLinux 10.3 received 4,500/4,500 with SELinux enforcing.
 On all three guests `d38d4c0` restored the v0.20.0 CLI export, reproduced
 its SHA256 and refused to overwrite another backup before package rollback.
 
-For IPv4 VRRP on AF_PACKET, review the [host prerequisites](configuration/routing.md#vrrp)
+For IPv4 VRRP on AF_PACKET, review the [host prerequisites](../configuration/routing.md#vrrp)
 before switching either peer. The daemon checks the effective LCP parent
 `arp_ignore` setting when applying the group. The operator remains
 responsible for persistent sysctls and reverse-path filtering on the macvlan.
 
-The [IPv4 failover lab](operations/maintenance.md#test-ipv4-gateway-failover)
+The [IPv4 failover lab](../development/scale-and-recovery-labs.md#test-ipv4-gateway-failover)
 on `5bdc578` met the five-second forwarding and fifteen-second healthy
 master targets on Debian 12, Debian 13 and AlmaLinux 10.3. The slowest
 observations were 3,120 ms and 3,523 ms respectively. All three runs used
 one etcd member and checked ten minutes each before and after rejoin.
 
-The [managed IRB lab](vxlan-lab.md)
+The [managed IRB lab](../development/vxlan-lab.md)
 tests a cold FRR and VPP upgrade with overlapping dual-stack tenants.
-The [four-hour churn tests](operations/maintenance.md#four-hour-configuration-churn)
+The [four-hour churn tests](../development/scale-and-recovery-labs.md#four-hour-configuration-churn)
 on Debian 12, Debian 13 and AlmaLinux 10.3 each completed 2,880 commits without
 ICMP loss during churn. The results cover the listed builds and topologies
-only. Separate [90-minute management tests](operations/readiness.md)
+only. Separate [90-minute management tests](readiness.md)
 verified both binaries from the extracted `7696e49` packages and matched
 3,240 commit versions across telemetry, Web, NMS and Prometheus with
 810,300/810,300 ICMP replies across the three platforms.
@@ -720,12 +720,12 @@ The Debian 13 nine-hour run showed no operational issues and is sufficient for v
 
 ## Deferred Gates
 
-On Debian 12, 10,000-route changes can disrupt forwarding with dynamic ARP. See [Netlink buffer sizing](vpp-setup-debian.md#netlink-buffer-sizing).
+On Debian 12, 10,000-route changes can disrupt forwarding with dynamic ARP. See [Netlink buffer sizing](../getting-started/vpp-setup-debian.md#netlink-buffer-sizing).
 The HA and restart measurements in the maintenance guide cover only the
 documented virtual links, versions and failure modes. They are not service
 availability guarantees.
 
-See the [original deferred gates](v0.11-deferred-gates.md) for the evidence
+See the [original deferred gates](../archive/v0.11-deferred-gates.md) for the evidence
 requirements. NETCONF startup datastore support remains intentionally
 unsupported.
 

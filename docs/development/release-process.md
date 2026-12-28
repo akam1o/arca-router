@@ -99,7 +99,7 @@ arca-router follows a phase-based development model:
 | Phase 19 | v0.19.x | EVPN Multihoming | ✅ Complete |
 | Phase 20 | v0.20.x | Path Diagnostics and Optimization | 🚧 Current |
 
-Detailed future scope is maintained in [`ROADMAP.md`](../ROADMAP.md).
+Detailed future scope is maintained in [`ROADMAP.md`](../../ROADMAP.md).
 
 ### Release Cadence
 
@@ -360,7 +360,7 @@ gh release download v0.20.0 --dir "$lab"
 ```
 
 Use the matching distribution package in a disposable guest. Follow the
-[Debian maintenance procedures](operations/maintenance.md)
+[Debian maintenance procedures](../operations/maintenance.md)
 to exercise the packaged service and rollback under traffic.
 
 ---

@@ -124,7 +124,7 @@ set protocols evpn vni 20010 source-address 10.0.13.1
 
 ### VRF 間でアドレスが重複する場合のデーモン障害試験
 
-[保守ラボの前提条件](operations/maintenance.ja.md)に従い、開発版を展開します。実際の FRR、VPP、arca-routerd と隔離した端末 4 台を使います。アンダーレイはダミーポートで、対向 VTEP はありません。
+[保守ラボの前提条件](../operations/maintenance.ja.md)に従い、開発版を展開します。実際の FRR、VPP、arca-routerd と隔離した端末 4 台を使います。アンダーレイはダミーポートで、対向 VTEP はありません。
 
 ```sh
 sudo unshare -nm --propagation private -pf --kill-child --mount-proc \

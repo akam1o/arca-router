@@ -4,7 +4,7 @@
 
 **最新安定版：[v1.7.0](https://github.com/akam1o/arca-router/releases/tag/v1.7.0)（2026-12-23 JST）**
 
-対象は Debian 12・13（amd64）、VPP 26.10、SQLite スキーマ 3 です。初回起動前に [SQLite 移行手順](docs/operations/maintenance.ja.md#sqlite-startup)を確認してください。v1.x では[互換性ポリシー](docs/compatibility.md#compatibility-guarantees)に従い、文書化された `set` 構文と NETCONF 設定 XML の互換性を維持します。
+対象は Debian 12・13（amd64）、VPP 26.10、SQLite スキーマ 3 です。初回起動前に [SQLite 移行手順](docs/operations/maintenance.ja.md#sqlite-startup)を確認してください。v1.x では[互換性ポリシー](docs/operations/compatibility.md#compatibility-guarantees)に従い、文書化された `set` 構文と NETCONF 設定 XML の互換性を維持します。
 
 ## 全体ロードマップ
 
@@ -17,7 +17,7 @@
 | v1.2.0 | 大規模ルーティング | P0 | 2027 年 2 月 | 2026-12-16 公開。各 10 万経路は段階追加で合格 |
 | v1.2.1 | VPP API ソケット交換後の復旧改善 | P1 | 追加パッチ | 2026-12-16 公開。設定復元 500 ms 以内は実環境での検証待ち |
 | v1.3.0 | HA・障害復旧・設定整合性 | P0 | 2027 年 3 月 | 2026-12-17 公開。[Debian 12・13 で RC2 を検証](docs/operations/readiness.ja.md)。BFD 切替時間は継続課題 |
-| v1.4.0 | 運用自動化・可観測性 | P1 | 2027 年 4 月 | 2026-12-19 公開。[監視・診断機能](docs/v1.4-monitoring.ja.md) |
+| v1.4.0 | 運用自動化・可観測性 | P1 | 2027 年 4 月 | 2026-12-19 公開。[監視・診断機能](docs/development/v1.4-monitoring.ja.md) |
 | v1.5.0 | 設定バックアップ・証明書管理 | P1 | 2027 年 5 月 | 2026-12-20 公開 |
 | v1.5.1 | CLI の絞り込みと自動切り戻し | P1 | — | 2026-12-20 公開 |
 | v1.5.2 | 管理経路の復旧・設定ロックと候補の扱い | P1 | — | 2026-12-20 公開 |
@@ -37,7 +37,7 @@ v1.5.2 公開後に[復旧試験での FRR 起動順序の問題](docs/operation
 | P0 | HA 構成での転送切り替えを高速化 | BFD と VRRP の連携を優先し、障害発生から待機系での転送再開まで **500 ms 以内**を目指す。主系の状態表示は別計測。 |
 | P1 | 単一 VPP 構成の復旧性能を改善 | 両 OS の計画再起動・突然停止で最大応答間隔 **1 秒以内**を目指す。停止・起動・リンク再作成・設定復旧を分けて計測し、VPP の起動処理は上流への改善提案を検討する。 |
 | P1 | BGP 各 10 万経路の再現性を確認 | 段階追加・全撤回を再試験し、Debian 12 で過去に 1 秒を超えた条件を調査。全経路の一致、セッション維持、Netlink 欠落・ソケット交換なし、応答の連番欠損なし、最大応答間隔 1 秒以内を確認する。 |
-| P1 | IPv4・IPv6 で経路数が異なる BGP 試験を準備 | [実効 32 MiB は一括追加 6 回に合格、16 MiB は Debian 12 で受信容量不足を再現](docs/operations/maintenance.ja.md#netlink-capacity-and-vpp-main-heap-at-500000-routes)。系統別の件数指定と IPv4 試験範囲の拡張、一時的なメモリー消費の測定を進める。 |
+| P1 | IPv4・IPv6 で経路数が異なる BGP 試験を準備 | [実効 32 MiB は一括追加 6 回に合格、16 MiB は Debian 12 で受信容量不足を再現](docs/development/scale-and-recovery-labs.ja.md#netlink-capacity-and-vpp-main-heap-at-500000-routes)。系統別の件数指定と IPv4 試験範囲の拡張、一時的なメモリー消費の測定を進める。 |
 | P1 | etcd・HA の障害試験を拡充 | リーダー障害、遅延、パケットロス、分断と再参加を組み合わせ、転送・書き込み可否・復旧後の設定を照合する。 |
 | 当初 P0・別枠 | 24 時間の安定性試験 | 両 OS でメモリーの継続的な異常増加と転送への影響を調べる。前回の検証対象外であり、実施時期は未定。 |
 
@@ -103,13 +103,13 @@ v1.5.2 公開後に[復旧試験での FRR 起動順序の問題](docs/operation
 
 機材を確保でき次第、VM での検証と並行して進めます。
 
-- [NIC-01・NIC-02](docs/physical-nic-lab.ja.md)：輻輳時の IPFIX 集計とクラス別転送を照合し、対応ドライバーで VPP ネイティブのハードウェアトラフィック管理を評価する。
+- [NIC-01・NIC-02](docs/development/physical-nic-lab.ja.md)：輻輳時の IPFIX 集計とクラス別転送を照合し、対応ドライバーで VPP ネイティブのハードウェアトラフィック管理を評価する。
 - DPDK 対応 NIC、PCI パススルー、SR-IOV・VF、RSS・マルチキューを比較する。NUMA、CPU 固定、HugePages を調整し、リンク障害・復旧結果を機種、ファームウェア、ドライバーとともに記録する。
 - RFC 2544 を参考に再現可能な測定手順を公開する。1 / 10 / 25 / 100 Gbit/s、64～1,518 バイトとジャンボフレーム、IPv4・IPv6、ACL・NAT・QoS・IPFIX 併用時の転送量（Gbit/s・Mpps）、遅延（平均・p95・p99）、CPU・メモリーを測る。
 
 ## v1.4.0 — 運用自動化・可観測性
 
-[監視機能と検証結果](docs/v1.4-monitoring.ja.md)
+[監視機能と検証結果](docs/development/v1.4-monitoring.ja.md)
 
 - **公開済み：** VPP 復旧・VRRP・BGP 監視、Prometheus アラート、Grafana パネル、ローカル診断資料の収集。
 - **後続課題：** Ansible Collection、バックアップ世代管理、Syslog・Webhook 連携。Terraform、gNMI、OpenConfig は別途検討します。
@@ -119,7 +119,7 @@ v1.5.2 公開後に[復旧試験での FRR 起動順序の問題](docs/operation
 - [設定バックアップの世代管理・gRPC サーバー証明書の更新](docs/operations/backup-certificates.ja.md)。定期実行と自動再読込は明示的に有効化。
 - 候補設定への復元、世代管理、期限警告、証明書更新失敗時のサービス継続を検証。
 
-AAA、RBAC 拡張、監査、経路セキュリティ、SBOM・署名は[既存機能の棚卸し](docs/v1.5-security.ja.md)に後続候補として残します。
+AAA、RBAC 拡張、監査、経路セキュリティ、SBOM・署名は[既存機能の棚卸し](docs/development/v1.5-security.ja.md)に後続候補として残します。
 
 ## サービスプロバイダー機能の提案
 

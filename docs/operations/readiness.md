@@ -775,13 +775,13 @@ Times are in milliseconds. Each column describes one lab platform.
 | HA: forwarding / healthy master | 2,805 / 3,013 | 3,120 / 3,519 | 2,999 / 3,523 |
 | HA: UDP received / missing at takeover | 24,041 / 55 | 24,055 / 62 | 24,076 / 59 |
 
-- [Static routes](maintenance.md#test-static-route-scale): 10,000 IPv4 `/32`s via one next hop was the largest batch tested. Every zebra and VPP entry was checked. Nine probes across three destinations succeeded after convergence and none after withdrawal. Dynamic ARP cost two initial probes on every OS and two more during relearning on Debian 12. The pinned runs retained final neighbor tables only.
-- [Independent restarts](maintenance.md#measure-recovery): each component must be ready in five seconds. Routerd and FRR lost no probes as required. The maximum VPP reply gap must stay within five seconds. These tests use connected networks; routing protocol convergence is separate.
-- [IPv4 VRRP](maintenance.md#test-ipv4-gateway-failover): allow five seconds for forwarding and fifteen for healthy master status. No further sequence gaps, reversals or duplicates occurred during ten minutes of outage and ten minutes after rejoin. Tests use one etcd member and one-way UDP; quorum loss, partitions and the return path are outside scope.
+- [Static routes](../development/scale-and-recovery-labs.md#test-static-route-scale): 10,000 IPv4 `/32`s via one next hop was the largest batch tested. Every zebra and VPP entry was checked. Nine probes across three destinations succeeded after convergence and none after withdrawal. Dynamic ARP cost two initial probes on every OS and two more during relearning on Debian 12. The pinned runs retained final neighbor tables only.
+- [Independent restarts](../development/scale-and-recovery-labs.md#measure-recovery): each component must be ready in five seconds. Routerd and FRR lost no probes as required. The maximum VPP reply gap must stay within five seconds. These tests use connected networks; routing protocol convergence is separate.
+- [IPv4 VRRP](../development/scale-and-recovery-labs.md#test-ipv4-gateway-failover): allow five seconds for forwarding and fifteen for healthy master status. No further sequence gaps, reversals or duplicates occurred during ten minutes of outage and ten minutes after rejoin. Tests use one etcd member and one-way UDP; quorum loss, partitions and the return path are outside scope.
 
 ## Dual-stack BGP scale on Debian 12
 
-The [isolated eBGP test](maintenance.md#test-dual-stack-bgp-route-scale)
+The [isolated eBGP test](../development/scale-and-recovery-labs.md#test-dual-stack-bgp-route-scale)
 on `f0926cc` used two next-hop addresses per family on one CE. Counts
 are per family. Times include table verification. RSS is shown at the
 largest verified stage, in KiB (VPP / routerd / zebra / bgpd).
@@ -816,7 +816,7 @@ after replacement succeeded (drop sampled 23:48:32 UTC, replacement 23:48:36).
 
 ## Three-member etcd partition test
 
-The [quorum lab](maintenance.md#test-etcd-partitions-with-bidirectional-traffic)
+The [quorum lab](../development/scale-and-recovery-labs.md#test-etcd-partitions-with-bidirectional-traffic)
 reproduced a lease timeout with one isolated but reachable member on
 `c84d7bf`. After adding per-endpoint probes, `c84d7bf-ha1` passed on both
 systems. Replay matched both package binaries and both nodes' status
@@ -926,7 +926,7 @@ socket replacements. Post-convergence pings alone miss this failure.
 An effective 8 MiB per-socket override passed both checks in 12 further
 runs. This lab override is lost on socket replacement. Neither staged
 commits nor a shorter notification delay reliably prevented loss.
-Before sign-off, repeat the [route-scale tests](maintenance.md#test-static-route-scale)
+Before sign-off, repeat the [route-scale tests](../development/scale-and-recovery-labs.md#test-static-route-scale)
 with the packaged configuration, dynamic ARP and continuous traffic.
 Run the isolated lab with `--routes 10000 --dynamic-arp --route-traffic
 --sample-netlink --netlink-buffer default` and a fresh evidence directory.
@@ -944,7 +944,7 @@ delay. It enables `--require-kernel-routes`, `--require-netlink-followup`,
 Check `verified_default_10k` in the final record. The gate checks the
 workload; confirm the OS and VPP build separately in `environment.json`.
 
-For a separate [startup buffer comparison](../vpp-setup-debian.md#netlink-buffer-sizing),
+For a separate [startup buffer comparison](../getting-started/vpp-setup-debian.md#netlink-buffer-sizing),
 repeat with `--netlink-buffer vpp-4m` and fresh evidence. Replace
 `--require-default-10k` with `--require-startup-10k` on replay. This checks
 the saved 4 MiB startup request and an effective 8 MiB before and after
@@ -989,10 +989,10 @@ database had reached version 5. SELinux stayed enforcing on AlmaLinux.
 
 ## Upgrade decision
 
-The [compatibility policy](../compatibility.md#compatibility-guarantees)
+The [compatibility policy](compatibility.md#compatibility-guarantees)
 covers documented `set` syntax and NETCONF configuration XML within v1.x.
 Run `arca check upgrade` with the target CLI. Keep a matching package and
-database backup. The [package rollback tests](maintenance.md#test-debian-package-scripts-and-systemd)
+database backup. The [package rollback tests](../development/scale-and-recovery-labs.md#test-debian-package-scripts-and-systemd)
 started from v0.20.0 on the three platforms above.
 
 `arca check upgrade` lists logical interfaces with IPv6 output filters
@@ -1005,10 +1005,10 @@ For local connections the CLI runs `/usr/bin/vppctl -s /run/vpp/cli.sock show fe
 with a two-second timeout. `invalid` indicates a nonstandard order or missing
 nodes; `unavailable` means it could not read a unique, populated arc.
 Both require manual review, as do TCP connections and custom VPP sockets.
-Use the [physical NIC checklist](../physical-nic-lab.md) for IPFIX congestion and native traffic management.
+Use the [physical NIC checklist](../development/physical-nic-lab.md) for IPFIX congestion and native traffic management.
 
 For an optional longer run, use one candidate build and one
-[isolated lab](maintenance.md#rehearse-a-binary-upgrade-under-traffic).
+[isolated lab](../development/scale-and-recovery-labs.md#rehearse-a-binary-upgrade-under-traffic).
 Save the console and evidence directory from `--seconds 86400`. Verify the
 package independently, then replay with Python 3.11+:
 

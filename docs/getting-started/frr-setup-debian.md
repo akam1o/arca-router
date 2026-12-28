@@ -272,8 +272,8 @@ VPP was restarted afterwards (see [vpp-setup-debian.md](vpp-setup-debian.md)).
 
 ## Next Steps
 
-After FRR is running, [install the arca-router DEB](getting-started/install.md)
-and [configure the dataplane ports](getting-started/quick-start.md) before starting arca-routerd.
+After FRR is running, [install the arca-router DEB](install.md)
+and [configure the dataplane ports](quick-start.md) before starting arca-routerd.
 
 ---
 

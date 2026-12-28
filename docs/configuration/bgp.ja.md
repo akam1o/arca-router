@@ -54,7 +54,7 @@ set policy-options policy-statement LAB-IN term Z then reject
 set protocols bgp group WAN import LAB-IN
 ```
 
-受信プレフィックスと実際に選択された経路を比較します。FRR に `(Policy)` が出る場合は両側の入出力ポリシーを確認します。iBGP では両側を同一 AS にし `type internal` を指定します。条件の詳細は[ポリシー設定](../policy-options-guide.md)を参照してください。
+受信プレフィックスと実際に選択された経路を比較します。FRR に `(Policy)` が出る場合は両側の入出力ポリシーを確認します。iBGP では両側を同一 AS にし `type internal` を指定します。条件の詳細は[ポリシー設定](policy-options-guide.md)を参照してください。
 
 ## RPKI による経路起点の検証
 

@@ -421,7 +421,7 @@ func appendNetlinkBufferCheck(lines []string, warnings int, path string) ([]stri
 	msg := fmt.Sprintf("net.core.rmem_max=%d bytes (kernel ceiling, not the live VPP socket)", limit)
 	if limit < request {
 		return appendUpgradePreflightWarning(lines, warnings, msg+fmt.Sprintf(
-			"; for bulk route changes test a ceiling of at least %d and VPP nl-rx-buffer-size %d; see docs/vpp-setup-debian.md", request, request))
+			"; for bulk route changes test a ceiling of at least %d and VPP nl-rx-buffer-size %d; see docs/getting-started/vpp-setup-debian.md", request, request))
 	}
 	return append(lines, "  "+msg), warnings
 }

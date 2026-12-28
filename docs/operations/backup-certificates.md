@@ -1,4 +1,4 @@
-# Configuration backups and certificates (v1.5)
+# Configuration backups and certificates
 
 English | [日本語](backup-certificates.ja.md)
 
@@ -44,7 +44,7 @@ Use `discard-changes` to abandon the candidate before applying it.
 in configuration mode, use `run show configuration` to see the running
 configuration and `show` or `show configuration` to see the candidate.
 
-### Apply with a deadline (v1.5.1)
+### Apply with a deadline (confirmed commit)
 
 With persistent SQLite and the current configuration in commit history, run
 these commands after `commit check`:
@@ -84,7 +84,7 @@ on the CLI host (Debian `iputils-ping` and `traceroute`, 35-second limit).
 Substitute a real destination IP. Use Tab for completion or enter `run ?` or
 `commit ?` followed by Enter for help.
 
-### Stage a previous revision (v1.5.2)
+### Stage a previous revision
 
 `rollback load 1` replaces the entire candidate with the previous revision.
 Save any outstanding edits first. **The existing `rollback 1` applies immediately.**

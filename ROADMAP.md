@@ -4,7 +4,7 @@ English | [日本語](ROADMAP.ja.md)
 
 **Latest stable release: [v1.7.0](https://github.com/akam1o/arca-router/releases/tag/v1.7.0) (2026-12-23 JST)**
 
-Target platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 3. Read the [SQLite upgrade procedure](docs/operations/maintenance.md#sqlite-startup) before first start. The [v1.x compatibility policy](docs/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
+Target platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 3. Read the [SQLite upgrade procedure](docs/operations/maintenance.md#sqlite-startup) before first start. The [v1.x compatibility policy](docs/operations/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
 
 ## Milestones
 
@@ -17,7 +17,7 @@ Route diagnostics, IPv6 punt order checks and some HA and BGP tests originally p
 | v1.2.0 | Routing scale | P0 | Feb 2027 | Released 2026-12-16. Staged growth to 100,000 per family passed |
 | v1.2.1 | VPP recovery after API socket replacement | P1 | Additional patch | Released 2026-12-16. The 500 ms configuration recovery goal awaits live validation |
 | v1.3.0 | HA, recovery and configuration integrity | P0 | Mar 2027 | Released 2026-12-17. [RC2 tested on Debian 12/13](docs/operations/readiness.md); BFD timing remains open |
-| v1.4.0 | Automation and observability | P1 | Apr 2027 | Released 2026-12-19. [Monitoring and diagnostics](docs/v1.4-monitoring.md) |
+| v1.4.0 | Automation and observability | P1 | Apr 2027 | Released 2026-12-19. [Monitoring and diagnostics](docs/development/v1.4-monitoring.md) |
 | v1.5.0 | Configuration backups and certificate management | P1 | May 2027 | Released 2026-12-20 |
 | v1.5.1 | CLI filters and confirmed commits | P1 | — | Released 2026-12-20 |
 | v1.5.2 | Management recovery, candidate locks and rollback staging | P1 | — | Released 2026-12-20 |
@@ -37,7 +37,7 @@ After v1.5.2, we corrected the [FRR startup race in the recovery lab](docs/opera
 | P0 | Accelerate HA failover | Prioritize BFD and VRRP integration. Target **500 ms or less** from failure to forwarding on the standby. Measure primary status reporting separately. |
 | P1 | Improve single-instance VPP recovery | Target a maximum reply gap of **one second or less** during planned restarts and abrupt stops on both OSes. Time shutdown, startup, link recreation and configuration recovery separately. Investigate startup improvements with upstream VPP. |
 | P1 | Confirm repeatability at 100,000 BGP prefixes per family | Repeat staged growth and full withdrawal. Investigate earlier gaps over one second on Debian 12. Require matching routes, uninterrupted sessions, no Netlink drops or socket replacements, no reply sequence gaps and a maximum reply gap of one second. |
-| P1 | Prepare asymmetric BGP scale trials | [32 MiB effective passed six bursts; 16 MiB overflowed on Debian 12](docs/operations/maintenance.md#netlink-capacity-and-vpp-main-heap-at-500000-routes). Support independent family counts, expand IPv4 test pools and measure transient memory before increasing scale. |
+| P1 | Prepare asymmetric BGP scale trials | [32 MiB effective passed six bursts; 16 MiB overflowed on Debian 12](docs/development/scale-and-recovery-labs.md#netlink-capacity-and-vpp-main-heap-at-500000-routes). Support independent family counts, expand IPv4 test pools and measure transient memory before increasing scale. |
 | P1 | Expand etcd and HA fault tests | Combine leader failure, delay, packet loss, partition and rejoin. Check forwarding, write availability and recovered configuration. |
 | Originally P0, separate trial | 24-hour stability | Check for sustained abnormal memory growth and forwarding impact on both OSes. Outside the previous test scope and still unscheduled. |
 
@@ -103,13 +103,13 @@ The 100 ms advertisement interval used in earlier lab trials was an explicit VRR
 
 Start hardware tests alongside VM work as soon as equipment is available.
 
-- [NIC-01 and NIC-02](docs/physical-nic-lab.md): compare IPFIX accounting with per-class forwarding under congestion and evaluate native VPP hardware traffic management on supported drivers.
+- [NIC-01 and NIC-02](docs/development/physical-nic-lab.md): compare IPFIX accounting with per-class forwarding under congestion and evaluate native VPP hardware traffic management on supported drivers.
 - Compare DPDK NICs, PCI passthrough, SR-IOV VFs, RSS and multiple queues. Tune NUMA placement, CPU pinning and huge pages. Record link failure and recovery results with NIC models, firmware and drivers.
 - Publish a repeatable procedure based on RFC 2544. Cover 1/10/25/100 Gbit/s, 64–1,518-byte and jumbo frames, IPv4 and IPv6, and combinations of ACL, NAT, QoS and IPFIX. Report throughput (Gbit/s and Mpps), latency (mean, p95, p99), CPU and memory.
 
 ## v1.4.0 — Automation and observability
 
-[Monitoring and validation results](docs/v1.4-monitoring.md)
+[Monitoring and validation results](docs/development/v1.4-monitoring.md)
 
 - **Shipped:** VPP recovery, VRRP and BGP metrics, Prometheus alerts, Grafana panels and local diagnostic reports.
 - **Follow-up:** Ansible Collection, versioned backups, Syslog and webhooks. Evaluate Terraform, gNMI and OpenConfig separately.
@@ -119,7 +119,7 @@ Start hardware tests alongside VM work as soon as equipment is available.
 - [Manage local backup generations and rotate gRPC server certificates](docs/operations/backup-certificates.md). Keep scheduling and rotation opt-in.
 - Verify restore into a candidate, retention, expiry alerts and continued service during a failed certificate update.
 
-The [security inventory](docs/v1.5-security.md) tracks later work including AAA, extended RBAC, audit, routing security, SBOMs and signing.
+The [security inventory](docs/development/v1.5-security.md) tracks later work including AAA, extended RBAC, audit, routing security, SBOMs and signing.
 
 ## Service provider networking proposal
 

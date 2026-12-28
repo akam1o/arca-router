@@ -243,7 +243,7 @@ Use the isolated runner above for IRB tests.
 
 ### Overlapping VRFs during a daemon crash
 
-Use the [isolated maintenance lab prerequisites](operations/maintenance.md)
+Use the [isolated maintenance lab prerequisites](../operations/maintenance.md)
 and an extracted development package. This lab starts real FRR, VPP and
 arca-routerd with four isolated clients, a dummy underlay and no remote VTEP.
 

@@ -3,34 +3,27 @@
 [English](README.md) | 日本語
 
 [![Build and Test](https://github.com/akam1o/arca-router/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/akam1o/arca-router/actions/workflows/build.yml)
-
 [![Release](https://github.com/akam1o/arca-router/actions/workflows/release.yml/badge.svg)](https://github.com/akam1o/arca-router/actions/workflows/release.yml)
 
 ## Junos ライクな設定構文を備えた高性能ソフトウェアルータ
 
-arca-router は、高速パケット転送を担う VPP（Vector Packet Processing）と動的ルーティングプロトコルを担う FRR（Free Range Routing）を基盤とする Linux ソフトウェアルータです。
+arca-router は、高速パケット転送を担う VPP（Vector Packet Processing）と動的ルーティングを担う FRR（Free Range Routing）を基盤とする Linux ソフトウェアルータです。
 
-`arca` CLI では、VPP と FRR を Junos ライクな共通の `set` 構文で設定できるため、高性能な Linux ルータの導入と運用が容易になります。両方の変更をまとめて確認・コミットでき、NETCONF や gRPC による自動化にも対応しています。
+`arca` CLI から VPP と FRR を共通の Junos ライクな `set` 構文で設定できます。変更差分を確認・検証してからまとめてコミットできるほか、NETCONF、gRPC、Web API による自動化にも対応しています。
 
 - [パッケージをダウンロードする](https://github.com/akam1o/arca-router/releases)
-- [初めての疎通確認](docs/getting-started/quick-start.ja.md)
+- [クイックスタート：初めての疎通確認](docs/getting-started/quick-start.ja.md)
 - [既存のルータをアップグレードする](docs/operations/maintenance.ja.md)
 - [マニュアル一覧](docs/README.ja.md)
 
-> **[v1.7.0](CHANGELOG.md)** — Debian 12・13（amd64）、VPP **26.10 系** が対象です。SQLite スキーマ 3 で既定 **100 世代** を保持します。更新前に[移行・復旧手順](docs/operations/maintenance.ja.md#sqlite-startup)、[バックアップ手順](docs/operations/backup-certificates.ja.md)、[転送性能の制約](docs/operations/readiness.ja.md)を確認してください。
-
-経路起点の検証と受信制御には [RPKI と IPv4 FlowSpec](docs/configuration/bgp.ja.md) を使用できます。
-アドレス変換は [NAT44 と NAT64](docs/configuration/advanced.ja.md) を参照してください。
-
-IPFIX と `arca show top-talkers` で通信量の多い送信元を確認できます。[帯域制御](docs/configuration/advanced.ja.md#qos)は VPP の出力ポリシングと、AF_PACKET ポートでの Linux による 2 クラスのシェーピングに対応しています。
-
-EVPN のアクセス側では 802.1Q と QinQ を使用できます。VRF ごとの L3 VLAN、LACP active/passive、IPv4・IPv6 のステートレスフィルターは [Ethernet の設定例](docs/configuration/advanced.ja.md)を参照してください。
+> **[v1.7.0](CHANGELOG.md)** — Debian 12・13（amd64）、VPP **26.10 系** が対象です。SQLite スキーマ 3 は既定で **100 世代** を保持します。更新前に[移行・復旧手順](docs/operations/maintenance.ja.md#sqlite-startup)、[バックアップと証明書管理](docs/operations/backup-certificates.ja.md)、[検証結果と制約](docs/operations/readiness.ja.md)を確認してください。
 
 ## 主な機能
 
-- 設定変更の差分を確認し、検証してからコミット。過去の設定にも復元できます。
-- IPv4/IPv6 ルーティング、BGP ポリシー、OSPF、BFD、VRRP、ルーティングインスタンスを設定できます。
-- CLI でインターフェースと経路を確認し、Prometheus、SNMP、Web UI で監視できます。
+- **安全な設定管理**：候補設定の差分確認、`commit check` による検証、`commit confirmed` による自動切り戻し、世代履歴やバックアップからの復元に対応します。
+- **ルーティングとオーバーレイ**：IPv4/IPv6 静的経路、BGP（経路ポリシー・[RPKI・IPv4 FlowSpec](docs/configuration/bgp.ja.md)）、OSPF、IS-IS、BFD、VRRP、VRF、MPLS/SR、EVPN/VXLAN（802.1Q・QinQ・マルチホーミング含む）を設定できます。
+- **転送・アドレス変換・帯域制御**：[NAT44・NAT64](docs/configuration/advanced.ja.md)、IPv4/IPv6 ステートレスフィルター、LACP、VRF ごとの L3 VLAN、[VPP 出力ポリシングおよび AF_PACKET での Linux シェーピング](docs/configuration/advanced.ja.md#qos)、IPFIX と `arca show top-talkers` に対応します。
+- **自動化と監視**：NETCONF（RFC 6241・`:xpath` 対応）、gRPC（mTLS・RBAC）、Ansible、Web API で自動化できます。CLI、Prometheus、Grafana、SNMP、経路監視（`--route-watch`）で状態を把握できます。
 
 ## 設定例：eBGP 接続の片側
 
@@ -44,7 +37,7 @@ set protocols bgp group WAN type external
 set protocols bgp group WAN neighbor 192.0.2.2 peer-as 65002
 ```
 
-対向設定、経路ポリシー、確認方法は [BGP ラボ](docs/configuration/bgp.ja.md)を参照してください。
+対向設定、経路ポリシー、確認手順は [BGP 設定ガイド](docs/configuration/bgp.ja.md)を参照してください。
 
 ## アーキテクチャ
 
@@ -60,7 +53,7 @@ flowchart TD
     V <--> P["Dataplane NICs"]
 ```
 
-`arca-routerd` は別サービスとして動作する VPP と FRR を管理します。起動時には保存済みの running 設定を再適用します。設定ファイルは running 設定がない場合に読み込みます。
+`arca-routerd` は別サービスとして動作する VPP と FRR を管理します。起動時には保存済みの running 設定を再適用し、`/etc/arca-router/arca-router.conf` はデータストアが空の場合にのみ読み込みます。
 
 ## 対応環境
 
@@ -71,29 +64,29 @@ flowchart TD
 | [FRRouting（FRR）](https://frrouting.org/) | 8.4 以上（Debian は `frr-pythontools` が必要） |
 | NIC | `af_packet` (Linux / virtio), `avf` (Intel VF), `rdma` (Mellanox) |
 
-ラボ検証の範囲は[機能対応表](docs/reference/feature-matrix.ja.md)で確認できます。
+実装範囲とラボ検証の実績は[機能対応表](docs/reference/feature-matrix.ja.md)で確認できます。
 
 ## クイックスタート
 
 1. 管理用 NIC とは別に、転送専用 NIC を 2 本備えた VM を用意します。管理用 NIC は VPP に割り当てません。
-2. [VPP、FRR、arca-router をインストール](docs/getting-started/install.ja.md)。
-3. [ポートを割り当て、2 台のホスト間で ping を確認](docs/getting-started/quick-start.ja.md)。
+2. [VPP、FRR、arca-router をインストール](docs/getting-started/install.ja.md)します。
+3. [ポートを割り当て、2 台のホスト間で ping を確認](docs/getting-started/quick-start.ja.md)します。
 
 ## ドキュメント
 
-- [設定ガイド](docs/configuration/routing.ja.md)
-- [設定仕様](SPEC.ja.md)
-- [設定例](examples/)
-- [バックアップと復元](docs/operations/maintenance.ja.md)
-- [障害調査](docs/operations/troubleshooting.ja.md)
-- [自動化と監視](docs/automation/access.ja.md)
-- [全マニュアル](docs/README.ja.md)
+- [導入手順と機能対応表](docs/getting-started/install.ja.md)
+- [設定ガイド（静的経路・OSPF・BFD・VRRP）](docs/configuration/routing.ja.md) · [BGP](docs/configuration/bgp.ja.md) · [応用設定（VRF・MPLS・EVPN・NAT・QoS）](docs/configuration/advanced.ja.md)
+- [設定仕様](SPEC.ja.md) · [設定例](examples/)
+- [運用（変更・復元・アップグレード）](docs/operations/maintenance.ja.md) · [バックアップと証明書](docs/operations/backup-certificates.ja.md) · [障害調査](docs/operations/troubleshooting.ja.md)
+- [自動化・監視・セキュリティ](docs/automation/access.ja.md)
+- [全マニュアル一覧](docs/README.ja.md)
 
 ## 開発
 
 Linux で [go.mod](go.mod) 指定の Go を用意し、`make build` と `make test` を実行します。
 
-- [開発ガイド](docs/development.md)
+- [開発ガイド](docs/development/development.md)
+- [スケール・復旧・アップグレード検証記録](docs/development/scale-and-recovery-labs.ja.md)
 - [コントリビュート](CONTRIBUTING.md)
 - [変更履歴](CHANGELOG.md)
 - [ロードマップ](ROADMAP.ja.md)

@@ -270,7 +270,7 @@ golangci-lint run --enable-all --disable lll,gocyclo
 
 ### Configuration
 
-See [.golangci.yml](../.golangci.yml) for linter configuration.
+See [.golangci.yml](../../.golangci.yml) for linter configuration.
 
 **Key rules:**
 - Max line length: 120 characters
@@ -432,7 +432,7 @@ make deb-verify
 
 ### Package Configuration
 
-Packages are configured via NFPM: [build/package/nfpm.yaml](../build/package/nfpm.yaml)
+Packages are configured via NFPM: [build/package/nfpm.yaml](../../build/package/nfpm.yaml)
 
 **Package contents:**
 - Binaries: `/usr/sbin/arca-routerd`, `/usr/bin/arca`
@@ -572,10 +572,10 @@ go generate ./...
 ## Additional Resources
 
 - [Release Process Guide](release-process.md) - Version management and release procedures
-- [SPEC.md](../SPEC.md) - Configuration specification
-- [VPP Setup Guide](vpp-setup-debian.md) - VPP installation and configuration
-- [FRR Setup Guide](frr-setup-debian.md) - FRR installation and configuration
-- [Architecture Overview](../README.md#architecture) - System design
+- [SPEC.md](../../SPEC.md) - Configuration specification
+- [VPP Setup Guide](../getting-started/vpp-setup-debian.md) - VPP installation and configuration
+- [FRR Setup Guide](../getting-started/frr-setup-debian.md) - FRR installation and configuration
+- [Architecture Overview](../../README.md#architecture) - System design
 
 ---
 
@@ -583,7 +583,7 @@ go generate ./...
 
 - **Issues**: [GitHub Issues](https://github.com/akam1o/arca-router/issues)
 - **Discussions**: [GitHub Discussions](https://github.com/akam1o/arca-router/discussions)
-- **Documentation**: [Manuals](README.md)
+- **Documentation**: [Manuals](../README.md)
 
 ---
 

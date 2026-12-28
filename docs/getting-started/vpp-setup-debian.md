@@ -2,7 +2,7 @@
 
 This guide covers VPP 26.10 installation and configuration for arca-router.
 
-For LDP or L3VPN, check the [MPLS prerequisite](compatibility.md#mpls-prerequisite)
+For LDP or L3VPN, check the [MPLS prerequisite](../operations/compatibility.md#mpls-prerequisite)
 before selecting a VPP package. The version below needs a Linux netlink backport.
 
 **Status**: VPP is **required**
@@ -186,8 +186,8 @@ To opt out, mask the drop-in with a symlink to `/dev/null` at
 `systemctl daemon-reload`. Masking or removing the package does not lower
 the running kernel limit. Restore the previous limit using your host policy.
 
-See the [Debian comparison](operations/readiness.md#debian-12-forwarding-during-route-changes).
-Repeat the [route-scale test](operations/maintenance.md#test-static-route-scale)
+See the [Debian comparison](../operations/readiness.md#debian-12-forwarding-during-route-changes).
+Repeat the [route-scale test](../development/scale-and-recovery-labs.md#test-static-route-scale)
 with dynamic ARP and check Netlink drops and continuous forwarding separately.
 
 ### 4. VPP Group Access
@@ -296,7 +296,7 @@ sudo tail -f /var/log/vpp/vpp.log
   `26.10.0-27~g69027bb09` DEB requests 1,024 hugepages in
   `/etc/sysctl.d/80-vpp.conf`. At 2 MiB per page this can leave too little
   RAM for APT and other services on small VMs. The [disposable AF_PACKET
-  lab](operations/maintenance.md) uses 4 KiB buffers instead.
+  lab](../operations/maintenance.md) uses 4 KiB buffers instead.
 
 ### API Socket Permission Denied
 
@@ -336,8 +336,8 @@ sudo systemctl restart vpp
 After VPP is running:
 
 1. **Install FRR**: See [docs/frr-setup-debian.md](frr-setup-debian.md)
-2. [Install the arca-router DEB](getting-started/install.md)
-3. [Configure the ports and test forwarding](getting-started/quick-start.md)
+2. [Install the arca-router DEB](install.md)
+3. [Configure the ports and test forwarding](quick-start.md)
 
 ---
 
