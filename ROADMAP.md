@@ -23,6 +23,7 @@ Route diagnostics, IPv6 punt order checks and some HA and BGP tests originally p
 | v1.5.2 | Management recovery, candidate locks and rollback staging | P1 | — | Released 2026-12-20 |
 | v1.6.0 | SQLite migration and configuration history | P1 | — | Released 2026-12-20 |
 | v1.7.0 | Route monitoring and Prometheus efficiency | P1 | — | Released 2026-12-23 |
+| v1.8.0–v1.12.0 | Junos-style CLI improvements and alignment with arca-firewall | P1 | TBD | Proposed |
 | TBD | Service provider networking | P2 | Jun 2027 | Proposed |
 | v2.0.0 | Next-generation architecture and large deployments | P2 | Second half of 2027 | Design exploration |
 
@@ -40,6 +41,20 @@ After v1.5.2, we corrected the [FRR startup race in the recovery lab](docs/opera
 | P1 | Prepare asymmetric BGP scale trials | [32 MiB effective passed six bursts; 16 MiB overflowed on Debian 12](docs/development/scale-and-recovery-labs.md#netlink-capacity-and-vpp-main-heap-at-500000-routes). Support independent family counts, expand IPv4 test pools and measure transient memory before increasing scale. |
 | P1 | Expand etcd and HA fault tests | Combine leader failure, delay, packet loss, partition and rejoin. Check forwarding, write availability and recovered configuration. |
 | Originally P0, separate trial | 24-hour stability | Check for sustained abnormal memory growth and forwarding impact on both OSes. Outside the previous test scope and still unscheduled. |
+
+## Proposed Junos-style CLI improvements
+
+Run this work alongside existing recovery and performance tests. Align shared workflows with the [arca-firewall roadmap](https://github.com/akam1o/arca-firewall/blob/main/ROADMAP.md).
+
+| Proposed version | Scope | Exit criteria |
+| --- | --- | --- |
+| v1.8.0 | Navigation and input assistance | Make `up` leave a complete level such as `group upstream` or `unit 0`. Show `[edit …]` on its own line and use the same candidates for Tab, `?` and unambiguous abbreviations. |
+| v1.9.0 | Editing and configuration files | Edit routing policy terms with `activate`, `deactivate`, `insert` and `rename`. Preserve order and activation state through `save` and `load set`, including terminal input. Verify merge versus replacement with `load merge` and `load override`. |
+| v1.10.0 | Operations and diagnostics | Check `show interfaces terse`, table and protocol filters for `show route`, and advertised and received BGP routes against live state. Support router source and VRF selection for `ping` and `traceroute` and distinguish execution on the CLI host. |
+| v1.11.0 | Rollback and commit workflow | In Junos-compatible operation, load `rollback N` into the candidate. Verify that `show \| compare` and `commit check` leave running state unchanged. Test timeout and explicit confirmation of `commit confirmed`. |
+| v1.12.0 | Shared schema and cross-product tests | Use shared interface, static route, BGP, OSPF, VRF and routing policy examples to test hierarchical editing, completion and `display set` round trips on both products. Decide which components to share in a Go module. |
+
+**Compatibility:** In v1.7, `rollback N` for N > 0 applies immediately and `rollback load N` stages the revision. Test the new behavior as an explicit opt-in during v1.x to preserve existing scripts. Decide any default change separately under the compatibility policy.
 
 ## Releases and validation results
 
