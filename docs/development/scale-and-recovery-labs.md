@@ -21,9 +21,20 @@ dependency DEBs, including FRR and `frr-pythontools`, to run without a NIC.
 For direct kernel boot, set `LAB_KERNEL` and `LAB_INITRD` to absolute paths
 to the kernel and matching initramfs extracted from the same image.
 
-For v1.6.0 or v1.6.1 to a newer 1.6 patch, the report checks a schema 3
-snapshot, unchanged running version, active worker and no rebuild directory.
-The v1.5.2 path still requires evidence of migration from schema 2.
+From v1.6.x, v1.7.0 or v1.8.x to a newer build up to v1.8, the report checks
+a schema 3 snapshot, unchanged running version, active worker and no rebuild
+directory. The v1.5.2 path still requires evidence of migration from schema 2.
+
+v1.8 renamed statements that v1.6 and v1.7 store. From v1.6.x or v1.7.0 to a
+v1.8 build, the guest therefore starts with
+`set system services snmp community package-lab`. SNMP stays disabled. After
+the upgrade, the export must contain `set snmp disable` and
+`set snmp community package-lab authorization read-only` and no earlier
+statement. Restoring the old export must then give the same text as that
+export, not as the old one. Look for
+`PASS earlier statements read in the Junos MX hierarchy`; the report requires
+it for these versions and rejects it for others. The rollback restores the
+pre-upgrade database, which v1.7 needs after a commit by v1.8.
 
 Set `LAB_RECOVERY=1` on the guest wrapper and add `--require-recovery` to
 `scripts/package-upgrade-report.py` to require the following sequence after

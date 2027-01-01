@@ -27,6 +27,13 @@ new_deb="./${order[1]}"
 old=$(dpkg-deb -f "$old_deb" Version)
 new=$(dpkg-deb -f "$new_deb" Version)
 dpkg --compare-versions "$new" gt "$old"
+# 1.8 renamed statements that 1.6 and 1.7 store. Start those sources with
+# one, so the upgraded daemon has to read it from the datastore.
+renamed=0
+if dpkg --compare-versions "$old" ge '1.6.0~' && dpkg --compare-versions "$old" lt '1.8.0~' &&
+    dpkg --compare-versions "$new" ge '1.8.0~'; then
+    renamed=1
+fi
 export VPP_INSTALL_SKIP_SYSCTL=1
 installed() { dpkg-query -W -f='${Version}' arca-router; }
 upgrade=(dpkg -i "$new_deb")
@@ -94,6 +101,10 @@ ip -4 rule add pref 101 from 10.42.2.2 to 10.42.1.2 blackhole
 cd /etc/arca-router
 echo 'interfaces:' >hardware.yaml
 echo 'set system host-name package-lab' >arca-router.conf
+if [[ $renamed == 1 ]]; then
+    # SNMP stays disabled: the earlier statement needs "enabled true".
+    echo 'set system services snmp community package-lab' >>arca-router.conf
+fi
 # Match afPacketMACForHost on first boot and after a lab VPP restart.
 # Both invocations use the same host veth; leave CE ARP resolution dynamic.
 cat >/run/lab-links.sh <<'EOF'
@@ -200,7 +211,12 @@ export_config() {
 }
 
 verify_backup_restore() {
-    local before=/root/before.conf after=/root/after.conf
+    local before=/root/before.conf after=/root/after.conf expected=/root/before.conf
+    if [[ $renamed == 1 ]]; then
+        # The old export keeps the earlier statement. Restoring it has to
+        # give what the upgraded daemon read from the datastore.
+        expected=/root/upgraded.conf
+    fi
     export_config "$after" after-upgrade
     sha256sum "$after" >/root/after.sha256
     # Restore an export produced by the old CLI on the upgraded daemon.
@@ -209,7 +225,7 @@ verify_backup_restore() {
     grep -Fq 'configuration check succeeds' /run/restore.out
     grep -Fq 'commit complete' /run/restore.out
     export_config /root/roundtrip.conf before-upgrade
-    [[ $(sha256sum "$before" | cut -d' ' -f1) == "$(sha256sum /root/roundtrip.conf | cut -d' ' -f1)" ]]
+    [[ $(sha256sum "$expected" | cut -d' ' -f1) == "$(sha256sum /root/roundtrip.conf | cut -d' ' -f1)" ]]
     # The running text now differs from the file we must not overwrite.
     if arca backup configuration "$after" >/run/overwrite.out 2>&1; then
         echo "FAIL backup replaced an existing file"
@@ -225,6 +241,9 @@ systemctl enable --now arca-routerd
 verify package-lab "$old"
 change_hostname before-upgrade
 export_config /root/before.conf before-upgrade
+if [[ $renamed == 1 ]]; then
+    grep -Fx 'set system services snmp community package-lab' /root/before.conf
+fi
 cd /mnt/packages
 vpp_invocation=$(systemctl show vpp --property=InvocationID --value)
 [[ $vpp_invocation =~ ^[0-9a-f]{32}$ ]]
@@ -271,6 +290,17 @@ assert runpy.run_path("backup-sqlite.py")["verify"](backup) == {
 }
 print("PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker")
 PY
+fi
+if [[ $renamed == 1 ]]; then
+    # Exports keep the community that show configuration redacts.
+    export_config /root/upgraded.conf before-upgrade
+    grep -Fx 'set snmp disable' /root/upgraded.conf
+    grep -Fx 'set snmp community package-lab authorization read-only' /root/upgraded.conf
+    if grep -F 'system services snmp' /root/upgraded.conf; then
+        echo 'FAIL package lab kept an earlier statement'
+        exit 1
+    fi
+    echo 'PASS earlier statements read in the Junos MX hierarchy'
 fi
 change_hostname after-upgrade
 verify_backup_restore
