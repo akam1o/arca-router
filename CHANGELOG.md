@@ -1,6 +1,22 @@
 # Changelog
 
-## v1.8.0 - Junos MX command alignment (current)
+## v1.8.1 - Compatibility policy for v1.8 (current)
+
+Debian 12/13 amd64 with VPP 26.10. Configuration, APIs and the datastore are unchanged from v1.8.0.
+
+- **Fixed:** `show compatibility` and `check upgrade` still reported the v1.6.x policy, with direct upgrade sources ending at v1.5.2. They now report v1.8.x and list v1.6.x and v1.7.x as direct upgrade sources.
+- Both commands print a downgrade note: v1.7.x and older cannot read a configuration committed by v1.8.0 or later, so restore the pre-upgrade datastore backup before downgrading.
+- **Known limits:** The v1.6.x and v1.7.x entries rest on automated tests, not on the package upgrade lab, which has not been run against a v1.8 package. The datastore format is the same as in v1.7.0, and a unit test reads a configuration stored by v1.7.0. [Compatibility policy](docs/operations/compatibility.md)
+
+### v1.8.1 日本語 — v1.8 の互換性ポリシーの表示を修正
+
+Debian 12・13 amd64、VPP 26.10 に対応します。設定、API、データストアは v1.8.0 から変更していません。
+
+- **修正:** `show compatibility` と `check upgrade` が v1.6.x のポリシーを表示し、直接更新できる版の一覧も v1.5.2 で止まっていました。v1.8.x のポリシーを表示し、直接更新できる版に v1.6.x と v1.7.x を加えました。
+- 両コマンドに切り戻しの注意を追加しました。v1.7.x 以前は v1.8.0 以降でコミットした設定を読み込めないため、切り戻す前に、更新前のデータストアのバックアップを復元してください。
+- **既知の制約:** v1.6.x と v1.7.x の記載は自動テストに基づきます。パッケージ更新の実機試験は v1.8 のパッケージでは実施していません。データストアの形式は v1.7.0 と同じで、v1.7.0 が保存した設定を読み込む単体テストがあります。[互換性ポリシー](docs/operations/compatibility.md)
+
+## v1.8.0 - Junos MX command alignment
 
 Debian 12/13 amd64 with VPP 26.10. SQLite schema 3, the Web API and the NETCONF XML/YANG model are unchanged. The gRPC API is unchanged except for the deprecation below.
 

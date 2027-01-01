@@ -1,9 +1,41 @@
 package compat
 
 import (
+	"fmt"
+	"os"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
+
+// The policy went unchanged from v1.6.0 to v1.8.0, so tie it to the release
+// that CHANGELOG.md names first.
+func TestCurrentPolicyMatchesLatestRelease(t *testing.T) {
+	changelog, err := os.ReadFile("../../CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := regexp.MustCompile(`(?m)^## v(\d+)\.(\d+)\.\d+`).FindSubmatch(changelog)
+	if release == nil {
+		t.Fatal("CHANGELOG.md names no release")
+	}
+	major, minor := string(release[1]), string(release[2])
+	if want := fmt.Sprintf("v%s.%s.x ", major, minor); !strings.HasPrefix(PolicyPhase, want) {
+		t.Errorf("PolicyPhase = %q, want prefix %q", PolicyPhase, want)
+	}
+	previous, err := strconv.Atoi(minor)
+	if err != nil || previous == 0 {
+		return
+	}
+	want := fmt.Sprintf("v%s.%d.", major, previous-1)
+	for _, source := range CurrentPolicy().SupportedDirectUpgradeSources {
+		if strings.HasPrefix(source, want) {
+			return
+		}
+	}
+	t.Errorf("direct upgrade sources %v omit %sx", CurrentPolicy().SupportedDirectUpgradeSources, want)
+}
 
 func TestCurrentPolicyAdvertisesV1Compatibility(t *testing.T) {
 	policy := CurrentPolicy()
@@ -11,10 +43,13 @@ func TestCurrentPolicyAdvertisesV1Compatibility(t *testing.T) {
 		t.Fatalf("CurrentPolicy().Phase = %q, want %q", policy.Phase, PolicyPhase)
 	}
 	gotSources := strings.Join(policy.SupportedDirectUpgradeSources, ",")
-	for _, want := range []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x", "v0.20.x", "v1.0.x", "v1.1.x", "v1.2.x", "v1.3.x", "v1.4.x", "v1.5.0", "v1.5.1", "v1.5.2"} {
+	for _, want := range []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x", "v0.20.x", "v1.0.x", "v1.1.x", "v1.2.x", "v1.3.x", "v1.4.x", "v1.5.0", "v1.5.1", "v1.5.2", "v1.6.x", "v1.7.x"} {
 		if !strings.Contains(gotSources, want) {
 			t.Fatalf("supported direct upgrade sources = %q, want %s", gotSources, want)
 		}
+	}
+	if !strings.Contains(policy.DowngradeNote, "pre-upgrade datastore backup") {
+		t.Fatalf("DowngradeNote = %q, want the backup requirement", policy.DowngradeNote)
 	}
 	for _, want := range []string{GRPCAPIPackage, "v1", "deprecation"} {
 		if !strings.Contains(policy.APIVersioning+policy.DeprecationPolicy, want) {

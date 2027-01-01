@@ -1,10 +1,10 @@
 # Compatibility and Upgrade Policy
 
-This document records the v1.6.x / v1.7.x compatibility policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
+This document records the v1.8.x compatibility policy for VPP 26.10 exposed by `arca show compatibility` and `arca check upgrade`.
 
 ## Upgrade Sources
 
-v1.6.0 and later list these direct upgrade sources for preflight (with v1.6.x also upgrading directly to v1.7.x while retaining SQLite schema 3):
+v1.8.x lists these direct upgrade sources for preflight. Upgrades from v1.6.x and v1.7.x retain SQLite schema 3:
 
 - v0.10.x
 - v0.11.x
@@ -25,6 +25,12 @@ v1.6.0 and later list these direct upgrade sources for preflight (with v1.6.x al
 - v1.5.0
 - v1.5.1
 - v1.5.2
+- v1.6.x
+- v1.7.x
+
+The v1.6.x and v1.7.x entries rest on automated tests: the datastore format is the same as in v1.7.0, and a unit test reads a configuration stored by v1.7.0. The package upgrade lab has not been run against a v1.8 package.
+
+v1.8.0 and later store configurations in the [Junos MX statement hierarchy](https://github.com/akam1o/arca-router/blob/main/SPEC.md#syntax-compatibility). v1.7.x and older cannot read a configuration committed by v1.8.0 or later, so restore the pre-upgrade datastore backup before downgrading. `rollback N` now loads the revision into the candidate and takes effect on `commit`.
 
 Deployments on v0.9.x or older require an intermediate upgrade to v0.11.x before entering v1.x. Before any package upgrade, run:
 
@@ -77,7 +83,7 @@ If an upgrade fails after package replacement, reinstall the previous package ar
 
 ## Compatibility Guarantees
 
-- Documented `set` command syntax and NETCONF configuration XML remain backward-compatible within v1.x. Feature-specific host and plugin prerequisites still apply.
+- Documented `set` command syntax and NETCONF configuration XML remain backward-compatible within v1.x. Since v1.8.0, statements documented in earlier releases are accepted as input and stored and displayed in the Junos MX hierarchy. Feature-specific host and plugin prerequisites still apply.
 - Documented CLI operational commands remain scriptable, but automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available.
 - gRPC remains under `arca.router.v1`; telemetry events use `arca.telemetry.v1`.
 - NMS JSON schemas remain additive within their v1 schema IDs.

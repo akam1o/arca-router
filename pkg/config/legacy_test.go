@@ -1,6 +1,8 @@
 package config
 
 import (
+	"bytes"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -202,6 +204,38 @@ func TestPresenceStatements(t *testing.T) {
 		if _, err := NewParser(strings.NewReader(text)).Parse(); err == nil {
 			t.Errorf("Parse(%q) succeeded", text)
 		}
+	}
+}
+
+// testdata/stored-by-v1.7.0.conf is what v1.7.0 wrote for a configuration
+// with users, NETCONF, SNMP, a LAG member, static routes, BFD bindings and
+// class of service: the statements an upgraded router finds in its datastore.
+func TestParsesConfigurationStoredByV17(t *testing.T) {
+	stored, err := os.ReadFile("testdata/stored-by-v1.7.0.conf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.ReadFile("testdata/stored-by-v1.7.0.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := NewParser(bytes.NewReader(stored)).Parse()
+	if err != nil {
+		t.Fatalf("Parse() error = %v", err)
+	}
+	got, err := ToSetCommandsWithError(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Fatalf("configuration stored by v1.7.0 serializes as\n%s\nwant\n%s", got, want)
+	}
+	again, err := NewParser(strings.NewReader(got)).Parse()
+	if err != nil {
+		t.Fatalf("Parse() of the current syntax error = %v", err)
+	}
+	if out := ToSetCommands(again); out != got {
+		t.Fatalf("current syntax is not stable:\n%s\nwant\n%s", out, got)
 	}
 }
 

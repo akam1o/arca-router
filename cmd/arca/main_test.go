@@ -1449,9 +1449,10 @@ func TestUpgradePreflightLinesReportsReadyState(t *testing.T) {
 func TestUpgradeCompatibilityPreflightLines(t *testing.T) {
 	got := strings.Join(upgradeCompatibilityPreflightLines(), "\n")
 	for _, want := range []string{
-		"compatibility phase: v1.6.x VPP 26.10",
-		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x, v0.20.x, v1.0.x, v1.1.x, v1.2.x, v1.3.x, v1.4.x, v1.5.0, v1.5.1",
+		"compatibility phase: v1.8.x VPP 26.10",
+		"supported direct upgrade sources: v0.10.x, v0.11.x, v0.12.x, v0.13.x, v0.14.x, v0.15.x, v0.16.x, v0.17.x, v0.18.x, v0.19.x, v0.20.x, v1.0.x, v1.1.x, v1.2.x, v1.3.x, v1.4.x, v1.5.0, v1.5.1, v1.5.2, v1.6.x, v1.7.x",
 		"unsupported direct upgrades: v0.9.x and older",
+		"downgrade: v1.7.x and older cannot read a configuration committed by v1.8.0 or later",
 		"API compatibility: arca.router.v1, arca.telemetry.v1",
 		"datastore schema guard: SQLite schema 1-3 accepted",
 		"downgrade requires a pre-upgrade backup",

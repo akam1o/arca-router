@@ -2,7 +2,7 @@
 
 [English](ROADMAP.md) | 日本語
 
-**最新安定版：[v1.8.0](https://github.com/akam1o/arca-router/releases/tag/v1.8.0)（2027-01-01 JST）**
+**最新安定版：[v1.8.1](https://github.com/akam1o/arca-router/releases/tag/v1.8.1)（2027-01-01 JST）**
 
 対象は Debian 12・13（amd64）、VPP 26.10、SQLite スキーマ 3 です。初回起動前に [SQLite 移行手順](docs/operations/maintenance.ja.md#sqlite-startup)を確認してください。v1.x では[互換性ポリシー](docs/operations/compatibility.md#compatibility-guarantees)に従い、文書化された `set` 構文と NETCONF 設定 XML の互換性を維持します。
 
@@ -24,6 +24,7 @@
 | v1.6.0 | SQLite 移行と設定履歴管理 | P1 | — | 2026-12-20 公開 |
 | v1.7.0 | 経路監視の拡充と Prometheus のメモリ割り当て削減 | P1 | — | 2026-12-23 公開 |
 | v1.8.0 | Junos MX とのコマンド体系の統一 | P1 | — | 2027-01-01 公開。自動テストのみで、Debian の試験ルーターでは未検証 |
+| v1.8.1 | v1.8 の互換性ポリシーの表示を修正 | P1 | — | 2027-01-01 公開。自動テストのみで、パッケージ更新の実機試験は v1.8 のパッケージでは未実施 |
 | v1.9.0～v1.12.0 | Junos 風 CLI の改善と arca-firewall との操作統一 | P1 | 未定 | 提案 |
 | 未定 | サービスプロバイダー機能 | P2 | 2027 年 6 月 | 提案 |
 | v2.0.0 | 次世代アーキテクチャ・大規模運用 | P2 | 2027 年下期 | 設計構想 |

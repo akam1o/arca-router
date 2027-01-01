@@ -876,6 +876,7 @@ func printCompatibilityPolicy() {
 	fmt.Printf("  phase: %s\n", policy.Phase)
 	fmt.Printf("  direct upgrade sources: %s\n", strings.Join(policy.SupportedDirectUpgradeSources, ", "))
 	fmt.Printf("  unsupported direct upgrades: %s\n", policy.UnsupportedDirectUpgradeNote)
+	fmt.Printf("  downgrade: %s\n", policy.DowngradeNote)
 	fmt.Printf("  configuration: %s\n", policy.ConfigCompatibility)
 	fmt.Printf("  CLI: %s\n", policy.CLICompatibility)
 	fmt.Printf("  API: %s\n", policy.APIVersioning)
