@@ -1,6 +1,22 @@
 # Changelog
 
-## v1.8.1 - Compatibility policy for v1.8 (current)
+## v1.8.2 - Package upgrade lab for v1.8 (current)
+
+Debian 12/13 amd64 with VPP 26.10. The router and the CLI behave as in v1.8.1. Only the lab scripts and documents changed.
+
+- **Lab:** `scripts/package-upgrade-report.py` rejected every v1.8 package. It now accepts v1.7.0 and v1.8.x as upgrade sources and v1.8 builds as candidates.
+- From v1.6.x or v1.7.0 to v1.8, the guest starts with a statement that v1.8 renamed. It checks that the upgraded daemon exports the statement in the Junos MX hierarchy and that restoring the old export gives the same text. [Procedure](docs/development/scale-and-recovery-labs.md#test-debian-package-scripts-and-systemd)
+- **Known limits:** The lab has still not been run against a v1.8 package, so the guest script changes are untested. The v1.6.x and v1.7.x upgrade sources in `show compatibility` still rest on automated tests.
+
+### v1.8.2 日本語 — パッケージ更新試験の v1.8 対応
+
+Debian 12・13 amd64、VPP 26.10 に対応します。ルーターと CLI の動作は v1.8.1 と同じです。変更したのは試験用スクリプトと文書だけです。
+
+- **試験:** `scripts/package-upgrade-report.py` は v1.8 のパッケージをすべて拒否していました。更新元として v1.7.0 と v1.8.x、更新先として v1.8 系を受け付けます。
+- v1.6.x・v1.7.0 から v1.8 への更新では、v1.8 で改名したステートメントをゲストの初期設定に加えます。更新後のデーモンがそれを Junos MX の階層で書き出すこと、更新前の書き出しを復元しても同じ内容になることを確認します。[手順](docs/development/scale-and-recovery-labs.ja.md#debian-のパッケージスクリプトと-systemd-を検証する)
+- **既知の制約:** この試験は v1.8 のパッケージではまだ実施していないため、ゲスト側スクリプトの変更は未検証です。`show compatibility` の更新元 v1.6.x・v1.7.x は、引き続き自動テストに基づきます。
+
+## v1.8.1 - Compatibility policy for v1.8
 
 Debian 12/13 amd64 with VPP 26.10. Configuration, APIs and the datastore are unchanged from v1.8.0.
 

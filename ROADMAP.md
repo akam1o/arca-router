@@ -2,7 +2,7 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-**Latest stable release: [v1.8.1](https://github.com/akam1o/arca-router/releases/tag/v1.8.1) (2027-01-01 JST)**
+**Latest stable release: [v1.8.2](https://github.com/akam1o/arca-router/releases/tag/v1.8.2) (2027-01-01 JST)**
 
 Target platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 3. Read the [SQLite upgrade procedure](docs/operations/maintenance.md#sqlite-startup) before first start. The [v1.x compatibility policy](docs/operations/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
 
@@ -25,6 +25,7 @@ Route diagnostics, IPv6 punt order checks and some HA and BGP tests originally p
 | v1.7.0 | Route monitoring and Prometheus efficiency | P1 | — | Released 2026-12-23 |
 | v1.8.0 | Junos MX command alignment | P1 | — | Released 2027-01-01. Automated tests only; not yet run on the Debian lab routers |
 | v1.8.1 | Compatibility policy for v1.8 | P1 | — | Released 2027-01-01. Automated tests only; the package upgrade lab has not been run against a v1.8 package |
+| v1.8.2 | Package upgrade lab for v1.8 | P1 | — | Released 2027-01-01. Lab scripts and documents only; the lab has not been run against a v1.8 package |
 | v1.9.0–v1.12.0 | Junos-style CLI improvements and alignment with arca-firewall | P1 | TBD | Proposed |
 | TBD | Service provider networking | P2 | Jun 2027 | Proposed |
 | v2.0.0 | Next-generation architecture and large deployments | P2 | Second half of 2027 | Design exploration |

@@ -265,8 +265,8 @@ and NETCONF configuration XML remain backward-compatible within v1.x.
 From the repository checkout with Python 3.11+, Git and authenticated `gh`:
 
 ```bash
-git fetch origin tag v1.8.1
-python3 scripts/verify-release.py v1.8.1 --pr 48
+git fetch origin tag v1.8.2
+python3 scripts/verify-release.py v1.8.2 --pr 49
 ```
 
 Use the stable tag and its merged PR number. The verifier checks the
