@@ -3,7 +3,7 @@
 package compat
 
 const (
-	PolicyPhase               = "v1.6.x VPP 26.10"
+	PolicyPhase               = "v1.8.x VPP 26.10"
 	CurrentSQLiteSchema       = 3
 	TelemetryEventSchema      = "arca.telemetry.v1"
 	NMSOperationalSchema      = "arca.nms.operational.v1"
@@ -20,6 +20,7 @@ type Policy struct {
 	Phase                         string
 	SupportedDirectUpgradeSources []string
 	UnsupportedDirectUpgradeNote  string
+	DowngradeNote                 string
 	ConfigCompatibility           string
 	CLICompatibility              string
 	APIVersioning                 string
@@ -38,9 +39,10 @@ type ComponentSupport struct {
 func CurrentPolicy() Policy {
 	return Policy{
 		Phase:                         PolicyPhase,
-		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x", "v0.20.x", "v1.0.x", "v1.1.x", "v1.2.x", "v1.3.x", "v1.4.x", "v1.5.0", "v1.5.1", "v1.5.2"},
+		SupportedDirectUpgradeSources: []string{"v0.10.x", "v0.11.x", "v0.12.x", "v0.13.x", "v0.14.x", "v0.15.x", "v0.16.x", "v0.17.x", "v0.18.x", "v0.19.x", "v0.20.x", "v1.0.x", "v1.1.x", "v1.2.x", "v1.3.x", "v1.4.x", "v1.5.0", "v1.5.1", "v1.5.2", "v1.6.x", "v1.7.x"},
 		UnsupportedDirectUpgradeNote:  "v0.9.x and older require an intermediate upgrade to v0.11.x before entering v1.x",
-		ConfigCompatibility:           "documented set-command syntax and NETCONF configuration XML remain backward-compatible within v1.x; check feature prerequisites before upgrading",
+		DowngradeNote:                 "v1.7.x and older cannot read a configuration committed by v1.8.0 or later; restore the pre-upgrade datastore backup before downgrading",
+		ConfigCompatibility:           "set-command syntax documented in earlier v1.x releases is still accepted and, since v1.8.0, stored in the Junos MX hierarchy; NETCONF configuration XML is unchanged; check feature prerequisites before upgrading",
 		CLICompatibility:              "documented operational commands remain scriptable; automation should prefer gRPC, NETCONF, or schema-versioned NMS JSON where available",
 		APIVersioning:                 "gRPC uses arca.router.v1; telemetry and NMS JSON schemas are additive within their v1 schema IDs",
 		DeprecationPolicy:             "removals require release-note documentation and at least one minor release with a deprecation warning or compatibility alias",

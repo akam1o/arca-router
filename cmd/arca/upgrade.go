@@ -400,6 +400,7 @@ func upgradeCompatibilityPreflightLines() []string {
 		fmt.Sprintf("  compatibility phase: %s", policy.Phase),
 		fmt.Sprintf("  supported direct upgrade sources: %s", strings.Join(policy.SupportedDirectUpgradeSources, ", ")),
 		fmt.Sprintf("  unsupported direct upgrades: %s", policy.UnsupportedDirectUpgradeNote),
+		fmt.Sprintf("  downgrade: %s", policy.DowngradeNote),
 		fmt.Sprintf("  API compatibility: %s, %s", compat.GRPCAPIPackage, compat.TelemetryEventSchema),
 		fmt.Sprintf("  datastore schema guard: SQLite schema 1-%d accepted", compat.CurrentSQLiteSchema),
 		"  SQLite upgrade: stop all clients; allow 3x source size free (4x for schema 1) plus WAL headroom; downgrade requires a pre-upgrade backup",
