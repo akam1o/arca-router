@@ -208,6 +208,7 @@ set system configuration-database max-configurations 100
 ```
 
 Older binaries (v1.5.x and earlier) cannot parse this setting; keep a compatible export before testing a downgrade.
+Likewise, v1.7.x and earlier cannot parse a configuration committed by v1.8.0 or later, which stores the [Junos MX statement hierarchy](https://github.com/akam1o/arca-router/blob/main/SPEC.md#syntax-compatibility). Restore the pre-upgrade backup to downgrade.
 `--datastore-max-configurations` overrides the running configuration, which overrides the default of 100. Values `1`–`10000` include the current revision; `0` disables pruning. Back up before lowering the limit: raising it later cannot recover deleted revisions. Audit records are separate. An outstanding confirmed commit suspends pruning.
 
 ### Check feature prerequisites
@@ -264,8 +265,8 @@ and NETCONF configuration XML remain backward-compatible within v1.x.
 From the repository checkout with Python 3.11+, Git and authenticated `gh`:
 
 ```bash
-git fetch origin tag v1.7.0
-python3 scripts/verify-release.py v1.7.0 --pr 46
+git fetch origin tag v1.8.0
+python3 scripts/verify-release.py v1.8.0 --pr 47
 ```
 
 Use the stable tag and its merged PR number. The verifier checks the

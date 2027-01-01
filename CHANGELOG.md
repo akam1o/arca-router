@@ -1,6 +1,44 @@
 # Changelog
 
-## v1.7.0 - Route monitoring and Prometheus efficiency (current)
+## v1.8.0 - Junos MX command alignment (current)
+
+Debian 12/13 amd64 with VPP 26.10. SQLite schema 3, the Web API and the NETCONF XML/YANG model are unchanged. The gRPC API is unchanged except for the deprecation below.
+
+- **`rollback N` now loads revision N into the candidate, as in Junos.** The running configuration changes only on `commit`. Up to v1.7 it applied immediately for N > 0: scripts must add `commit`. `rollback` and `rollback 0` discard edits. `rollback load N` remains as an alias.
+- **Configuration statements follow the Junos MX hierarchy.** `show configuration`, diffs, backups and exports use the new statements. The earlier statements are still accepted by `set`, `delete`, restore and stored configurations, and are rewritten on input. [Statement table](SPEC.md#syntax-compatibility)
+  - Users: `system login user <name> class <super-user|operator|read-only>` and `authentication <encrypted-password|plain-text-password|ssh-ed25519|ssh-ecdsa|ssh-rsa>`. `plain-text-password` prompts without echo. Passwords are hashed when entered, so the candidate never holds clear text. `encrypted-password` accepts only a hash; use `plain-text-password-value` for clear text in scripts and the Web editor.
+  - Services: `system services netconf ssh` and top-level `snmp`, enabled by presence, with `disable` to stop them without removing the settings.
+  - Static routes: `next-hop`, `preference` and `bfd-liveness-detection` are separate statements, so setting one keeps the others. The earlier one-line form still replaces the whole route.
+  - Also renamed: `gigether-options 802.3ad`, `bfd-liveness-detection` on BGP neighbors and OSPF interfaces, `class-of-service forwarding-classes class <name> queue-num` and `traffic-control-profiles`.
+  - Junos forms of statements that keep an arca-router form are accepted too: `system max-configuration-rollbacks`, `routing-options validation group … session … port …`, `routing-options rib inet.0|inet6.0 static route`, `interfaces … family iso address` and `firewall filter` without a family. They are stored in the arca-router form. [Table and limits](SPEC.md#junos-statement-forms)
+- **CLI:** `edit`, `up` and `top` move by complete hierarchy level with the `[edit …]` banner on its own line. Tab, `?` and unambiguous abbreviations use one grammar. `show configuration <path>` shows one level. `ping` and `traceroute` run in operational mode.
+- **One-shot commands:** `arca sh int` and other unambiguous abbreviations work from the command line, as in the interactive shell. `arca show history [N]` is new. The shell and the command line now run the same show code, so usage errors exit with 2 and other failures with 1 for every show command.
+- **Operational commands:** The Junos names `show bgp neighbor`, `show bfd session`, `show interfaces terse`, `show route table inet.0`, `show route instance`, `show route receive-protocol bgp`, `show route advertising-protocol bgp` and `show system rollback` run the existing commands. Output layouts are unchanged. Added `show version`, `show system uptime` and `show bgp neighbor <ip> advertised-routes`. `run show` accepts every operational show command. [Command table](SPEC.md#junos-command-names)
+- **Deprecated:** the gRPC `ConfigService.Rollback` RPC, which applies a rollback at once. The CLI no longer calls it. It still works and logs a warning, and will be removed in a later minor release. Use `GetCommit` and `ReplaceCandidate`, then `Commit`.
+- **Removed:** the unused `Session` type and `ParseSetCommand` in the Go package `pkg/cli`. No command changes.
+- **Fixed:** the daemon version and uptime in gRPC system information and the `/system` telemetry path were always `unknown` and 0. `show bgp n` is no longer ambiguous between `neighbor` and `neighbors`. Class-of-service errors from the VPP backend name the current statements.
+- **Upgrade notes:** v1.7 and earlier cannot read a configuration committed by v1.8.0. Back up SQLite before upgrading and restore that backup to downgrade. Upgrade every node that shares a datastore together. Validation messages name the new statements. The earlier statements are not offered by completion.
+
+### v1.8.0 日本語 — Junos MX とのコマンド体系の統一
+
+Debian 12・13 amd64、VPP 26.10 に対応します。SQLite スキーマ 3、Web API、NETCONF の XML・YANG モデルは変更していません。gRPC API の変更は、下記の廃止予定の指定だけです。
+
+- **`rollback N` は Junos と同じく、N 世代前の設定を候補に読み込みます。** 稼働設定は `commit` するまで変わりません。v1.7 までは N > 0 で即時適用だったため、スクリプトには `commit` の追加が必要です。`rollback` と `rollback 0` は編集を破棄します。`rollback load N` は別名として残しています。
+- **設定ステートメントを Junos MX の階層に合わせました。** `show configuration`、差分、バックアップ、エクスポートは新しい書き方で出力します。以前の書き方も `set`、`delete`、復元、保存済みの設定で引き続き受け付け、入力時に書き換えます。[対応表](SPEC.ja.md#syntax-compatibility)
+  - ユーザー: `system login user <name> class <super-user|operator|read-only>` と `authentication <encrypted-password|plain-text-password|ssh-ed25519|ssh-ecdsa|ssh-rsa>`。`plain-text-password` はエコーなしで入力を求めます。パスワードは入力時にハッシュ化するため、候補に平文は残りません。`encrypted-password` はハッシュのみを受け付けます。スクリプトや Web エディターで平文を渡す場合は `plain-text-password-value` を使います。
+  - サービス: `system services netconf ssh` と最上位の `snmp` は、記述があれば有効になります。設定を残したまま停止するには `disable` を指定します。
+  - 静的経路: `next-hop`、`preference`、`bfd-liveness-detection` は独立したステートメントで、1 つを設定しても他は残ります。以前の 1 行形式は従来どおり経路全体を置き換えます。
+  - そのほかの名称変更: `gigether-options 802.3ad`、BGP ネイバーと OSPF インターフェースの `bfd-liveness-detection`、`class-of-service forwarding-classes class <name> queue-num`、`traffic-control-profiles`。
+  - arca-router の書き方を残したステートメントも、Junos の書き方で入力できます。対象は `system max-configuration-rollbacks`、`routing-options validation group … session … port …`、`routing-options rib inet.0|inet6.0 static route`、`interfaces … family iso address`、ファミリーを省いた `firewall filter` です。保存と表示は arca-router の書き方になります。[対応表と制限](SPEC.ja.md#junos-statement-forms)
+- **CLI:** `edit`、`up`、`top` は階層単位で移動し、`[edit …]` を別の行に表示します。Tab、`?`、一意な省略入力は同じ文法を使います。`show configuration <path>` は指定した階層だけを表示します。`ping` と `traceroute` は運用モードで実行できます。
+- **単発実行:** `arca sh int` のような一意な省略入力が、対話シェルと同じくコマンドラインからも使えます。`arca show history [N]` を追加しました。対話シェルと単発実行で show の処理を共通化したため、どの show コマンドでも、使い方の誤りは終了コード 2、それ以外の失敗は 1 になります。
+- **運用コマンド:** Junos のコマンド名 `show bgp neighbor`、`show bfd session`、`show interfaces terse`、`show route table inet.0`、`show route instance`、`show route receive-protocol bgp`、`show route advertising-protocol bgp`、`show system rollback` で、既存のコマンドを実行できます。出力形式は変わりません。`show version`、`show system uptime`、`show bgp neighbor <ip> advertised-routes` を追加しました。`run show` は運用モードの show コマンドをすべて受け付けます。[対応表](SPEC.ja.md#junos-command-names)
+- **廃止予定:** 即時にロールバックを適用する gRPC の `ConfigService.Rollback` RPC。CLI からは呼ばなくなりました。現在も動作しますが、呼び出すと警告をログに出します。今後のマイナーリリースで削除します。代わりに `GetCommit` と `ReplaceCandidate` で候補に読み込み、`Commit` してください。
+- **削除:** Go パッケージ `pkg/cli` の、使われていなかった `Session` 型と `ParseSetCommand`。コマンドの動作は変わりません。
+- **修正:** gRPC のシステム情報と `/system` テレメトリーで、デーモンのバージョンが常に `unknown`、稼働時間が常に 0 になっていました。`show bgp n` が `neighbor` と `neighbors` のどちらにも一致して曖昧になることはなくなりました。VPP バックエンドが返す class-of-service のエラーは、現在のステートメント名で表示します。
+- **更新時の注意:** v1.7 以前は、v1.8.0 でコミットした設定を読み込めません。更新前に SQLite をバックアップし、切り戻す場合はそのバックアップを復元してください。データストアを共有するノードは同時に更新してください。検証エラーの文言は新しいステートメント名になります。以前の書き方は補完候補に出ません。
+
+## v1.7.0 - Route monitoring and Prometheus efficiency
 
 Debian 12/13 amd64 with VPP 26.10. Existing configuration, APIs, metric names and forwarding defaults are unchanged.
 

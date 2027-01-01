@@ -273,6 +273,9 @@ func (c *Client) Discard(ctx context.Context, sessionID string) error {
 }
 
 // Rollback rolls back running configuration to a previous commit.
+//
+// Deprecated: scheduled for removal. Load the commit into the candidate with
+// GetCommit and ReplaceCandidate, then commit it.
 func (c *Client) Rollback(ctx context.Context, sessionID, commitID, user, message string) (newCommitID string, version uint64, err error) {
 	ctx, cancel := contextWithApplyTimeout(ctx)
 	defer cancel()

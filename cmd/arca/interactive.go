@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -45,7 +45,13 @@ type interactiveShell struct {
 	sessionID string
 	hasLock   bool
 	editPath  []string
+	// editStack holds the levels that "edit" was entered from, for "exit".
+	editStack [][]string
 	flags     *cliFlags
+	// ask overrides the terminal for questions and password prompts.
+	ask func(question string) string
+	// asking is set while the terminal reads an answer instead of a command.
+	asking bool
 }
 
 type interactiveClient interface {
@@ -58,13 +64,13 @@ type interactiveClient interface {
 	Commit(context.Context, string, string, string) (string, uint64, error)
 	ValidateCandidate(context.Context, string) error
 	Discard(context.Context, string) error
-	Rollback(context.Context, string, string, string, string) (string, uint64, error)
 	Diff(context.Context, string) (string, bool, error)
 	AcquireLock(context.Context, string, string) error
 	ReleaseLock(context.Context, string) error
 }
 
 type showClient interface {
+	GetSystemInfo(context.Context) (*grpcclient.SystemInfo, error)
 	GetNAT44(context.Context, bool) (*grpcclient.NAT44Info, error)
 	GetNAT64(context.Context, bool) (*grpcclient.NAT64Info, error)
 	GetRunning(context.Context) (string, uint64, error)
@@ -126,12 +132,12 @@ func runInteractive(ctx context.Context, f *cliFlags) int {
 		flags:    f,
 	}
 
-	completer := createCompleter()
 	// Configuration commands can include secrets. Keep readline history
 	// in this session only, even when several users share the CLI host.
 	rl, err := readline.NewEx(&readline.Config{
 		Prompt:              sh.buildPrompt(),
-		AutoComplete:        completer,
+		AutoComplete:        shellCompleter{sh: sh},
+		Listener:            readline.FuncListener(sh.instantHelp),
 		InterruptPrompt:     "^C",
 		EOFPrompt:           "exit",
 		HistorySearchFold:   true,
@@ -163,8 +169,15 @@ func runInteractive(ctx context.Context, f *cliFlags) int {
 	fmt.Println()
 
 	for {
+		if sh.mode == modeConfiguration {
+			fmt.Printf("\n%s\n", sh.banner())
+		}
 		sh.rl.SetPrompt(sh.buildPrompt())
 		line, err := sh.rl.Readline()
+		if errors.Is(err, readline.ErrInterrupt) {
+			// Ctrl+C abandons the line, not the session and its candidate.
+			continue
+		}
 		if err != nil {
 			break
 		}
@@ -173,7 +186,7 @@ func runInteractive(ctx context.Context, f *cliFlags) int {
 			continue
 		}
 		if err := sh.processCommand(ctx, line); err != nil {
-			if err.Error() == "exit" {
+			if errors.Is(err, errExit) {
 				break
 			}
 			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
@@ -181,16 +194,6 @@ func runInteractive(ctx context.Context, f *cliFlags) int {
 	}
 
 	return ExitSuccess
-}
-
-func (sh *interactiveShell) buildPrompt() string {
-	if sh.mode == modeOperational {
-		return fmt.Sprintf("%s> ", sh.hostname)
-	}
-	if len(sh.editPath) > 0 {
-		return fmt.Sprintf("%s# [edit %s] ", sh.hostname, strings.Join(sh.editPath, " "))
-	}
-	return fmt.Sprintf("%s# ", sh.hostname)
 }
 
 func (sh *interactiveShell) ensureConfigurationSession(ctx context.Context) error {
@@ -220,6 +223,7 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 		sh.sessionID = ""
 		sh.hasLock = false
 		sh.editPath = nil
+		sh.editStack = nil
 		sh.mode = modeOperational
 		return fmt.Errorf("configuration session ended; check 'show system commit' and running configuration before entering 'configure' again: %w", err)
 	}
@@ -227,9 +231,14 @@ func (sh *interactiveShell) processCommand(ctx context.Context, line string) err
 }
 
 func (sh *interactiveShell) dispatchCommand(ctx context.Context, line string) error {
-	if stages := splitPipeline(line); len(stages) > 1 {
+	stages, err := sh.expandLine(line)
+	if err != nil {
+		return err
+	}
+	if len(stages) > 1 {
 		return sh.configurationPipeline(ctx, stages)
 	}
+	line = stages[0]
 
 	parts, err := configcli.TokenizeCommand(line)
 	if err != nil {
@@ -253,21 +262,12 @@ func (sh *interactiveShell) dispatchCommand(ctx context.Context, line string) er
 		sh.showHelp()
 		return nil
 	case "exit", "quit":
-		if sh.mode == modeConfiguration {
-			fmt.Println("Warning: Exiting configuration mode. Uncommitted changes will be lost.")
-			fmt.Print("Exit anyway? [yes/no]: ")
-			reader := bufio.NewReader(os.Stdin)
-			response, _ := reader.ReadString('\n')
-			response = strings.TrimSpace(strings.ToLower(response))
-			if response != "yes" && response != "y" {
-				return nil
-			}
-			if err := sh.exitConfigurationMode(ctx); err != nil {
-				return fmt.Errorf("exit configuration mode: %w", err)
-			}
-			return nil
+		return sh.cmdExit(ctx, args)
+	case "ping", "traceroute":
+		if sh.mode != modeOperational {
+			return fmt.Errorf("use 'run %s <ip>' in configuration mode", cmd)
 		}
-		return fmt.Errorf("exit")
+		return sh.runOperational(ctx, parts)
 	case "configure":
 		return sh.cmdConfigure(ctx)
 	case "run":
@@ -307,7 +307,7 @@ func (sh *interactiveShell) dispatchCommand(ctx context.Context, line string) er
 	case "edit":
 		return sh.cmdEdit(args)
 	case "up":
-		return sh.cmdUp()
+		return sh.cmdUp(args)
 	case "top":
 		return sh.cmdTop()
 	default:
@@ -356,6 +356,7 @@ func (sh *interactiveShell) releaseConfigurationLock(ctx context.Context) error 
 	}
 	sh.mode = modeOperational
 	sh.editPath = nil
+	sh.editStack = nil
 	sh.hasLock = false
 	return nil
 }
@@ -378,316 +379,37 @@ func (sh *interactiveShell) cmdCheck(ctx context.Context, args []string) error {
 	return nil
 }
 
-func (sh *interactiveShell) showRunningConfiguration(ctx context.Context) error {
-	text, _, err := sh.client.GetRunning(ctx)
-	if err != nil {
-		return err
-	}
-	fmt.Println(text)
-	return nil
-}
-
 func (sh *interactiveShell) cmdShow(ctx context.Context, args []string) error {
 	if isBackupListing(append([]string{"show"}, args...)) {
 		return showBackups(ctx, sh.client, args[3:])
 	}
-	if len(args) == 0 || args[0] == "configuration" {
-		if len(args) > 1 {
-			return sh.cmdShowArchivedConfiguration(ctx, args[1:])
+	if sh.mode == modeConfiguration && (len(args) == 0 || args[0] != "configuration") {
+		// As in Junos, "show" displays the candidate below the current level.
+		if path, ok := sh.levelPath(args); ok {
+			return sh.showConfiguration(ctx, path)
 		}
-		if sh.mode != modeConfiguration {
-			return sh.showRunningConfiguration(ctx)
-		}
-		text, err := sh.client.GetCandidate(ctx, sh.sessionID)
-		if err != nil {
-			return err
-		}
-		fmt.Println(text)
-		return nil
 	}
-
-	subcmd := args[0]
-	switch subcmd {
-	case "compare":
+	args, err := junosShowCommand(args)
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 {
+		return sh.showConfiguration(ctx, nil)
+	}
+	switch {
+	case args[0] == "compare":
 		return sh.cmdCompare(ctx)
-
-	case "system":
-		if len(args) == 2 && args[1] == "database" {
-			return showDatabase(ctx, sh.client)
+	case args[0] == "configuration" && (len(args) < 2 || args[1] != "rollback"):
+		path, ok := configPath(nil, args[1:])
+		if !ok {
+			return fmt.Errorf("usage: show configuration [<path>] | show configuration rollback <N>")
 		}
-		if len(args) < 2 || args[1] != "commit" {
-			return fmt.Errorf("usage: show system database | show system commit [limit] | show system configuration backups <dir>")
-		}
-		return showSystemCommit(ctx, sh.client, args[2:])
-	case "history":
-		limit := 10
-		if len(args) > 1 {
-			var err error
-			limit, err = parseHistoryLimit(args[1])
-			if err != nil {
-				return err
-			}
-		}
-		return printHistory(ctx, sh.client, limit)
-
-	case "compatibility":
-		if len(args) > 1 {
-			return fmt.Errorf("'show compatibility' does not accept extra arguments")
-		}
-		printCompatibilityPolicy()
-		return nil
-
-	case "nat64":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show nat64' not available in configuration mode")
-		}
-		return showNAT64(ctx, sh.client, args[1:])
-	case "nat44":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show nat44' not available in configuration mode")
-		}
-		return showNAT44(ctx, sh.client, args[1:])
-	case "interfaces":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show interfaces' not available in configuration mode")
-		}
-		nameFilter := ""
-		if len(args) > 1 {
-			nameFilter = args[1]
-		}
-		ifaces, err := sh.client.GetInterfaces(ctx, nameFilter)
-		if err != nil {
-			return err
-		}
-		printInterfaces(ifaces)
-		return nil
-
-	case "routing-instances":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show routing-instances' not available in configuration mode")
-		}
-		nameFilter, err := routingInstancesNameFilter(args[1:])
-		if err != nil {
-			return err
-		}
-		instances, err := sh.client.GetRoutingInstances(ctx)
-		if err != nil {
-			return err
-		}
-		printRoutingInstances(filterRoutingInstances(instances, nameFilter))
-		return nil
-
-	case "routes":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show routes' not available in configuration mode")
-		}
-		prefixFilter, protoFilter, err := routeStateOptions(args[1:])
-		if err != nil {
-			return err
-		}
-		routes, err := sh.client.GetRoutes(ctx, prefixFilter, protoFilter)
-		if err != nil {
-			return err
-		}
-		printRoutes(routes)
-		return nil
-
-	case "bgp":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show bgp' not available in configuration mode")
-		}
-		if len(args) < 2 {
-			return fmt.Errorf("'show bgp' requires a subcommand (neighbors, summary, neighbor, or validation)")
-		}
-		switch args[1] {
-		case "validation":
-			return showOriginValidation(ctx, sh.client, args[2:])
-		case "neighbors":
-			if len(args) > 2 {
-				return fmt.Errorf("'show bgp neighbors' does not accept extra arguments")
-			}
-			neighbors, err := sh.client.GetBGPNeighbors(ctx)
-			if err != nil {
-				return err
-			}
-			printBGPNeighbors(neighbors)
-			return nil
-		case "summary":
-			output, err := sh.client.GetBGPSummaryText(ctx)
-			if err != nil {
-				return err
-			}
-			printCommandOutput(output)
-			return nil
-		case "neighbor":
-			if len(args) < 3 || len(args) > 4 {
-				return fmt.Errorf("show bgp neighbor <ip> [routes|received-routes|filtered-routes]")
-			}
-			view := ""
-			if len(args) == 4 {
-				view = args[3]
-			}
-			output, err := sh.client.GetBGPRoutesText(ctx, args[2], view)
-			if err != nil {
-				return err
-			}
-			printCommandOutput(output)
-			return nil
-		default:
-			return fmt.Errorf("unknown bgp subcommand '%s'", args[1])
-		}
-
-	case "ospf", "ospf3":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show %s' not available in configuration mode", subcmd)
-		}
-		if len(args) < 2 || args[1] != "neighbor" {
-			return fmt.Errorf("'show %s' requires 'neighbor' subcommand", subcmd)
-		}
-		if len(args) > 2 {
-			return fmt.Errorf("'show %s neighbor' does not accept extra arguments", subcmd)
-		}
-		addressFamily := routeAddressFamilyIPv4
-		if subcmd == "ospf3" {
-			addressFamily = routeAddressFamilyIPv6
-		}
-		neighbors, err := sh.client.GetOSPFNeighbors(ctx, addressFamily)
-		if err != nil {
-			return err
-		}
-		printOSPFNeighbors(neighbors)
-		return nil
-
-	case "vrrp":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show vrrp' not available in configuration mode")
-		}
-		output, err := sh.client.GetVRRPText(ctx)
-		if err != nil {
-			return err
-		}
-		printCommandOutput(output)
-		return nil
-
-	case "bfd":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show bfd' not available in configuration mode")
-		}
-		statusRequested, err := bfdStatusRequested(args[1:])
-		if err != nil {
-			return err
-		}
-		if statusRequested {
-			info, err := sh.client.GetBFDStatus(ctx)
-			if err != nil {
-				return err
-			}
-			printBFDStatus(info)
-			return nil
-		}
-		peerAddress, brief, counters, err := bfdTextOptions(args[1:])
-		if err != nil {
-			return err
-		}
-		output, err := sh.client.GetBFDText(ctx, peerAddress, brief, counters)
-		if err != nil {
-			return err
-		}
-		printCommandOutput(output)
-		return nil
-
-	case "lcp":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show lcp' not available in configuration mode")
-		}
-		info, err := sh.client.GetLCPReconciliation(ctx)
-		if err != nil {
-			return err
-		}
-		printLCPReconciliation(info)
-		return nil
-
-	case "ha":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show ha' not available in configuration mode")
-		}
-		info, err := sh.client.GetHAStatus(ctx)
-		if err != nil {
-			return err
-		}
-		printHAStatus(info)
-		return nil
-
-	case "class-of-service":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show class-of-service' not available in configuration mode")
-		}
-		info, err := sh.client.GetClassOfService(ctx)
-		if err != nil {
-			return err
-		}
-		printClassOfService(info)
-		return nil
-
-	case "forwarding-path":
-		if sh.mode != modeOperational {
-			return fmt.Errorf("'show forwarding-path' requires operational mode")
-		}
-		req, err := parseForwardingPath(args[1:])
-		if err != nil {
-			return err
-		}
-		return showForwardingPath(ctx, sh.client, req)
-	case "evpn":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show evpn' not available in configuration mode")
-		}
-		return showEVPN(ctx, sh.client)
-
-	case "telemetry":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show telemetry' not available in configuration mode")
-		}
-		return showTelemetry(ctx, sh.client, args[1:])
-
-	case "route":
-		if sh.mode == modeConfiguration {
-			return fmt.Errorf("'show route' not available in configuration mode")
-		}
-		protoFilter, addressFamily, err := routeTextOptions(args[1:])
-		if err != nil {
-			return err
-		}
-		output, err := sh.client.GetRouteText(ctx, protoFilter, addressFamily)
-		if err != nil {
-			return err
-		}
-		printCommandOutput(output)
-		return nil
-
-	default:
-		return fmt.Errorf("unknown show subcommand '%s'", subcmd)
+		return sh.showConfiguration(ctx, path)
 	}
-}
-
-func (sh *interactiveShell) cmdShowArchivedConfiguration(ctx context.Context, args []string) error {
-	if len(args) != 2 || args[0] != "rollback" {
-		return fmt.Errorf("usage: show configuration rollback <N>")
+	if command, ok := showCommands[args[0]]; ok && !command.configuration && sh.mode == modeConfiguration {
+		return fmt.Errorf("'show %s' not available in configuration mode", args[0])
 	}
-	rollbackNum, err := parseRollbackNumber(args[1])
-	if err != nil {
-		return err
-	}
-	text, err := sh.archivedConfiguration(ctx, rollbackNum)
-	if err != nil {
-		return err
-	}
-	fmt.Println(text)
-	return nil
-}
-
-func (sh *interactiveShell) archivedConfiguration(ctx context.Context, rollbackNum int) (string, error) {
-	return archivedConfigurationText(ctx, sh.client, rollbackNum)
+	return runShow(ctx, sh.client, args)
 }
 
 func archivedConfigurationText(ctx context.Context, client showClient, rollbackNum int) (string, error) {

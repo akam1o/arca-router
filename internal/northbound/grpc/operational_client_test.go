@@ -199,7 +199,12 @@ func TestOperationalStateRoundTrip(t *testing.T) {
 	checkTelemetryStream(t, c, map[string]string{
 		"/interfaces": "1099511627779", "/routing-instances": "blue-in", "/bfd": "expired", "/ha": "peer down", "/lcp": "missing pair",
 	})
-	if info, err := c.GetSystemInfo(ctx); err != nil || info.Hostname != "edge" {
+	if info, err := c.GetSystemInfo(ctx); err != nil || info.Hostname != "edge" || info.Version != "unknown" {
+		t.Fatalf("system: %+v, %v", info, err)
+	}
+	srv.SetVersion("1.8.0")
+	srv.started = time.Now().Add(-90 * time.Second)
+	if info, err := c.GetSystemInfo(ctx); err != nil || info.Version != "1.8.0" || info.UptimeSecs < 90 || info.UptimeSecs > 150 {
 		t.Fatalf("system: %+v, %v", info, err)
 	}
 	instances, err := c.GetRoutingInstances(ctx)

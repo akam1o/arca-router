@@ -1285,10 +1285,10 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 	}
 	for name, fc := range cfg.ForwardingClasses {
 		if fc == nil {
-			return nil, fmt.Errorf("forwarding-class %s is nil", name)
+			return nil, fmt.Errorf("class-of-service forwarding-classes class %s is nil", name)
 		}
 		if fc.Queue < 0 || fc.Queue > 7 {
-			return nil, fmt.Errorf("forwarding-class %s: queue must be 0-7, got %d", name, fc.Queue)
+			return nil, fmt.Errorf("class-of-service forwarding-classes class %s: queue-num must be 0-7, got %d", name, fc.Queue)
 		}
 	}
 
@@ -1309,7 +1309,7 @@ func classOfServiceBindingMap(cfg *model.ClassOfServiceConfig) (map[string]pkgvp
 		}
 		profileCfg := cfg.TrafficControlProfiles[profileName]
 		if profileCfg == nil {
-			return nil, fmt.Errorf("interface %s: output traffic-control-profile %q not found", name, profileName)
+			return nil, fmt.Errorf("class-of-service interface %s: output-traffic-control-profile %q not found", name, profileName)
 		}
 		if err := profileCfg.ValidateScheduler(profileCfg.SchedulerMap, profileCfg.ShapingRate, profileCfg.PolicingRate); err != nil {
 			return nil, err

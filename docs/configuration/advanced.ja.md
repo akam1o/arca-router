@@ -158,7 +158,7 @@ CE を 2 台のリーフに接続し、各リーフにタグなしの専用 LACP
 ```text
 set routing-options autonomous-system 65000
 set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
-set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ge-0/0/1 gigether-options 802.3ad ae0
 set interfaces ae0 aggregated-ether-options lacp active
 set protocols evpn vni 10100 type l2
 set protocols evpn vni 10100 bridge-domain TENANT
@@ -188,8 +188,8 @@ sudo vppctl show l2fib verbose
 `hardware.yaml` に登録した物理ポート 2 本を束ねます。対向側は LACP active、タグ付き VLAN 20 とし、VPP で `lacp_plugin.so` と `acl_plugin.so` を有効にします。論理ユニット番号と VLAN ID は別々に指定できます。
 
 ```text
-set interfaces ge-0/0/1 ether-options 802.3ad ae0
-set interfaces ge-0/0/2 ether-options 802.3ad ae0
+set interfaces ge-0/0/1 gigether-options 802.3ad ae0
+set interfaces ge-0/0/2 gigether-options 802.3ad ae0
 set interfaces ae0 aggregated-ether-options lacp active
 set interfaces ae0 unit 7 vlan-id 20
 set interfaces ae0 unit 7 family inet address 192.0.2.1/24
@@ -371,9 +371,9 @@ arca show top-talkers --listen 192.0.2.2:4739 --exporter 192.0.2.1 --duration 30
 
 ```text
 set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
-set class-of-service traffic-control-profile WAN policing-rate 1000000
-set class-of-service traffic-control-profile WAN burst-size 16000
-set class-of-service traffic-control-profile WAN mark-dscp 46
+set class-of-service traffic-control-profiles WAN policing-rate 1000000
+set class-of-service traffic-control-profiles WAN burst-size 16000
+set class-of-service traffic-control-profiles WAN mark-dscp 46
 set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 ```
 
@@ -396,8 +396,8 @@ interfaces:
 
 ```text
 set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
-set class-of-service traffic-control-profile EDGE shaping-rate 4000000
-set class-of-service traffic-control-profile EDGE scheduler-map linux-htb-ef
+set class-of-service traffic-control-profiles EDGE shaping-rate 4000000
+set class-of-service traffic-control-profiles EDGE scheduler-map linux-htb-ef
 set class-of-service interfaces ge-0/0/1 output-traffic-control-profile EDGE
 ```
 
@@ -406,14 +406,14 @@ VPP の転送後に Linux の HTB と FQ-CoDel を使います。IPv4・IPv6 と
 優先する DSCP と両クラスの保証帯域を選ぶには `linux-htb` を使います。次の例では同じ 4 Mbit/s の回線で AF31 に 1.6 Mbit/s、それ以外に 1.2 Mbit/s を確保します。
 
 ```text
-set class-of-service traffic-control-profile CUSTOM shaping-rate 4000000
-set class-of-service traffic-control-profile CUSTOM scheduler-map linux-htb
-set class-of-service traffic-control-profile CUSTOM priority-dscp 26
-set class-of-service traffic-control-profile CUSTOM priority-rate 1600000
-set class-of-service traffic-control-profile CUSTOM default-rate 1200000
+set class-of-service traffic-control-profiles CUSTOM shaping-rate 4000000
+set class-of-service traffic-control-profiles CUSTOM scheduler-map linux-htb
+set class-of-service traffic-control-profiles CUSTOM priority-dscp 26
+set class-of-service traffic-control-profiles CUSTOM priority-rate 1600000
+set class-of-service traffic-control-profiles CUSTOM default-rate 1200000
 set class-of-service interfaces ge-0/0/1 output-traffic-control-profile CUSTOM
 ```
 
-`priority-dscp` は 0～63 の値を 1 つ指定し、パケットの値は書き換えません。両クラスの保証帯域はそれぞれ 64,000 bit/s 以上、1,000 bit/s 刻みで指定します。合計は `shaping-rate`（1 Mbit/s～1 Gbit/s、4,000 bit/s 刻み）以下にします。余剰帯域は優先クラスから配分します。`forwarding-class` のキュー番号と上記以外のスケジューラーマップは設定の保持のみです。
+`priority-dscp` は 0～63 の値を 1 つ指定し、パケットの値は書き換えません。両クラスの保証帯域はそれぞれ 64,000 bit/s 以上、1,000 bit/s 刻みで指定します。合計は `shaping-rate`（1 Mbit/s～1 Gbit/s、4,000 bit/s 刻み）以下にします。余剰帯域は優先クラスから配分します。`forwarding-classes` のキュー番号と上記以外のスケジューラーマップは設定の保持のみです。
 
 Linux のルート qdisc は arca 専用とし、`/usr/sbin/tc` と HTB・FQ-CoDel・flower が使用できる環境を用意します。デーモン再起動時は既存設定を引き継ぎます。レートや分類条件の変更時はツリーを再作成するためカウンターがリセットされます。`tc -s qdisc show dev <netdev>` で Linux 側の統計（`a710:` が優先、`a720:` が通常）を確認できます。コミット済みの割り当ては `arca show class-of-service` に `linux-htb` と表示されます。

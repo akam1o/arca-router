@@ -41,7 +41,7 @@ func TestManagementValidationBoundaries(t *testing.T) {
 		{"metrics address", "prometheus: invalid", func(c *RouterConfig) { c.System.Services.Prometheus.ListenAddress = "bad" }},
 		{"SNMP port", "snmp: port", func(c *RouterConfig) { c.System.Services.SNMP.Port = 65536 }},
 		{"SNMP address", "snmp: invalid", func(c *RouterConfig) { c.System.Services.SNMP.ListenAddress = "bad" }},
-		{"NETCONF port", "netconf ssh port", func(c *RouterConfig) { c.Security.NETCONF.SSH.Port = -1 }},
+		{"NETCONF port", "netconf ssh: port", func(c *RouterConfig) { c.Security.NETCONF.SSH.Port = -1 }},
 		{"NETCONF address", "netconf ssh: invalid", func(c *RouterConfig) { c.Security.NETCONF.SSH.ListenAddress = "bad" }},
 		{"per IP", "per-ip", func(c *RouterConfig) { c.Security.RateLimit.PerIP = -1 }},
 		{"per user", "per-user", func(c *RouterConfig) { c.Security.RateLimit.PerUser++ }},

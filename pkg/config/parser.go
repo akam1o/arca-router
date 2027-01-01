@@ -15,7 +15,12 @@ type Parser struct {
 	peek    Token
 
 	// Only used while parsing the top-level routing-options statement set.
-	staticPrefixes map[string]struct{}
+	staticRoutes map[string]*StaticRoute
+
+	// A "disable" statement keeps a presence-enabled stanza off whatever the
+	// order of its other statements.
+	snmpDisabled    bool
+	netconfDisabled bool
 }
 
 // NewParser creates a new parser from an io.Reader
@@ -31,7 +36,7 @@ func NewParser(r io.Reader) *Parser {
 
 // Parse parses the entire configuration and returns a Config
 func (p *Parser) Parse() (*Config, error) {
-	defer func() { p.staticPrefixes = nil }()
+	defer func() { p.staticRoutes, p.snmpDisabled, p.netconfDisabled = nil, false, false }()
 	config := NewConfig()
 
 	for p.current.Type != TokenEOF {
@@ -104,6 +109,8 @@ func (p *Parser) parseStatement(config *Config) error {
 		return p.parseFirewall(config)
 	case "system":
 		return p.parseSystem(config)
+	case "snmp":
+		return p.parseSNMP(config)
 	case "chassis":
 		return p.parseChassis(config)
 	case "interfaces":
@@ -135,14 +142,23 @@ func (p *Parser) parseSystem(config *Config) error {
 	p.nextToken()
 
 	switch param {
-	case "configuration-database":
-		if p.current.Type != TokenWord || p.current.Value != "max-configurations" {
-			return p.error("expected max-configurations")
-		}
-		p.nextToken()
-		n, err := ParseMaxConfigurations(p.current.Value)
-		if err != nil {
-			return p.error(err.Error())
+	case "configuration-database", "max-configuration-rollbacks":
+		var n int
+		if param == "max-configuration-rollbacks" {
+			// Junos counts the configurations kept next to the active one.
+			var ok bool
+			if n, ok = parseJunosRollbacks(p.current.Value); !ok {
+				return p.error(fmt.Sprintf("max-configuration-rollbacks must be 0..%d", maxJunosRollbacks))
+			}
+		} else {
+			if p.current.Type != TokenWord || p.current.Value != "max-configurations" {
+				return p.error("expected max-configurations")
+			}
+			p.nextToken()
+			var err error
+			if n, err = ParseMaxConfigurations(p.current.Value); err != nil {
+				return p.error(err.Error())
+			}
 		}
 		if config.System == nil {
 			config.System = &SystemConfig{}
@@ -160,6 +176,8 @@ func (p *Parser) parseSystem(config *Config) error {
 		config.System.HostName = p.current.Value
 		p.nextToken()
 		return nil
+	case "login":
+		return p.parseSystemLogin(config)
 	case "services":
 		return p.parseSystemServices(config)
 	default:
@@ -174,6 +192,9 @@ func (p *Parser) parseSystemServices(config *Config) error {
 	service := p.current.Value
 	p.nextToken()
 
+	if service == "netconf" {
+		return p.parseNETCONFService(config)
+	}
 	if config.System == nil {
 		config.System = &SystemConfig{}
 	}
@@ -288,6 +309,67 @@ func (p *Parser) parseSNMPService(services *SystemServicesConfig) error {
 	default:
 		return p.error(fmt.Sprintf("unsupported snmp parameter: %s", param))
 	}
+}
+
+// parseSNMP parses the SNMP agent configuration. Configuring the stanza
+// enables the agent; "disable" turns it off and keeps the other settings.
+//
+//	set snmp community <name> [authorization read-only]
+//	set snmp listen-address <address>
+//	set snmp port <port>
+//	set snmp disable
+func (p *Parser) parseSNMP(config *Config) error {
+	if config.System == nil {
+		config.System = &SystemConfig{}
+	}
+	if config.System.Services == nil {
+		config.System.Services = &SystemServicesConfig{}
+	}
+	services := config.System.Services
+	if services.SNMP == nil {
+		services.SNMP = &SNMPConfig{}
+	}
+	snmp := services.SNMP
+
+	if p.current.Type == TokenEOL || p.current.Type == TokenEOF {
+		snmp.Enabled = !p.snmpDisabled
+		return nil
+	}
+	if p.current.Type != TokenWord {
+		return p.error("expected snmp parameter")
+	}
+	param := p.current.Value
+	p.nextToken()
+
+	switch param {
+	case "disable":
+		p.snmpDisabled = true
+	case "community":
+		if p.current.Type != TokenWord && p.current.Type != TokenString {
+			return p.error("expected snmp community")
+		}
+		snmp.Community = p.current.Value
+		p.nextToken()
+		if p.take("authorization") && !p.take("read-only") {
+			return p.error("expected read-only: the SNMP agent does not accept writes")
+		}
+	case "listen-address":
+		if err := p.parseServiceListenAddress("snmp", func(listenAddress string) {
+			snmp.ListenAddress = listenAddress
+		}); err != nil {
+			return err
+		}
+	case "port":
+		if err := p.parseServicePort("snmp", func(port int) {
+			snmp.Port = port
+		}); err != nil {
+			return err
+		}
+	default:
+		return p.error(fmt.Sprintf("unsupported snmp parameter: %s", param))
+	}
+	snmp.Enabled = !p.snmpDisabled
+	return nil
 }
 
 func (p *Parser) parseServiceEnabled(set func(bool)) error {
@@ -455,8 +537,6 @@ func (p *Parser) parseInterfaces(config *Config) error {
 	ifName := p.current.Value
 	p.nextToken()
 
-	iface := config.GetOrCreateInterface(ifName)
-
 	// Determine the interface parameter
 	if p.current.Type != TokenWord {
 		return p.error("expected interface parameter")
@@ -465,10 +545,15 @@ func (p *Parser) parseInterfaces(config *Config) error {
 	param := p.current.Value
 	p.nextToken()
 
+	if param == "unit" {
+		return p.parseInterfaceUnit(config, ifName)
+	}
+
+	iface := config.GetOrCreateInterface(ifName)
 	switch param {
 	case "description":
 		return p.parseInterfaceDescription(iface)
-	case "ether-options":
+	case "gigether-options", "ether-options":
 		if !p.take("802.3ad") {
 			return p.error("expected 802.3ad")
 		}
@@ -484,8 +569,6 @@ func (p *Parser) parseInterfaces(config *Config) error {
 		iface.LACPPassive = passive
 		iface.LACP = true
 		return nil
-	case "unit":
-		return p.parseInterfaceUnit(iface)
 	default:
 		return p.error(fmt.Sprintf("unsupported interface parameter: %s", param))
 	}
@@ -502,8 +585,24 @@ func (p *Parser) parseInterfaceDescription(iface *Interface) error {
 	return nil
 }
 
+// parseISOAddress parses the Junos placement of the IS-IS NET.
+func (p *Parser) parseISOAddress(config *Config) error {
+	if !p.take("address") || p.current.Type != TokenWord {
+		return p.error("expected address <net> after family iso")
+	}
+	if config.Protocols == nil {
+		config.Protocols = &ProtocolConfig{}
+	}
+	if config.Protocols.ISIS == nil {
+		config.Protocols.ISIS = &ISISConfig{}
+	}
+	config.Protocols.ISIS.NET = p.current.Value
+	p.nextToken()
+	return nil
+}
+
 // parseInterfaceUnit parses interface unit configuration
-func (p *Parser) parseInterfaceUnit(iface *Interface) error {
+func (p *Parser) parseInterfaceUnit(config *Config, ifName string) error {
 	// Expect unit number
 	if p.current.Type != TokenNumber {
 		return p.error("expected unit number")
@@ -515,7 +614,14 @@ func (p *Parser) parseInterfaceUnit(iface *Interface) error {
 	}
 	p.nextToken()
 
-	unit := iface.GetOrCreateUnit(unitNum)
+	if p.current.Value == "family" && p.peek.Type == TokenWord && p.peek.Value == "iso" {
+		// Junos keeps the IS-IS NET on an interface, usually lo0.
+		p.nextToken()
+		p.nextToken()
+		return p.parseISOAddress(config)
+	}
+
+	unit := config.GetOrCreateInterface(ifName).GetOrCreateUnit(unitNum)
 	if p.take("vlan-id") {
 		id, err := strconv.Atoi(p.current.Value)
 		if err != nil || id < 1 || id > 4094 {
@@ -598,11 +704,23 @@ func (p *Parser) parseRoutingOptions(config *Config) error {
 	param := p.current.Value
 	p.nextToken()
 
+	if param == "validation" {
+		return p.parseValidationSession(config)
+	}
+
 	if config.RoutingOptions == nil {
 		config.RoutingOptions = &RoutingOptions{}
 	}
 
 	switch param {
+	case "rib":
+		// Junos keeps IPv6 static routes in "rib inet6.0".
+		table := p.current.Value
+		p.nextToken()
+		if !p.take("static") || p.current.Value != "route" || !ribHoldsPrefix(table, p.peek.Value) {
+			return p.error("expected rib <inet.0|inet6.0> static route <prefix of that family>")
+		}
+		return p.parseStaticRoute(config.RoutingOptions)
 	case "autonomous-system":
 		return p.parseAutonomousSystem(config.RoutingOptions)
 	case "router-id":
@@ -612,6 +730,23 @@ func (p *Parser) parseRoutingOptions(config *Config) error {
 	default:
 		return p.error(fmt.Sprintf("unsupported routing-options parameter: %s", param))
 	}
+}
+
+// parseValidationSession parses the Junos placement of the RPKI cache server.
+func (p *Parser) parseValidationSession(config *Config) error {
+	var group, address, port string
+	if !p.take("group") || p.readScalar(&group) != nil || !p.take("session") || p.readScalar(&address) != nil ||
+		!p.take("port") || p.readScalar(&port) != nil {
+		return p.error("expected validation group <name> session <address> port <port>")
+	}
+	if config.Protocols == nil {
+		config.Protocols = &ProtocolConfig{}
+	}
+	if config.Protocols.BGP == nil {
+		config.Protocols.BGP = &BGPConfig{Groups: make(map[string]*BGPGroup)}
+	}
+	config.Protocols.BGP.RPKICache = address + ":" + port
+	return nil
 }
 
 // parseAutonomousSystem parses autonomous-system configuration
@@ -645,7 +780,12 @@ func (p *Parser) parseRouterID(ro *RoutingOptions) error {
 	return nil
 }
 
-// parseStaticRoute parses static route configuration
+// parseStaticRoute parses static route configuration. The statements of one
+// route may be given separately or together on one line:
+//
+//	set routing-options static route <prefix> next-hop <address>
+//	set routing-options static route <prefix> preference <n>
+//	set routing-options static route <prefix> bfd-liveness-detection [profile <name>] [local-address <address>] [multihop]
 func (p *Parser) parseStaticRoute(ro *RoutingOptions) error {
 	// Expect "route" keyword
 	if p.current.Type != TokenWord || p.current.Value != "route" {
@@ -660,80 +800,87 @@ func (p *Parser) parseStaticRoute(ro *RoutingOptions) error {
 	prefix := p.current.Value
 	p.nextToken()
 
-	// Expect "next-hop" keyword
-	if p.current.Type != TokenWord || p.current.Value != "next-hop" {
+	if p.current.Type != TokenWord {
 		return p.error("expected 'next-hop' keyword")
 	}
-	p.nextToken()
 
-	// Expect next-hop IP
-	if p.current.Type != TokenWord {
-		return p.error("expected next-hop IP address")
+	// Preserve literal prefix equality, syntax error precedence and input order.
+	staticRoute := p.staticRoutes[prefix]
+	created := staticRoute == nil
+	if created {
+		staticRoute = &StaticRoute{Prefix: prefix}
 	}
-	nextHop := p.current.Value
-	p.nextToken()
-
-	staticRoute := &StaticRoute{
-		Prefix:  prefix,
-		NextHop: nextHop,
-	}
+	update := *staticRoute
+	duplicate, bfd := false, false
 
 	for p.current.Type == TokenWord {
-		switch p.current.Value {
-		case "distance":
+		keyword := p.current.Value
+		switch keyword {
+		case "next-hop":
+			p.nextToken()
+			if p.current.Type != TokenWord {
+				return p.error("expected next-hop IP address")
+			}
+			duplicate = duplicate || update.NextHop != ""
+			update.NextHop = p.current.Value
+			p.nextToken()
+		case "preference", "distance":
 			p.nextToken()
 			if p.current.Type != TokenNumber {
-				return p.error("expected distance value")
+				return p.error(fmt.Sprintf("expected %s value", keyword))
 			}
 			distance, err := strconv.Atoi(p.current.Value)
 			if err != nil {
-				return p.error(fmt.Sprintf("invalid distance value: %s", p.current.Value))
+				return p.error(fmt.Sprintf("invalid %s value: %s", keyword, p.current.Value))
 			}
-			staticRoute.Distance = distance
+			update.Distance = distance
 			p.nextToken()
-		case "bfd":
-			staticRoute.BFD = true
+		case "bfd-liveness-detection", "bfd":
+			bfd = true
+			update.BFD = true
 			p.nextToken()
 		case "profile":
-			if !staticRoute.BFD {
-				return p.error("expected 'bfd' before static route BFD profile")
+			if !bfd {
+				return p.error("expected 'bfd-liveness-detection' before static route BFD profile")
 			}
 			p.nextToken()
 			if p.current.Type != TokenWord && p.current.Type != TokenString {
 				return p.error("expected BFD profile name")
 			}
-			staticRoute.BFDProfile = p.current.Value
+			update.BFDProfile = p.current.Value
 			p.nextToken()
-		case "source":
-			if !staticRoute.BFD {
-				return p.error("expected 'bfd' before static route BFD source")
+		case "local-address", "source":
+			if !bfd {
+				return p.error("expected 'bfd-liveness-detection' before static route BFD local-address")
 			}
 			p.nextToken()
 			if p.current.Type != TokenWord {
-				return p.error("expected BFD source address")
+				return p.error("expected BFD local address")
 			}
-			staticRoute.BFDSource = p.current.Value
+			update.BFDSource = p.current.Value
 			p.nextToken()
-		case "multi-hop", "multihop":
-			if !staticRoute.BFD {
-				return p.error("expected 'bfd' before static route BFD multi-hop")
+		case "multihop", "multi-hop":
+			if !bfd {
+				return p.error("expected 'bfd-liveness-detection' before static route BFD multihop")
 			}
-			staticRoute.BFDMultihop = true
+			update.BFDMultihop = true
 			p.nextToken()
 		default:
-			return p.error(fmt.Sprintf("unsupported static route parameter: %s", p.current.Value))
+			return p.error(fmt.Sprintf("unsupported static route parameter: %s", keyword))
 		}
 	}
 
-	// Preserve literal prefix equality, syntax error precedence and input order.
-	if p.staticPrefixes == nil {
-		p.staticPrefixes = make(map[string]struct{})
-	}
-	if _, exists := p.staticPrefixes[prefix]; exists {
+	if duplicate {
 		return p.error(fmt.Sprintf("duplicate static route prefix: %s", prefix))
 	}
-	p.staticPrefixes[prefix] = struct{}{}
-	ro.StaticRoutes = append(ro.StaticRoutes, staticRoute)
+	*staticRoute = update
+	if created {
+		if p.staticRoutes == nil {
+			p.staticRoutes = make(map[string]*StaticRoute)
+		}
+		p.staticRoutes[prefix] = staticRoute
+		ro.StaticRoutes = append(ro.StaticRoutes, staticRoute)
+	}
 	return nil
 }
 

@@ -21,8 +21,8 @@ const managementReconcileInterval = 2 * time.Second
 
 // daemonManagementPlane owns the gRPC API and the config-driven management
 // services. NETCONF, metrics, web, and SNMP follow `system services` and
-// `security netconf` in the running configuration: a commit that changes them
-// starts, stops, or moves the affected service without a daemon restart.
+// `snmp` in the running configuration: a commit that changes them starts,
+// stops, or moves the affected service without a daemon restart.
 type daemonManagementPlane struct {
 	grpcServer   *nbgrpc.Server
 	grpcListener net.Listener
@@ -78,6 +78,7 @@ func startDaemonManagementPlane(ctx context.Context, f *daemonFlags, runtime *da
 
 	grpcServer := nbgrpc.NewServer(runtime.engine, runtime.configStore, slog.Default())
 	grpcServer.SetConfigTextParser(parseLegacyRouterConfigText)
+	grpcServer.SetVersion(Version)
 	grpcServer.SetInterfaceStateCollector(runtime.vppPlugin)
 	monitor := &routeMonitor{}
 	lcp := newGRPCLCPReconciliationSource(runtime.vppPlugin)
@@ -288,7 +289,7 @@ func (p *daemonManagementPlane) reconcile(initial bool) error {
 	return nil
 }
 
-// netconfConfigUsers returns the `security users` of a snapshot in the form
+// netconfConfigUsers returns the `system login` users of a snapshot in the form
 // the NETCONF user database stores them.
 func netconfConfigUsers(snapshot *model.ConfigSnapshot) map[string]netconf.ConfigUser {
 	users := make(map[string]netconf.ConfigUser)

@@ -320,7 +320,7 @@ func validateSNMP(snmp *SNMPConfig) error {
 				errors.ErrCodeConfigValidation,
 				"Invalid SNMP community",
 				err.Error(),
-				"Set system services snmp community to a non-default shared secret",
+				"Set snmp community to a non-default shared secret",
 			)
 		}
 	}

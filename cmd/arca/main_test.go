@@ -29,7 +29,7 @@ func (c *databaseClient) GetDatabaseStatus(context.Context) (*apiv1.DatabaseStat
 func TestShowDatabase(t *testing.T) {
 	c := &databaseClient{}
 	ctx := t.Context()
-	if oneShotShow(ctx, c, []string{"system", "database"}, nil) != ExitSuccess || oneShotShow(ctx, c, []string{"system", "database", "extra"}, nil) != ExitUsageError {
+	if oneShotShow(ctx, c, []string{"system", "database"}) != ExitSuccess || oneShotShow(ctx, c, []string{"system", "database", "extra"}) != ExitUsageError {
 		t.Fatal("one-shot database dispatch")
 	}
 	sh := interactiveShell{client: c, mode: modeConfiguration, sessionID: "test"}
@@ -136,7 +136,6 @@ type fakeInteractiveClient struct {
 	getRunningCalls               int
 	getRunningUnredactedCalls     int
 	getCandidateCalls             int
-	rollbackCalls                 int
 	telemetryCatalogCalls         int
 	filteredTelemetryCatalogCalls int
 	telemetryCalls                int
@@ -213,11 +212,6 @@ func (f *fakeInteractiveClient) ValidateCandidate(ctx context.Context, sessionID
 func (f *fakeInteractiveClient) Discard(ctx context.Context, sessionID string) error {
 	f.discardCalls++
 	return f.discardErr
-}
-
-func (f *fakeInteractiveClient) Rollback(ctx context.Context, sessionID, commitID, user, message string) (string, uint64, error) {
-	f.rollbackCalls++
-	return "rollback-1234567890", 3, nil
 }
 
 func (f *fakeInteractiveClient) Diff(ctx context.Context, sessionID string) (string, bool, error) {
@@ -332,6 +326,10 @@ func (f *fakeInteractiveClient) GetOSPFNeighborsText(ctx context.Context, addres
 		return "ospf neighbor output\n", nil
 	}
 	return f.ospfText, nil
+}
+
+func (f *fakeInteractiveClient) GetSystemInfo(ctx context.Context) (*grpcclient.SystemInfo, error) {
+	return &grpcclient.SystemInfo{Hostname: "edge", Version: "1.8.0", UptimeSecs: 3661}, nil
 }
 
 func (f *fakeInteractiveClient) GetVRRPText(ctx context.Context) (string, error) {
@@ -2709,7 +2707,7 @@ func TestOneShotShowConfigurationRollbackUsesArchivedConfig(t *testing.T) {
 		},
 	}
 
-	code := oneShotShow(context.Background(), client, []string{"configuration", "rollback", "1"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"configuration", "rollback", "1"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(configuration rollback 1) = %d, want %d", code, ExitSuccess)
 	}
@@ -2725,7 +2723,7 @@ func TestOneShotShowConfigurationRollbackUsesArchivedConfig(t *testing.T) {
 func TestOneShotShowConfigurationRollbackRejectsInvalidNumber(t *testing.T) {
 	client := &fakeInteractiveClient{}
 
-	code := oneShotShow(context.Background(), client, []string{"configuration", "rollback", "-1"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"configuration", "rollback", "-1"})
 	if code != ExitUsageError {
 		t.Fatalf("oneShotShow(configuration rollback -1) = %d, want %d", code, ExitUsageError)
 	}
@@ -2736,7 +2734,7 @@ func TestOneShotShowConfigurationRollbackRejectsInvalidNumber(t *testing.T) {
 
 func TestOneShotShowOSPFNeighborReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{ospfNeighbors: []grpcclient.OSPFNeighborInfo{{RouterID: "10.0.0.2", State: "Full"}}}
-	code := oneShotShow(context.Background(), client, []string{"ospf", "neighbor"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"ospf", "neighbor"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(ospf neighbor) = %d, want %d", code, ExitSuccess)
 	}
@@ -2750,7 +2748,7 @@ func TestOneShotShowOSPFNeighborReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowOSPF3NeighborReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{ospfNeighbors: []grpcclient.OSPFNeighborInfo{{RouterID: "10.0.0.3", State: "Full"}}}
-	code := oneShotShow(context.Background(), client, []string{"ospf3", "neighbor"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"ospf3", "neighbor"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(ospf3 neighbor) = %d, want %d", code, ExitSuccess)
 	}
@@ -2764,7 +2762,7 @@ func TestOneShotShowOSPF3NeighborReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowRouteInet6ProtocolReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{}
-	code := oneShotShow(context.Background(), client, []string{"route", "inet6", "protocol", "ospf3"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"route", "inet6", "protocol", "ospf3"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(route inet6 protocol ospf3) = %d, want %d", code, ExitSuccess)
 	}
@@ -2775,7 +2773,7 @@ func TestOneShotShowRouteInet6ProtocolReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowVRRPReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{}
-	code := oneShotShow(context.Background(), client, []string{"vrrp"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"vrrp"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(vrrp) = %d, want %d", code, ExitSuccess)
 	}
@@ -2783,7 +2781,7 @@ func TestOneShotShowVRRPReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowBFDReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{}
-	code := oneShotShow(context.Background(), client, []string{"bfd", "brief"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"bfd", "brief"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(bfd brief) = %d, want %d", code, ExitSuccess)
 	}
@@ -2794,7 +2792,7 @@ func TestOneShotShowBFDReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowBFDStatusReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{bfdInfo: &grpcclient.BFDStatusInfo{LastRun: time.Now(), ConfiguredPeers: 1}}
-	code := oneShotShow(context.Background(), client, []string{"bfd", "status"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"bfd", "status"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(bfd status) = %d, want %d", code, ExitSuccess)
 	}
@@ -2805,7 +2803,7 @@ func TestOneShotShowBFDStatusReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowLCPReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{}
-	code := oneShotShow(context.Background(), client, []string{"lcp"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"lcp"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(lcp) = %d, want %d", code, ExitSuccess)
 	}
@@ -2813,7 +2811,7 @@ func TestOneShotShowLCPReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowHAReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{}
-	code := oneShotShow(context.Background(), client, []string{"ha"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"ha"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(ha) = %d, want %d", code, ExitSuccess)
 	}
@@ -2821,7 +2819,7 @@ func TestOneShotShowHAReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowClassOfServiceReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{}
-	code := oneShotShow(context.Background(), client, []string{"class-of-service"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"class-of-service"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(class-of-service) = %d, want %d", code, ExitSuccess)
 	}
@@ -2829,7 +2827,7 @@ func TestOneShotShowClassOfServiceReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowEVPNReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{telemetryEvents: []*grpcclient.TelemetryEvent{evpnTelemetryTestEvent()}}
-	code := oneShotShow(context.Background(), client, []string{"evpn"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"evpn"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(evpn) = %d, want %d", code, ExitSuccess)
 	}
@@ -2843,7 +2841,7 @@ func TestOneShotShowEVPNReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowRoutingInstancesReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{routingInstances: []grpcclient.RoutingInstanceInfo{{Name: "BLUE", IPv4TableID: 100, IPv6TableID: 100}}}
-	code := oneShotShow(context.Background(), client, []string{"routing-instances"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"routing-instances"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(routing-instances) = %d, want %d", code, ExitSuccess)
 	}
@@ -2854,7 +2852,7 @@ func TestOneShotShowRoutingInstancesReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowBGPNeighborsReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{bgpNeighbors: []grpcclient.BGPNeighborInfo{{PeerAddress: "192.0.2.2", PeerAS: 65001, State: "Established"}}}
-	code := oneShotShow(context.Background(), client, []string{"bgp", "neighbors"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"bgp", "neighbors"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(bgp neighbors) = %d, want %d", code, ExitSuccess)
 	}
@@ -2865,7 +2863,7 @@ func TestOneShotShowBGPNeighborsReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowRoutesReturnsSuccess(t *testing.T) {
 	client := &fakeInteractiveClient{routes: []grpcclient.RouteInfo{{Prefix: "192.0.2.0/24", Protocol: "connected", Active: true}}}
-	code := oneShotShow(context.Background(), client, []string{"routes", "protocol", "connected"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"routes", "protocol", "connected"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(routes) = %d, want %d", code, ExitSuccess)
 	}
@@ -2891,7 +2889,7 @@ func TestOneShotShowTelemetryReturnsSuccess(t *testing.T) {
 			JSONPayload:   `{"hostname":"router1"}`,
 		},
 	}}
-	code := oneShotShow(context.Background(), client, []string{"telemetry", "path", "/system"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"telemetry", "path", "/system"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(telemetry) = %d, want %d", code, ExitSuccess)
 	}
@@ -2908,7 +2906,7 @@ func TestOneShotShowTelemetryReturnsSuccess(t *testing.T) {
 
 func TestOneShotShowTelemetryPathsDoesNotSubscribe(t *testing.T) {
 	client := &fakeInteractiveClient{}
-	code := oneShotShow(context.Background(), client, []string{"telemetry", "paths"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"telemetry", "paths"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(telemetry paths) = %d, want %d", code, ExitSuccess)
 	}
@@ -2931,7 +2929,7 @@ func TestOneShotShowTelemetryPathsLiveUsesCatalogRPC(t *testing.T) {
 			{Path: "/routes", Description: "routes", Cardinality: "per-route", PayloadSchema: "arca.telemetry.routes.v1"},
 		},
 	}}
-	code := oneShotShow(context.Background(), client, []string{"telemetry", "paths", "live", "default", "path", "/system", "payload-schema", "arca.telemetry.system.v1", "encoding", "json"}, &cliFlags{})
+	code := oneShotShow(context.Background(), client, []string{"telemetry", "paths", "live", "default", "path", "/system", "payload-schema", "arca.telemetry.system.v1", "encoding", "json"})
 	if code != ExitSuccess {
 		t.Fatalf("oneShotShow(telemetry paths live default path payload-schema encoding) = %d, want %d", code, ExitSuccess)
 	}
@@ -3469,8 +3467,8 @@ func TestRollbackRejectsInvalidNumber(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "invalid rollback number") {
 			t.Fatalf("cmdRollback(%s) error = %v, want invalid rollback number", arg, err)
 		}
-		if client.listHistoryCalls != 0 || client.rollbackCalls != 0 {
-			t.Fatalf("list/rollback calls for %q = %d/%d, want 0/0", arg, client.listHistoryCalls, client.rollbackCalls)
+		if client.listHistoryCalls != 0 || len(client.replaceTexts) != 0 {
+			t.Fatalf("list/replace calls for %q = %d/%d, want 0/0", arg, client.listHistoryCalls, len(client.replaceTexts))
 		}
 	}
 }

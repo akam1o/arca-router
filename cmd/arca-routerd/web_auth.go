@@ -139,7 +139,7 @@ func (s metricsSource) authorizeWebAdmin(w http.ResponseWriter, r *http.Request)
 		return false
 	}
 	if len(users) == 0 && len(tokens) == 0 {
-		http.Error(w, "audit export requires password-backed security users or API tokens", http.StatusForbidden)
+		http.Error(w, "audit export requires a system login user with a password or an API token", http.StatusForbidden)
 		return false
 	}
 	_, role, ok := authenticateWebRequest(w, r, users, tokens)
@@ -161,7 +161,7 @@ func (s metricsSource) authorizeWebWrite(w http.ResponseWriter, r *http.Request)
 		return "", false
 	}
 	if len(users) == 0 && len(tokens) == 0 {
-		http.Error(w, "web configuration writes require password-backed security users or API tokens", http.StatusForbidden)
+		http.Error(w, "web configuration writes require a system login user with a password or an API token", http.StatusForbidden)
 		return "", false
 	}
 	if !webWriteOriginAllowed(r) {

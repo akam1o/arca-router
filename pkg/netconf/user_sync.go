@@ -11,7 +11,7 @@ import (
 	"github.com/akam1o/arca-router/pkg/auth"
 )
 
-// ConfigUser is a NETCONF user defined by `security users` in the router
+// ConfigUser is a NETCONF user defined by `system login` in the router
 // configuration. PasswordHash is the stored argon2id hash; it is empty for
 // users that authenticate with SSHKey only.
 type ConfigUser struct {

@@ -21,9 +21,14 @@ func (p *Parser) parseClassOfService(config *Config) error {
 	p.nextToken()
 
 	switch param {
+	case "forwarding-classes":
+		if !p.take("class") {
+			return p.error("expected 'class' after forwarding-classes")
+		}
+		return p.parseForwardingClass(config.ClassOfService, "queue-num")
 	case "forwarding-class":
-		return p.parseForwardingClass(config.ClassOfService)
-	case "traffic-control-profile":
+		return p.parseForwardingClass(config.ClassOfService, "queue")
+	case "traffic-control-profiles", "traffic-control-profile":
 		return p.parseTrafficControlProfile(config.ClassOfService)
 	case "interfaces":
 		return p.parseCoSInterface(config.ClassOfService)
@@ -32,16 +37,15 @@ func (p *Parser) parseClassOfService(config *Config) error {
 	}
 }
 
-func (p *Parser) parseForwardingClass(cos *ClassOfServiceConfig) error {
+func (p *Parser) parseForwardingClass(cos *ClassOfServiceConfig, keyword string) error {
 	if p.current.Type != TokenWord {
 		return p.error("expected forwarding-class name")
 	}
 	name := p.current.Value
 	p.nextToken()
-	if p.current.Type != TokenWord || p.current.Value != "queue" {
-		return p.error("expected 'queue' after forwarding-class name")
+	if !p.take(keyword) {
+		return p.error(fmt.Sprintf("expected '%s' after forwarding-class name", keyword))
 	}
-	p.nextToken()
 	if p.current.Type != TokenNumber {
 		return p.error("expected queue number")
 	}
@@ -177,17 +181,13 @@ func (p *Parser) parseSecurity(config *Config) error {
 	}
 }
 
-// parseSecurityNETCONF parses NETCONF configuration
-// Syntax:
+// parseSecurityNETCONF parses the NETCONF configuration syntax used before
+// 1.8, where the listener is switched by an explicit boolean.
 //
 //	set security netconf ssh enabled <true|false>
 //	set security netconf ssh listen-address <address>
 //	set security netconf ssh port <port>
 func (p *Parser) parseSecurityNETCONF(config *Config) error {
-	if config.Security == nil {
-		config.Security = &SecurityConfig{}
-	}
-
 	if p.current.Type != TokenWord || p.current.Value != "ssh" {
 		return p.error("expected 'ssh' after 'netconf'")
 	}
@@ -199,16 +199,8 @@ func (p *Parser) parseSecurityNETCONF(config *Config) error {
 	param := p.current.Value
 	p.nextToken()
 
-	if config.Security.NETCONF == nil {
-		config.Security.NETCONF = &NETCONFConfig{}
-	}
-	if config.Security.NETCONF.SSH == nil {
-		config.Security.NETCONF.SSH = &NETCONFSSHConfig{}
-	}
-	ssh := config.Security.NETCONF.SSH
-
-	switch param {
-	case "enabled":
+	ssh := netconfSSH(config)
+	if param == "enabled" {
 		enabled, err := p.parseBool()
 		if err != nil {
 			return err
@@ -216,6 +208,56 @@ func (p *Parser) parseSecurityNETCONF(config *Config) error {
 		ssh.Enabled = enabled
 		ssh.EnabledSet = true
 		return nil
+	}
+	return p.parseNETCONFSSHParameter(ssh, param)
+}
+
+// parseNETCONFService parses the NETCONF over SSH service. Configuring the
+// stanza enables the listener; "disable" turns it off and keeps its settings.
+//
+//	set system services netconf ssh
+//	set system services netconf ssh port <port>
+//	set system services netconf ssh listen-address <address>
+//	set system services netconf ssh disable
+func (p *Parser) parseNETCONFService(config *Config) error {
+	if !p.take("ssh") {
+		return p.error("expected 'ssh' after 'netconf'")
+	}
+	ssh := netconfSSH(config)
+	switch {
+	case p.current.Type == TokenEOL || p.current.Type == TokenEOF:
+	case p.current.Type != TokenWord:
+		return p.error("expected netconf ssh parameter")
+	case p.current.Value == "disable":
+		p.nextToken()
+		p.netconfDisabled = true
+	default:
+		param := p.current.Value
+		p.nextToken()
+		if err := p.parseNETCONFSSHParameter(ssh, param); err != nil {
+			return err
+		}
+	}
+	ssh.Enabled = !p.netconfDisabled
+	ssh.EnabledSet = true
+	return nil
+}
+
+func netconfSSH(config *Config) *NETCONFSSHConfig {
+	if config.Security == nil {
+		config.Security = &SecurityConfig{}
+	}
+	if config.Security.NETCONF == nil {
+		config.Security.NETCONF = &NETCONFConfig{}
+	}
+	if config.Security.NETCONF.SSH == nil {
+		config.Security.NETCONF.SSH = &NETCONFSSHConfig{}
+	}
+	return config.Security.NETCONF.SSH
+}
+
+func (p *Parser) parseNETCONFSSHParameter(ssh *NETCONFSSHConfig, param string) error {
+	switch param {
 	case "listen-address":
 		if p.current.Type != TokenWord && p.current.Type != TokenString {
 			return p.error("expected netconf ssh listen address")
@@ -240,6 +282,100 @@ func (p *Parser) parseSecurityNETCONF(config *Config) error {
 	default:
 		return p.error(fmt.Sprintf("unsupported netconf ssh parameter: %s", param))
 	}
+}
+
+// parseSystemLogin parses the login users.
+//
+//	set system login user <username> class <super-user|operator|read-only>
+//	set system login user <username> authentication encrypted-password "<hash>"
+//	set system login user <username> authentication plain-text-password-value "<password>"
+//	set system login user <username> authentication <ssh-ed25519|ssh-ecdsa|ssh-rsa|ssh-dsa> "<key>"
+func (p *Parser) parseSystemLogin(config *Config) error {
+	if !p.take("user") {
+		return p.error("expected 'user' after 'login'")
+	}
+	if p.current.Type != TokenWord {
+		return p.error("expected username")
+	}
+	username := p.current.Value
+	p.nextToken()
+
+	if config.Security == nil {
+		config.Security = &SecurityConfig{}
+	}
+	if config.Security.Users == nil {
+		config.Security.Users = make(map[string]*UserConfig)
+	}
+	if config.Security.Users[username] == nil {
+		config.Security.Users[username] = &UserConfig{Username: username}
+	}
+	user := config.Security.Users[username]
+
+	if p.current.Type != TokenWord {
+		return p.error("expected user parameter (class, authentication)")
+	}
+	param := p.current.Value
+	p.nextToken()
+
+	switch param {
+	case "class":
+		if p.current.Type != TokenWord {
+			return p.error("expected login class")
+		}
+		role, ok := RoleForLoginClass(p.current.Value)
+		if !ok {
+			return p.error(fmt.Sprintf("invalid login class: %s (must be super-user, operator, or read-only)", p.current.Value))
+		}
+		user.Role = role
+		p.nextToken()
+		return nil
+	case "authentication":
+		return p.parseLoginAuthentication(user)
+	default:
+		return p.error(fmt.Sprintf("unsupported user parameter: %s", param))
+	}
+}
+
+func (p *Parser) parseLoginAuthentication(user *UserConfig) error {
+	if p.current.Type != TokenWord {
+		return p.error("expected authentication method")
+	}
+	method := p.current.Value
+	p.nextToken()
+
+	switch {
+	case method == "encrypted-password":
+		if p.current.Type != TokenWord && p.current.Type != TokenString {
+			return p.error("expected encrypted password")
+		}
+		if err := ValidatePasswordHash(p.current.Value); err != nil {
+			return p.error(fmt.Sprintf("invalid encrypted-password (use plain-text-password-value for a clear-text password): %v", err))
+		}
+		user.Password = p.current.Value
+	case method == "plain-text-password-value":
+		if p.current.Type != TokenWord && p.current.Type != TokenString {
+			return p.error("expected password value")
+		}
+		password, err := NormalizePasswordForStorage(p.current.Value)
+		if err != nil {
+			return p.error(fmt.Sprintf("failed to protect password value: %v", err))
+		}
+		user.Password = password
+	case isSSHKeyStatement(method):
+		if p.current.Type != TokenString {
+			return p.error("expected SSH key string")
+		}
+		if want := SSHKeyStatement(p.current.Value); want != method {
+			return p.error(fmt.Sprintf("%s does not match the key type; use %s", method, want))
+		}
+		user.SSHKey = p.current.Value
+	case method == PasswordPromptStatement:
+		return p.error("plain-text-password prompts for the password in the interactive CLI; use plain-text-password-value <password> here")
+	default:
+		return p.error(fmt.Sprintf("unsupported authentication method: %s", method))
+	}
+	p.nextToken()
+	return nil
 }
 
 // parseSecurityUsers parses user configuration

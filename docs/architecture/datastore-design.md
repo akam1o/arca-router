@@ -760,7 +760,7 @@ Action:
 - `delete ...` → Parse + `Datastore.SaveCandidate()`
 - `show | compare` → `Datastore.CompareCandidateRunning()`
 - `commit` → `Datastore.Commit()`
-- `rollback N` → `Datastore.Rollback()`
+- `rollback N` → load revision N into the candidate; `commit` applies it (v1.8.0 and later)
 
 ### arca-routerd Startup
 

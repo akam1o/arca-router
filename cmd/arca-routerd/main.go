@@ -198,7 +198,7 @@ func parseFlags() *daemonFlags {
 
 	// NETCONF flags
 	flag.StringVar(&f.netconfListen, "netconf-listen", "",
-		"NETCONF/SSH listen address (overrides security netconf ssh listen-address/port and enables NETCONF)")
+		"NETCONF/SSH listen address (overrides system services netconf ssh listen-address/port and enables NETCONF)")
 	flag.BoolVar(&f.netconfXPath, "netconf-standard-xpath", true,
 		"Advertise the standard NETCONF :xpath capability (enabled by default; set false to suppress)")
 	flag.StringVar(&f.hostKeyPath, "host-key", "/var/lib/arca-router/ssh_host_ed25519_key",
@@ -230,7 +230,7 @@ func parseFlags() *daemonFlags {
 	flag.StringVar(&f.snmpListen, "snmp-listen", "",
 		"SNMPv2c UDP listen address (disabled when empty)")
 	flag.StringVar(&f.snmpCommunity, "snmp-community", "",
-		"SNMPv2c read-only community (overrides system services snmp config; required when SNMP is enabled)")
+		"SNMPv2c read-only community (overrides snmp community; required when SNMP is enabled)")
 	flag.StringVar(&f.frrApplyMode, "frr-apply-mode", "file",
 		"Deprecated: FRR is always configured through frr.conf; only \"file\" is accepted")
 

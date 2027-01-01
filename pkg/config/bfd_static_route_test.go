@@ -27,7 +27,11 @@ func TestBFDStaticRouteParseValidateAndSerialize(t *testing.T) {
 	}
 
 	got := ToSetCommands(cfg)
-	want := "set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2 bfd multi-hop source 192.0.2.1 profile fast\n"
+	const statement = "set routing-options static route 203.0.113.0/24 "
+	want := statement + "next-hop 192.0.2.2\n" +
+		statement + "bfd-liveness-detection multihop\n" +
+		statement + "bfd-liveness-detection local-address 192.0.2.1\n" +
+		statement + "bfd-liveness-detection profile fast\n"
 	if !strings.Contains(got, want) {
 		t.Fatalf("ToSetCommands() missing %q:\n%s", want, got)
 	}

@@ -633,7 +633,7 @@ func (p *Parser) parseBGPNeighbor(group *BGPGroup) error {
 		neighbor.LocalAddress = p.current.Value
 		p.nextToken()
 		return nil
-	case "bfd":
+	case "bfd-liveness-detection", "bfd":
 		neighbor.BFD = true
 		if p.current.Type == TokenWord && p.current.Value == "profile" {
 			p.nextToken()
@@ -786,7 +786,7 @@ func (p *Parser) parseOSPFArea(ospf *OSPFConfig) error {
 			ospfIf.Priority = priority
 			ospfIf.PrioritySet = true
 			p.nextToken()
-		case "bfd":
+		case "bfd-liveness-detection", "bfd":
 			ospfIf.BFD = true
 			if p.current.Type == TokenWord && p.current.Value == "profile" {
 				p.nextToken()

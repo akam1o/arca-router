@@ -89,6 +89,7 @@ set <hierarchy-path> <value>
 - Routing-level: `set routing-options ...`
 - Protocol-level: `set protocols ...`
 - Policy-level: `set policy-options ...`
+- SNMP-level: `set snmp ...`
 - Security-level: `set security ...`
 
 **コメント**:
@@ -99,6 +100,68 @@ set <hierarchy-path> <value>
 **空白**: 複数のスペース/タブは 1 つのスペースとして扱います。
 
 **大文字・小文字**: 設定キーは大文字小文字を区別します。
+
+<a id="syntax-compatibility"></a>
+### 構文の互換性（1.8 より前の書き方）
+
+v1.8.0 から、下表のステートメントは Junos MX の階層に合わせています。以前の書き方も `set`、`delete`、`load`、起動時の設定ファイルで引き続き受け付け、入力時に現在の書き方へ書き換えます。`show configuration`、`show | compare`、エクスポート、candidate は常に現在の書き方です。以前の書き方は Tab 補完と `?` の候補には出ず、`edit` で移動することもできません。
+
+| 以前の書き方（引き続き受け付ける） | 現在の書き方 |
+|---|---|
+| `set security users user <name> role <admin\|operator\|read-only>` | `set system login user <name> class <super-user\|operator\|read-only>` |
+| `set security users user <name> password <password>` | `set system login user <name> authentication plain-text-password-value <password>`（`encrypted-password` として保存） |
+| `set security users user <name> ssh-key "<key>"` | `set system login user <name> authentication <ssh-ed25519\|ssh-ecdsa\|ssh-rsa> "<key>"` |
+| `set security netconf ssh enabled true` | `set system services netconf ssh` |
+| `set security netconf ssh enabled false` | `set system services netconf ssh disable` |
+| `set security netconf ssh <listen-address\|port> <value>` | `set system services netconf ssh <listen-address\|port> <value>` |
+| `set system services snmp enabled true` | `set snmp` |
+| `set system services snmp enabled false` | `set snmp disable` |
+| `set system services snmp community <community>` | `set snmp community <community> authorization read-only` |
+| `set system services snmp <listen-address\|port> <value>` | `set snmp <listen-address\|port> <value>` |
+| `set interfaces <name> ether-options 802.3ad <aeN>` | `set interfaces <name> gigether-options 802.3ad <aeN>` |
+| `... static route <prefix> next-hop <addr> distance <n>` | `... static route <prefix> preference <n>` |
+| `... static route <prefix> next-hop <addr> bfd [profile <p>] [source <addr>] [multi-hop]` | `... static route <prefix> bfd-liveness-detection [profile <p>] [local-address <addr>] [multihop]` |
+| `... neighbor <addr> bfd [profile <p>]`、`... area <id> interface <name> bfd [profile <p>]` | `... bfd-liveness-detection [profile <p>]` |
+| `set class-of-service forwarding-class <name> queue <n>` | `set class-of-service forwarding-classes class <name> queue-num <n>` |
+| `set class-of-service traffic-control-profile <name> ...` | `set class-of-service traffic-control-profiles <name> ...` |
+
+意味が異なる点:
+
+- 以前の 1 行形式のスタティックルート（`route <prefix> next-hop <addr> distance <n> bfd ...`）は、従来どおりルート全体を置き換えます。現在の書き方では `next-hop`、`preference`、`bfd-liveness-detection` は独立したステートメントなので、1 つを設定しても他は残ります。
+- 以前の `system services snmp` ステートメントは、従来どおり `enabled true` 以外では SNMP を有効化しません。現在の書き方では、`snmp disable` がない限り `snmp` 配下のステートメントがあればエージェントが動作します。
+- `encrypted-password` は Argon2id ハッシュだけを受け付けます。平文のパスワードは `plain-text-password`（プロンプト入力）または `plain-text-password-value` で入力します。入力時にハッシュ化するため、candidate に平文は残りません。
+
+NETCONF の XML と YANG のデータモデル（`models/arca-router.yang`）は変更していません。
+
+<a id="junos-statement-forms"></a>
+### arca-router 独自ステートメントの Junos 形式
+
+Junos では複数のステートメントに分かれる設定を 1 つにまとめているものは、arca-router の書き方を残しています。v1.8.0 からは、これらも Junos の書き方で入力できます。扱いは上の「以前の書き方」と同じで、入力時に書き換え、補完候補には右側の書き方だけが出ます。
+
+| Junos の書き方（入力できる） | 保存・表示される書き方 |
+|---|---|
+| `set system max-configuration-rollbacks <0-49>` | `set system configuration-database max-configurations <N+1>` |
+| `set routing-options validation group <name> session <address> port <port>` | `set protocols bgp rpki-cache <address>:<port>` |
+| `set routing-options rib inet.0 static route <IPv4 プレフィックス> ...` | `set routing-options static route <IPv4 プレフィックス> ...` |
+| `set routing-options rib inet6.0 static route <IPv6 プレフィックス> ...` | `set routing-options static route <IPv6 プレフィックス> ...` |
+| `set interfaces <name> unit <n> family iso address <NET>` | `set protocols isis net <NET>` |
+| `set firewall filter <name> ...` | `set firewall family inet filter <name> ...` |
+
+制限:
+
+- `max-configuration-rollbacks` はロールバック用の世代数、`max-configurations` は現在の設定も含めた数なので、N+1 になります。
+- RPKI キャッシュと IS-IS の NET は 1 つだけ保持します。validation のグループ名は保存しません。`port` は必須で、ほかのセッションオプションはエラーになります。
+- `rib` に指定できるのは `inet.0` と `inet6.0` で、プレフィックスはそのファミリーのものに限ります。プレフィックスを付けない `delete routing-options rib <table> static` は書き換えません。
+- `family iso` で指定したインターフェース名は保存しません。
+
+次のステートメントには Junos の書き方がありません。Junos の同名ステートメントと意味が異なるか、対応するものがないためです。
+
+| ステートメント | 理由 |
+|---|---|
+| `protocols vrrp group <id> ...` | Junos の VRRP は `interfaces ... address <a> vrrp-group <id>` の下に設定し、グループ番号はインターフェースごとです。arca-router のグループ番号はルーター全体で一意で、グループの側でインターフェースを指定します。 |
+| `policy-options ... from as-path <regex>`、`then community <value>` | Junos ではこの位置に `as-path` や `community` オブジェクトの名前を書きます。正規表現や値を直接書く形と区別できません。 |
+| `protocols ospf router-id`、`protocols ospf3 router-id` | arca-router の拡張です。Junos と同じ `routing-options router-id` も使えます。 |
+| `system services web-ui`、`system services prometheus`、`chassis cluster`、`protocols bfd`、`protocols evpn vni`、`protocols segment-routing`、`protocols bgp flowspec`、`forwarding-options nat44`、`nat64`、`ipfix`、`security rate-limit` | 同じ意味を持つ Junos MX のステートメントがありません。 |
 
 ---
 
@@ -129,7 +192,7 @@ set system host-name arca-router-01
 
 ### リンク集約、タグ付きユニット、フィルター
 
-物理メンバーに `ether-options 802.3ad ae0`、集約側に `aggregated-ether-options lacp active` または `passive` を指定します。少なくとも片側は active にします。メンバーにユニットは設定できません。物理ポートまたは集約側で `unit 7 vlan-id 20` のようにユニット番号と VLAN ID を独立して指定します。`set routing-instances BLUE interface ae0.7` でタグ付きユニットを VRF に割り当てます。省略時はデフォルトルーティングテーブルを使用します。
+物理メンバーに `gigether-options 802.3ad ae0`、集約側に `aggregated-ether-options lacp active` または `passive` を指定します。少なくとも片側は active にします。メンバーにユニットは設定できません。物理ポートまたは集約側で `unit 7 vlan-id 20` のようにユニット番号と VLAN ID を独立して指定します。`set routing-instances BLUE interface ae0.7` でタグ付きユニットを VRF に割り当てます。省略時はデフォルトルーティングテーブルを使用します。
 
 `firewall family <inet|inet6> filter NAME term TERM` の `from` で送受信 CIDR、プロトコル、TCP・UDP ポートを指定します。宣言順で最初に一致した term の `then accept` または `then discard` を適用します。ユニットの `family <inet|inet6> filter <input|output> NAME` で適用した family は、不一致のパケットを破棄します。接続状態は追跡しません。
 
@@ -275,31 +338,37 @@ set routing-options router-id 10.0.1.1
 
 **構文**:
 ```
-set routing-options static route <prefix> next-hop <ip-address> [distance <value>]
-set routing-options static route <prefix> next-hop <ip-address> bfd
-set routing-options static route <prefix> next-hop <ip-address> bfd source <ip-address>
-set routing-options static route <prefix> next-hop <ip-address> bfd profile <profile-name>
-set routing-options static route <prefix> next-hop <ip-address> bfd multi-hop
+set routing-options static route <prefix> next-hop <ip-address>
+set routing-options static route <prefix> preference <value>
+set routing-options static route <prefix> bfd-liveness-detection
+set routing-options static route <prefix> bfd-liveness-detection local-address <ip-address>
+set routing-options static route <prefix> bfd-liveness-detection profile <profile-name>
+set routing-options static route <prefix> bfd-liveness-detection multihop
 ```
 
 **パラメータ**:
 - `<prefix>`: 宛先プレフィックス（CIDR）
 - `<ip-address>`: 次ホップ IP アドレス
-- `<value>`: 任意の administrative distance（1-255、デフォルト: 1）
+- `<value>`: 任意の preference（1-255、デフォルト: 1）。FRR の administrative distance として適用します。
 - `<profile-name>`: `protocols bfd profile` 配下に定義済みの profile 名
 
-**注**: FRR の static route BFD command は administrative distance 付きの形式を持たないため、`distance` と `bfd` は同時に指定できません。
+各ステートメントはルートの属性を 1 つずつ設定するため、ネクストホップを変更しても preference と BFD の設定は残ります。1 つのルートに指定できるネクストホップは 1 つです。
+
+**注**: FRR の static route BFD command は administrative distance 付きの形式を持たないため、`preference` と `bfd-liveness-detection` は同時に指定できません。
 
 **例**:
 ```
 # Default route
 set routing-options static route 0.0.0.0/0 next-hop 10.0.1.254
 
-# Specific route with custom distance
-set routing-options static route 192.168.100.0/24 next-hop 192.168.1.254 distance 10
+# Specific route with a custom preference
+set routing-options static route 192.168.100.0/24 next-hop 192.168.1.254
+set routing-options static route 192.168.100.0/24 preference 10
 
 # BFD monitored static route
-set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2 bfd source 192.0.2.1 profile fast
+set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2
+set routing-options static route 203.0.113.0/24 bfd-liveness-detection local-address 192.0.2.1
+set routing-options static route 203.0.113.0/24 bfd-liveness-detection profile fast
 ```
 
 ---
@@ -452,16 +521,20 @@ set protocols bfd peer <ip-address> shutdown
 
 **構文**:
 ```
-set protocols bgp group <group-name> neighbor <ip-address> bfd
-set protocols bgp group <group-name> neighbor <ip-address> bfd profile <profile-name>
-set protocols ospf area <area-id> interface <interface-name> bfd
-set protocols ospf area <area-id> interface <interface-name> bfd profile <profile-name>
-set protocols ospf3 area <area-id> interface <interface-name> bfd
-set protocols ospf3 area <area-id> interface <interface-name> bfd profile <profile-name>
-set routing-options static route <prefix> next-hop <ip-address> bfd
-set routing-options static route <prefix> next-hop <ip-address> bfd source <ip-address>
-set routing-options static route <prefix> next-hop <ip-address> bfd profile <profile-name>
-set routing-options static route <prefix> next-hop <ip-address> bfd multi-hop
+set protocols bgp group <group-name> neighbor <ip-address> bfd-liveness-detection
+set protocols bgp group <group-name> neighbor <ip-address> bfd-liveness-detection profile <profile-name>
+set protocols ospf area <area-id> interface <interface-name> bfd-liveness-detection
+set protocols ospf area <area-id> interface <interface-name> bfd-liveness-detection profile <profile-name>
+set protocols ospf3 area <area-id> interface <interface-name> bfd-liveness-detection
+set protocols ospf3 area <area-id> interface <interface-name> bfd-liveness-detection profile <profile-name>
+set routing-options static route <prefix> next-hop <ip-address>
+set routing-options static route <prefix> bfd-liveness-detection
+set routing-options static route <prefix> next-hop <ip-address>
+set routing-options static route <prefix> bfd-liveness-detection local-address <ip-address>
+set routing-options static route <prefix> next-hop <ip-address>
+set routing-options static route <prefix> bfd-liveness-detection profile <profile-name>
+set routing-options static route <prefix> next-hop <ip-address>
+set routing-options static route <prefix> bfd-liveness-detection multihop
 ```
 
 **パラメータ**:
@@ -479,10 +552,12 @@ set protocols bfd profile fast detect-multiplier 3
 set protocols bfd peer 192.0.2.2 interface ge-0/0/0
 set protocols bfd peer 192.0.2.2 local-address 192.0.2.1
 set protocols bfd peer 192.0.2.2 profile fast
-set protocols bgp group EBGP neighbor 192.0.2.2 bfd profile fast
-set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd profile fast
-set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd profile fast
-set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2 bfd source 192.0.2.1 profile fast
+set protocols bgp group EBGP neighbor 192.0.2.2 bfd-liveness-detection profile fast
+set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection profile fast
+set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection profile fast
+set routing-options static route 203.0.113.0/24 next-hop 192.0.2.2
+set routing-options static route 203.0.113.0/24 bfd-liveness-detection local-address 192.0.2.1
+set routing-options static route 203.0.113.0/24 bfd-liveness-detection profile fast
 ```
 
 BFD peer/profile、BGP/OSPF/OSPFv3 binding、static route BFD monitoring は parser、serializer、validation、internal model、diff、NETCONF XML/YANG、FRR apply backend に対応します。これらは生成した `/etc/frr/frr.conf` を通じて適用されます。
@@ -626,16 +701,17 @@ set system services web-ui port 8080
 
 `listen-address` は loopback address である必要があり、それ以外は commit で拒否されます。Web UI は平文 HTTP を提供するため、リモートから利用する場合は TLS reverse proxy を前段に置いてください。port を明示せずに有効化した場合、daemon は `8080` を使用します。
 
-NETCONF、Prometheus metrics、Web UI、SNMP は commit ごとに `system services` と `security netconf` に追従し、daemon の再起動は不要です。
+NETCONF、Prometheus metrics、Web UI、SNMP は commit ごとに `system services` と `snmp` に追従し、daemon の再起動は不要です。
 
 ### SNMP service
 
 ```
-set system services snmp enabled true
-set system services snmp listen-address 127.0.0.1
-set system services snmp port 1161
-set system services snmp community <read-only-community>
+set snmp community <read-only-community> authorization read-only
+set snmp listen-address 127.0.0.1
+set snmp port 1161
 ```
+
+`snmp` 配下にステートメントがあればエージェントが動作します。`set snmp disable` は設定を残したままエージェントを停止し、`delete snmp disable` で再開します。エージェントは読み取り要求だけに応答するため、authorization は `read-only` のみです。`listen-address`、`port`、`disable` は Junos の `snmp` 階層に対する arca-router の拡張です。
 
 `listen-address` は IP address または `localhost` を指定します。port を明示せずに有効化した場合、daemon は標準 UDP port `161` を使用します。SNMPv2c を有効化する場合は community の明示が必要で、既知のデフォルト community である `public` と `private` は拒否されます。
 
@@ -697,9 +773,9 @@ FRR control-plane plumbing では、routing instance から FRR VRF entry と pe
 ### Class of Service
 
 ```
-set class-of-service forwarding-class expedited-forwarding queue 5
-set class-of-service traffic-control-profile WAN shaping-rate 1000000000
-set class-of-service traffic-control-profile WAN scheduler-map WAN-SCHED
+set class-of-service forwarding-classes class expedited-forwarding queue-num 5
+set class-of-service traffic-control-profiles WAN shaping-rate 1000000000
+set class-of-service traffic-control-profiles WAN scheduler-map WAN-SCHED
 set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 ```
 
@@ -754,23 +830,25 @@ VNI は `1` から `16777215` の範囲です。`type l2` は `bridge-domain` �
 
 **構文**:
 ```
-set security netconf ssh enabled true
-set security netconf ssh listen-address <address>
-set security netconf ssh port <port>
+set system services netconf ssh
+set system services netconf ssh listen-address <address>
+set system services netconf ssh port <port>
+set system services netconf ssh disable
 ```
 
 **パラメータ**:
-- `enabled`: `true` にすると組み込み NETCONF/SSH サーバを有効化
-- `<address>`: bind する IP アドレスまたは `localhost`（有効化時のデフォルト: `127.0.0.1`）
+- `<address>`: bind する IP アドレスまたは `localhost`（デフォルト: `127.0.0.1`）
 - `<port>`: TCP ポート番号（1-65535、デフォルト: 830）
+- `disable`: 設定を残したままサーバを停止
+
+`system services netconf ssh` 配下にステートメントがあれば、組み込み NETCONF/SSH サーバが動作します。`listen-address` と `disable` は Junos の階層に対する arca-router の拡張です。
 
 **例**:
 ```
-set security netconf ssh enabled true
-set security netconf ssh port 830
+set system services netconf ssh port 830
 ```
 
-**注**: NETCONF サーバは `arca-routerd` に統合されています。`--netconf-listen` を省略した場合、`security netconf ssh enabled true`、または `security netconf ssh listen-address` / `port` が設定されるまで NETCONF は無効のままです。有効化された NETCONF は、`listen-address` または `port` を設定しない限り `127.0.0.1:830` で待ち受けます。`--netconf-listen` は明示的な runtime override として残り、その daemon process で NETCONF を有効化します。
+**注**: NETCONF サーバは `arca-routerd` に統合されています。`--netconf-listen` を省略した場合、`system services netconf ssh` が設定されるまで NETCONF は無効のままです。有効化された NETCONF は、`listen-address` または `port` を設定しない限り `127.0.0.1:830` で待ち受けます。`--netconf-listen` は明示的な runtime override として残り、その daemon process で NETCONF を有効化します。
 
 NETCONF XML の get-config/edit-config は、v0.6 management-plane model の `system services`、`chassis cluster`、`protocols mpls`、`protocols vrrp`、`routing-instances`、`class-of-service`、v0.8 の `protocols evpn` VNI intent model、および非機密の `security netconf` / `security rate-limit` 設定に対応します。Security user の secret は NETCONF XML 応答には意図的に出力しません。
 
@@ -787,35 +865,40 @@ server hello は arca-router YANG module capability として `urn:arca:router:c
 
 **構文**:
 ```
-set security users user <username> password <password>
-set security users user <username> role <role>
+set system login user <username> class <class>
+set system login user <username> authentication plain-text-password
+set system login user <username> authentication plain-text-password-value <password>
+set system login user <username> authentication encrypted-password "<hash>"
 ```
 
 **パラメータ**:
 - `<username>`: ユーザ名（英数字、3-32 文字）
+- `<class>`: ログインクラス（`super-user`, `operator`, `read-only`）
 - `<password>`: 任意のパスワード（推奨: 8 文字以上）。省略した場合は SSH 公開鍵のみで認証する “鍵のみユーザ” になります。
-- `<role>`: ロール（`admin`, `operator`, `read-only`）
+- `<hash>`: argon2id のパスワードハッシュ（`show configuration` に表示される値）
 
-**ロール**:
-- `admin`: フルアクセス（`kill-session` を含む NETCONF 操作全般）
+対話 CLI では、`plain-text-password` がパスワードを 2 回、エコーなしで尋ねます。`plain-text-password-value` はスクリプト向けに、コマンドライン上でパスワードを受け取ります。どちらの場合も candidate と running configuration には argon2id ハッシュだけが `encrypted-password` として保存されます。`encrypted-password` はこのハッシュ以外を受け付けません。
+
+**ログインクラス**:
+- `super-user`: フルアクセス（`kill-session` を含む NETCONF 操作全般）。RBAC ガイドと API 応答での `admin` ロールです。
 - `operator`: 設定管理（edit/commit/lock/unlock）
 - `read-only`: 参照のみ（get-config/get/close-session）
 
-`security users` で設定したユーザーは commit 時に NETCONF user database に同期されます。`tools/netconf-userdb` で作成したユーザーは保持されます。NETCONF `<commit>` は session の candidate lock を保持するため、`<commit>` 後の `<unlock>` は成功します。
+`system login` で設定したユーザーは commit 時に NETCONF user database に同期されます。`tools/netconf-userdb` で作成したユーザーは保持されます。NETCONF `<commit>` は session の candidate lock を保持するため、`<commit>` 後の `<unlock>` は成功します。
 
 **例**:
 ```
 # Create admin user
-set security users user alice password SuperSecret123
-set security users user alice role admin
+set system login user alice authentication plain-text-password-value SuperSecret123
+set system login user alice class super-user
 
 # Create operator user
-set security users user bob password Operator456
-set security users user bob role operator
+set system login user bob authentication plain-text-password-value Operator456
+set system login user bob class operator
 
 # Create read-only user
-set security users user monitor password ReadOnly789
-set security users user monitor role read-only
+set system login user monitor authentication plain-text-password-value ReadOnly789
+set system login user monitor class read-only
 ```
 
 **推奨**: 強固なパスワードを使用し、最小権限の原則に従ってください。
@@ -824,15 +907,15 @@ set security users user monitor role read-only
 
 **構文**:
 ```
-set security users user <username> ssh-key "<public-key>"
+set system login user <username> authentication <ssh-ed25519|ssh-ecdsa|ssh-rsa> "<public-key>"
 ```
 
 **パラメータ**:
-- `<public-key>`: OpenSSH 形式の SSH 公開鍵
+- `<public-key>`: OpenSSH 形式の SSH 公開鍵。ステートメントのキーワードは鍵の種類と一致させます。公開鍵は 1 ユーザにつき 1 つです。
 
 **例**:
 ```
-set security users user alice ssh-key "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ... alice@workstation"
+set system login user alice authentication ssh-rsa "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ... alice@workstation"
 ```
 
 **注**: 自動化用途では、パスワード認証よりも公開鍵認証を推奨します。
@@ -919,48 +1002,78 @@ NETCONF の編集は `arca` と同じ candidate/running datastore と engine を
 `arca` は Unix ソケット gRPC API 経由で `arca-routerd` と通信します。デフォルトソケットは `/run/arca-router/routerd.sock` です。デーモン側で `--grpc-socket` を変更した場合は `arca -socket <path>` を使用します。
 
 1. 設定モードに入る:
-   ```bash
-   arca
-   > configure
+   ```text
+   $ arca
+   admin@router> configure
+   Entering configuration mode
+
    [edit]
+   admin@router#
    ```
+
+   プロンプトは運用モードで `user@host>`、設定モードで `user@host#` です。設定モードでは、現在の階層をプロンプトの 1 行上に表示します。
 
 2. 変更を投入:
-   ```bash
-   # set system host-name router-new
-   # set interfaces ge-0/0/0 unit 0 family inet address 10.0.2.1/24
+   ```text
+   [edit]
+   admin@router# set system host-name router-new
+
+   [edit]
+   admin@router# edit interfaces ge-0/0/0 unit 0
+
+   [edit interfaces ge-0/0/0 unit 0]
+   admin@router# set family inet address 10.0.2.1/24
+
+   [edit interfaces ge-0/0/0 unit 0]
+   admin@router# show
+   set interfaces ge-0/0/0 unit 0 family inet address 10.0.2.1/24
+
+   [edit interfaces ge-0/0/0 unit 0]
+   admin@router# top
    ```
 
-3. validate と commit:
-   ```bash
-   # commit check
-   # commit
-   # exit
+   `set`、`delete`、`show` は現在の階層を起点にします。`up` は 1 階層分（`unit 0`、次に `ge-0/0/0`）をまとめて抜け、`up <levels>` は複数階層を抜けます。`exit` は `edit` を実行した階層に戻ります。
+
+3. 変更を確認:
+   ```text
+   admin@router# show | compare
    ```
 
-4. 変更を確認:
-   ```bash
-   # show | compare
+4. validate と commit:
+   ```text
+   admin@router# commit check
+   admin@router# commit
+   admin@router# exit
+   Exiting configuration mode
    ```
+
+   最上位の `exit` は設定モードを終了します。`exit configuration-mode` はどの階層からでも終了します。終了すると設定ロックを解放し、未コミットの候補を破棄するため、未コミットの変更があるときは確認を求めます。
+
+キーワードは一意に決まる範囲で省略できます（`sh conf`、`comm ch`）。Tab は入力中の語を補完し、`?` は Enter を待たずに続けて入力できる候補を表示します。どちらも現在のモードと階層に従います。値に `?` そのものを含める場合は二重引用符で囲みます。
 
 設定モードで利用できる主なコマンド:
 
 ```
-set <config>              設定を追加または変更
-delete <config>           prefix に一致する設定を削除
-show                      candidate 設定を表示
+set <config>              現在の階層に設定を追加または変更
+delete <config>           現在の階層で prefix に一致する設定を削除
+show [<path>]             現在の階層の candidate 設定を表示
 show | compare            candidate と running の差分を表示
 commit                    candidate 設定を commit
 commit check              commit せずに検証
 commit and-quit           commit 後に設定モードを終了
 commit comment <msg>      commit message を指定
-rollback <N>              N 個前の commit に rollback
+rollback <N>              N 個前の commit の設定を candidate に読み込む
 discard-changes           candidate 変更を破棄
 show history [N]          commit history を表示
-edit <path>               hierarchy path に移動
-up                        hierarchy を 1 階層上に移動
+edit <path>               hierarchy の階層に移動
+up [<levels>]             hierarchy を 1 階層以上、上に移動
 top                       hierarchy の top に戻る
+exit                      現在の階層を抜ける。top では設定モードを終了
+exit configuration-mode   どの階層からでも設定モードを終了
+run <command>             運用モードのコマンドを実行
 ```
+
+運用モードの `show configuration [<path>]` は、`show configuration protocols bgp` のように running 設定の 1 階層だけを表示します。
 
 ### ロールバック
 
@@ -972,11 +1085,13 @@ top                       hierarchy の top に戻る
 **対話型 CLI**:
 ```
 [edit]
-# rollback 1
-# commit
+admin@router# rollback 1
+admin@router# commit
 ```
 
-`rollback 0` は `discard-changes` と同じです。`rollback <N>` は履歴上の対象 commit を復元する新しい commit を作成します。
+Junos と同じく、`rollback <N>` は N 個前の commit の設定で candidate を置き換えます。running configuration は変わりません。`show | compare` と `commit check` で確認し、`commit` で適用します。`rollback` と `rollback 0` は `discard-changes` と同じです。
+
+v1.7 までは、N > 0 の `rollback <N>` はその設定を即時に適用していました。この動作に依存するスクリプトには `commit` の追加が必要です。v1.7 で candidate への読み込みに使っていた `rollback load <N>` も引き続き受け付け、`rollback <N>` と同じ動作をします。
 
 **ファイルベース**:
 ```
@@ -1077,14 +1192,13 @@ set protocols ospf router-id 198.51.100.1
 set protocols ospf area 0.0.0.0 interface ge-0/0/1 passive
 
 # Security configuration
-set security netconf ssh enabled true
-set security netconf ssh port 830
+set system services netconf ssh port 830
 
-set security users user admin password AdminPass123
-set security users user admin role admin
+set system login user admin authentication plain-text-password-value AdminPass123
+set system login user admin class super-user
 
-set security users user operator password OpPass456
-set security users user operator role operator
+set system login user operator authentication plain-text-password-value OpPass456
+set system login user operator class operator
 
 set security rate-limit per-ip 10
 set security rate-limit per-user 20
@@ -1115,14 +1229,14 @@ set security rate-limit per-user 20
 --etcd-key <path>          etcd TLS client key
 --etcd-ca <path>           etcd TLS CA certificate
 --grpc-socket <path>       内部 gRPC Unix socket（デフォルト: /run/arca-router/routerd.sock）
---netconf-listen <addr>    NETCONF/SSH listen address。security netconf ssh listen-address/port より優先し、NETCONF を有効化
+--netconf-listen <addr>    NETCONF/SSH listen address。system services netconf ssh listen-address/port より優先し、NETCONF を有効化
 --host-key <path>          NETCONF SSH host key path
 --user-db <path>           NETCONF user database path
 --frr-apply-mode <mode>    非推奨。`file` は互換性のため受け付け、`transactional` はエラー
 --metrics-listen <addr>    Prometheus listen address。system services prometheus config より優先
 --web-listen <addr>        Web UI listen address。system services web-ui config より優先
 --snmp-listen <addr>       SNMPv2c UDP listen address。空の場合は無効
---snmp-community <value>   SNMPv2c read-only community。system services snmp config より優先。SNMP 有効時は必須
+--snmp-community <value>   SNMPv2c read-only community。snmp community より優先。SNMP 有効時は必須
 --mock-vpp                 test 用の mock VPP client を使用
 ```
 
@@ -1224,7 +1338,7 @@ Endpoints:
 `/api/config/history` は recent configuration commits を返し、dashboard の commit history panel で使用します。
 `/api/audit` は newest-first audit events を `arca.audit.v1` schema envelope で返します。`limit`、`offset`、`user`、`action`、`result`、`since`、`until` で filter できます。Audit export には password-backed `admin` authentication が必要です。
 
-running configuration に password 付きの `security users` が存在する場合、Web UI は HTTP Basic authentication を要求します。built-in の `read-only`、`operator`、`admin` role は read-only dashboard と API endpoints へのアクセスを許可されます。
+running configuration に password 付きの `system login` ユーザーが存在する場合、Web UI は HTTP Basic authentication を要求します。built-in の `read-only`、`operator`、`admin` role は read-only dashboard と API endpoints へのアクセスを許可されます。
 configuration write には `operator` または `admin` が必要です。dashboard editor は `/api/config/validate` と `/api/config/commit` を呼び出します。`/api/config/validate` は `{ "config_text": "set ..." }` を受け取り、validation status と diff text を返します。`/api/config/commit` は `{ "config_text": "set ...", "message": "..." }` を受け取り、CLI と同じ internal gRPC candidate workflow で commit します。
 
 ### SNMP
@@ -1238,10 +1352,9 @@ arca-routerd --snmp-listen=:1161 --snmp-community=<read-only-community>
 running configuration からも有効化できます。
 
 ```
-set system services snmp enabled true
-set system services snmp listen-address 127.0.0.1
-set system services snmp port 1161
-set system services snmp community <read-only-community>
+set snmp listen-address 127.0.0.1
+set snmp port 1161
+set snmp community <read-only-community> authorization read-only
 ```
 
 パッケージ版の systemd unit は `CAP_NET_BIND_SERVICE` を付与しているため、設定すれば標準 UDP port 161 も利用できます。既知のデフォルト community である `public` と `private` は拒否されます。
@@ -1298,7 +1411,31 @@ arca show configuration
 
 `show interfaces` は live VPP admin/oper status、bound QoS profile、packet counter、RX/TX queue placement を取得できる場合に表示します。名前フィルターには `ge-0/0/0` のような設定上の interface 名を使用します。`show vrrp` は arca-routerd 経由で FRR `show vrrp` output を表示します。`show evpn` は `/overlays/evpn` telemetry snapshot を VNI summary として表示し、local overlay inspection に利用できます。`show lcp` は HA convergence check で使う cached VPP LCP reconciliation state を表示します。`show ha` は Web UI、Prometheus、SNMP と同じ HA convergence summary を表示します。`show class-of-service` は出力ポリシングの設定状態と VPP の対応機能を表示します。
 
-対話型の設定モードでは、`show history [N]` で commit history も表示できます。
+`show history [N]` はコミット履歴を表示します。対話シェルのどちらのモードでも、`arca show history` としても実行できます。
+
+キーワードは、一意に決まる範囲で省略できます。対話シェルでも、コマンドラインからの実行でも同じです。たとえば `arca sh int` は `arca show interfaces` を実行します。名前や値は展開しません。
+
+`show version` はホスト名と、`arca-routerd` および CLI のバージョンを表示します。`show system uptime` はデーモンの稼働時間を表示します。設定モードでは `run show <command>` で運用モードの show コマンドをすべて実行できます。
+
+<a id="junos-command-names"></a>
+#### Junos のコマンド名
+
+次の Junos MX のコマンド名も受け付け、右側のコマンドを実行します。出力は arca-router の形式のままです。
+
+| Junos のコマンド名 | 実行されるコマンド |
+|---|---|
+| `show bgp neighbor` | `show bgp neighbors` |
+| `show bfd session [brief]` | `show bfd brief` |
+| `show bfd session detail` または `extensive` | `show bfd` |
+| `show bfd session address <ip>` | `show bfd peer <ip>` |
+| `show interfaces [<name>] terse` | `show interfaces [<name>]` |
+| `show route table inet.0` または `inet6.0` | `show route inet` または `inet6` |
+| `show route instance [<name>]` | `show routing-instances [<name>]` |
+| `show route receive-protocol bgp <ip>` | `show bgp neighbor <ip> received-routes` |
+| `show route advertising-protocol bgp <ip>` | `show bgp neighbor <ip> advertised-routes` |
+| `show system rollback <N>` | `show configuration rollback <N>` |
+
+`show route` では、アドレスファミリーと `protocol <proto>` をどちらの順でも指定できます。指定できるテーブルは `inet.0` と `inet6.0` だけです。表示形式は 1 種類のため、`show interfaces detail` と `extensive` はエラーになります。`advertised-routes` には v1.8.0 のデーモンが必要です。`show route <宛先>` には対応していません。完全一致で調べる場合は `show routes prefix <cidr>` を使います。
 
 ### VPP 直接操作
 
@@ -1347,9 +1484,11 @@ show ip ospf neighbor
 ```
 # Interactive candidate validation
 arca
-> configure
+admin@router> configure
+Entering configuration mode
+
 [edit]
-# commit check
+admin@router# commit check
 ```
 
 ### デプロイ前チェック
@@ -1414,7 +1553,7 @@ curl http://127.0.0.1:9090/metrics
 curl http://127.0.0.1:8080/api/status
 curl http://127.0.0.1:8080/api/config
 
-# --snmp-listen または system services snmp 有効時の SNMP
+# --snmp-listen または snmp 設定時の SNMP
 snmpget -v 2c -c <read-only-community> 127.0.0.1:1161 1.3.6.1.3.9950.1.3.0
 ```
 

@@ -128,6 +128,7 @@ set system configuration-database max-configurations 100
 ```
 
 旧バイナリ（v1.5.x 以前）はこの構文を読み込めないため、旧版に戻す場合は移行前のバックアップを使用してください。
+同様に、v1.7.x 以前は v1.8.0 以降でコミットした設定を読み込めません。v1.8.0 以降は [Junos MX の階層に合わせたステートメント](https://github.com/akam1o/arca-router/blob/main/SPEC.ja.md#syntax-compatibility)で保存します。旧版に戻す場合は更新前のバックアップを復元してください。
 優先順位は `--datastore-max-configurations`、稼働設定、既定値 100 の順です。`1`～`10000` は現在の世代を含み、`0` は無制限です。保持数を増やしても削除済みの履歴は戻らないため、削減前にバックアップを取得してください。監査記録は削除対象外です。確認待ち中は履歴削除を停止します。
 
 ### 機能別の前提条件を確認する
@@ -172,8 +173,8 @@ v1.6.0 以降は SQLite スキーマ 3 と VPP 26.10 を使用します。v1.x �
 Python 3.11 以上、Git、認証済みの `gh` を使い、リポジトリ内で実行します。
 
 ```bash
-git fetch origin tag v1.7.0
-python3 scripts/verify-release.py v1.7.0 --pr 46
+git fetch origin tag v1.8.0
+python3 scripts/verify-release.py v1.8.0 --pr 47
 ```
 
 対象の正式版タグとマージ済み PR 番号を指定します。注釈付きタグ、マージコミット、正式公開状態を確認し、対象パッケージと `SHA256SUMS` を一時ディレクトリにダウンロードします。GitHub が記録したサイズ・ダイジェストと照合し、さらに全件の SHA256 が一覧と一致することを確認します。出力を作業記録に保存し、実際に導入するファイルも同じハッシュと照合してください。

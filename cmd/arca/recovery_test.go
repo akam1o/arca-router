@@ -14,21 +14,22 @@ func TestRollbackCandidateOnly(t *testing.T) {
 		{CommitID: "now"}, {CommitID: "before", ConfigText: "set system host-name before"},
 	}}
 	sh := interactiveShell{mode: modeConfiguration, client: c, sessionID: "s", hasLock: true}
-	for _, command := range []string{"rollback load", "rollback load -1", "rollback load 1000", "rollback 1 extra", "rollback load 1 extra", "rollback 0 extra", "rollback load 2"} {
+	for _, command := range []string{"rollback load", "rollback -1", "rollback load -1", "rollback 1000", "rollback 1 extra", "rollback load 1 extra", "rollback 0 extra", "rollback 2", "rollback load 2"} {
 		if err := sh.processCommand(t.Context(), command); err == nil {
 			t.Fatal("accepted", command)
 		}
 	}
-	for _, command := range []string{"rollback ?", "rollback load ?", "rollback load 1", "rollback 0"} {
+	// "rollback load 1" is the 1.7 spelling of "rollback 1".
+	for _, command := range []string{"rollback ?", "rollback 1", "rollback load 1", "rollback 0", "rollback"} {
 		if err := sh.processCommand(t.Context(), command); err != nil {
 			t.Fatal(command, err)
 		}
 	}
-	if c.rollbackCalls != 0 || c.commitCalls != 0 || c.discardCalls != 1 || len(c.replaceTexts) != 1 || c.replaceTexts[0] != c.history[1].ConfigText {
-		t.Fatal("unexpected candidate or running changes")
+	if c.commitCalls != 0 || c.discardCalls != 2 || len(c.replaceTexts) != 2 || c.replaceTexts[0] != c.history[1].ConfigText || c.replaceTexts[1] != c.history[1].ConfigText {
+		t.Fatalf("unexpected candidate or running changes: %d commits, %d discards, %q", c.commitCalls, c.discardCalls, c.replaceTexts)
 	}
-	if err := sh.processCommand(t.Context(), "rollback 1"); err != nil || c.rollbackCalls != 1 {
-		t.Fatalf("legacy immediate rollback: %v", err)
+	if got := commandOutput(t, &sh, "rollback 1"); !strings.Contains(got, "running configuration unchanged") {
+		t.Fatalf("rollback must say that it needs a commit: %q", got)
 	}
 }
 
@@ -48,7 +49,7 @@ func TestLostConfigurationSession(t *testing.T) {
 	}
 	c.listHistoryErr = status.Error(codes.NotFound, "configuration session not found")
 	sh.editPath = []string{"interfaces"}
-	if err := sh.processCommand(t.Context(), "rollback 1"); err == nil || sh.hasLock || sh.mode != modeOperational || len(sh.editPath) != 0 || c.rollbackCalls != 0 {
+	if err := sh.processCommand(t.Context(), "rollback 1"); err == nil || sh.hasLock || sh.mode != modeOperational || len(sh.editPath) != 0 || c.commitCalls != 0 {
 		t.Fatal("session loss did not reset the prompt safely")
 	}
 }

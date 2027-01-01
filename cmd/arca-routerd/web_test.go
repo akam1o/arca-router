@@ -1857,8 +1857,8 @@ func TestWebConfigValidateEndpointRedactsDeletedSecretDiff(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runningConfig() error = %v", err)
 	}
-	secretLine := webRedactedConfigTestLineContaining(t, cfg.ConfigText, "set security users user operator password")
-	edited := removeWebConfigTestLinesContaining(cfg.ConfigText, "set security users user operator ")
+	secretLine := webRedactedConfigTestLineContaining(t, cfg.ConfigText, "set system login user operator authentication encrypted-password")
+	edited := removeWebConfigTestLinesContaining(cfg.ConfigText, "set system login user operator ")
 	body, err := json.Marshal(webConfigEditRequest{
 		ConfigText:          edited,
 		ExpectedBaseVersion: cfg.Version,
@@ -1897,7 +1897,7 @@ func TestWebConfigValidateEndpointRedactsChangedSecretDiff(t *testing.T) {
 		t.Fatalf("runningConfig() error = %v", err)
 	}
 	secretLine := webRedactedConfigTestLine(t, cfg.ConfigText)
-	editedLine := strings.Replace(secretLine, webRedactedSecretMarker, "new-secret-password", 1)
+	editedLine := strings.Replace(secretLine, `encrypted-password "`+webRedactedSecretMarker+`"`, "plain-text-password-value new-secret-password", 1)
 	edited := strings.Replace(cfg.ConfigText, secretLine, editedLine, 1)
 	body, err := json.Marshal(webConfigEditRequest{
 		ConfigText:          edited,

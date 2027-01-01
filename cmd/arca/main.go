@@ -121,11 +121,15 @@ Commands:
   backup configuration rollback <N> <path>
                     Save archived configuration to a new file
 
+Keywords may be abbreviated where unambiguous: "arca sh int" runs "arca show interfaces".
+
 Show subcommands:
+  version                     Show router and CLI versions
+  system uptime               Show how long arca-routerd has been running
+  history [N]                 Show commit history
   configuration               Show full configuration
   configuration rollback <N>  Show archived configuration N commits back
-  configuration interfaces    Show interface configuration
-  configuration protocols     Show routing protocol configuration
+  configuration <path>        Show one hierarchy, as in "configuration protocols bgp"
   compatibility               Show compatibility policy
   top-talkers --listen IP:port --exporter IP [--duration 30s] [--limit 10]
                               Rank IPFIX sources by ingress and VRF
@@ -225,6 +229,13 @@ func parseRollbackNumber(raw string) (int, error) {
 // --- One-shot command ---
 
 func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
+	// Keywords may be abbreviated, as in the interactive shell.
+	args, err := expandTokens(oneShotCommands(), args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return ExitUsageError
+	}
+	debugLog(f, "Running: %s", strings.Join(args, " "))
 	if handled, err := certificateCommand(args); handled {
 		return operationResult(err)
 	}
@@ -270,7 +281,7 @@ func runOneShotCommand(ctx context.Context, f *cliFlags, args []string) int {
 			showUsage()
 			return ExitUsageError
 		}
-		return oneShotShow(ctx, client, args[1:], f)
+		return oneShotShow(ctx, client, args[1:])
 	case "check":
 		return oneShotCheck(ctx, client, f, args[1:])
 	case "backup":
@@ -336,6 +347,28 @@ func printVersion() {
 	fmt.Printf("arca %s (commit %s, built %s)\n", Version, Commit, BuildDate)
 }
 
+func showVersion(ctx context.Context, client showClient) error {
+	info, err := client.GetSystemInfo(ctx)
+	if err != nil {
+		return err
+	}
+	if info.Hostname != "" {
+		fmt.Printf("Hostname: %s\n", info.Hostname)
+	}
+	fmt.Printf("arca-routerd: %s\n", info.Version)
+	fmt.Printf("arca: %s (commit %s, built %s)\n", Version, Commit, BuildDate)
+	return nil
+}
+
+func showUptime(ctx context.Context, client showClient) error {
+	info, err := client.GetSystemInfo(ctx)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("arca-routerd up: %s\n", formatBGPUptime(info.UptimeSecs))
+	return nil
+}
+
 func runLocalOneShotCommand(args []string) (bool, int) {
 	if len(args) > 0 {
 		switch args[0] {
@@ -374,282 +407,6 @@ func runLocalOneShotCommand(args []string) (bool, int) {
 	return false, ExitSuccess
 }
 
-func oneShotShow(ctx context.Context, client showClient, args []string, f *cliFlags) int {
-	if len(args) >= 2 && args[0] == "system" && args[1] == "database" {
-		if len(args) != 2 {
-			fmt.Fprintln(os.Stderr, "Error: usage: show system database")
-			return ExitUsageError
-		}
-		return operationResult(showDatabase(ctx, client))
-	}
-	if len(args) >= 2 && args[0] == "system" && args[1] == "commit" {
-		return operationResult(showSystemCommit(ctx, client, args[2:]))
-	}
-	subcmd := args[0]
-	switch subcmd {
-	case "configuration":
-		if len(args) > 1 {
-			if len(args) != 3 || args[1] != "rollback" {
-				fmt.Fprintln(os.Stderr, "Error: usage: show configuration rollback <N>")
-				return ExitUsageError
-			}
-			rollbackNum, err := parseRollbackNumber(args[2])
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				return ExitUsageError
-			}
-			text, err := archivedConfigurationText(ctx, client, rollbackNum)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				return ExitOperationError
-			}
-			fmt.Println(text)
-			return ExitSuccess
-		}
-		debugLog(f, "Fetching running configuration via gRPC")
-		text, _, err := client.GetRunning(ctx)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		fmt.Println(text)
-		return ExitSuccess
-
-	case "nat64":
-		if err := showNAT64(ctx, client, args[1:]); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		return ExitSuccess
-	case "nat44":
-		if err := showNAT44(ctx, client, args[1:]); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		return ExitSuccess
-	case "interfaces":
-		nameFilter := ""
-		if len(args) > 1 {
-			nameFilter = args[1]
-		}
-		ifaces, err := client.GetInterfaces(ctx, nameFilter)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printInterfaces(ifaces)
-		return ExitSuccess
-
-	case "routing-instances":
-		nameFilter, err := routingInstancesNameFilter(args[1:])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitUsageError
-		}
-		instances, err := client.GetRoutingInstances(ctx)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printRoutingInstances(filterRoutingInstances(instances, nameFilter))
-		return ExitSuccess
-
-	case "routes":
-		prefixFilter, protoFilter, err := routeStateOptions(args[1:])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitUsageError
-		}
-		routes, err := client.GetRoutes(ctx, prefixFilter, protoFilter)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printRoutes(routes)
-		return ExitSuccess
-
-	case "bgp":
-		if len(args) < 2 {
-			fmt.Fprintf(os.Stderr, "Error: 'show bgp' requires a subcommand (neighbors, summary, neighbor, or validation)\n")
-			return ExitUsageError
-		}
-		switch args[1] {
-		case "validation":
-			if err := showOriginValidation(ctx, client, args[2:]); err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				return ExitOperationError
-			}
-			return ExitSuccess
-		case "neighbors":
-			if len(args) > 2 {
-				fmt.Fprintf(os.Stderr, "Error: 'show bgp neighbors' does not accept extra arguments\n")
-				return ExitUsageError
-			}
-			neighbors, err := client.GetBGPNeighbors(ctx)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				return ExitOperationError
-			}
-			printBGPNeighbors(neighbors)
-			return ExitSuccess
-		case "summary":
-			output, err := client.GetBGPSummaryText(ctx)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				return ExitOperationError
-			}
-			printCommandOutput(output)
-			return ExitSuccess
-		case "neighbor":
-			if len(args) < 3 || len(args) > 4 {
-				fmt.Fprintf(os.Stderr, "Error: show bgp neighbor <ip> [routes|received-routes|filtered-routes]\n")
-				return ExitUsageError
-			}
-			view := ""
-			if len(args) == 4 {
-				view = args[3]
-			}
-			output, err := client.GetBGPRoutesText(ctx, args[2], view)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				return ExitOperationError
-			}
-			printCommandOutput(output)
-			return ExitSuccess
-		default:
-			fmt.Fprintf(os.Stderr, "Error: unknown bgp subcommand '%s'\n", args[1])
-			return ExitUsageError
-		}
-
-	case "ospf", "ospf3":
-		if len(args) < 2 || args[1] != "neighbor" {
-			fmt.Fprintf(os.Stderr, "Error: 'show %s' requires 'neighbor' subcommand\n", subcmd)
-			return ExitUsageError
-		}
-		if len(args) > 2 {
-			fmt.Fprintf(os.Stderr, "Error: 'show %s neighbor' does not accept extra arguments\n", subcmd)
-			return ExitUsageError
-		}
-		addressFamily := routeAddressFamilyIPv4
-		if subcmd == "ospf3" {
-			addressFamily = routeAddressFamilyIPv6
-		}
-		neighbors, err := client.GetOSPFNeighbors(ctx, addressFamily)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printOSPFNeighbors(neighbors)
-		return ExitSuccess
-
-	case "vrrp":
-		output, err := client.GetVRRPText(ctx)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printCommandOutput(output)
-		return ExitSuccess
-
-	case "bfd":
-		statusRequested, err := bfdStatusRequested(args[1:])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitUsageError
-		}
-		if statusRequested {
-			info, err := client.GetBFDStatus(ctx)
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-				return ExitOperationError
-			}
-			printBFDStatus(info)
-			return ExitSuccess
-		}
-		peerAddress, brief, counters, err := bfdTextOptions(args[1:])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitUsageError
-		}
-		output, err := client.GetBFDText(ctx, peerAddress, brief, counters)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printCommandOutput(output)
-		return ExitSuccess
-
-	case "lcp":
-		info, err := client.GetLCPReconciliation(ctx)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printLCPReconciliation(info)
-		return ExitSuccess
-
-	case "ha":
-		info, err := client.GetHAStatus(ctx)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printHAStatus(info)
-		return ExitSuccess
-
-	case "class-of-service":
-		info, err := client.GetClassOfService(ctx)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printClassOfService(info)
-		return ExitSuccess
-
-	case "forwarding-path":
-		req, err := parseForwardingPath(args[1:])
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return ExitUsageError
-		}
-		if err := showForwardingPath(ctx, client, req); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return ExitOperationError
-		}
-		return ExitSuccess
-	case "evpn":
-		if err := showEVPN(ctx, client); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		return ExitSuccess
-
-	case "telemetry":
-		if err := showTelemetry(ctx, client, args[1:]); err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			if isTelemetryUsageError(err) {
-				return ExitUsageError
-			}
-			return ExitOperationError
-		}
-		return ExitSuccess
-
-	case "route":
-		protoFilter, addressFamily, err := routeTextOptions(args[1:])
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitUsageError
-		}
-		output, err := client.GetRouteText(ctx, protoFilter, addressFamily)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-			return ExitOperationError
-		}
-		printCommandOutput(output)
-		return ExitSuccess
-
-	default:
-		fmt.Fprintf(os.Stderr, "Error: unknown show subcommand '%s'\n", subcmd)
-		return ExitUsageError
-	}
+func oneShotShow(ctx context.Context, client showClient, args []string) int {
+	return showResult(showOperational(ctx, client, args))
 }
