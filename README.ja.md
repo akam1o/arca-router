@@ -16,7 +16,7 @@ arca-router は、高速パケット転送を担う VPP（Vector Packet Processi
 - [既存のルータをアップグレードする](docs/operations/maintenance.ja.md)
 - [マニュアル一覧](docs/README.ja.md)
 
-> **[v1.8.1](CHANGELOG.md)** — Debian 12・13（amd64）、VPP **26.10 系** が対象です。SQLite スキーマ 3 は既定で **100 世代** を保持します。設定ステートメントを Junos MX の階層に合わせ、`rollback N` は `commit` で反映するようになりました。v1.7 は v1.8.0 以降でコミットした設定を読み込めません。更新前に[移行・復旧手順](docs/operations/maintenance.ja.md#sqlite-startup)、[バックアップと証明書管理](docs/operations/backup-certificates.ja.md)、[検証結果と制約](docs/operations/readiness.ja.md)を確認してください。
+> **[v1.8.2](CHANGELOG.md)** — Debian 12・13（amd64）、VPP **26.10 系** が対象です。SQLite スキーマ 3 は既定で **100 世代** を保持します。設定ステートメントを Junos MX の階層に合わせ、`rollback N` は `commit` で反映するようになりました。v1.7 は v1.8.0 以降でコミットした設定を読み込めません。更新前に[移行・復旧手順](docs/operations/maintenance.ja.md#sqlite-startup)、[バックアップと証明書管理](docs/operations/backup-certificates.ja.md)、[検証結果と制約](docs/operations/readiness.ja.md)を確認してください。
 
 ## 主な機能
 

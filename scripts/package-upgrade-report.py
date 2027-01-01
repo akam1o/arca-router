@@ -53,7 +53,7 @@ def report(
     versions = re.findall(
         r"^arca (\S+) \(commit ([0-9a-f]{7,40}), built .+\)$", normalized, re.MULTILINE
     )
-    schema3_sources = ("1.6.0", "1.6.1", "1.6.2", "1.6.3")
+    schema3_sources = ("1.6.0", "1.6.1", "1.6.2", "1.6.3", "1.7.0", "1.8.0", "1.8.1", "1.8.2")
     sources = ("0.20.0",) if rpm else (
         "0.20.0", "1.0.0", "1.0.1", "1.1.0", "1.2.0", "1.2.1", "1.5.2",
         *schema3_sources,
@@ -69,10 +69,14 @@ def report(
             "expected a supported upgrade source, a distinct v1 build, then original build"
         )
     retained = versions[0][0] in schema3_sources
+    converted = False
     if retained:
-        candidate = re.fullmatch(r"1\.([67])\.(\d+)(?:~[\w.+-]+)?", versions[1][0])
-        if not candidate or tuple(map(int, candidate.groups())) <= (6, int(versions[0][0].split(".")[2])):
-            raise ValueError("expected a newer 1.6 or 1.7 build for schema 3 retention")
+        source = tuple(map(int, versions[0][0].split(".")[1:]))
+        candidate = re.fullmatch(r"1\.([678])\.(\d+)(?:~[\w.+-]+)?", versions[1][0])
+        if not candidate or tuple(map(int, candidate.groups())) <= source:
+            raise ValueError("expected a newer 1.6, 1.7 or 1.8 build for schema 3 retention")
+        # 1.8 renamed statements that these sources store.
+        converted = source[0] < 8 <= int(candidate[1])
     for version, _ in versions[:2]:
         prefix = ("arca-router-" if rpm else "arca-router_") + version + "-1"
         if not any(prefix + suffix in packages for suffix in suffixes):
@@ -125,6 +129,8 @@ def report(
     committed(0, "before-upgrade")
     expect(r"configuration backup written to /root/before\.conf")
     expect("set system host-name before-upgrade")
+    if converted:
+        expect("set system services snmp community package-lab")
     snapshots = [
         line
         for line in lines
@@ -147,17 +153,25 @@ def report(
             raise ValueError("snapshot schema, digest or pre-upgrade commit mismatch")
         expect(f"PASS online SQLite snapshot {digest}")
     stage("before-upgrade", 1)
-    migration = not rpm and not retained and versions[1][0].startswith(("1.6.", "1.7."))
+    migration = not rpm and not retained and versions[1][0].startswith(("1.6.", "1.7.", "1.8."))
     retention_marker = "PASS SQLite schema 3 retained without rebuild"
     migration_marker = "PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker"
+    conversion_marker = "PASS earlier statements read in the Junos MX hierarchy"
     if lines.count(retention_marker) != int(retained) or lines.count(migration_marker) != int(migration):
         raise ValueError("inconsistent SQLite upgrade evidence")
+    if lines.count(conversion_marker) != int(converted):
+        raise ValueError("inconsistent statement conversion evidence")
     if migration or retained:
         if not digest:
             raise ValueError("expected pre-upgrade snapshot")
         expect(r"SQLite schema: 3\s+Running version: 2")
         expect(r"Worker running: true\s+GC deleted: 0\s+Vacuum reclaimed: 0 bytes")
         expect(migration_marker if migration else retention_marker)
+    if converted:
+        expect(r"configuration backup written to /root/upgraded\.conf")
+        expect("set snmp disable")
+        expect("set snmp community package-lab authorization read-only")
+        expect(conversion_marker)
     committed(1, "after-upgrade")
     expect(r"configuration backup written to /root/after\.conf")
     expect("set system host-name after-upgrade")
@@ -307,6 +321,7 @@ def report(
         "online_snapshot_sha256": digest,
         **({"sqlite_migration": "2 to 3"} if migration else {}),
         **({"sqlite_schema_retained": 3} if retained else {}),
+        **({"statements_converted": True} if converted else {}),
         "netlink_startup_bytes": buffers,
         "packaged_diagnostics": diagnostics,
         **({"recovery": recovery} if recovery else {}),

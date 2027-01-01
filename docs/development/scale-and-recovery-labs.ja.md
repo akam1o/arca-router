@@ -18,7 +18,9 @@ bash scripts/package-upgrade-guest.sh "$lab/debian-13-generic-amd64.qcow2" \
 
 ゲストは APT 用にユーザーモードネットワークを使います。FRR、`frr-pythontools` など追加の依存 DEB をすべて引数の末尾に指定すると NIC なしで実行します。カーネルを直接起動する場合は、同じイメージから取り出したカーネルと対応する initramfs の絶対パスを `LAB_KERNEL` と `LAB_INITRD` に設定します。
 
-v1.6.0・v1.6.1 から後続の 1.6 パッチ版への更新では、スキーマ 3 のバックアップ、現行バージョンの維持、ワーカー稼働、再構築ディレクトリがないことを確認します。v1.5.2 からは引き続きスキーマ 2 からの移行証跡を要求します。
+v1.6.x・v1.7.0・v1.8.x から v1.8 までの新しい版への更新では、スキーマ 3 のバックアップ、現行バージョンの維持、ワーカー稼働、再構築ディレクトリがないことを確認します。v1.5.2 からは引き続きスキーマ 2 からの移行証跡を要求します。
+
+v1.8 は、v1.6・v1.7 が保存するステートメントの一部を改名しました。そのため v1.6.x・v1.7.0 から v1.8 への更新では、ゲストの初期設定に `set system services snmp community package-lab` を加えます。SNMP は無効のままです。更新後の書き出しに `set snmp disable` と `set snmp community package-lab authorization read-only` があり、以前の書き方が残っていないことを確認します。続いて更新前の書き出しを復元し、結果が更新前の書き出しではなく、更新後の書き出しと一致することを確認します。コンソールの `PASS earlier statements read in the Junos MX hierarchy` を確認してください。レポートはこの組み合わせでこの行を要求し、それ以外では拒否します。切り戻しでは更新前のデータベースを復元します。v1.8 でコミットした設定を v1.7 は読み込めないためです。
 
 ゲスト起動時に `LAB_RECOVERY=1` を指定し、`scripts/package-upgrade-report.py` に `--require-recovery` を追加すると、更新・復元の通信測定後に候補版を再導入し、次の順に検証します。
 

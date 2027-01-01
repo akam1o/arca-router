@@ -12,6 +12,9 @@ recovery = runpy.run_path(str(Path(__file__).resolve().parents[1] / "scripts/pac
 verify_neighbors = recovery["verify_neighbors"]
 RETAINED = "PASS SQLite schema 3 retained without rebuild"
 MIGRATED = "PASS automatic SQLite upgrade, matching pre-upgrade snapshot and active worker"
+CONVERTED = "PASS earlier statements read in the Junos MX hierarchy"
+OLD_SNMP = "set system services snmp community package-lab"
+NEW_SNMP = "set snmp community package-lab authorization read-only"
 
 
 def transcript(old="1.6.1", new="1.6.2~dev"):
@@ -31,6 +34,7 @@ def transcript(old="1.6.1", new="1.6.2~dev"):
         return lines
 
     migration = old == "1.5.2"
+    converted = old.startswith(("1.6.", "1.7.")) and new.startswith("1.8.")
     digest = "a" * 64
     summary = "1500 packets transmitted, 1500 received, 0% packet loss, time 30000ms"
     return "\n".join([
@@ -38,11 +42,15 @@ def transcript(old="1.6.1", new="1.6.2~dev"):
         f"arca-router_{new}-1~debian12_amd64.deb: OK", "backup-sqlite.py: OK",
         *stage("package-lab", old, "aaaaaaa"), *commit(1, 2, "before-upgrade"),
         "configuration backup written to /root/before.conf", "set system host-name before-upgrade",
+        *([OLD_SNMP] if converted else []),
         json.dumps({"schema": 2 if migration else 3, "commit_id": "00000001-1111-2222-3333-444444444444", "sha256": digest}),
         f"PASS online SQLite snapshot {digest}", *stage("before-upgrade", new, "bbbbbbb"),
         "SQLite schema: 3   Running version: 2",
         "Worker running: true   GC deleted: 0   Vacuum reclaimed: 0 bytes",
-        MIGRATED if migration else RETAINED, *commit(2, 3, "after-upgrade"),
+        MIGRATED if migration else RETAINED,
+        *(["configuration backup written to /root/upgraded.conf", "set system host-name before-upgrade",
+           "set snmp disable", NEW_SNMP, CONVERTED] if converted else []),
+        *commit(2, 3, "after-upgrade"),
         "configuration backup written to /root/after.conf", "set system host-name after-upgrade",
         "configuration restored to candidate from /root/before.conf", "configuration check succeeds",
         *commit(3, 4, None), "configuration backup written to /root/roundtrip.conf",
@@ -138,15 +146,40 @@ class UpgradeReport(unittest.TestCase):
 
     def test_schema_paths(self):
         for old, new in (("1.6.0", "1.6.1"), ("1.6.1", "1.6.2~dev"), ("1.6.2", "1.6.3~dev"),
-                         ("1.6.3", "1.7.0~dev"), ("1.6.3", "1.7.0")):
+                         ("1.6.3", "1.7.0~dev"), ("1.6.3", "1.7.0"), ("1.6.3", "1.8.0~dev"),
+                         ("1.7.0", "1.8.1"), ("1.8.0", "1.8.1"), ("1.8.1", "1.8.2~dev"), ("1.8.2", "1.8.3~dev")):
             result = report(transcript(old, new), "debian12", require_online=True)
             self.assertEqual(result["sqlite_schema_retained"], 3)
             self.assertNotIn("sqlite_migration", result)
-        self.assertEqual(report(transcript("1.5.2"), "debian12")["sqlite_migration"], "2 to 3")
-        self.assertEqual(report(transcript("1.5.2", "1.7.0~dev"), "debian12")["sqlite_migration"], "2 to 3")
-        for version in ("1.6.3~dev", "1.6.2", "1.8.0"):
-            with self.assertRaises(ValueError):
-                report(transcript("1.6.3", version), "debian12")
+            # Only a source older than 1.8 stores the earlier statements.
+            self.assertEqual(result.get("statements_converted", False),
+                             new.startswith("1.8.") and not old.startswith("1.8."))
+        for new in ("1.6.0", "1.7.0~dev", "1.8.1"):
+            result = report(transcript("1.5.2", new), "debian12")
+            self.assertEqual(result["sqlite_migration"], "2 to 3")
+            self.assertNotIn("statements_converted", result)
+        for old, new in (("1.6.3", "1.6.3~dev"), ("1.6.3", "1.6.2"), ("1.6.3", "1.9.0"), ("1.7.0", "1.7.0~dev"),
+                         ("1.7.0", "1.6.3"), ("1.8.1", "1.8.0"), ("1.8.1", "1.8.1~dev")):
+            with self.subTest(old=old, new=new), self.assertRaises(ValueError):
+                report(transcript(old, new), "debian12")
+
+    def test_statement_conversion(self):
+        log = transcript("1.7.0", "1.8.1")
+        self.assertTrue(report(log, "debian12", require_online=True)["statements_converted"])
+        for before, after in (
+            (CONVERTED, ""), (CONVERTED, CONVERTED + "\n" + CONVERTED), (OLD_SNMP, ""), (NEW_SNMP, ""),
+            ("set snmp disable", ""), ("configuration backup written to /root/upgraded.conf", ""),
+        ):
+            with self.subTest(before=before, after=after), self.assertRaises(ValueError):
+                report(log.replace(before, after), "debian12")
+        # The check must precede the first commit made by the upgraded daemon.
+        round_trip = "PASS configuration backup round trip"
+        late = log.replace(CONVERTED + "\n", "").replace(round_trip, CONVERTED + "\n" + round_trip)
+        with self.assertRaises(ValueError):
+            report(late, "debian12")
+        # A source that writes the 1.8 statements has nothing to convert.
+        with self.assertRaises(ValueError):
+            report(transcript("1.8.0", "1.8.1").replace(RETAINED, RETAINED + "\n" + CONVERTED), "debian12")
 
     def test_reject_inconsistent_evidence(self):
         for before, after in (

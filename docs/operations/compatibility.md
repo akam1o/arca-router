@@ -28,7 +28,7 @@ v1.8.x lists these direct upgrade sources for preflight. Upgrades from v1.6.x an
 - v1.6.x
 - v1.7.x
 
-The v1.6.x and v1.7.x entries rest on automated tests: the datastore format is the same as in v1.7.0, and a unit test reads a configuration stored by v1.7.0. The package upgrade lab has not been run against a v1.8 package.
+The v1.6.x and v1.7.x entries rest on automated tests: the datastore format is the same as in v1.7.0, and a unit test reads a configuration stored by v1.7.0. The [package upgrade lab](../development/scale-and-recovery-labs.md#test-debian-package-scripts-and-systemd) accepts v1.8 packages but has not been run against one.
 
 v1.8.0 and later store configurations in the [Junos MX statement hierarchy](https://github.com/akam1o/arca-router/blob/main/SPEC.md#syntax-compatibility). v1.7.x and older cannot read a configuration committed by v1.8.0 or later, so restore the pre-upgrade datastore backup before downgrading. `rollback N` now loads the revision into the candidate and takes effect on `commit`.
 
