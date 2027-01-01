@@ -2,7 +2,7 @@
 
 [English](ROADMAP.md) | 日本語
 
-**最新安定版：[v1.7.0](https://github.com/akam1o/arca-router/releases/tag/v1.7.0)（2026-12-23 JST）**
+**最新安定版：[v1.8.0](https://github.com/akam1o/arca-router/releases/tag/v1.8.0)（2027-01-01 JST）**
 
 対象は Debian 12・13（amd64）、VPP 26.10、SQLite スキーマ 3 です。初回起動前に [SQLite 移行手順](docs/operations/maintenance.ja.md#sqlite-startup)を確認してください。v1.x では[互換性ポリシー](docs/operations/compatibility.md#compatibility-guarantees)に従い、文書化された `set` 構文と NETCONF 設定 XML の互換性を維持します。
 
@@ -23,13 +23,14 @@
 | v1.5.2 | 管理経路の復旧・設定ロックと候補の扱い | P1 | — | 2026-12-20 公開 |
 | v1.6.0 | SQLite 移行と設定履歴管理 | P1 | — | 2026-12-20 公開 |
 | v1.7.0 | 経路監視の拡充と Prometheus のメモリ割り当て削減 | P1 | — | 2026-12-23 公開 |
-| v1.8.0～v1.12.0 | Junos 風 CLI の改善と arca-firewall との操作統一 | P1 | 未定 | 提案 |
+| v1.8.0 | Junos MX とのコマンド体系の統一 | P1 | — | 2027-01-01 公開。自動テストのみで、Debian の試験ルーターでは未検証 |
+| v1.9.0～v1.12.0 | Junos 風 CLI の改善と arca-firewall との操作統一 | P1 | 未定 | 提案 |
 | 未定 | サービスプロバイダー機能 | P2 | 2027 年 6 月 | 提案 |
 | v2.0.0 | 次世代アーキテクチャ・大規模運用 | P2 | 2027 年下期 | 設計構想 |
 
 公開日は日本時間です。今後の版番号・時期・性能目標は、検証結果と機材の確保状況に応じて見直します。
 
-## v1.7.0 公開後の優先課題
+## v1.8.0 公開後の優先課題
 
 v1.5.2 公開後に[復旧試験での FRR 起動順序の問題](docs/operations/backup-certificates.ja.md)を修正し、公開済みパッケージで VPP 終了検出と設定復元を個別に計測しました。引き続き既存の Debian 検証 VM で、通信断の短縮と大量経路変更への耐性を優先します。
 
@@ -48,13 +49,13 @@ v1.5.2 公開後に[復旧試験での FRR 起動順序の問題](docs/operation
 
 | 版案 | 対象 | 完了条件 |
 | --- | --- | --- |
-| v1.8.0 | 階層操作と入力支援 | `up` で `group upstream` や `unit 0` を名前ごと抜ける。`[edit …]` を別行に表示し、Tab、`?`、一意な省略入力が同じ候補を使う。 |
+| v1.8.0（公開済み） | 階層操作、入力支援、設定階層、ロールバック | `up` で `group upstream` や `unit 0` を名前ごと抜ける。`[edit …]` を別行に表示し、Tab、`?`、一意な省略入力が同じ候補を使う。ユーザー、NETCONF、SNMP、静的経路のオプション、LAG メンバー、BFD の関連付け、転送クラスを Junos MX の階層に移し、以前の書き方も受け付ける。`rollback N` は候補への読み込みとし、`commit` まで稼働設定を変えない。既存の運用 show コマンドを Junos のコマンド名でも受け付ける。arca-router の書き方を残したステートメントは Junos の書き方でも入力できる。単発実行でも省略入力を展開する。 |
 | v1.9.0 | 設定編集と入出力 | `activate`、`deactivate`、`insert`、`rename` で経路ポリシーの term を編集する。`save` と `load set`（端末入力を含む）で順序・有効状態を復元し、`load merge` と `load override` の差を検証する。 |
 | v1.10.0 | 運用・診断コマンド | `show interfaces terse`、`show route` のテーブル・プロトコル指定、BGP の広告・受信経路を照合する。`ping` と `traceroute` で装置の送信元と VRF を指定し、CLI ホストからの実行と区別する。 |
-| v1.11.0 | ロールバックと確定操作 | Junos 互換の操作では `rollback N` を候補への読み込みとし、`show \| compare`、`commit check` の間は稼働設定が変わらないことを確認する。`commit confirmed` の期限切れと明示確定を試験する。 |
+| v1.11.0 | 確定操作 | `rollback N` の後、`show \| compare`、`commit check` の間は稼働設定が変わらないことを実機で確認する。`commit confirmed` の期限切れと明示確定を試験する。 |
 | v1.12.0 | 共通スキーマと製品間試験 | インターフェース、静的経路、BGP、OSPF、VRF、経路ポリシーの共通例で、階層編集・補完・`display set` 再読み込みを両製品で検証する。共通 Go モジュール化の範囲を決める。 |
 
-**互換性:** v1.7 の `rollback N`（N > 0）は即時適用、`rollback load N` は候補への読み込みです。既存スクリプトの意味を暗黙に変えず、v1.x では新しい挙動を明示的に選択できる形で検証します。既定動作の変更は互換性方針に従って別途判断します。
+**互換性:** v1.7 までの `rollback N`（N > 0）は即時適用、`rollback load N` は候補への読み込みでした。v1.8.0 で既定動作を変更し、`rollback N` は候補への読み込みとなり、適用には `commit` が必要です。`rollback load N` は別名として残します。即時適用に依存するスクリプトには `commit` の追加が必要です。
 
 ## 公開済みの変更と検証実績
 

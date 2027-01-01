@@ -12,56 +12,10 @@ import (
 	"time"
 
 	configcli "github.com/akam1o/arca-router/pkg/cli"
-	"github.com/chzyer/readline"
 )
 
 const pipeHelp = `display set | match <regex> | except <regex> | count`
-const runHelp = `run show <configuration|interfaces|route|bgp summary|ospf neighbor|ospf3 neighbor|vrrp|system commit|system database> | run ping <ip> | run traceroute <ip>`
-
-func configurationPipeCompletion() *readline.PrefixCompleter {
-	return readline.PcItem("|", readline.PcItem("display", readline.PcItem("set")), readline.PcItem("match"), readline.PcItem("except"), readline.PcItem("count"))
-}
-
-func (sh *interactiveShell) contextHelp(words []string) error {
-	if len(words) > 0 && (words[0] == "run" || words[0] == "commit" || words[0] == "rollback") && sh.mode != modeConfiguration {
-		return fmt.Errorf("enter configuration mode with 'configure' to use %s", words[0])
-	}
-	switch strings.Join(words, " ") {
-	case "":
-		sh.showHelp()
-	case "run", "run show":
-		fmt.Println(runHelp)
-	case "show":
-		if sh.mode == modeConfiguration {
-			fmt.Println("<enter> | configuration | compare | system commit | system database | history (use 'run show ?' for operational commands)")
-			return nil
-		}
-		fmt.Println("configuration | system commit | system database | history | interfaces | route | bgp | ospf | ospf3 | vrrp | bfd | ha | lcp")
-	case "run show bgp":
-		fmt.Println("summary")
-	case "run show ospf", "run show ospf3":
-		fmt.Println("neighbor")
-	case "run ping", "run traceroute":
-		fmt.Println("<IPv4 or IPv6 address> (source: CLI host)")
-	case "run show system":
-		fmt.Println("database | commit [limit]")
-	case "show configuration", "run show configuration":
-		fmt.Println("<enter> or |", pipeHelp)
-	case "show system":
-		fmt.Println("database | commit [limit] | configuration backups <dir>")
-	case "commit":
-		fmt.Println("<enter> | confirmed [minutes] | check | and-quit | comment <text>")
-	case "commit confirmed":
-		fmt.Println("1..65535 minutes (default 10)")
-	case "rollback":
-		fmt.Println("0 (discard edits) | load <N> (replace candidate only) | <N> (N > 0 applies immediately)")
-	case "rollback load":
-		fmt.Println("<N> commits back; replaces all candidate edits without changing running configuration")
-	default:
-		return fmt.Errorf("no context help for this command; type help")
-	}
-	return nil
-}
+const runHelp = `run show <operational command> | run ping <ip> | run traceroute <ip>`
 
 func (sh *interactiveShell) runOperational(ctx context.Context, args []string) error {
 	if len(args) < 2 {
@@ -69,33 +23,11 @@ func (sh *interactiveShell) runOperational(ctx context.Context, args []string) e
 	}
 	switch args[0] {
 	case "show":
-		switch args[1] {
-		case "configuration", "vrrp":
-			if len(args) != 2 {
-				return fmt.Errorf("usage: run show %s", args[1])
-			}
-		case "interfaces":
-			if len(args) > 3 {
-				return fmt.Errorf("usage: run show interfaces [name]")
-			}
-		case "route", "ospf", "ospf3":
-			// The operational handlers validate their own arguments.
-		case "bgp":
-			if len(args) != 3 || args[2] != "summary" {
-				return fmt.Errorf("usage: run show bgp summary")
-			}
-		case "system":
-			if len(args) < 3 || (args[2] != "commit" && args[2] != "database") {
-				return fmt.Errorf("usage: run show system database | run show system commit [limit]")
-			}
-		default:
-			return fmt.Errorf("usage: %s", runHelp)
-		}
 		op := interactiveShell{client: sh.client, flags: sh.flags, mode: modeOperational}
 		return op.cmdShow(ctx, args[1:])
 	case "ping", "traceroute":
 		if len(args) != 2 {
-			return fmt.Errorf("usage: run %s <ip>", args[0])
+			return fmt.Errorf("usage: %s <ip>", args[0])
 		}
 		addr, err := netip.ParseAddr(args[1])
 		if err != nil || addr.Zone() != "" {
@@ -121,34 +53,44 @@ func (sh *interactiveShell) runOperational(ctx context.Context, args []string) e
 }
 
 func (sh *interactiveShell) configurationPipeline(ctx context.Context, stages []string) error {
-	base := strings.Join(strings.Fields(stages[0]), " ")
-	if base == "show" && len(stages) == 2 && stages[1] == "compare" {
+	words := tokenize(stages[0])
+	if len(stages) == 2 && stages[1] == "compare" && len(words) == 1 && words[0] == "show" {
 		return sh.cmdCompare(ctx)
 	}
-	switch base {
-	case "show", "show configuration":
-	case "run show configuration":
+	source := sh
+	if len(words) > 0 && words[0] == "run" {
 		if sh.mode != modeConfiguration {
 			return fmt.Errorf("use 'show configuration' in operational mode")
 		}
+		source = &interactiveShell{client: sh.client, mode: modeOperational}
+		words = words[1:]
+	}
+	if len(words) == 0 || words[0] != "show" {
+		return fmt.Errorf("filters require show configuration")
+	}
+	var path []string
+	ok := false
+	switch {
+	case len(words) > 1 && words[1] == "configuration":
+		path, ok = configPath(nil, words[2:])
+	case source.mode == modeConfiguration:
+		path, ok = source.levelPath(words[1:])
 	default:
+		// A bare operational "show" is the running configuration.
+		ok = source == sh && len(words) == 1
+	}
+	if !ok {
 		return fmt.Errorf("filters require show configuration")
 	}
 	if stages[len(stages)-1] == "?" {
 		fmt.Println(pipeHelp)
 		return nil
 	}
-	var text string
-	var err error
-	if sh.mode == modeConfiguration && base != "run show configuration" {
-		text, err = sh.client.GetCandidate(ctx, sh.sessionID)
-	} else {
-		text, _, err = sh.client.GetRunning(ctx)
-	}
+	text, err := source.configurationText(ctx)
 	if err != nil {
 		return err
 	}
-	out, err := filterConfiguration(text, stages[1:])
+	out, err := filterConfiguration(configurationUnder(text, path), stages[1:])
 	if err != nil {
 		return err
 	}

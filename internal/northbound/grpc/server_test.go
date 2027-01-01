@@ -1442,6 +1442,9 @@ func TestOperationalStateEndpointsReadVPPAndFRR(t *testing.T) {
 	if output, err := srv.GetBGPRoutesText(ctx, "2001:db8::1", "filtered-routes"); err != nil || output != "show bgp ipv6 unicast neighbors 2001:db8::1 filtered-routes\n" {
 		t.Fatalf("filtered routes = %q, %v", output, err)
 	}
+	if output, err := srv.GetBGPRoutesText(ctx, "192.0.2.1", "advertised-routes"); err != nil || output != "show bgp ipv4 unicast neighbors 192.0.2.1 advertised-routes\n" {
+		t.Fatalf("advertised routes = %q, %v", output, err)
+	}
 	for _, pair := range [][2]string{{"192.0.2.1", "routes json"}, {"fe80::1%eth0", "received-routes"}} {
 		if _, err := srv.GetBGPRoutesText(ctx, pair[0], pair[1]); err == nil {
 			t.Fatalf("accepted %v", pair)
@@ -1462,8 +1465,8 @@ func TestOperationalStateEndpointsReadVPPAndFRR(t *testing.T) {
 	if output, err := srv.GetBFDText(ctx, "192.0.2.2", false, true); err != nil || output != "show bfd peer 192.0.2.2 counters\n" {
 		t.Fatalf("GetBFDText(peer counters) = %q, %v", output, err)
 	}
-	if len(commands) != 10 {
-		t.Fatalf("vtysh commands = %v, want 10 commands", commands)
+	if len(commands) != 11 {
+		t.Fatalf("vtysh commands = %v, want 11 commands", commands)
 	}
 	if _, err := srv.GetRouteText(ctx, "rip", ""); err == nil || !strings.Contains(err.Error(), "invalid route protocol") {
 		t.Fatalf("GetRouteText(invalid) error = %v, want invalid protocol", err)
@@ -3065,11 +3068,12 @@ func TestApplyCandidateCommandReplacesBFDAttributes(t *testing.T) {
 		"set protocols bfd peer 192.0.2.2 profile fast",
 		"set protocols bfd peer 192.0.2.2 multihop",
 		"set protocols bfd peer 192.0.2.2 shutdown",
-		"set protocols bgp group EBGP neighbor 192.0.2.2 bfd",
-		"set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd",
-		"set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd profile fast",
+		"set protocols bgp group EBGP neighbor 192.0.2.2 bfd-liveness-detection",
+		"set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection",
+		"set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection profile fast",
 	}, "\n")
 
+	// Statements in the syntax used before 1.8 edit the current ones.
 	updated, err := applyCandidateCommand(candidate, strings.Join([]string{
 		"set protocols bfd profile fast receive-interval 300",
 		"set protocols bfd profile fast detect-multiplier 5",
@@ -3088,9 +3092,9 @@ func TestApplyCandidateCommandReplacesBFDAttributes(t *testing.T) {
 		"set protocols bfd profile fast detect-multiplier 3",
 		"set protocols bfd peer 192.0.2.2 local-address 192.0.2.1",
 		"set protocols bfd peer 192.0.2.2 profile fast",
-		"set protocols bgp group EBGP neighbor 192.0.2.2 bfd",
-		"set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd",
-		"set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd profile fast",
+		"set protocols bgp group EBGP neighbor 192.0.2.2 bfd-liveness-detection",
+		"set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection",
+		"set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection profile fast",
 	} {
 		if containsLine(updatedLines, oldLine) {
 			t.Fatalf("updated candidate retained old line %q:\n%s", oldLine, updated)
@@ -3105,9 +3109,9 @@ func TestApplyCandidateCommandReplacesBFDAttributes(t *testing.T) {
 		"set protocols bfd peer 192.0.2.2 profile slow",
 		"set protocols bfd peer 192.0.2.2 multihop",
 		"set protocols bfd peer 192.0.2.2 shutdown",
-		"set protocols bgp group EBGP neighbor 192.0.2.2 bfd profile slow",
-		"set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd profile slow",
-		"set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd",
+		"set protocols bgp group EBGP neighbor 192.0.2.2 bfd-liveness-detection profile slow",
+		"set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection profile slow",
+		"set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection",
 	} {
 		if !containsLine(updatedLines, want) {
 			t.Fatalf("updated candidate missing %q:\n%s", want, updated)
@@ -3132,14 +3136,14 @@ func TestApplyCandidateCommandReplacesV06ScalarAttributes(t *testing.T) {
 	candidate := strings.Join([]string{
 		"set system services web-ui port 8080",
 		"set system services prometheus port 9090",
-		"set system services snmp community old-monitoring",
-		"set security netconf ssh port 830",
+		"set snmp community old-monitoring authorization read-only",
+		"set system services netconf ssh port 830",
 		"set protocols vrrp group 10 priority 100",
 		"set routing-instances BLUE route-distinguisher 65000:100",
 		"set routing-instances BLUE vrf-target target:65000:100",
 		"set routing-instances BLUE vrf-target import target:65000:101",
 		"set routing-instances BLUE vrf-target export target:65000:102",
-		"set class-of-service traffic-control-profile WAN shaping-rate 1000",
+		"set class-of-service traffic-control-profiles WAN shaping-rate 1000",
 	}, "\n")
 
 	updated, err := applyCandidateCommand(candidate, strings.Join([]string{
@@ -3158,12 +3162,12 @@ func TestApplyCandidateCommandReplacesV06ScalarAttributes(t *testing.T) {
 	for _, oldLine := range []string{
 		"set system services web-ui port 8080",
 		"set system services prometheus port 9090",
-		"set system services snmp community old-monitoring",
-		"set security netconf ssh port 830",
+		"set snmp community old-monitoring authorization read-only",
+		"set system services netconf ssh port 830",
 		"set protocols vrrp group 10 priority 100",
 		"set routing-instances BLUE route-distinguisher 65000:100",
 		"set routing-instances BLUE vrf-target target:65000:100",
-		"set class-of-service traffic-control-profile WAN shaping-rate 1000",
+		"set class-of-service traffic-control-profiles WAN shaping-rate 1000",
 	} {
 		if strings.Contains(updated, oldLine) {
 			t.Fatalf("updated candidate retained old line %q:\n%s", oldLine, updated)
@@ -3172,14 +3176,14 @@ func TestApplyCandidateCommandReplacesV06ScalarAttributes(t *testing.T) {
 	for _, want := range []string{
 		"set system services web-ui port 8443",
 		"set system services prometheus port 19090",
-		"set system services snmp community monitoring",
-		"set security netconf ssh port 1830",
+		"set snmp community monitoring authorization read-only",
+		"set system services netconf ssh port 1830",
 		"set protocols vrrp group 10 priority 120",
 		"set routing-instances BLUE route-distinguisher 65000:200",
 		"set routing-instances BLUE vrf-target target:65000:200",
 		"set routing-instances BLUE vrf-target import target:65000:101",
 		"set routing-instances BLUE vrf-target export target:65000:102",
-		"set class-of-service traffic-control-profile WAN shaping-rate 2000",
+		"set class-of-service traffic-control-profiles WAN shaping-rate 2000",
 	} {
 		if !strings.Contains(updated, want) {
 			t.Fatalf("updated candidate missing %q:\n%s", want, updated)

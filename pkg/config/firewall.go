@@ -55,7 +55,13 @@ func (p *Parser) readScalar(dst *string) error {
 
 func (p *Parser) parseFirewall(c *Config) error {
 	var family, name, term string
-	if !p.take("family") || p.readScalar(&family) != nil || !p.take("filter") || p.readScalar(&name) != nil || !p.take("term") || p.readScalar(&term) != nil {
+	if p.current.Value == "filter" {
+		// As in Junos, a filter outside a family is an IPv4 filter.
+		family = "inet"
+	} else if !p.take("family") || p.readScalar(&family) != nil {
+		return p.error("expected family <inet|inet6> filter NAME term NAME")
+	}
+	if !p.take("filter") || p.readScalar(&name) != nil || !p.take("term") || p.readScalar(&term) != nil {
 		return p.error("expected family <inet|inet6> filter NAME term NAME")
 	}
 	if c.Firewall == nil {

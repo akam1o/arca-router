@@ -4,28 +4,7 @@ package cli
 import (
 	"fmt"
 	"strings"
-
-	pkgconfig "github.com/akam1o/arca-router/pkg/config"
 )
-
-// ParseSetCommand parses a set command with hierarchy context
-// Returns a normalized "set" line that can be stored in candidate config
-func ParseSetCommand(args []string, basePath []string) (string, error) {
-	if len(args) == 0 {
-		return "", fmt.Errorf("'set' requires arguments")
-	}
-
-	// Combine basePath (from 'edit') with args
-	// Copy basePath to avoid mutating the caller's slice
-	fullPath := make([]string, 0, len(basePath)+len(args))
-	fullPath = append(fullPath, basePath...)
-	fullPath = append(fullPath, args...)
-
-	// Normalize the path
-	normalized := NormalizeConfigPath(fullPath)
-
-	return pkgconfig.ProtectSecretsInSetCommand("set " + normalized)
-}
 
 // ParseDeleteCommand parses a delete command with hierarchy context
 // Returns a prefix pattern for matching lines to delete

@@ -112,14 +112,14 @@ func (c *RouterConfig) validateSystem() error {
 	if snmp := c.System.Services.SNMP; snmp != nil {
 		if snmp.Enabled {
 			if err := security.ValidateSNMPCommunity(snmp.Community); err != nil {
-				return fmt.Errorf("system services snmp: %w", err)
+				return fmt.Errorf("snmp: %w", err)
 			}
 		}
 		if snmp.Port < 0 || snmp.Port > 65535 {
-			return fmt.Errorf("system services snmp: port must be 0-65535, got %d", snmp.Port)
+			return fmt.Errorf("snmp: port must be 0-65535, got %d", snmp.Port)
 		}
 		if snmp.ListenAddress != "" && snmp.ListenAddress != "localhost" && net.ParseIP(snmp.ListenAddress) == nil {
-			return fmt.Errorf("system services snmp: invalid listen-address %q", snmp.ListenAddress)
+			return fmt.Errorf("snmp: invalid listen-address %q", snmp.ListenAddress)
 		}
 	}
 	return nil
@@ -717,10 +717,10 @@ func (c *RouterConfig) validateClassOfService() error {
 	}
 	for name, fc := range c.ClassOfService.ForwardingClasses {
 		if fc == nil {
-			return fmt.Errorf("class-of-service forwarding-class %s is nil", name)
+			return fmt.Errorf("class-of-service forwarding-classes class %s is nil", name)
 		}
 		if fc.Queue < 0 || fc.Queue > 7 {
-			return fmt.Errorf("class-of-service forwarding-class %s: queue must be 0-7, got %d", name, fc.Queue)
+			return fmt.Errorf("class-of-service forwarding-classes class %s: queue-num must be 0-7, got %d", name, fc.Queue)
 		}
 	}
 	for name, iface := range c.ClassOfService.Interfaces {
@@ -732,7 +732,7 @@ func (c *RouterConfig) validateClassOfService() error {
 		}
 		if iface.OutputTrafficControlProfile != "" {
 			if _, ok := c.ClassOfService.TrafficControlProfiles[iface.OutputTrafficControlProfile]; !ok {
-				return fmt.Errorf("class-of-service interface %s: output traffic-control-profile %q not found", name, iface.OutputTrafficControlProfile)
+				return fmt.Errorf("class-of-service interface %s: output-traffic-control-profile %q not found", name, iface.OutputTrafficControlProfile)
 			}
 		}
 	}
@@ -775,11 +775,11 @@ func (c *RouterConfig) validateSecurity() error {
 	if c.Security.NETCONF != nil && c.Security.NETCONF.SSH != nil {
 		ssh := c.Security.NETCONF.SSH
 		if ssh.ListenAddress != "" && ssh.ListenAddress != "localhost" && net.ParseIP(ssh.ListenAddress) == nil {
-			return fmt.Errorf("security netconf ssh: invalid listen-address %q", ssh.ListenAddress)
+			return fmt.Errorf("system services netconf ssh: invalid listen-address %q", ssh.ListenAddress)
 		}
 		port := ssh.Port
 		if port < 0 || port > 65535 {
-			return fmt.Errorf("security netconf ssh port must be 0-65535, got %d", port)
+			return fmt.Errorf("system services netconf ssh: port must be 0-65535, got %d", port)
 		}
 	}
 	return nil
@@ -788,25 +788,25 @@ func (c *RouterConfig) validateSecurity() error {
 func validateSecurityUsers(users map[string]*UserConfig) error {
 	for username, user := range users {
 		if strings.TrimSpace(username) == "" {
-			return fmt.Errorf("security users: username is required")
+			return fmt.Errorf("system login: user name is required")
 		}
 		if user == nil {
-			return fmt.Errorf("security users user %q: config is nil", username)
+			return fmt.Errorf("system login user %q: config is nil", username)
 		}
 		if !validSecurityUserRole(user.Role) {
-			return fmt.Errorf("security users user %q: invalid role %q", username, user.Role)
+			return fmt.Errorf("system login user %q: invalid class %q", username, config.LoginClassForRole(user.Role))
 		}
 		if user.Password == "" && user.SSHKey == "" {
-			return fmt.Errorf("security users user %q: password or ssh-key is required", username)
+			return fmt.Errorf("system login user %q: authentication requires a password or an SSH public key", username)
 		}
 		if user.Password != "" {
 			if err := pkgauth.ValidatePasswordHash(user.Password); err != nil {
-				return fmt.Errorf("security users user %q: invalid password hash: %w", username, err)
+				return fmt.Errorf("system login user %q: invalid encrypted-password: %w", username, err)
 			}
 		}
 		if user.SSHKey != "" {
 			if _, err := pkgauth.ParsePublicKey(user.SSHKey); err != nil {
-				return fmt.Errorf("security users user %q: invalid ssh-key: %w", username, err)
+				return fmt.Errorf("system login user %q: invalid SSH public key: %w", username, err)
 			}
 		}
 	}

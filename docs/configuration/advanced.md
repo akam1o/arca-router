@@ -194,7 +194,7 @@ VPP 26.10 with LACP and VXLAN. Configure the aggregate and VNI together.
 ```text
 set routing-options autonomous-system 65000
 set interfaces ge-0/0/0 unit 0 family inet address 192.0.2.1/24
-set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ge-0/0/1 gigether-options 802.3ad ae0
 set interfaces ae0 aggregated-ether-options lacp active
 set protocols evpn vni 10100 type l2
 set protocols evpn vni 10100 bridge-domain TENANT
@@ -240,8 +240,8 @@ for active LACP and tagged VLAN 20. Enable `lacp_plugin.so` and `acl_plugin.so`
 in VPP. The logical unit number is independent of the VLAN ID.
 
 ```text
-set interfaces ge-0/0/1 ether-options 802.3ad ae0
-set interfaces ge-0/0/2 ether-options 802.3ad ae0
+set interfaces ge-0/0/1 gigether-options 802.3ad ae0
+set interfaces ge-0/0/2 gigether-options 802.3ad ae0
 set interfaces ae0 aggregated-ether-options lacp active
 set interfaces ae0 unit 7 vlan-id 20
 set interfaces ae0 unit 7 family inet address 192.0.2.1/24
@@ -572,9 +572,9 @@ with routed IPv4 and IPv6 traffic in both directions on three isolated routers.
 
 ```text
 set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
-set class-of-service traffic-control-profile WAN policing-rate 1000000
-set class-of-service traffic-control-profile WAN burst-size 16000
-set class-of-service traffic-control-profile WAN mark-dscp 46
+set class-of-service traffic-control-profiles WAN policing-rate 1000000
+set class-of-service traffic-control-profiles WAN burst-size 16000
+set class-of-service traffic-control-profiles WAN mark-dscp 46
 set class-of-service interfaces ge-0/0/1 output-traffic-control-profile WAN
 ```
 
@@ -609,8 +609,8 @@ egress traffic to 4 Mbit/s:
 
 ```text
 set interfaces ge-0/0/1 unit 0 family inet address 198.51.100.1/24
-set class-of-service traffic-control-profile EDGE shaping-rate 4000000
-set class-of-service traffic-control-profile EDGE scheduler-map linux-htb-ef
+set class-of-service traffic-control-profiles EDGE shaping-rate 4000000
+set class-of-service traffic-control-profiles EDGE scheduler-map linux-htb-ef
 set class-of-service interfaces ge-0/0/1 output-traffic-control-profile EDGE
 ```
 
@@ -624,18 +624,18 @@ example, reserve 1.6 Mbit/s for AF31 and 1.2 Mbit/s for everything else
 on the same 4 Mbit/s port:
 
 ```text
-set class-of-service traffic-control-profile CUSTOM shaping-rate 4000000
-set class-of-service traffic-control-profile CUSTOM scheduler-map linux-htb
-set class-of-service traffic-control-profile CUSTOM priority-dscp 26
-set class-of-service traffic-control-profile CUSTOM priority-rate 1600000
-set class-of-service traffic-control-profile CUSTOM default-rate 1200000
+set class-of-service traffic-control-profiles CUSTOM shaping-rate 4000000
+set class-of-service traffic-control-profiles CUSTOM scheduler-map linux-htb
+set class-of-service traffic-control-profiles CUSTOM priority-dscp 26
+set class-of-service traffic-control-profiles CUSTOM priority-rate 1600000
+set class-of-service traffic-control-profiles CUSTOM default-rate 1200000
 set class-of-service interfaces ge-0/0/1 output-traffic-control-profile CUSTOM
 ```
 
 `priority-dscp` matches one codepoint (0–63) without rewriting it.
 Both reservations are required, each at least 64,000 bit/s in 1,000 bit/s
 steps. Their sum must fit within `shaping-rate` (1 Mbit/s to 1 Gbit/s in
-4,000 bit/s steps). The priority class borrows first. `forwarding-class`
+4,000 bit/s steps). The priority class borrows first. `forwarding-classes`
 queue numbers and scheduler maps other than these two are configuration only.
 
 Reserve the Linux root qdisc for arca. Install `/usr/sbin/tc` with HTB,

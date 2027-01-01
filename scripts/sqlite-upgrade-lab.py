@@ -122,7 +122,7 @@ def main(old, new):
     receipt = run(sys.executable, helper, "router.db", "snapshot.db")
     Path("receipt.json").write_text(receipt)
     assert json.loads(receipt)["commit_id"] == saved[-1][1]
-    session("rollback 1")
+    session("rollback 1\ncommit")
     wait(lambda: routes(False), "route withdrawal", daemon)
     assert history(3)[-1][0] == saved[-1][0] + 1
     print("PASS retention, NETCONF, CLI rollback, FRR, kernel and VPP")

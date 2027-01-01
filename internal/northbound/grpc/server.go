@@ -49,6 +49,8 @@ type Server struct {
 	routeReader         pkgfrr.RouteStatusReader
 	bgpReader           pkgfrr.BGPSummaryStatusReader
 	ospfReader          pkgfrr.OSPFNeighborStatusReader
+	version             string
+	started             time.Time
 }
 
 var (
@@ -96,7 +98,13 @@ func NewServer(eng *engine.Engine, st store.ConfigStore, log *slog.Logger) *Serv
 		routeReader:  newOperationalRouteStatusReader(),
 		bgpReader:    newOperationalBGPSummaryStatusReader(),
 		ospfReader:   newOperationalOSPFNeighborStatusReader(),
+		started:      time.Now(),
 	}
+}
+
+// SetVersion sets the daemon version reported by GetSystemInfo.
+func (s *Server) SetVersion(version string) {
+	s.version = version
 }
 
 // SetConfigTextParser injects the parser used for set-command configuration text.
@@ -427,6 +435,9 @@ func (s *Server) Discard(ctx context.Context, sessionID string) error {
 }
 
 // Rollback reverts running configuration to a previous commit.
+//
+// Deprecated: scheduled for removal. Load the commit into the candidate and
+// commit it instead.
 func (s *Server) Rollback(ctx context.Context, sessionID, commitID, user, message string) (string, uint64, error) {
 	s.confirmationMu.Lock()
 	defer s.confirmationMu.Unlock()
@@ -608,13 +619,12 @@ func commitRecordConfigText(record *store.CommitRecord) (string, error) {
 	if record == nil {
 		return "", nil
 	}
-	if record.ConfigText != "" {
-		return record.ConfigText, nil
+	// Revisions committed before 1.8 are stored in the earlier syntax. Listing
+	// them from the model keeps every revision comparable with the running one.
+	if record.Config != nil {
+		return pkgconfig.ToSetCommandsWithError(record.Config.ToLegacyConfig())
 	}
-	if record.Config == nil {
-		return "", nil
-	}
-	return pkgconfig.ToSetCommandsWithError(record.Config.ToLegacyConfig())
+	return record.ConfigText, nil
 }
 
 // ListAuditEvents returns persisted audit events for export.
@@ -1042,7 +1052,7 @@ func (s *Server) GetBGPRoutesText(ctx context.Context, peerAddress, view string)
 	switch view {
 	case "":
 		return runOperationalVtyshCommand(ctx, "show bgp neighbor "+addr.String())
-	case "routes", "filtered-routes", "received-routes":
+	case "routes", "filtered-routes", "received-routes", "advertised-routes":
 		family := "ipv4"
 		if addr.Is6() {
 			family = "ipv6"
@@ -1282,6 +1292,12 @@ func (s *Server) applyClassOfServiceCapabilities(info *ClassOfServiceInfo) {
 // GetSystemInfo returns basic system information.
 func (s *Server) GetSystemInfo(ctx context.Context) (*SystemInfo, error) {
 	info := &SystemInfo{Version: "unknown"}
+	if s.version != "" {
+		info.Version = s.version
+	}
+	if !s.started.IsZero() {
+		info.UptimeSecs = uint64(time.Since(s.started).Seconds())
+	}
 	if s.engine == nil {
 		return info, nil
 	}
@@ -1630,47 +1646,90 @@ func applyCandidateCommand(candidate, commandText string) (string, error) {
 			if len(parts) < 2 {
 				return "", fmt.Errorf("'set' requires arguments")
 			}
-			line := "set " + cli.NormalizeConfigPath(parts[1:])
-			// Replacing a match or action must not move the term past a
-			// catch-all. Rewrite the original line at its current position.
-			if len(parts) >= 10 && parts[1] == "firewall" && parts[6] == "term" {
-				key := "set " + cli.NormalizeConfigPath(parts[1:len(parts)-1])
-				replaced := false
-				for i, prev := range lines {
-					if cli.MatchesPrefix(prev, key) {
-						lines[i] = line
-						replaced = true
-						break
-					}
-				}
-				if replaced {
+			has := func(path ...string) bool {
+				return containsPrefix(lines, "set "+cli.NormalizeConfigPath(path))
+			}
+			for _, edit := range pkgconfig.CanonicalSet(parts[1:], has) {
+				if edit.Delete {
+					lines = removePrefix(lines, "set "+cli.NormalizeConfigPath(edit.Path))
 					continue
 				}
-			}
-			if rules := replacementRules(parts[1:]); len(rules) > 0 {
-				lines = removeMatchingRules(lines, rules)
-			}
-			if containsLine(lines, line) {
-				continue
-			}
-			lines = append(lines, line)
-		case "delete":
-			prefix, err := cli.ParseDeleteCommand(parts[1:], nil)
-			if err != nil {
-				return "", err
-			}
-			filtered := lines[:0]
-			for _, line := range lines {
-				if !cli.MatchesPrefix(line, prefix) {
-					filtered = append(filtered, line)
+				lines, err = setCandidateLine(lines, edit.Path)
+				if err != nil {
+					return "", err
 				}
 			}
-			lines = filtered
+		case "delete":
+			if _, err := cli.ParseDeleteCommand(parts[1:], nil); err != nil {
+				return "", err
+			}
+			for _, path := range pkgconfig.CanonicalDelete(parts[1:]) {
+				lines = removePrefix(lines, "set "+cli.NormalizeConfigPath(path))
+			}
 		default:
 			return "", fmt.Errorf("unsupported candidate command: %s", parts[0])
 		}
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+// setCandidateLine adds one statement in the current syntax to the candidate.
+func setCandidateLine(lines []string, path []string) ([]string, error) {
+	if pkgconfig.IsPasswordPrompt(path) {
+		return nil, fmt.Errorf("plain-text-password prompts for the password in the interactive CLI; use plain-text-password-value <password> here")
+	}
+	line, err := pkgconfig.ProtectSecretsInSetCommand("set " + cli.NormalizeConfigPath(path))
+	if err != nil {
+		return nil, err
+	}
+	if parts, err := cli.TokenizeCommand(line); err == nil && len(parts) > 1 {
+		path = parts[1:]
+	}
+	// Replacing a match or action must not move the term past a
+	// catch-all. Rewrite the original line at its current position.
+	if len(path) >= 9 && path[0] == "firewall" && path[5] == "term" {
+		key := "set " + cli.NormalizeConfigPath(path[:len(path)-1])
+		for i, prev := range lines {
+			if cli.MatchesPrefix(prev, key) {
+				lines[i] = line
+				return lines, nil
+			}
+		}
+	}
+	if rules := replacementRules(path); len(rules) > 0 {
+		lines = removeMatchingRules(lines, rules)
+	}
+	// A statement that only opens a container is implied by the statements
+	// inside it, and is not listed next to them.
+	if containsPrefix(lines, line) {
+		return lines, nil
+	}
+	filtered := lines[:0]
+	for _, prev := range lines {
+		if !cli.MatchesPrefix(line, prev) {
+			filtered = append(filtered, prev)
+		}
+	}
+	return append(filtered, line), nil
+}
+
+func containsPrefix(lines []string, prefix string) bool {
+	for _, line := range lines {
+		if cli.MatchesPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func removePrefix(lines []string, prefix string) []string {
+	filtered := lines[:0]
+	for _, line := range lines {
+		if !cli.MatchesPrefix(line, prefix) {
+			filtered = append(filtered, line)
+		}
+	}
+	return filtered
 }
 
 type replacementRule func(line string) bool
@@ -1756,14 +1815,33 @@ func replacementPrefixes(path []string) []string {
 			return prefix(4)
 		}
 	}
-	if len(path) >= 5 && path[0] == "system" && path[1] == "services" && path[2] == "snmp" {
-		switch path[3] {
-		case "enabled", "listen-address", "port", "community":
-			return prefix(4)
+	if len(path) >= 6 && path[0] == "system" && path[1] == "services" && path[2] == "netconf" && path[3] == "ssh" {
+		switch path[4] {
+		case "listen-address", "port":
+			return prefix(5)
 		}
 	}
-	if len(path) >= 4 && path[0] == "security" && path[1] == "netconf" && path[2] == "ssh" && path[3] == "port" {
-		return prefix(4)
+	if len(path) >= 6 && path[0] == "system" && path[1] == "login" && path[2] == "user" {
+		switch path[4] {
+		case "class":
+			return prefix(5)
+		case "authentication":
+			if path[5] == "encrypted-password" {
+				return prefix(6)
+			}
+			// A user has one public key, whatever its type.
+			var keys []string
+			for _, statement := range []string{"ssh-ed25519", "ssh-ecdsa", "ssh-rsa", "ssh-dsa"} {
+				keys = append(keys, "set "+cli.NormalizeConfigPath(append(path[:5:5], statement)))
+			}
+			return keys
+		}
+	}
+	if len(path) >= 3 && path[0] == "snmp" {
+		switch path[1] {
+		case "listen-address", "port", "community":
+			return prefix(2)
+		}
 	}
 	if len(path) >= 4 && path[0] == "chassis" && path[1] == "cluster" {
 		switch path[2] {
@@ -1791,7 +1869,7 @@ func replacementPrefixes(path []string) []string {
 	if len(path) == 6 && path[0] == "interfaces" && path[4] == "vlan-id" {
 		return prefix(5)
 	}
-	if len(path) == 5 && path[0] == "interfaces" && (path[2] == "ether-options" || path[2] == "aggregated-ether-options") {
+	if len(path) == 5 && path[0] == "interfaces" && (path[2] == "gigether-options" || path[2] == "aggregated-ether-options") {
 		return prefix(4)
 	}
 	if len(path) >= 3 && path[0] == "routing-options" {
@@ -1799,8 +1877,15 @@ func replacementPrefixes(path []string) []string {
 		case "router-id", "autonomous-system":
 			return prefix(2)
 		case "static":
-			if len(path) >= 5 && path[2] == "route" {
-				return prefix(4)
+			if len(path) >= 6 && path[2] == "route" {
+				switch path[4] {
+				case "next-hop", "preference":
+					return prefix(5)
+				case "bfd-liveness-detection":
+					if len(path) >= 7 {
+						return prefix(6)
+					}
+				}
 			}
 		}
 	}
@@ -1854,7 +1939,7 @@ func replacementPrefixes(path []string) []string {
 			}
 			if len(path) >= 7 && path[2] == "area" && path[4] == "interface" {
 				switch path[6] {
-				case "passive", "metric", "priority", "bfd":
+				case "passive", "metric", "priority", "bfd-liveness-detection":
 					return prefix(7)
 				}
 			}
@@ -1869,7 +1954,7 @@ func replacementPrefixes(path []string) []string {
 				case "neighbor":
 					if len(path) >= 8 {
 						switch path[6] {
-						case "peer-as", "description", "local-address", "bfd":
+						case "peer-as", "description", "local-address", "bfd-liveness-detection":
 							return prefix(7)
 						}
 					}
@@ -1896,11 +1981,11 @@ func replacementPrefixes(path []string) []string {
 	}
 	if len(path) >= 4 && path[0] == "class-of-service" {
 		switch path[1] {
-		case "forwarding-class":
-			if len(path) >= 4 && path[3] == "queue" {
-				return prefix(4)
+		case "forwarding-classes":
+			if len(path) >= 5 && path[2] == "class" && path[4] == "queue-num" {
+				return prefix(5)
 			}
-		case "traffic-control-profile":
+		case "traffic-control-profiles":
 			if len(path) >= 4 {
 				switch path[3] {
 				case "shaping-rate", "scheduler-map", "policing-rate", "burst-size", "mark-dscp", "priority-dscp", "priority-rate", "default-rate":
@@ -1932,21 +2017,10 @@ func replacementPrefixes(path []string) []string {
 			}
 		}
 	}
-	if len(path) >= 4 && path[0] == "security" {
-		if path[1] == "netconf" && len(path) >= 5 && path[2] == "ssh" && path[3] == "port" {
-			return prefix(4)
-		}
-		if path[1] == "rate-limit" && len(path) >= 4 {
-			switch path[2] {
-			case "per-ip", "per-user":
-				return prefix(3)
-			}
-		}
-		if len(path) >= 6 && path[1] == "users" && path[2] == "user" {
-			switch path[4] {
-			case "password", "role", "ssh-key":
-				return prefix(5)
-			}
+	if len(path) >= 4 && path[0] == "security" && path[1] == "rate-limit" {
+		switch path[2] {
+		case "per-ip", "per-user":
+			return prefix(3)
 		}
 	}
 	return nil

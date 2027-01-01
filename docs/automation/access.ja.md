@@ -6,11 +6,10 @@
 
 ## NETCONF / SSH
 
-`security users user` に必要な[ロール](rbac-guide.md)を持つ専用ユーザーを準備します。確認中はローカル CLI への接続を維持してください。
+`system login user` に必要な[ロール](rbac-guide.md)を持つ専用ユーザーを準備します。確認中はローカル CLI への接続を維持してください。
 
 ```text
-set security netconf ssh enabled true
-set security netconf ssh port 830
+set system services netconf ssh port 830
 ```
 
 既定の待ち受けはループバックです。`ssh -s -p 830 USER@127.0.0.1 netconf` の USER を設定済みユーザー名に置き換え、NETCONF の hello を確認します。candidate → validate → commit の順に操作します。`startup` は広告されません。[XPath 相互運用性](netconf-xpath-interop.ja.md)も参照してください。

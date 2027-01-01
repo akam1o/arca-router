@@ -16,7 +16,7 @@ With the `arca` CLI, you configure VPP and FRR through the same Junos-like `set`
 - [Upgrade an existing router](docs/operations/maintenance.md)
 - [Browse all manuals](docs/README.md)
 
-> **[v1.7.0](CHANGELOG.md)** — Debian 12/13 amd64, VPP **26.10** only. SQLite schema 3 retains **100 revisions** by default. Before upgrading, review the [SQLite migration and rollback procedure](docs/operations/maintenance.md#sqlite-startup), [backup and certificate guide](docs/operations/backup-certificates.md), and [known scale and recovery limits](docs/operations/readiness.md).
+> **[v1.8.0](CHANGELOG.md)** — Debian 12/13 amd64, VPP **26.10** only. SQLite schema 3 retains **100 revisions** by default. Configuration statements follow the Junos MX hierarchy, `rollback N` takes effect on `commit`, and v1.7 cannot read a configuration committed by v1.8.0. Before upgrading, review the [SQLite migration and rollback procedure](docs/operations/maintenance.md#sqlite-startup), [backup and certificate guide](docs/operations/backup-certificates.md), and [known scale and recovery limits](docs/operations/readiness.md).
 
 ## What you can do
 

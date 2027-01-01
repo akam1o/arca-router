@@ -102,7 +102,7 @@ def finish(cli, client, targets, evidence, state):
         state["restored"] = checkpoint(cli, "stable")
         state["commit"] = session(cli, "set system host-name changed\ncommit")
         state["changed"] = checkpoint(cli, "changed")
-        state["rollback"] = session(cli, "rollback 1")
+        state["rollback"] = session(cli, "rollback 1\ncommit")
         state["final"] = checkpoint(cli, "stable")
         time.sleep(1)
     (evidence / "commits.json").write_text(json.dumps(state, indent=2))

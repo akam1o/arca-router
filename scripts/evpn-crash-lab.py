@@ -312,25 +312,25 @@ set interfaces ge-0/0/3 unit 0 family inet address 203.0.113.1/24
 
     commit("""
 set interfaces ge-0/0/4 unit 0 family inet address 10.89.0.1/24
-set class-of-service traffic-control-profile SHAPED shaping-rate 4000000
-set class-of-service traffic-control-profile SHAPED scheduler-map linux-htb
-set class-of-service traffic-control-profile SHAPED priority-dscp 26
-set class-of-service traffic-control-profile SHAPED priority-rate 1600000
-set class-of-service traffic-control-profile SHAPED default-rate 1200000
+set class-of-service traffic-control-profiles SHAPED shaping-rate 4000000
+set class-of-service traffic-control-profiles SHAPED scheduler-map linux-htb
+set class-of-service traffic-control-profiles SHAPED priority-dscp 26
+set class-of-service traffic-control-profiles SHAPED priority-rate 1600000
+set class-of-service traffic-control-profiles SHAPED default-rate 1200000
 set class-of-service interfaces ge-0/0/4 output-traffic-control-profile SHAPED
 set forwarding-options ipfix source-address 198.51.100.1
 set forwarding-options ipfix collector-address 198.51.100.2
 set forwarding-options ipfix interface ge-0/0/2
-set class-of-service traffic-control-profile WAN policing-rate 10000000
-set class-of-service traffic-control-profile WAN burst-size 16000
-set class-of-service traffic-control-profile WAN mark-dscp 46
-set class-of-service traffic-control-profile BACKUP policing-rate 2000000
-set class-of-service traffic-control-profile BACKUP burst-size 8000
-set class-of-service traffic-control-profile BACKUP mark-dscp 18
+set class-of-service traffic-control-profiles WAN policing-rate 10000000
+set class-of-service traffic-control-profiles WAN burst-size 16000
+set class-of-service traffic-control-profiles WAN mark-dscp 46
+set class-of-service traffic-control-profiles BACKUP policing-rate 2000000
+set class-of-service traffic-control-profiles BACKUP burst-size 8000
+set class-of-service traffic-control-profiles BACKUP mark-dscp 18
 set class-of-service interfaces ge-0/0/2 output-traffic-control-profile WAN
 set class-of-service interfaces ge-0/0/3 output-traffic-control-profile BACKUP
-set interfaces ge-0/0/0 ether-options 802.3ad ae0
-set interfaces ge-0/0/1 ether-options 802.3ad ae0
+set interfaces ge-0/0/0 gigether-options 802.3ad ae0
+set interfaces ge-0/0/1 gigether-options 802.3ad ae0
 set interfaces ae0 aggregated-ether-options lacp passive
 set interfaces ae0 unit 7 vlan-id 20
 set routing-instances BLUE instance-type vrf
@@ -344,20 +344,20 @@ set interfaces ae0 unit 7 family inet filter input EDGE""")
     forwarding()
     traffic_management()
     commit("""set interfaces ae0 unit 7 vlan-id 21
-set class-of-service traffic-control-profile SHAPED priority-dscp 34
-set class-of-service traffic-control-profile WAN mark-dscp 0
-set class-of-service traffic-control-profile BACKUP mark-dscp 32
+set class-of-service traffic-control-profiles SHAPED priority-dscp 34
+set class-of-service traffic-control-profiles WAN mark-dscp 0
+set class-of-service traffic-control-profiles BACKUP mark-dscp 32
 set forwarding-options ipfix collector-port 4740
 set interfaces ae0 aggregated-ether-options lacp active
-delete interfaces ge-0/0/0 ether-options""")
+delete interfaces ge-0/0/0 gigether-options""")
     if "BondEthernet0.21" not in cli("show", "interface", "address"):
         raise RuntimeError("missing replacement VLAN")
     last_packets = 0
     traffic_management(4740, 0, 32)
     print("PASS: live IPFIX port 4740 and DSCP 0/32 before rollback", flush=True)
-    result = sp.run(args, input="configure\nrollback 1\n",
+    result = sp.run(args, input="configure\nrollback 1\ncommit\n",
                     capture_output=True, text=True, timeout=20, check=True)
-    if "rollback complete" not in result.stdout or "Error:" in result.stderr:
+    if "commit complete" not in result.stdout or "Error:" in result.stderr:
         raise RuntimeError((result.stdout, result.stderr))
     last_packets = 0
     wait(proc, restored)

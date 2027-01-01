@@ -15,42 +15,6 @@ import (
 	grpcclient "github.com/akam1o/arca-router/internal/northbound/grpc"
 )
 
-func (sh *interactiveShell) cmdEdit(args []string) error {
-	if sh.mode != modeConfiguration {
-		return fmt.Errorf("'edit' command only available in configuration mode")
-	}
-	if len(args) == 0 {
-		return fmt.Errorf("'edit' requires a configuration path")
-	}
-	sh.editPath = append(sh.editPath, args...)
-	fmt.Printf("Entering edit mode at [edit %s]\n", strings.Join(sh.editPath, " "))
-	return nil
-}
-
-func (sh *interactiveShell) cmdUp() error {
-	if sh.mode != modeConfiguration {
-		return fmt.Errorf("'up' command only available in configuration mode")
-	}
-	if len(sh.editPath) > 0 {
-		sh.editPath = sh.editPath[:len(sh.editPath)-1]
-	}
-	if len(sh.editPath) == 0 {
-		fmt.Println("At top level")
-	} else {
-		fmt.Printf("Now at [edit %s]\n", strings.Join(sh.editPath, " "))
-	}
-	return nil
-}
-
-func (sh *interactiveShell) cmdTop() error {
-	if sh.mode != modeConfiguration {
-		return fmt.Errorf("'top' command only available in configuration mode")
-	}
-	sh.editPath = nil
-	fmt.Println("At top level")
-	return nil
-}
-
 func (sh *interactiveShell) showHelp() {
 	fmt.Println("Available commands:")
 	fmt.Println()
@@ -66,18 +30,20 @@ func (sh *interactiveShell) showHelp() {
 		fmt.Println("  check upgrade [backup <path>] Run upgrade preflight checks")
 		fmt.Println("  configure                     Enter configuration mode")
 		fmt.Println("  monitor twamp <ip:port>       Measure RTT, jitter and loss from this CLI host")
-		fmt.Println("  show configuration            Show running configuration")
+		fmt.Println("  show configuration [<path>]   Show running configuration, or one hierarchy of it")
 		fmt.Println("  show system commit [limit]    Show pending confirmation and history")
 		fmt.Println("  show system database          Show SQLite storage and maintenance status")
 		fmt.Println("  show configuration | " + pipeHelp)
 		fmt.Println("  show configuration rollback <N> Show archived config N commits back")
-		fmt.Println("  show interfaces [<name>]      Show interface status")
+		fmt.Println("  show version                  Show the daemon and CLI versions")
+		fmt.Println("  show system uptime            Show how long the daemon has been running")
+		fmt.Println("  show interfaces [<name>] [terse] Show interface status")
 		fmt.Println("  show routing-instances [name] Show routing-instance table mapping")
 		fmt.Println("  show routes [prefix <cidr>] [protocol <proto>] Show route status")
 		fmt.Println("  show bgp neighbors            Show BGP neighbor status")
 		fmt.Println("  show bgp summary              Show raw BGP summary")
 		fmt.Println("  show bgp neighbor <ip>        Show raw BGP neighbor details")
-		fmt.Println("  show bgp neighbor <ip> routes|received-routes|filtered-routes")
+		fmt.Println("  show bgp neighbor <ip> routes|received-routes|advertised-routes|filtered-routes")
 		fmt.Println("  show bgp validation <prefix> <asn>  Check current RPKI origin state")
 		fmt.Println("  show ospf neighbor            Show OSPFv2 neighbors")
 		fmt.Println("  show ospf3 neighbor           Show OSPFv3 neighbors")
@@ -94,7 +60,13 @@ func (sh *interactiveShell) showHelp() {
 		fmt.Println("  show class-of-service         Show class-of-service intent")
 		fmt.Println("  show route [inet|inet6]                 Show routing table")
 		fmt.Println("  show route [inet|inet6] protocol <proto> Show routes by protocol")
+		fmt.Println("  Junos names are also accepted: show bgp neighbor, show bfd session [address <ip>],")
+		fmt.Println("    show route table inet.0|inet6.0, show route instance [name],")
+		fmt.Println("    show route receive-protocol|advertising-protocol bgp <ip>, show system rollback <N>")
+		fmt.Println("  ping <ip>, traceroute <ip>    Probe from this CLI host")
 		fmt.Println("  exit, quit                    Exit interactive CLI")
+		fmt.Println()
+		fmt.Println("Keywords may be shortened to a unique prefix. Tab completes, ? lists what may follow.")
 	} else {
 		fmt.Println("Configuration mode commands:")
 		fmt.Println("  help                      Show this help message")
@@ -105,10 +77,12 @@ func (sh *interactiveShell) showHelp() {
 		fmt.Println("  restore configuration <path> Replace candidate from a backup file")
 		fmt.Println("  restore configuration managed <dir> <id> Verify and replace candidate")
 		fmt.Println("  restore configuration rollback <N> Replace candidate from archived config")
-		fmt.Println("  show                      Show candidate configuration")
+		fmt.Println("  show [<path>]             Show candidate configuration at this level")
 		fmt.Println("  run show configuration    Show running configuration without leaving configuration mode")
+		fmt.Println("  run show <command>        Run any operational show command")
 		fmt.Println("  " + runHelp)
-		fmt.Println("  show configuration | " + pipeHelp)
+		fmt.Println("  show [<path>] | " + pipeHelp)
+		fmt.Println("  show configuration [<path>] Show candidate configuration from the top")
 		fmt.Println("  show configuration rollback <N> Show archived config N commits back")
 		fmt.Println("  show | compare            Show differences from running config")
 		fmt.Println("  commit                    Confirm pending commit or commit candidate")
@@ -118,15 +92,17 @@ func (sh *interactiveShell) showHelp() {
 		fmt.Println("  commit check              Validate and preview impact without committing")
 		fmt.Println("  commit and-quit           Commit and exit configuration mode")
 		fmt.Println("  commit comment <msg>      Commit with custom message")
-		fmt.Println("  rollback 0                Discard edits and reload running configuration")
-		fmt.Println("  rollback load <N>         Replace candidate only; review before commit")
-		fmt.Println("  rollback <N>              Apply immediately for N > 0")
+		fmt.Println("  rollback [0]              Discard edits and reload running configuration")
+		fmt.Println("  rollback <N>              Load revision N into the candidate; apply with commit")
 		fmt.Println("  discard-changes           Discard all candidate changes")
 		fmt.Println("  show history [N]          Show last N commits")
-		fmt.Println("  edit <path>               Navigate to configuration hierarchy")
-		fmt.Println("  up                        Move up one level in hierarchy")
+		fmt.Println("  edit <path>               Enter a configuration hierarchy level")
+		fmt.Println("  up [<levels>]             Move up in the hierarchy")
 		fmt.Println("  top                       Move to top level of hierarchy")
-		fmt.Println("  exit, quit                Exit configuration mode")
+		fmt.Println("  exit, quit                Leave this level, or configuration mode at the top")
+		fmt.Println("  exit configuration-mode   Leave configuration mode from any level")
+		fmt.Println()
+		fmt.Println("Keywords may be shortened to a unique prefix. Tab completes, ? lists what may follow.")
 		if len(sh.editPath) > 0 {
 			fmt.Printf("\nCurrent edit path: [edit %s]\n", strings.Join(sh.editPath, " "))
 		}

@@ -41,9 +41,9 @@ func TestBFDProtocolBindingsParseValidateAndSerialize(t *testing.T) {
 
 	got := ToSetCommands(cfg)
 	for _, want := range []string{
-		"set protocols bgp group EBGP neighbor 192.0.2.2 bfd profile fast\n",
-		"set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd profile fast\n",
-		"set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd profile fast\n",
+		"set protocols bgp group EBGP neighbor 192.0.2.2 bfd-liveness-detection profile fast\n",
+		"set protocols ospf area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection profile fast\n",
+		"set protocols ospf3 area 0.0.0.0 interface ge-0/0/0 bfd-liveness-detection profile fast\n",
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("ToSetCommands() missing %q:\n%s", want, got)

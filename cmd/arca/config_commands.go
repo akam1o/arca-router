@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/akam1o/arca-router/internal/model"
 	configcli "github.com/akam1o/arca-router/pkg/cli"
@@ -159,26 +161,58 @@ func (sh *interactiveShell) cmdSet(ctx context.Context, args []string) error {
 		return fmt.Errorf("'set' command only available in configuration mode")
 	}
 	// Build the full set command and send to daemon
-	fullPath := append(sh.editPath, args...)
-	setCmd := "set " + configcli.NormalizeConfigPath(fullPath)
-	if err := sh.client.EditCandidate(ctx, sh.sessionID, setCmd); err != nil {
-		return err
+	path := slices.Concat(sh.editPath, args)
+	setCmd := "set " + configcli.NormalizeConfigPath(path)
+	if pkgconfig.IsPasswordPrompt(path) {
+		password, err := sh.newPassword()
+		if err != nil {
+			return err
+		}
+		setCmd = "set " + configcli.NormalizeConfigPath(path[:5]) + ` plain-text-password-value "` + password + `"`
 	}
-	fmt.Println("[edit]")
-	return nil
+	return sh.client.EditCandidate(ctx, sh.sessionID, setCmd)
+}
+
+// newPassword asks for a password twice without echoing it.
+func (sh *interactiveShell) newPassword() (string, error) {
+	password, err := sh.askSecret("New password: ")
+	if err != nil {
+		return "", err
+	}
+	if password == "" {
+		return "", fmt.Errorf("password must not be empty")
+	}
+	// The set command has no escape for these inside a quoted value.
+	if strings.ContainsFunc(password, func(r rune) bool { return r == '"' || unicode.IsControl(r) }) {
+		return "", fmt.Errorf("password must not contain double quotes or control characters")
+	}
+	again, err := sh.askSecret("Retype new password: ")
+	if err != nil {
+		return "", err
+	}
+	if again != password {
+		return "", fmt.Errorf("passwords do not match")
+	}
+	return password, nil
+}
+
+func (sh *interactiveShell) askSecret(prompt string) (string, error) {
+	switch {
+	case sh.ask != nil:
+		return sh.ask(prompt), nil
+	case sh.rl != nil:
+		secret, err := sh.rl.ReadPassword(prompt)
+		return string(secret), err
+	}
+	return "", fmt.Errorf("a password prompt needs a terminal; use plain-text-password-value <password>")
 }
 
 func (sh *interactiveShell) cmdDelete(ctx context.Context, args []string) error {
 	if sh.mode != modeConfiguration {
 		return fmt.Errorf("'delete' command only available in configuration mode")
 	}
-	fullPath := append(sh.editPath, args...)
-	delCmd := "delete " + configcli.NormalizeConfigPath(fullPath)
-	if err := sh.client.EditCandidate(ctx, sh.sessionID, delCmd); err != nil {
-		return err
-	}
-	fmt.Println("[edit]")
-	return nil
+	delCmd := "delete " + configcli.NormalizeConfigPath(slices.Concat(sh.editPath, args))
+	return sh.client.EditCandidate(ctx, sh.sessionID, delCmd)
 }
 
 func (sh *interactiveShell) cmdCommit(ctx context.Context, args []string) error {
@@ -262,16 +296,21 @@ func (sh *interactiveShell) cmdCommit(ctx context.Context, args []string) error 
 	return nil
 }
 
+// cmdRollback loads an earlier revision into the candidate, as in Junos. The
+// running configuration changes only on commit.
 func (sh *interactiveShell) cmdRollback(ctx context.Context, args []string) error {
 	if sh.mode != modeConfiguration {
 		return fmt.Errorf("'rollback' command only available in configuration mode")
 	}
-	load := len(args) > 0 && args[0] == "load"
-	if load {
+	// "rollback load <N>" is the 1.7 spelling of "rollback <N>".
+	if len(args) > 0 && args[0] == "load" {
 		args = args[1:]
+		if len(args) == 0 {
+			return fmt.Errorf("usage: rollback [<N>]")
+		}
 	}
-	if len(args) > 1 || (load && len(args) != 1) {
-		return fmt.Errorf("usage: rollback 0 (discard edits) | rollback load <N> (candidate only) | rollback <N> (apply immediately)")
+	if len(args) > 1 {
+		return fmt.Errorf("usage: rollback [<N>]")
 	}
 	rollbackNum := 0
 	if len(args) > 0 {
@@ -284,37 +323,10 @@ func (sh *interactiveShell) cmdRollback(ctx context.Context, args []string) erro
 	if rollbackNum == 0 {
 		return sh.cmdDiscardChanges(ctx)
 	}
-	if load {
-		if err := sh.cmdRestore(ctx, []string{"configuration", "rollback", args[0]}); err != nil {
-			return err
-		}
-		fmt.Println("running configuration unchanged; review with 'show | compare' and 'commit check'")
-		return nil
+	if err := sh.cmdRestore(ctx, []string{"configuration", "rollback", args[0]}); err != nil {
+		return err
 	}
-
-	history, err := sh.client.ListHistory(ctx, rollbackNum+1, 0)
-	if err != nil {
-		return fmt.Errorf("failed to load commit history: %w", err)
-	}
-	if len(history) <= rollbackNum {
-		availableCommits := len(history) - 1
-		if availableCommits < 0 {
-			availableCommits = 0
-		}
-		return fmt.Errorf("not enough history for rollback %d (only %d commits available)", rollbackNum, availableCommits)
-	}
-	target := history[rollbackNum]
-	if detail, err := sh.client.GetCommit(ctx, target.CommitID); err == nil {
-		if current, _, err := sh.client.GetRunning(ctx); err == nil {
-			printRetentionWarning("- " + retentionLine(current) + "\n+ " + retentionLine(detail.ConfigText))
-		}
-	}
-	user := currentUsername()
-	newCommitID, version, err := sh.client.Rollback(ctx, sh.sessionID, target.CommitID, user, fmt.Sprintf("CLI rollback %d", rollbackNum))
-	if err != nil {
-		return fmt.Errorf("rollback failed: %w", err)
-	}
-	fmt.Printf("rollback complete (id: %s, version: %d)\n", shortCommitID(newCommitID), version)
+	fmt.Println("running configuration unchanged; review with 'show | compare' and apply with 'commit'")
 	return nil
 }
 
@@ -366,15 +378,6 @@ func (sh *interactiveShell) printChangeImpactPreview(ctx context.Context) error 
 }
 
 const retentionPrefix = "set system configuration-database max-configurations "
-
-func retentionLine(text string) string {
-	for line := range strings.SplitSeq(text, "\n") {
-		if strings.HasPrefix(line, retentionPrefix) {
-			return line
-		}
-	}
-	return ""
-}
 
 func printRetentionWarning(diff string) {
 	if warning := retentionWarning(diff); warning != "" {

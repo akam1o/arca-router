@@ -48,16 +48,16 @@ CLI を終了してもデーモンが UTC の期限を管理します。再起�
 
 対話 CLI の `show configuration | display set | except description` は説明行を除外します。`match` と `except` は Go の正規表現を使い、空白や `|` を含む式は二重引用符で囲みます。`display set` は先頭、`count` は末尾に置きます。`show | compare` で差分を確認できます。稼働設定はマスク済みですが、候補には秘密情報が含まれ得ます。
 
-設定モードでは `run show bgp summary`、`run show ospf neighbor`、`run show vrrp` も使えます。`run ping 192.0.2.1` と `run traceroute 192.0.2.1` は CLI ホストで実行します（Debian の `iputils-ping` と `traceroute`、上限 35 秒）。宛先は実際の IP アドレスに置き換えます。Tab で補完し、`run ?` や `commit ?` を入力して Enter で候補を確認します。
+設定モードでは、`run show bgp summary` のように、運用モードの show コマンドをすべて `run show` で実行できます。`run ping 192.0.2.1` と `run traceroute 192.0.2.1` は CLI ホストで実行します（Debian の `iputils-ping` と `traceroute`、上限 35 秒）。宛先は実際の IP アドレスに置き換えます。運用モードでは `ping` と `traceroute` を直接実行できます。Tab で補完し、`run` や `commit` の後で `?` を入力すると候補を確認できます。
 
 ### 過去の設定を候補に読み込む
 
-`rollback load 1` は 1 世代前の設定で候補全体を置き換えます。未反映の編集は失われます。**従来の `rollback 1` は即時適用です。** 履歴番号は最新を 0 として数え、最大 999 です。
+`rollback 1` は 1 世代前の設定で候補全体を置き換えます。`commit` するまで稼働設定は変わりません。未反映の編集は失われます。**v1.7 までの `rollback 1` は即時適用でした。** 当時の `rollback load 1` も引き続き受け付け、`rollback 1` と同じ動作をします。履歴番号は最新を 0 として数え、最大 999 です。
 
 ```text
 configure
 show system commit
-rollback load 1
+rollback 1
 show | compare
 commit check
 ```

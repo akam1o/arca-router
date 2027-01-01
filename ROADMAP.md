@@ -2,7 +2,7 @@
 
 English | [日本語](ROADMAP.ja.md)
 
-**Latest stable release: [v1.7.0](https://github.com/akam1o/arca-router/releases/tag/v1.7.0) (2026-12-23 JST)**
+**Latest stable release: [v1.8.0](https://github.com/akam1o/arca-router/releases/tag/v1.8.0) (2027-01-01 JST)**
 
 Target platforms: Debian 12 and 13 (amd64), VPP 26.10 and SQLite schema 3. Read the [SQLite upgrade procedure](docs/operations/maintenance.md#sqlite-startup) before first start. The [v1.x compatibility policy](docs/operations/compatibility.md#compatibility-guarantees) preserves documented `set` syntax and NETCONF configuration XML.
 
@@ -23,13 +23,14 @@ Route diagnostics, IPv6 punt order checks and some HA and BGP tests originally p
 | v1.5.2 | Management recovery, candidate locks and rollback staging | P1 | — | Released 2026-12-20 |
 | v1.6.0 | SQLite migration and configuration history | P1 | — | Released 2026-12-20 |
 | v1.7.0 | Route monitoring and Prometheus efficiency | P1 | — | Released 2026-12-23 |
-| v1.8.0–v1.12.0 | Junos-style CLI improvements and alignment with arca-firewall | P1 | TBD | Proposed |
+| v1.8.0 | Junos MX command alignment | P1 | — | Released 2027-01-01. Automated tests only; not yet run on the Debian lab routers |
+| v1.9.0–v1.12.0 | Junos-style CLI improvements and alignment with arca-firewall | P1 | TBD | Proposed |
 | TBD | Service provider networking | P2 | Jun 2027 | Proposed |
 | v2.0.0 | Next-generation architecture and large deployments | P2 | Second half of 2027 | Design exploration |
 
 Release dates use JST. Future versions, dates and performance targets are proposals subject to test results and hardware availability.
 
-## Near-term priorities after v1.7.0
+## Near-term priorities after v1.8.0
 
 After v1.5.2, we corrected the [FRR startup race in the recovery lab](docs/operations/backup-certificates.md) and measured VPP exit detection separately from configuration replay using the released packages. Continue to use the existing Debian VMs to reduce interruptions and improve resilience during bulk route changes.
 
@@ -48,13 +49,13 @@ Run this work alongside existing recovery and performance tests. Align shared wo
 
 | Proposed version | Scope | Exit criteria |
 | --- | --- | --- |
-| v1.8.0 | Navigation and input assistance | Make `up` leave a complete level such as `group upstream` or `unit 0`. Show `[edit …]` on its own line and use the same candidates for Tab, `?` and unambiguous abbreviations. |
+| v1.8.0 (released) | Navigation, input assistance, statement hierarchy and rollback | Make `up` leave a complete level such as `group upstream` or `unit 0`. Show `[edit …]` on its own line and use the same candidates for Tab, `?` and unambiguous abbreviations. Move users, NETCONF, SNMP, static route options, LAG membership, BFD bindings and forwarding classes to the Junos MX hierarchy while still accepting the earlier statements. Load `rollback N` into the candidate and leave running state unchanged until `commit`. Accept the Junos names of the existing operational show commands, and the Junos form of statements that keep an arca-router form. Expand abbreviations in one-shot commands. |
 | v1.9.0 | Editing and configuration files | Edit routing policy terms with `activate`, `deactivate`, `insert` and `rename`. Preserve order and activation state through `save` and `load set`, including terminal input. Verify merge versus replacement with `load merge` and `load override`. |
 | v1.10.0 | Operations and diagnostics | Check `show interfaces terse`, table and protocol filters for `show route`, and advertised and received BGP routes against live state. Support router source and VRF selection for `ping` and `traceroute` and distinguish execution on the CLI host. |
-| v1.11.0 | Rollback and commit workflow | In Junos-compatible operation, load `rollback N` into the candidate. Verify that `show \| compare` and `commit check` leave running state unchanged. Test timeout and explicit confirmation of `commit confirmed`. |
+| v1.11.0 | Commit workflow | After `rollback N`, verify on a live system that `show \| compare` and `commit check` leave running state unchanged. Test timeout and explicit confirmation of `commit confirmed`. |
 | v1.12.0 | Shared schema and cross-product tests | Use shared interface, static route, BGP, OSPF, VRF and routing policy examples to test hierarchical editing, completion and `display set` round trips on both products. Decide which components to share in a Go module. |
 
-**Compatibility:** In v1.7, `rollback N` for N > 0 applies immediately and `rollback load N` stages the revision. Test the new behavior as an explicit opt-in during v1.x to preserve existing scripts. Decide any default change separately under the compatibility policy.
+**Compatibility:** Up to v1.7, `rollback N` for N > 0 applied immediately and `rollback load N` staged the revision. v1.8.0 changes the default: `rollback N` stages the revision and needs `commit`, and `rollback load N` remains as an alias. Scripts that relied on the immediate form must add `commit`.
 
 ## Releases and validation results
 

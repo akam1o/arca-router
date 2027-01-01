@@ -64,7 +64,10 @@ type ConfigServiceClient interface {
 	ValidateCandidate(ctx context.Context, in *ValidateCandidateRequest, opts ...grpc.CallOption) (*ValidateCandidateResponse, error)
 	// Discard discards candidate changes.
 	Discard(ctx context.Context, in *DiscardRequest, opts ...grpc.CallOption) (*DiscardResponse, error)
-	// Rollback reverts to a previous commit.
+	// Rollback reverts running configuration to a previous commit at once.
+	//
+	// Deprecated: scheduled for removal. Since 1.8.0 the CLI loads the commit
+	// into the candidate with GetCommit and ReplaceCandidate, then commits it.
 	Rollback(ctx context.Context, in *RollbackRequest, opts ...grpc.CallOption) (*RollbackResponse, error)
 	// Diff returns the differences between candidate and running.
 	Diff(ctx context.Context, in *DiffRequest, opts ...grpc.CallOption) (*DiffResponse, error)
@@ -260,7 +263,10 @@ type ConfigServiceServer interface {
 	ValidateCandidate(context.Context, *ValidateCandidateRequest) (*ValidateCandidateResponse, error)
 	// Discard discards candidate changes.
 	Discard(context.Context, *DiscardRequest) (*DiscardResponse, error)
-	// Rollback reverts to a previous commit.
+	// Rollback reverts running configuration to a previous commit at once.
+	//
+	// Deprecated: scheduled for removal. Since 1.8.0 the CLI loads the commit
+	// into the candidate with GetCommit and ReplaceCandidate, then commits it.
 	Rollback(context.Context, *RollbackRequest) (*RollbackResponse, error)
 	// Diff returns the differences between candidate and running.
 	Diff(context.Context, *DiffRequest) (*DiffResponse, error)

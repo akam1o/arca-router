@@ -78,22 +78,25 @@ double-quote expressions containing spaces or `|`. Put `display set` first and
 `count` last. Use `show | compare` for the diff. Running output masks secrets;
 the candidate may contain sensitive values.
 
-Configuration mode also supports `run show bgp summary`, `run show ospf neighbor`
-and `run show vrrp`. `run ping 192.0.2.1` and `run traceroute 192.0.2.1` execute
+In configuration mode, `run show` accepts every operational show command, such
+as `run show bgp summary`. `run ping 192.0.2.1` and `run traceroute 192.0.2.1` execute
 on the CLI host (Debian `iputils-ping` and `traceroute`, 35-second limit).
-Substitute a real destination IP. Use Tab for completion or enter `run ?` or
-`commit ?` followed by Enter for help.
+Substitute a real destination IP. `ping` and `traceroute` also work directly in
+operational mode. Use Tab for completion, or type `?` after `run` or `commit` to
+list what may follow.
 
 ### Stage a previous revision
 
-`rollback load 1` replaces the entire candidate with the previous revision.
-Save any outstanding edits first. **The existing `rollback 1` applies immediately.**
+`rollback 1` replaces the entire candidate with the previous revision and
+leaves the running configuration unchanged until `commit`. Save any outstanding
+edits first. **Up to v1.7, `rollback 1` applied immediately;** `rollback load 1`
+from those versions is still accepted and does the same as `rollback 1`.
 History offsets start at 0 for the current revision and go up to 999.
 
 ```text
 configure
 show system commit
-rollback load 1
+rollback 1
 show | compare
 commit check
 ```

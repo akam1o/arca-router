@@ -26,9 +26,25 @@ func ContainsRedactedSecretValue(text string) bool {
 // the reserved redacted marker in a secret-bearing field.
 func IsRedactedSecretLine(line string) bool {
 	fields := strings.Fields(strings.TrimSpace(strings.TrimSuffix(line, "\r")))
+	if len(fields) >= 4 &&
+		fields[0] == "set" &&
+		fields[1] == "snmp" &&
+		fields[2] == "community" {
+		return isRedactedSecretToken(fields[3])
+	}
 	if len(fields) == 0 || !isRedactedSecretToken(fields[len(fields)-1]) {
 		return false
 	}
+	if len(fields) == 8 &&
+		fields[0] == "set" &&
+		fields[1] == "system" &&
+		fields[2] == "login" &&
+		fields[3] == "user" &&
+		fields[5] == "authentication" &&
+		fields[6] == "encrypted-password" {
+		return true
+	}
+	// Listings written before 1.8.
 	if len(fields) == 6 &&
 		fields[0] == "set" &&
 		fields[1] == "system" &&
@@ -117,7 +133,12 @@ func toSetCommandsWithError(cfg *Config, opts serializeOptions) (string, error) 
 		}
 		writeLine(&b, "set system configuration-database max-configurations %d", db.MaxConfigurations)
 	}
-	writeSystemServices(&b, cfg.System, opts)
+	if err := writeLogin(&b, cfg.Security, opts); err != nil {
+		return "", err
+	}
+	writeSystemServices(&b, cfg.System)
+	writeNETCONF(&b, cfg.Security)
+	writeSNMP(&b, cfg.System, opts)
 
 	writeChassis(&b, cfg.Chassis)
 	writeInterfaces(&b, cfg.Interfaces)
@@ -170,14 +191,12 @@ func toSetCommandsWithError(cfg *Config, opts serializeOptions) (string, error) 
 	writeProtocols(&b, cfg.Protocols)
 	writePolicyOptions(&b, cfg.PolicyOptions)
 	writeClassOfService(&b, cfg.ClassOfService)
-	if err := writeSecurity(&b, cfg.Security, opts); err != nil {
-		return "", err
-	}
+	writeSecurity(&b, cfg.Security)
 
 	return b.String(), nil
 }
 
-func writeSystemServices(b *strings.Builder, system *SystemConfig, opts serializeOptions) {
+func writeSystemServices(b *strings.Builder, system *SystemConfig) {
 	if system == nil || system.Services == nil {
 		return
 	}
@@ -203,24 +222,88 @@ func writeSystemServices(b *strings.Builder, system *SystemConfig, opts serializ
 			writeLine(b, "set system services prometheus port %d", prometheus.Port)
 		}
 	}
-	if snmp := system.Services.SNMP; snmp != nil {
-		if snmp.Enabled {
-			writeLine(b, "set system services snmp enabled true")
+}
+
+// writeSNMP writes the SNMP agent. The stanza enables the agent by being
+// present, so a disabled agent that keeps settings needs "disable".
+func writeSNMP(b *strings.Builder, system *SystemConfig, opts serializeOptions) {
+	if system == nil || system.Services == nil || system.Services.SNMP == nil {
+		return
+	}
+	snmp := system.Services.SNMP
+	configured := snmp.ListenAddress != "" || snmp.Port != 0 || snmp.Community != ""
+	switch {
+	case !snmp.Enabled && configured:
+		writeLine(b, "set snmp disable")
+	case snmp.Enabled && !configured:
+		writeLine(b, "set snmp")
+	}
+	if snmp.Community != "" {
+		community := snmp.Community
+		if opts.RedactSecrets {
+			community = redactedSecretValue
 		}
-		if snmp.ListenAddress != "" {
-			writeLine(b, "set system services snmp listen-address %s", EscapeValue(snmp.ListenAddress))
+		writeLine(b, "set snmp community %s authorization read-only", EscapeValue(community))
+	}
+	if snmp.ListenAddress != "" {
+		writeLine(b, "set snmp listen-address %s", EscapeValue(snmp.ListenAddress))
+	}
+	if snmp.Port != 0 {
+		writeLine(b, "set snmp port %d", snmp.Port)
+	}
+}
+
+// writeNETCONF writes the NETCONF over SSH service, which is enabled by being
+// present. A listener without an explicit state follows its settings.
+func writeNETCONF(b *strings.Builder, sec *SecurityConfig) {
+	if sec == nil || sec.NETCONF == nil || sec.NETCONF.SSH == nil {
+		return
+	}
+	ssh := sec.NETCONF.SSH
+	configured := ssh.ListenAddress != "" || ssh.Port != 0
+	switch {
+	case ssh.EnabledSet && !ssh.Enabled:
+		writeLine(b, "set system services netconf ssh disable")
+	case ssh.Enabled && !configured:
+		writeLine(b, "set system services netconf ssh")
+	}
+	if ssh.ListenAddress != "" {
+		writeLine(b, "set system services netconf ssh listen-address %s", EscapeValue(ssh.ListenAddress))
+	}
+	if ssh.Port != 0 {
+		writeLine(b, "set system services netconf ssh port %d", ssh.Port)
+	}
+}
+
+func writeLogin(b *strings.Builder, sec *SecurityConfig, opts serializeOptions) error {
+	if sec == nil {
+		return nil
+	}
+	for _, username := range sortedKeys(sec.Users) {
+		user := sec.Users[username]
+		if user == nil {
+			continue
 		}
-		if snmp.Port != 0 {
-			writeLine(b, "set system services snmp port %d", snmp.Port)
+		base := "set system login user " + username
+		if user.Role != "" {
+			writeLine(b, "%s class %s", base, LoginClassForRole(user.Role))
 		}
-		if snmp.Community != "" {
-			community := snmp.Community
-			if opts.RedactSecrets {
-				community = redactedSecretValue
+		if user.Password != "" {
+			password := redactedSecretValue
+			if !opts.RedactSecrets {
+				var err error
+				password, err = NormalizePasswordForStorage(user.Password)
+				if err != nil {
+					return fmt.Errorf("protect password for user %s: %w", username, err)
+				}
 			}
-			writeLine(b, "set system services snmp community %s", EscapeValue(community))
+			writeLine(b, "%s authentication encrypted-password %s", base, EscapeValue(password))
+		}
+		if user.SSHKey != "" {
+			writeLine(b, "%s authentication %s %s", base, SSHKeyStatement(user.SSHKey), EscapeValue(user.SSHKey))
 		}
 	}
+	return nil
 }
 
 func writeChassis(b *strings.Builder, chassis *ChassisConfig) {
@@ -284,7 +367,7 @@ func writeInterfaces(b *strings.Builder, interfaces map[string]*Interface) {
 			writeLine(b, "set interfaces %s description %s", name, EscapeValue(iface.Description))
 		}
 		if iface.Aggregate != "" {
-			writeLine(b, "set interfaces %s ether-options 802.3ad %s", name, iface.Aggregate)
+			writeLine(b, "set interfaces %s gigether-options 802.3ad %s", name, iface.Aggregate)
 		}
 		if iface.LACP {
 			writeLine(b, "set interfaces %s aggregated-ether-options lacp %s", name, iface.LACPMode())
@@ -347,23 +430,25 @@ func writeRoutingOptions(b *strings.Builder, ro *RoutingOptions) {
 		if route == nil {
 			continue
 		}
-		line := fmt.Sprintf("set routing-options static route %s next-hop %s", route.Prefix, route.NextHop)
+		base := "set routing-options static route " + route.Prefix
+		if route.NextHop != "" {
+			writeLine(b, "%s next-hop %s", base, route.NextHop)
+		}
 		if route.Distance > 0 {
-			line += fmt.Sprintf(" distance %d", route.Distance)
+			writeLine(b, "%s preference %d", base, route.Distance)
 		}
-		if route.BFD || route.BFDProfile != "" || route.BFDSource != "" || route.BFDMultihop {
-			line += " bfd"
-			if route.BFDMultihop {
-				line += " multi-hop"
-			}
-			if route.BFDSource != "" {
-				line += fmt.Sprintf(" source %s", route.BFDSource)
-			}
-			if route.BFDProfile != "" {
-				line += fmt.Sprintf(" profile %s", EscapeValue(route.BFDProfile))
-			}
+		if route.BFDMultihop {
+			writeLine(b, "%s bfd-liveness-detection multihop", base)
 		}
-		writeLine(b, "%s", line)
+		if route.BFDSource != "" {
+			writeLine(b, "%s bfd-liveness-detection local-address %s", base, route.BFDSource)
+		}
+		if route.BFDProfile != "" {
+			writeLine(b, "%s bfd-liveness-detection profile %s", base, EscapeValue(route.BFDProfile))
+		}
+		if route.BFD && !route.BFDMultihop && route.BFDSource == "" && route.BFDProfile == "" {
+			writeLine(b, "%s bfd-liveness-detection", base)
+		}
 	}
 }
 
@@ -642,10 +727,10 @@ func writeBGP(b *strings.Builder, bgp *BGPConfig) {
 					groupName, neighborIP, neighbor.LocalAddress)
 			}
 			if neighbor.BFDProfile != "" {
-				writeLine(b, "set protocols bgp group %s neighbor %s bfd profile %s",
+				writeLine(b, "set protocols bgp group %s neighbor %s bfd-liveness-detection profile %s",
 					groupName, neighborIP, EscapeValue(neighbor.BFDProfile))
 			} else if neighbor.BFD {
-				writeLine(b, "set protocols bgp group %s neighbor %s bfd",
+				writeLine(b, "set protocols bgp group %s neighbor %s bfd-liveness-detection",
 					groupName, neighborIP)
 			}
 		}
@@ -684,10 +769,10 @@ func writeOSPF(b *strings.Builder, protocol string, ospf *OSPFConfig) {
 				wrote = true
 			}
 			if ospfIface.BFDProfile != "" {
-				writeLine(b, "%s bfd profile %s", base, EscapeValue(ospfIface.BFDProfile))
+				writeLine(b, "%s bfd-liveness-detection profile %s", base, EscapeValue(ospfIface.BFDProfile))
 				wrote = true
 			} else if ospfIface.BFD {
-				writeLine(b, "%s bfd", base)
+				writeLine(b, "%s bfd-liveness-detection", base)
 				wrote = true
 			}
 			if !wrote {
@@ -773,7 +858,7 @@ func writeClassOfService(b *strings.Builder, cos *ClassOfServiceConfig) {
 		if fc == nil {
 			continue
 		}
-		writeLine(b, "set class-of-service forwarding-class %s queue %d", name, fc.Queue)
+		writeLine(b, "set class-of-service forwarding-classes class %s queue-num %d", name, fc.Queue)
 	}
 	for _, name := range sortedKeys(cos.TrafficControlProfiles) {
 		profile := cos.TrafficControlProfiles[name]
@@ -781,28 +866,28 @@ func writeClassOfService(b *strings.Builder, cos *ClassOfServiceConfig) {
 			continue
 		}
 		if profile.PolicingRate != 0 {
-			writeLine(b, "set class-of-service traffic-control-profile %s policing-rate %d", name, profile.PolicingRate)
+			writeLine(b, "set class-of-service traffic-control-profiles %s policing-rate %d", name, profile.PolicingRate)
 		}
 		if profile.BurstSize != 0 {
-			writeLine(b, "set class-of-service traffic-control-profile %s burst-size %d", name, profile.BurstSize)
+			writeLine(b, "set class-of-service traffic-control-profiles %s burst-size %d", name, profile.BurstSize)
 		}
 		if profile.MarkDSCP != "" {
-			writeLine(b, "set class-of-service traffic-control-profile %s mark-dscp %s", name, profile.MarkDSCP)
+			writeLine(b, "set class-of-service traffic-control-profiles %s mark-dscp %s", name, profile.MarkDSCP)
 		}
 		if profile.ShapingRate != 0 {
-			writeLine(b, "set class-of-service traffic-control-profile %s shaping-rate %d", name, profile.ShapingRate)
+			writeLine(b, "set class-of-service traffic-control-profiles %s shaping-rate %d", name, profile.ShapingRate)
 		}
 		if profile.SchedulerMap != "" {
-			writeLine(b, "set class-of-service traffic-control-profile %s scheduler-map %s", name, profile.SchedulerMap)
+			writeLine(b, "set class-of-service traffic-control-profiles %s scheduler-map %s", name, profile.SchedulerMap)
 		}
 		if profile.PriorityDSCP != "" {
-			writeLine(b, "set class-of-service traffic-control-profile %s priority-dscp %s", name, profile.PriorityDSCP)
+			writeLine(b, "set class-of-service traffic-control-profiles %s priority-dscp %s", name, profile.PriorityDSCP)
 		}
 		if profile.PriorityRate != 0 {
-			writeLine(b, "set class-of-service traffic-control-profile %s priority-rate %d", name, profile.PriorityRate)
+			writeLine(b, "set class-of-service traffic-control-profiles %s priority-rate %d", name, profile.PriorityRate)
 		}
 		if profile.DefaultRate != 0 {
-			writeLine(b, "set class-of-service traffic-control-profile %s default-rate %d", name, profile.DefaultRate)
+			writeLine(b, "set class-of-service traffic-control-profiles %s default-rate %d", name, profile.DefaultRate)
 		}
 	}
 	for _, name := range sortedKeys(cos.Interfaces) {
@@ -815,54 +900,14 @@ func writeClassOfService(b *strings.Builder, cos *ClassOfServiceConfig) {
 	}
 }
 
-func writeSecurity(b *strings.Builder, sec *SecurityConfig, opts serializeOptions) error {
-	if sec == nil {
-		return nil
+func writeSecurity(b *strings.Builder, sec *SecurityConfig) {
+	if sec == nil || sec.RateLimit == nil {
+		return
 	}
-	if sec.NETCONF != nil && sec.NETCONF.SSH != nil {
-		ssh := sec.NETCONF.SSH
-		if ssh.Enabled {
-			writeLine(b, "set security netconf ssh enabled true")
-		} else if ssh.EnabledSet {
-			writeLine(b, "set security netconf ssh enabled false")
-		}
-		if ssh.ListenAddress != "" {
-			writeLine(b, "set security netconf ssh listen-address %s", EscapeValue(ssh.ListenAddress))
-		}
-		if ssh.Port != 0 {
-			writeLine(b, "set security netconf ssh port %d", ssh.Port)
-		}
+	if sec.RateLimit.PerIP != 0 {
+		writeLine(b, "set security rate-limit per-ip %d", sec.RateLimit.PerIP)
 	}
-	for _, username := range sortedKeys(sec.Users) {
-		user := sec.Users[username]
-		if user == nil {
-			continue
-		}
-		if user.Password != "" {
-			password := redactedSecretValue
-			if !opts.RedactSecrets {
-				var err error
-				password, err = NormalizePasswordForStorage(user.Password)
-				if err != nil {
-					return fmt.Errorf("protect password for user %s: %w", username, err)
-				}
-			}
-			writeLine(b, "set security users user %s password %s", username, EscapeValue(password))
-		}
-		if user.Role != "" {
-			writeLine(b, "set security users user %s role %s", username, user.Role)
-		}
-		if user.SSHKey != "" {
-			writeLine(b, "set security users user %s ssh-key %s", username, EscapeValue(user.SSHKey))
-		}
+	if sec.RateLimit.PerUser != 0 {
+		writeLine(b, "set security rate-limit per-user %d", sec.RateLimit.PerUser)
 	}
-	if sec.RateLimit != nil {
-		if sec.RateLimit.PerIP != 0 {
-			writeLine(b, "set security rate-limit per-ip %d", sec.RateLimit.PerIP)
-		}
-		if sec.RateLimit.PerUser != 0 {
-			writeLine(b, "set security rate-limit per-user %d", sec.RateLimit.PerUser)
-		}
-	}
-	return nil
 }

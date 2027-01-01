@@ -123,7 +123,7 @@ def main(root, cycles):
     session(f"set {route}\ncommit")
     assert management()
     wait(lambda: consistent(True), "baseline route", daemon)
-    output = session("rollback load 1\nshow | compare\nrollback 0\nshow | compare")
+    output = session("rollback 1\nshow | compare\nrollback 0\nshow | compare")
     assert prefix in output and "No changes" in output and consistent(True)
     print("PASS candidate-only rollback and discard; NETCONF reachable via static route")
     if cycles:

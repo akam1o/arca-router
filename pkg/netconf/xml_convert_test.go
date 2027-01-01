@@ -741,14 +741,14 @@ func TestV06AdvancedConfigXMLRoundTrip(t *testing.T) {
 	for _, want := range []string{
 		"set system services web-ui port 8443",
 		"set system services prometheus port 9090",
-		"set system services snmp community monitoring",
-		"set security netconf ssh port 1830",
+		"set snmp community monitoring authorization read-only",
+		"set system services netconf ssh port 1830",
 		"set security rate-limit per-user 50",
 		"set chassis cluster node node0 priority 120",
 		"set protocols mpls interface ge-0/0/0",
 		"set protocols vrrp group 10 virtual-address 192.0.2.254",
 		"set routing-instances BLUE vrf-target import target:65000:101",
-		"set class-of-service traffic-control-profile WAN shaping-rate 1000000000",
+		"set class-of-service traffic-control-profiles WAN shaping-rate 1000000000",
 	} {
 		if !strings.Contains(setCommands, want) {
 			t.Fatalf("ToSetCommands() missing %q:\n%s", want, setCommands)

@@ -9,6 +9,133 @@ import (
 	"github.com/chzyer/readline"
 )
 
+// junosShowCommand rewrites the Junos spelling of a show command into the one
+// the handlers dispatch on.
+func junosShowCommand(args []string) ([]string, error) {
+	if len(args) < 2 {
+		return args, nil
+	}
+	switch args[0] {
+	case "bgp":
+		if len(args) == 2 && args[1] == "neighbor" {
+			return []string{"bgp", "neighbors"}, nil
+		}
+	case "bfd":
+		if args[1] == "session" {
+			return bfdSessionCommand(args[2:])
+		}
+	case "interfaces":
+		return interfacesCommand(args[1:])
+	case "route":
+		return routeCommand(args[1:])
+	case "system":
+		if args[1] == "rollback" {
+			return append([]string{"configuration"}, args[1:]...), nil
+		}
+	}
+	return args, nil
+}
+
+func bfdSessionCommand(args []string) ([]string, error) {
+	usage := fmt.Errorf("'show bfd session' accepts '[brief|detail|extensive] [address <ip>]'")
+	peer, detail := "", false
+	for len(args) > 0 {
+		switch args[0] {
+		case "brief":
+		case "detail", "extensive":
+			detail = true
+		case "address":
+			if len(args) < 2 || peer != "" {
+				return nil, usage
+			}
+			peer = args[1]
+			args = args[1:]
+		default:
+			return nil, usage
+		}
+		args = args[1:]
+	}
+	switch {
+	case peer != "":
+		return []string{"bfd", "peer", peer}, nil
+	case detail:
+		return []string{"bfd"}, nil
+	}
+	return []string{"bfd", "brief"}, nil
+}
+
+// interfacesCommand drops "terse", which names the only layout there is.
+func interfacesCommand(args []string) ([]string, error) {
+	command := []string{"interfaces"}
+	for _, word := range args {
+		switch word {
+		case "terse", "brief":
+		case "detail", "extensive":
+			return nil, fmt.Errorf("'show interfaces %s' is not available; 'show interfaces [<name>] [terse]' prints the status table", word)
+		default:
+			command = append(command, word)
+		}
+	}
+	if len(command) > 2 {
+		return nil, fmt.Errorf("usage: show interfaces [<name>] [terse]")
+	}
+	return command, nil
+}
+
+func routeCommand(args []string) ([]string, error) {
+	switch args[0] {
+	case "instance":
+		return append([]string{"routing-instances"}, args[1:]...), nil
+	case "receive-protocol", "advertising-protocol":
+		if len(args) != 3 || args[1] != "bgp" {
+			return nil, fmt.Errorf("usage: show route %s bgp <neighbor-address>", args[0])
+		}
+		view := "received-routes"
+		if args[0] == "advertising-protocol" {
+			view = "advertised-routes"
+		}
+		return []string{"bgp", "neighbor", args[2], view}, nil
+	}
+	// The address family may be given as a table and in any position.
+	family := ""
+	var options []string
+	for i := 0; i < len(args); i++ {
+		word := args[i]
+		if word == "protocol" && i+1 < len(args) {
+			options = append(options, word, args[i+1])
+			i++
+			continue
+		}
+		if word == "table" {
+			if i+1 == len(args) {
+				return nil, fmt.Errorf("'table' requires a table name")
+			}
+			i++
+			switch args[i] {
+			case "inet.0":
+				word = routeAddressFamilyIPv4
+			case "inet6.0":
+				word = routeAddressFamilyIPv6
+			default:
+				return nil, fmt.Errorf("table '%s' is not available; use inet.0 or inet6.0", args[i])
+			}
+		}
+		if !isRouteAddressFamily(word) {
+			options = append(options, word)
+			continue
+		}
+		if family != "" {
+			return nil, fmt.Errorf("'show route' accepts one table")
+		}
+		family = word
+	}
+	command := []string{"route"}
+	if family != "" {
+		command = append(command, family)
+	}
+	return append(command, options...), nil
+}
+
 func routeTextOptions(args []string) (protocol, addressFamily string, err error) {
 	addressFamily = routeAddressFamilyIPv4
 	if len(args) > 0 && isRouteAddressFamily(args[0]) {
@@ -212,114 +339,4 @@ func filterInput(r rune) (rune, bool) {
 		return r, false
 	}
 	return r, true
-}
-
-func createCompleter() *readline.PrefixCompleter {
-	return readline.NewPrefixCompleter(
-		readline.PcItem("help"),
-		readline.PcItem("configure"),
-		readline.PcItem("run", readline.PcItem("ping"), readline.PcItem("traceroute"),
-			readline.PcItem("show", readline.PcItem("configuration", configurationPipeCompletion()), readline.PcItem("interfaces"),
-				readline.PcItem("route"), readline.PcItem("bgp", readline.PcItem("summary")),
-				readline.PcItem("ospf", readline.PcItem("neighbor")), readline.PcItem("ospf3", readline.PcItem("neighbor")), readline.PcItem("vrrp"),
-				readline.PcItem("system", readline.PcItem("database"), readline.PcItem("commit")))),
-		readline.PcItem("exit"),
-		readline.PcItem("quit"),
-		readline.PcItem("request", readline.PcItem("security", readline.PcItem("certificate", readline.PcItem("import")))),
-		readline.PcItem("show",
-			readline.PcItem("security", readline.PcItem("certificates")),
-			readline.PcItem("system", readline.PcItem("database"), readline.PcItem("commit"), readline.PcItem("configuration", readline.PcItem("backups"))),
-			readline.PcItem("configuration",
-				configurationPipeCompletion(),
-				readline.PcItem("rollback"),
-			),
-			readline.PcItem("compatibility"),
-			readline.PcItem("interfaces"),
-			readline.PcItem("bgp",
-				readline.PcItem("summary"),
-				readline.PcItem("neighbor"),
-			),
-			readline.PcItem("ospf",
-				readline.PcItem("neighbor"),
-			),
-			readline.PcItem("vrrp"),
-			readline.PcItem("lcp"),
-			readline.PcItem("ha"),
-			readline.PcItem("class-of-service"),
-			readline.PcItem("evpn"),
-			readline.PcItem("telemetry",
-				readline.PcItem("path"),
-				readline.PcItem("interval"),
-				readline.PcItem("count"),
-				readline.PcItem("once"),
-			),
-			readline.PcItem("route",
-				readline.PcItem("protocol"),
-			),
-			readline.PcItem("compare"),
-			readline.PcItem("history"),
-		),
-		readline.PcItem("set",
-			readline.PcItem("system",
-				readline.PcItem("host-name"),
-				readline.PcItem("configuration-database", readline.PcItem("max-configurations")),
-			),
-			readline.PcItem("interfaces"),
-			readline.PcItem("routing-options",
-				readline.PcItem("autonomous-system"),
-				readline.PcItem("router-id"),
-				readline.PcItem("static",
-					readline.PcItem("route"),
-				),
-			),
-			readline.PcItem("protocols",
-				readline.PcItem("bgp",
-					readline.PcItem("group"),
-				),
-				readline.PcItem("ospf",
-					readline.PcItem("router-id"),
-					readline.PcItem("area"),
-				),
-			),
-		),
-		readline.PcItem("delete",
-			readline.PcItem("system"),
-			readline.PcItem("interfaces"),
-			readline.PcItem("routing-options"),
-			readline.PcItem("protocols"),
-		),
-		readline.PcItem("commit",
-			readline.PcItem("confirmed"),
-			readline.PcItem("check"),
-			readline.PcItem("and-quit"),
-			readline.PcItem("comment"),
-		),
-		readline.PcItem("check",
-			readline.PcItem("upgrade",
-				readline.PcItem("backup"),
-			),
-		),
-		readline.PcItem("backup",
-			readline.PcItem("configuration",
-				readline.PcItem("managed"),
-				readline.PcItem("rollback"),
-			),
-		),
-		readline.PcItem("restore",
-			readline.PcItem("configuration",
-				readline.PcItem("managed"),
-				readline.PcItem("rollback"),
-			),
-		),
-		readline.PcItem("rollback", readline.PcItem("0"), readline.PcItem("load")),
-		readline.PcItem("discard-changes"),
-		readline.PcItem("compare"),
-		readline.PcItem("edit",
-			readline.PcItem("interfaces"),
-			readline.PcItem("protocols"),
-			readline.PcItem("routing-options"),
-		),
-		readline.PcItem("up"),
-		readline.PcItem("top"),
-	)
 }

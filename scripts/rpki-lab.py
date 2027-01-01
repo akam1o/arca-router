@@ -401,7 +401,7 @@ set interfaces ge-0/0/1 unit 0 family inet6 address 2001:db8:1::1/64
             configure("set policy-options policy-statement ROV term BAD then accept\ncommit and-quit",
                       "commit complete")
             verify("I", allow_invalid=True)
-            configure("rollback 1", "rollback complete")
+            configure("rollback 1\ncommit", "commit complete")
             verify("I")
             print("PASS live policy change and rollback", flush=True)
 
@@ -423,8 +423,8 @@ set firewall family inet filter EDGE term deny from source-address 198.51.100.3/
 set firewall family inet filter EDGE term deny then discard
 set firewall family inet filter EDGE term rest then accept
 set interfaces ge-0/0/0 unit 0 family inet filter input EDGE
-set class-of-service traffic-control-profile WAN policing-rate 10000000
-set class-of-service traffic-control-profile WAN burst-size 16000
+set class-of-service traffic-control-profiles WAN policing-rate 10000000
+set class-of-service traffic-control-profiles WAN burst-size 16000
 set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 set protocols bgp group FEED type external
 set protocols bgp group FEED neighbor 192.0.2.2 peer-as 65002
@@ -513,7 +513,7 @@ exit
         if allowed:
             assert "@flowspec/" not in state, state
             if wanted == 64 and change == b"8000" and denied == 3:
-                result = sp.run(cli, input="configure\nset class-of-service traffic-control-profile WAN policing-rate 12000000\ncommit and-quit\nexit\n", check=True,
+                result = sp.run(cli, input="configure\nset class-of-service traffic-control-profiles WAN policing-rate 12000000\ncommit and-quit\nexit\n", check=True,
                                 text=True, capture_output=True, timeout=25)
                 if "commit complete" not in result.stdout:
                     raise RuntimeError((result.stdout, result.stderr))
@@ -671,9 +671,9 @@ assert probe("10.0.0.2",8000)
         commit("set forwarding-options nat44 session-limit 64\n"
                "set forwarding-options nat44 udp-timeout 30")
     depth = 3 if "--exhaust" in sys.argv else 1
-    result = sp.run(cli, input=f"configure\nrollback {depth}\nexit\nexit\n", text=True, check=True,
+    result = sp.run(cli, input=f"configure\nrollback {depth}\ncommit\nexit\nexit\n", text=True, check=True,
                     capture_output=True, timeout=25)
-    assert "rollback complete" in result.stdout, result
+    assert "commit complete" in result.stdout, result
     assert "timeout 8s" in show("pool")
     restart("vpp")
     deadline = time.monotonic() + 20
@@ -736,9 +736,9 @@ assert echo(8000)
         detail = sp.check_output(cli + ["show", "nat64", "sessions"], text=True)
         assert detail.count("[2001:db8:64::2]") == 256 and "Showing first 256" in detail
         print("PASS NAT64 port exhaustion and existing translation")
-    result = sp.run(cli, input="configure\nrollback 1\nexit\nexit\n", text=True, check=True,
+    result = sp.run(cli, input="configure\nrollback 1\ncommit\nexit\nexit\n", text=True, check=True,
                     capture_output=True, timeout=25)
-    assert "rollback complete" in result.stdout, result
+    assert "commit complete" in result.stdout, result
     assert "timeout 8s" in show("pool")
     run("assert echo(8000)")
     restart("vpp")

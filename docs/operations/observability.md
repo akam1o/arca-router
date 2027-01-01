@@ -366,7 +366,7 @@ An HTTP-only collector example is included in `examples/nms`. It decodes catalog
 
 HA convergence is evaluated when chassis clustering is enabled and at least one VRRP group is configured. The status is converged only when there are at least two cluster nodes, etcd cluster sync is configured and aligned with the daemon datastore, the etcd config synchronizer is healthy, FRR VRRP operational state reports every configured group as active, and VPP LCP reconciliation has run without errors or inconsistencies.
 
-When the running configuration contains password-backed `security users`, the Web UI requires HTTP Basic authentication. Automation can also use `arca-routerd --web-api-token-file=<path>` with a `0600` file containing one `name:role:token` or `name:role:sha256:<hex>[:not-after=<RFC3339>]` entry per line. Plain token values must be at least 32 characters, must not contain whitespace, and should be generated from random bytes, for example `openssl rand -base64 32`. Prefer storing `sha256:<hex>` token hashes in the file, with `not-after` for bounded rotation windows; clients still present the original token as `Authorization: Bearer <token>` or `X-API-Key: <token>`. During request authentication the daemon checks token file metadata and reloads the file when it changes, so atomic file replacement can rotate or revoke tokens without restarting the daemon. The `read-only`, `operator`, and `admin` roles can access the read-only dashboard and API endpoints.
+When the running configuration contains password-backed `system login` users, the Web UI requires HTTP Basic authentication. Automation can also use `arca-routerd --web-api-token-file=<path>` with a `0600` file containing one `name:role:token` or `name:role:sha256:<hex>[:not-after=<RFC3339>]` entry per line. Plain token values must be at least 32 characters, must not contain whitespace, and should be generated from random bytes, for example `openssl rand -base64 32`. Prefer storing `sha256:<hex>` token hashes in the file, with `not-after` for bounded rotation windows; clients still present the original token as `Authorization: Bearer <token>` or `X-API-Key: <token>`. During request authentication the daemon checks token file metadata and reloads the file when it changes, so atomic file replacement can rotate or revoke tokens without restarting the daemon. The `read-only`, `operator`, and `admin` roles can access the read-only dashboard and API endpoints.
 
 ```bash
 curl -u monitor:ReadOnly789 http://127.0.0.1:8080/api/status
@@ -409,10 +409,9 @@ arca-routerd --snmp-listen=:1161 --snmp-community=<read-only-community>
 SNMP can also be enabled from running configuration:
 
 ```text
-set system services snmp enabled true
-set system services snmp listen-address 127.0.0.1
-set system services snmp port 1161
-set system services snmp community <read-only-community>
+set snmp listen-address 127.0.0.1
+set snmp port 1161
+set snmp community <read-only-community> authorization read-only
 ```
 
 For the standard port 161, the packaged systemd unit already grants `CAP_NET_BIND_SERVICE`:

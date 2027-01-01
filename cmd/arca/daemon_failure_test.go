@@ -59,7 +59,7 @@ func TestShowDaemonUnavailable(t *testing.T) {
 		if err := sh.processCommand(ctx, "show "+cmd); err == nil || !strings.Contains(err.Error(), reason) {
 			t.Errorf("%s: %v", cmd, err)
 		}
-		if code := oneShotShow(ctx, c, strings.Fields(cmd), f); code != ExitOperationError {
+		if code := oneShotShow(ctx, c, strings.Fields(cmd)); code != ExitOperationError {
 			t.Errorf("%s: exit %d", cmd, code)
 		}
 	}
@@ -71,9 +71,15 @@ func TestShowDaemonUnavailable(t *testing.T) {
 		t.Fatalf("one-shot: %d", code)
 	}
 	sh.mode = modeConfiguration
-	for _, cmd := range []string{"interfaces", "routing-instances", "routes", "route", "bgp summary", "ospf neighbor", "vrrp", "bfd", "lcp", "ha", "class-of-service", "nat44", "nat64", "evpn", "telemetry", "forwarding-path"} {
+	for _, cmd := range []string{"routes", "route", "bgp summary", "ospf neighbor", "vrrp", "bfd", "lcp", "ha", "nat44", "nat64", "evpn", "telemetry", "forwarding-path"} {
 		if err := sh.processCommand(ctx, "show "+cmd); err == nil || !strings.Contains(err.Error(), "mode") {
 			t.Errorf("%s: expected mode error, got %v", cmd, err)
+		}
+	}
+	// These name configuration hierarchies, so they read the candidate.
+	for _, cmd := range []string{"interfaces", "routing-instances", "class-of-service"} {
+		if err := sh.processCommand(ctx, "show "+cmd); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Errorf("%s: %v", cmd, err)
 		}
 	}
 }

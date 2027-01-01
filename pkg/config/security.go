@@ -72,28 +72,44 @@ func ProtectSecretsInSetCommands(text string) (string, error) {
 	return strings.Join(lines, "\n"), nil
 }
 
-// ProtectSecretsInSetCommand hashes a plain-text password in a single
-// "set security users user <name> password <value>" command.
+// ProtectSecretsInSetCommand hashes the clear-text password of a single
+// "set system login user <name> authentication plain-text-password-value
+// <value>" command and stores it as an encrypted-password statement. The
+// "set security users user <name> password <value>" form used before 1.8 is
+// hashed in place.
 func ProtectSecretsInSetCommand(line string) (string, error) {
 	trimmed := strings.TrimSpace(line)
 	if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 		return line, nil
 	}
 
-	username, password, ok, err := parseSecurityPasswordSetCommand(trimmed)
-	if err != nil || !ok {
-		return line, err
+	for _, form := range passwordSetCommands {
+		username, password, ok, err := parsePasswordSetCommand(trimmed, form.prefix, form.statement)
+		if err != nil {
+			return line, err
+		}
+		if !ok {
+			continue
+		}
+		storedPassword, err := NormalizePasswordForStorage(password)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s%s %s %s", form.prefix, username, form.stored, EscapeValue(storedPassword)), nil
 	}
-
-	storedPassword, err := NormalizePasswordForStorage(password)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("set security users user %s password %s", username, EscapeValue(storedPassword)), nil
+	return line, nil
 }
 
-func parseSecurityPasswordSetCommand(line string) (username, password string, ok bool, err error) {
-	const prefix = "set security users user "
+var passwordSetCommands = []struct {
+	prefix    string
+	statement []string
+	stored    string
+}{
+	{"set system login user ", []string{"authentication", "plain-text-password-value"}, "authentication encrypted-password"},
+	{"set security users user ", []string{"password"}, "password"},
+}
+
+func parsePasswordSetCommand(line, prefix string, statement []string) (username, password string, ok bool, err error) {
 	if !strings.HasPrefix(line, prefix) {
 		return "", "", false, nil
 	}
@@ -101,20 +117,23 @@ func parseSecurityPasswordSetCommand(line string) (username, password string, ok
 	rest := strings.TrimLeftFunc(strings.TrimPrefix(line, prefix), unicode.IsSpace)
 	username, rest, ok = cutConfigField(rest)
 	if !ok {
-		return "", "", true, fmt.Errorf("expected username in security password command")
+		return "", "", true, fmt.Errorf("expected username in password command")
 	}
 
-	param, rest, ok := cutConfigField(strings.TrimLeftFunc(rest, unicode.IsSpace))
-	if !ok {
-		return "", "", true, fmt.Errorf("expected user parameter in security password command")
-	}
-	if param != "password" {
-		return "", "", false, nil
+	for _, want := range statement {
+		var param string
+		param, rest, ok = cutConfigField(strings.TrimLeftFunc(rest, unicode.IsSpace))
+		if !ok {
+			return "", "", true, fmt.Errorf("expected user parameter in password command")
+		}
+		if param != want {
+			return "", "", false, nil
+		}
 	}
 
 	valueText := strings.TrimSpace(rest)
 	if valueText == "" {
-		return "", "", true, fmt.Errorf("expected password value in security password command")
+		return "", "", true, fmt.Errorf("expected password value in password command")
 	}
 	password, err = parseConfigScalar(valueText)
 	if err != nil {

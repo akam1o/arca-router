@@ -87,6 +87,7 @@ set <hierarchy-path> <value>
 - Routing-level: `set routing-options ...`
 - Protocol-level: `set protocols ...`
 - Policy-level: `set policy-options ...`
+- SNMP-level: `set snmp ...`
 - Security-level: `set security ...`
 
 **Comments**:
@@ -97,6 +98,68 @@ set <hierarchy-path> <value>
 **Whitespace**: Multiple spaces/tabs are treated as single space
 
 **Case Sensitivity**: Configuration keys are case-sensitive
+
+<a id="syntax-compatibility"></a>
+### Syntax Compatibility (pre-1.8)
+
+Since v1.8.0 the statements below follow the Junos MX hierarchy. The earlier forms are still accepted by `set`, `delete`, `load` and the startup configuration file, and they are rewritten at input time: `show configuration`, `show | compare`, exports and the candidate always use the current syntax. The earlier forms are not offered by Tab completion or `?`, and `edit` does not navigate into them.
+
+| Earlier form (still accepted) | Current form |
+|---|---|
+| `set security users user <name> role <admin\|operator\|read-only>` | `set system login user <name> class <super-user\|operator\|read-only>` |
+| `set security users user <name> password <password>` | `set system login user <name> authentication plain-text-password-value <password>` (stored as `encrypted-password`) |
+| `set security users user <name> ssh-key "<key>"` | `set system login user <name> authentication <ssh-ed25519\|ssh-ecdsa\|ssh-rsa> "<key>"` |
+| `set security netconf ssh enabled true` | `set system services netconf ssh` |
+| `set security netconf ssh enabled false` | `set system services netconf ssh disable` |
+| `set security netconf ssh <listen-address\|port> <value>` | `set system services netconf ssh <listen-address\|port> <value>` |
+| `set system services snmp enabled true` | `set snmp` |
+| `set system services snmp enabled false` | `set snmp disable` |
+| `set system services snmp community <community>` | `set snmp community <community> authorization read-only` |
+| `set system services snmp <listen-address\|port> <value>` | `set snmp <listen-address\|port> <value>` |
+| `set interfaces <name> ether-options 802.3ad <aeN>` | `set interfaces <name> gigether-options 802.3ad <aeN>` |
+| `... static route <prefix> next-hop <addr> distance <n>` | `... static route <prefix> preference <n>` |
+| `... static route <prefix> next-hop <addr> bfd [profile <p>] [source <addr>] [multi-hop]` | `... static route <prefix> bfd-liveness-detection [profile <p>] [local-address <addr>] [multihop]` |
+| `... neighbor <addr> bfd [profile <p>]`, `... area <id> interface <name> bfd [profile <p>]` | `... bfd-liveness-detection [profile <p>]` |
+| `set class-of-service forwarding-class <name> queue <n>` | `set class-of-service forwarding-classes class <name> queue-num <n>` |
+| `set class-of-service traffic-control-profile <name> ...` | `set class-of-service traffic-control-profiles <name> ...` |
+
+Differences in meaning:
+
+- An earlier one-line static route (`route <prefix> next-hop <addr> distance <n> bfd ...`) replaces the whole route, as it did before. In the current syntax `next-hop`, `preference` and `bfd-liveness-detection` are independent statements, so setting one leaves the others in place.
+- An earlier `system services snmp` statement other than `enabled true` does not enable SNMP, as before. In the current syntax any `snmp` statement enables the agent unless `snmp disable` is present.
+- `encrypted-password` accepts only an Argon2id hash. A clear-text password is entered with `plain-text-password` (prompted) or `plain-text-password-value`, and is hashed when the statement is entered, so the candidate never holds the clear text.
+
+The NETCONF XML and YANG data model (`models/arca-router.yang`) is unchanged.
+
+<a id="junos-statement-forms"></a>
+### Junos Forms of arca-router Statements
+
+Some statements keep an arca-router form because one setting covers what Junos spreads over several. Since v1.8.0 their Junos form is accepted as well, under the same rules as the earlier forms above: it is rewritten at input time, and completion offers only the form on the right.
+
+| Junos form (accepted) | Stored and displayed as |
+|---|---|
+| `set system max-configuration-rollbacks <0-49>` | `set system configuration-database max-configurations <N+1>` |
+| `set routing-options validation group <name> session <address> port <port>` | `set protocols bgp rpki-cache <address>:<port>` |
+| `set routing-options rib inet.0 static route <IPv4 prefix> ...` | `set routing-options static route <IPv4 prefix> ...` |
+| `set routing-options rib inet6.0 static route <IPv6 prefix> ...` | `set routing-options static route <IPv6 prefix> ...` |
+| `set interfaces <name> unit <n> family iso address <NET>` | `set protocols isis net <NET>` |
+| `set firewall filter <name> ...` | `set firewall family inet filter <name> ...` |
+
+Limits:
+
+- `max-configuration-rollbacks` counts the rollback revisions and `max-configurations` also counts the active one, hence N+1.
+- One RPKI cache and one IS-IS NET are kept. The validation group name is not stored, `port` is required and other session options are rejected.
+- `rib` accepts `inet.0` and `inet6.0` with a prefix of that family. `delete routing-options rib <table> static` without a prefix is not rewritten.
+- The interface named with `family iso` is not stored.
+
+These statements have no Junos form, because the Junos statement has a different meaning or no equivalent exists:
+
+| Statement | Reason |
+|---|---|
+| `protocols vrrp group <id> ...` | Junos configures VRRP under `interfaces ... address <a> vrrp-group <id>`, with group numbers per interface. An arca-router group number is router-wide and the group names its interface. |
+| `policy-options ... from as-path <regex>`, `then community <value>` | Junos takes the name of an `as-path` or `community` object in this position. A regular expression or value there would be ambiguous. |
+| `protocols ospf router-id`, `protocols ospf3 router-id` | arca-router extension. `routing-options router-id` is the Junos statement and is also supported. |
+| `system services web-ui`, `system services prometheus`, `chassis cluster`, `protocols bfd`, `protocols evpn vni`, `protocols segment-routing`, `protocols bgp flowspec`, `forwarding-options nat44`, `nat64`, `ipfix`, `security rate-limit` | No Junos MX statement with the same meaning. |
 
 ---
 
@@ -125,7 +188,7 @@ set system host-name arca-router-01
 
 ### Aggregation, tagged units and filters
 
-Assign physical members with `ether-options 802.3ad ae0` and configure
+Assign physical members with `gigether-options 802.3ad ae0` and configure
 `aggregated-ether-options lacp active` or `passive` on `ae0`. At least one
 partner must be active. Members cannot have units.
 On a physical port or aggregate, `unit 7 vlan-id 20` selects VLAN 20 independently
@@ -277,21 +340,29 @@ set routing-options router-id 10.0.1.1
 
 **Syntax**:
 ```
-set routing-options static route <prefix> next-hop <ip-address> [distance <value>]
+set routing-options static route <prefix> next-hop <ip-address>
+set routing-options static route <prefix> preference <value>
+set routing-options static route <prefix> bfd-liveness-detection
+set routing-options static route <prefix> bfd-liveness-detection local-address <ip-address>
+set routing-options static route <prefix> bfd-liveness-detection profile <profile-name>
+set routing-options static route <prefix> bfd-liveness-detection multihop
 ```
 
 **Parameters**:
 - `<prefix>`: Destination network in CIDR notation
 - `<ip-address>`: Next-hop router IP address
-- `<value>`: Optional administrative distance (1-255, default: 1)
+- `<value>`: Optional route preference (1-255, default: 1), applied as the FRR administrative distance
+
+Each statement sets one property of the route, so changing the next hop keeps the preference and the BFD settings. A route takes one next hop. `preference` cannot be combined with `bfd-liveness-detection`.
 
 **Examples**:
 ```
 # Default route
 set routing-options static route 0.0.0.0/0 next-hop 10.0.1.254
 
-# Specific route with custom distance
-set routing-options static route 192.168.100.0/24 next-hop 192.168.1.254 distance 10
+# Specific route with a custom preference
+set routing-options static route 192.168.100.0/24 next-hop 192.168.1.254
+set routing-options static route 192.168.100.0/24 preference 10
 ```
 
 ---
@@ -542,18 +613,19 @@ set system services web-ui port 8080
 
 `listen-address` must be a loopback address; commit rejects other addresses. The Web UI serves plaintext HTTP, so put a TLS reverse proxy in front of it for remote access. When enabled without an explicit port, the daemon uses port `8080`.
 
-NETCONF, Prometheus metrics, the Web UI, and SNMP follow `system services` and `security netconf` on every commit; no daemon restart is needed.
+NETCONF, Prometheus metrics, the Web UI, and SNMP follow `system services` and `snmp` on every commit; no daemon restart is needed.
 
 ### SNMP Service
 
 ```
-set system services snmp enabled true
-set system services snmp listen-address 127.0.0.1
-set system services snmp port 1161
-set system services snmp community <read-only-community>
+set snmp community <read-only-community> authorization read-only
+set snmp listen-address 127.0.0.1
+set snmp port 1161
 ```
 
-`listen-address` must be an IP address or `localhost`. When enabled without an explicit port, the daemon uses the standard UDP port `161`. SNMPv2c requires an explicit community when enabled, and the well-known default communities `public` and `private` are rejected.
+The agent runs when the `snmp` stanza is present. `set snmp disable` keeps the settings and stops the agent; `delete snmp disable` starts it again. The agent answers read requests only, so `read-only` is the one authorization. `listen-address`, `port` and `disable` are arca-router extensions to the Junos `snmp` hierarchy.
+
+`listen-address` must be an IP address or `localhost`. Without an explicit port, the daemon uses the standard UDP port `161`. SNMPv2c requires an explicit community when enabled, and the well-known default communities `public` and `private` are rejected.
 
 ### Multi-chassis and VRRP
 
@@ -617,9 +689,9 @@ For FRR control-plane plumbing, routing instances render FRR VRF entries and per
 ### Class of Service
 
 ```
-set class-of-service forwarding-class expedited-forwarding queue 5
-set class-of-service traffic-control-profile WAN shaping-rate 1000000000
-set class-of-service traffic-control-profile WAN scheduler-map WAN-SCHED
+set class-of-service forwarding-classes class expedited-forwarding queue-num 5
+set class-of-service traffic-control-profiles WAN shaping-rate 1000000000
+set class-of-service traffic-control-profiles WAN scheduler-map WAN-SCHED
 set class-of-service interfaces ge-0/0/0 output-traffic-control-profile WAN
 ```
 
@@ -672,23 +744,25 @@ Pair dynamic L2 and L3 VNIs using the same `routing-instance` and IPv4 VTEP. Set
 
 **Syntax**:
 ```
-set security netconf ssh enabled true
-set security netconf ssh listen-address <address>
-set security netconf ssh port <port>
+set system services netconf ssh
+set system services netconf ssh listen-address <address>
+set system services netconf ssh port <port>
+set system services netconf ssh disable
 ```
 
 **Parameters**:
-- `enabled`: enables the embedded NETCONF/SSH server when set to `true`
-- `<address>`: IP address or `localhost` to bind (default when enabled: `127.0.0.1`)
+- `<address>`: IP address or `localhost` to bind (default: `127.0.0.1`)
 - `<port>`: TCP port number (1-65535, default: 830)
+- `disable`: keeps the settings and stops the server
+
+The embedded NETCONF/SSH server runs when the `system services netconf ssh` stanza is present. `listen-address` and `disable` are arca-router extensions to the Junos hierarchy.
 
 **Example**:
 ```
-set security netconf ssh enabled true
-set security netconf ssh port 830
+set system services netconf ssh port 830
 ```
 
-**Note**: The NETCONF server is built into `arca-routerd`. When `--netconf-listen` is omitted, NETCONF remains disabled until `security netconf ssh enabled true` or a configured `security netconf ssh listen-address` / `port` is present. Enabled NETCONF binds to `127.0.0.1:830` by default unless `listen-address` or `port` is configured. `--netconf-listen` remains the explicit runtime override and enables NETCONF for that daemon process.
+**Note**: The NETCONF server is built into `arca-routerd`. When `--netconf-listen` is omitted, NETCONF remains disabled until `system services netconf ssh` is configured. It binds to `127.0.0.1:830` by default unless `listen-address` or `port` is configured. `--netconf-listen` remains the explicit runtime override and enables NETCONF for that daemon process.
 
 NETCONF XML get-config/edit-config supports the v0.6 management-plane model for `system services`, `chassis cluster`, `protocols mpls`, `protocols vrrp`, `routing-instances`, `class-of-service`, the v0.8 `protocols evpn` VNI intent model, and non-sensitive `security netconf` / `security rate-limit` settings. Security user secrets are intentionally not emitted in NETCONF XML replies.
 
@@ -720,35 +794,40 @@ The server hello advertises the arca-router YANG module capability as `urn:arca:
 
 **Syntax**:
 ```
-set security users user <username> password <password>
-set security users user <username> role <role>
+set system login user <username> class <class>
+set system login user <username> authentication plain-text-password
+set system login user <username> authentication plain-text-password-value <password>
+set system login user <username> authentication encrypted-password "<hash>"
 ```
 
 **Parameters**:
 - `<username>`: Username (alphanumeric, 3-32 characters)
-- `<password>`: Optional password (recommended: 8+ characters); if omitted, the user can authenticate using SSH public key(s) only (key-only user)
-- `<role>`: User role (`admin`, `operator`, `read-only`)
+- `<class>`: Login class (`super-user`, `operator`, `read-only`)
+- `<password>`: Optional password (recommended: 8+ characters); if omitted, the user can authenticate using an SSH public key only (key-only user)
+- `<hash>`: argon2id password hash, as shown by `show configuration`
 
-**Roles**:
-- `admin`: Full access (all NETCONF operations including `kill-session`)
+In the interactive CLI, `plain-text-password` prompts for the password twice without echoing it. `plain-text-password-value` takes the password on the command line, for scripts. Either way the candidate and the running configuration hold only the argon2id hash, written as `encrypted-password`. `encrypted-password` accepts nothing but such a hash.
+
+**Login classes**:
+- `super-user`: Full access (all NETCONF operations including `kill-session`). This is the `admin` role of the RBAC guide and of API responses.
 - `operator`: Configuration management (edit, commit, lock, unlock)
 - `read-only`: View-only access (get-config, get, close-session)
 
-Users configured under `security users` are synced into the NETCONF user database on commit; users created with `tools/netconf-userdb` are kept. A NETCONF `<commit>` keeps the session's candidate lock, so `<unlock>` after `<commit>` succeeds.
+Users configured under `system login` are synced into the NETCONF user database on commit; users created with `tools/netconf-userdb` are kept. A NETCONF `<commit>` keeps the session's candidate lock, so `<unlock>` after `<commit>` succeeds.
 
 **Examples**:
 ```
 # Create admin user
-set security users user alice password SuperSecret123
-set security users user alice role admin
+set system login user alice authentication plain-text-password-value SuperSecret123
+set system login user alice class super-user
 
 # Create operator user
-set security users user bob password Operator456
-set security users user bob role operator
+set system login user bob authentication plain-text-password-value Operator456
+set system login user bob class operator
 
 # Create read-only user
-set security users user monitor password ReadOnly789
-set security users user monitor role read-only
+set system login user monitor authentication plain-text-password-value ReadOnly789
+set system login user monitor class read-only
 ```
 
 **Best Practice**: Use strong passwords and follow least-privilege principle.
@@ -757,15 +836,15 @@ set security users user monitor role read-only
 
 **Syntax**:
 ```
-set security users user <username> ssh-key "<public-key>"
+set system login user <username> authentication <ssh-ed25519|ssh-ecdsa|ssh-rsa> "<public-key>"
 ```
 
 **Parameters**:
-- `<public-key>`: SSH public key in OpenSSH format
+- `<public-key>`: SSH public key in OpenSSH format. The statement must name the type of the key. A user has one public key.
 
 **Example**:
 ```
-set security users user alice ssh-key "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ... alice@workstation"
+set system login user alice authentication ssh-rsa "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ... alice@workstation"
 ```
 
 **Note**: Public key authentication is preferred over password authentication for automated systems.
@@ -850,48 +929,89 @@ NETCONF edits use the same candidate/running datastore and engine as `arca`.
 `arca` talks to `arca-routerd` over the Unix socket gRPC API. The default socket is `/run/arca-router/routerd.sock`; use `arca -socket <path>` when the daemon is started with a custom `--grpc-socket`.
 
 1. Enter configuration mode:
-   ```bash
-   arca
-   > configure
+   ```text
+   $ arca
+   admin@router> configure
+   Entering configuration mode
+
    [edit]
+   admin@router#
    ```
+
+   The prompt is `user@host>` in operational mode and `user@host#` in
+   configuration mode. The current hierarchy level is printed on its own line
+   above the configuration prompt.
 
 2. Make changes:
-   ```bash
-   # set system host-name router-new
-   # set interfaces ge-0/0/0 unit 0 family inet address 10.0.2.1/24
+   ```text
+   [edit]
+   admin@router# set system host-name router-new
+
+   [edit]
+   admin@router# edit interfaces ge-0/0/0 unit 0
+
+   [edit interfaces ge-0/0/0 unit 0]
+   admin@router# set family inet address 10.0.2.1/24
+
+   [edit interfaces ge-0/0/0 unit 0]
+   admin@router# show
+   set interfaces ge-0/0/0 unit 0 family inet address 10.0.2.1/24
+
+   [edit interfaces ge-0/0/0 unit 0]
+   admin@router# top
    ```
 
-3. Validate and commit:
-   ```bash
-   # commit check
-   # commit
-   # exit
+   `set`, `delete` and `show` apply to the current level. `up` leaves one
+   complete level (`unit 0`, then `ge-0/0/0`), `up <levels>` leaves several, and
+   `exit` returns to the level `edit` was entered from.
+
+3. View changes:
+   ```text
+   admin@router# show | compare
    ```
 
-4. View changes:
-   ```bash
-   # show | compare
+4. Validate and commit:
+   ```text
+   admin@router# commit check
+   admin@router# commit
+   admin@router# exit
+   Exiting configuration mode
    ```
+
+   At the top level `exit` leaves configuration mode; `exit configuration-mode`
+   does so from any level. Leaving releases the configuration lock and discards
+   uncommitted candidate changes, so the CLI asks for confirmation when there
+   are any.
+
+Keywords may be shortened to a unique prefix (`sh conf`, `comm ch`). Tab
+completes the current word and `?` lists what may follow without waiting for
+Enter; both follow the current mode and hierarchy level. Double-quote a value
+that contains a literal `?`.
 
 Supported configuration mode commands:
 
 ```
-set <config>              Add or modify configuration
-delete <config>           Delete configuration by prefix
-show                      Show candidate configuration
+set <config>              Add or modify configuration at this level
+delete <config>           Delete configuration by prefix at this level
+show [<path>]             Show candidate configuration at this level
 show | compare            Show candidate vs running diff
 commit                    Commit candidate configuration
 commit check              Validate without committing
 commit and-quit           Commit and exit configuration mode
 commit comment <msg>      Commit with custom message
-rollback <N>              Roll back N commits
+rollback <N>              Load the configuration N commits back into the candidate
 discard-changes           Discard candidate changes
 show history [N]          Show commit history
-edit <path>               Enter a hierarchy path
-up                        Move up one hierarchy level
+edit <path>               Enter a hierarchy level
+up [<levels>]             Move up one or more hierarchy levels
 top                       Return to the top hierarchy
+exit                      Leave this level, or configuration mode at the top
+exit configuration-mode   Leave configuration mode from any level
+run <command>             Run an operational command
 ```
+
+In operational mode, `show configuration [<path>]` shows one hierarchy of the
+running configuration, as in `show configuration protocols bgp`.
 
 ### Rollback Configuration
 
@@ -903,11 +1023,13 @@ top                       Return to the top hierarchy
 **Interactive CLI**:
 ```
 [edit]
-# rollback 1
-# commit
+admin@router# rollback 1
+admin@router# commit
 ```
 
-`rollback 0` is equivalent to `discard-changes`. `rollback <N>` creates a new commit that restores the target commit from history.
+As in Junos, `rollback <N>` replaces the candidate with the configuration N commits back and leaves the running configuration unchanged. Review with `show | compare` and `commit check`, then `commit` to apply it. `rollback` and `rollback 0` are equivalent to `discard-changes`.
+
+Up to v1.7, `rollback <N>` for N > 0 applied the revision immediately. Scripts that relied on this must add `commit`. `rollback load <N>`, the v1.7 command for loading into the candidate, is still accepted and does the same as `rollback <N>`.
 
 **File-based**:
 ```
@@ -1007,14 +1129,13 @@ set protocols ospf router-id 198.51.100.1
 set protocols ospf area 0.0.0.0 interface ge-0/0/1 passive
 
 # Security configuration
-set security netconf ssh enabled true
-set security netconf ssh port 830
+set system services netconf ssh port 830
 
-set security users user admin password AdminPass123
-set security users user admin role admin
+set system login user admin authentication plain-text-password-value AdminPass123
+set system login user admin class super-user
 
-set security users user operator password OpPass456
-set security users user operator role operator
+set system login user operator authentication plain-text-password-value OpPass456
+set system login user operator class operator
 
 set security rate-limit per-ip 10
 set security rate-limit per-user 20
@@ -1051,7 +1172,7 @@ Common options:
 --grpc-client-identity <value>
                            Comma-separated allowed gRPC client certificate identities
 --grpc-client-role <value> Comma-separated gRPC client certificate identity=role mappings
---netconf-listen <addr>    NETCONF/SSH listen address; overrides security netconf ssh listen-address/port and enables NETCONF
+--netconf-listen <addr>    NETCONF/SSH listen address; overrides system services netconf ssh listen-address/port and enables NETCONF
 --host-key <path>          NETCONF SSH host key path
 --user-db <path>           NETCONF user database path
 --frr-apply-mode <mode>    Deprecated: `file` is accepted for compatibility; `transactional` is rejected
@@ -1060,7 +1181,7 @@ Common options:
 --web-api-token-file <path>
                            Web/NMS API token file (name:role:token or name:role:sha256:<hex>[:not-after=<RFC3339>])
 --snmp-listen <addr>       SNMPv2c UDP listen address; disabled when empty
---snmp-community <value>   SNMPv2c read-only community; overrides system services snmp config; required when SNMP is enabled
+--snmp-community <value>   SNMPv2c read-only community; overrides snmp community; required when SNMP is enabled
 --mock-vpp                 Use mock VPP client for tests
 ```
 
@@ -1162,7 +1283,7 @@ Endpoints:
 `/api/config/history` returns recent configuration commits and backs the dashboard commit history panel.
 `/api/audit` returns newest-first audit events in the `arca.audit.v1` schema envelope with optional `limit`, `offset`, `user`, `action`, `result`, `since`, and `until` filters. Audit export requires password-backed `admin` authentication.
 
-When password-backed `security users` exist in running configuration, the Web UI requires HTTP Basic authentication. The built-in `read-only`, `operator`, and `admin` roles are authorized for the read-only dashboard and API endpoints.
+When `system login` users with a password exist in running configuration, the Web UI requires HTTP Basic authentication. The built-in `read-only`, `operator`, and `admin` roles are authorized for the read-only dashboard and API endpoints.
 Configuration writes require `operator` or `admin`. The dashboard editor calls `/api/config/validate` and `/api/config/commit`. `/api/config/validate` accepts `{ "config_text": "set ..." }` and returns validation status plus diff text. `/api/config/commit` accepts `{ "config_text": "set ...", "message": "..." }` and commits through the same internal gRPC candidate workflow used by the CLI.
 
 ### SNMP
@@ -1176,10 +1297,9 @@ arca-routerd --snmp-listen=:1161 --snmp-community=<read-only-community>
 It can also be enabled from running configuration:
 
 ```
-set system services snmp enabled true
-set system services snmp listen-address 127.0.0.1
-set system services snmp port 1161
-set system services snmp community <read-only-community>
+set snmp listen-address 127.0.0.1
+set snmp port 1161
+set snmp community <read-only-community> authorization read-only
 ```
 
 The packaged systemd unit grants `CAP_NET_BIND_SERVICE`, so the standard UDP port 161 can be used when configured. The well-known default communities `public` and `private` are rejected:
@@ -1239,7 +1359,30 @@ arca show configuration
 
 `show interfaces` prints live managed VPP admin/oper status, bound QoS profile, packet counters, and RX/TX queue placement when available. Name filters use configured interface names such as `ge-0/0/0`. `show routes` prints structured IPv4/IPv6 route state from the internal gRPC state API and supports optional `prefix <cidr>` and `protocol <proto>` filters; `show route` retains raw FRR route output. `show bgp neighbors` prints structured BGP neighbor state from the internal gRPC state API, while `show bgp summary` and `show bgp neighbor <ip>` retain raw FRR output. `show ospf neighbor` and `show ospf3 neighbor` print structured OSPF neighbor state from the same gRPC state API. `show vrrp` prints FRR `show vrrp` output through arca-routerd for local HA inspection. `show evpn` renders the `/overlays/evpn` telemetry snapshot as a VNI summary for local overlay inspection. `show lcp` prints the cached VPP LCP reconciliation state used by HA convergence checks. `show ha` prints the same HA convergence summary used by Web UI, Prometheus, and SNMP, including FRR VRRP, configured FRR BFD peer health, and VPP LCP reconciliation status. `show class-of-service` reports output policing and VPP QoS capabilities.
 
-Interactive mode also supports `show history [N]` in configuration mode for commit history.
+`show history [N]` prints the commit history, in either mode of the interactive shell and as `arca show history`.
+
+Keywords may be abbreviated wherever the abbreviation is unambiguous, in the interactive shell and on the command line: `arca sh int` runs `arca show interfaces`. Names and values are never expanded.
+
+`show version` prints the hostname and the versions of `arca-routerd` and the CLI. `show system uptime` prints how long the daemon has been running. In configuration mode, `run show <command>` runs any operational show command.
+
+#### Junos command names
+
+The Junos MX names of these commands are accepted and run the command on the right. Output keeps the arca-router layout.
+
+| Junos name | Runs |
+|---|---|
+| `show bgp neighbor` | `show bgp neighbors` |
+| `show bfd session [brief]` | `show bfd brief` |
+| `show bfd session detail` or `extensive` | `show bfd` |
+| `show bfd session address <ip>` | `show bfd peer <ip>` |
+| `show interfaces [<name>] terse` | `show interfaces [<name>]` |
+| `show route table inet.0` or `inet6.0` | `show route inet` or `inet6` |
+| `show route instance [<name>]` | `show routing-instances [<name>]` |
+| `show route receive-protocol bgp <ip>` | `show bgp neighbor <ip> received-routes` |
+| `show route advertising-protocol bgp <ip>` | `show bgp neighbor <ip> advertised-routes` |
+| `show system rollback <N>` | `show configuration rollback <N>` |
+
+`show route` accepts the address family and `protocol <proto>` in either order. Only the `inet.0` and `inet6.0` tables are available. `show interfaces detail` and `extensive` are rejected because one layout exists. `advertised-routes` needs a v1.8.0 daemon. `show route <destination>` is not supported; use `show routes prefix <cidr>` for an exact match.
 
 ### Direct VPP Commands
 
@@ -1288,9 +1431,11 @@ show ip ospf neighbor
 ```
 # Interactive candidate validation
 arca
-> configure
+admin@router> configure
+Entering configuration mode
+
 [edit]
-# commit check
+admin@router# commit check
 ```
 
 ### Pre-deployment Checks
@@ -1355,7 +1500,7 @@ curl http://127.0.0.1:9090/metrics
 curl http://127.0.0.1:8080/api/status
 curl http://127.0.0.1:8080/api/config
 
-# SNMP, when --snmp-listen or system services snmp is enabled
+# SNMP, when --snmp-listen or snmp is configured
 snmpget -v 2c -c <read-only-community> 127.0.0.1:1161 1.3.6.1.3.9950.1.3.0
 ```
 

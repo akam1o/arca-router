@@ -37,7 +37,10 @@ service ConfigService {
   // Discard discards candidate changes.
   rpc Discard(DiscardRequest) returns (DiscardResponse);
 
-  // Rollback reverts to a previous commit.
+  // Rollback reverts running configuration to a previous commit at once.
+  //
+  // Deprecated: scheduled for removal. Since 1.8.0 the CLI loads the commit
+  // into the candidate with GetCommit and ReplaceCandidate, then commits it.
   rpc Rollback(RollbackRequest) returns (RollbackResponse);
 
   // Diff returns the differences between candidate and running.
@@ -434,7 +437,7 @@ message GetBGPSummaryTextResponse {
 
 message GetBGPNeighborTextRequest {
   string peer_address = 1;
-  // Empty for neighbor detail, or routes, received-routes, filtered-routes.
+  // Empty for neighbor detail, or routes, received-routes, advertised-routes, filtered-routes.
   string route_view = 2;
 }
 

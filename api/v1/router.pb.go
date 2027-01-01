@@ -2781,7 +2781,7 @@ func (x *GetBGPSummaryTextResponse) GetOutput() string {
 type GetBGPNeighborTextRequest struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	PeerAddress string                 `protobuf:"bytes,1,opt,name=peer_address,json=peerAddress,proto3" json:"peer_address,omitempty"`
-	// Empty for neighbor detail, or routes, received-routes, filtered-routes.
+	// Empty for neighbor detail, or routes, received-routes, advertised-routes, filtered-routes.
 	RouteView     string `protobuf:"bytes,2,opt,name=route_view,json=routeView,proto3" json:"route_view,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

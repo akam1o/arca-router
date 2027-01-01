@@ -96,6 +96,7 @@ func (a *configServiceAdapter) Discard(ctx context.Context, req *apiv1.DiscardRe
 
 func (a *configServiceAdapter) Rollback(ctx context.Context, req *apiv1.RollbackRequest) (*apiv1.RollbackResponse, error) {
 	ctx = grpcCorrelationContext(ctx)
+	a.server.log.Warn("the Rollback RPC is deprecated and will be removed; load the commit into the candidate and commit it")
 	commitID, version, err := a.server.Rollback(ctx, req.GetSessionId(), req.GetCommitId(), grpcRequestUser(ctx, req.GetUser()), req.GetMessage())
 	if err != nil {
 		return nil, configEditStatusError(err)

@@ -16,7 +16,7 @@ func TestShowForwardingPath(t *testing.T) {
 			t.Fatalf("accepted %q", bad)
 		}
 	}
-	if code := oneShotShow(t.Context(), &fakeInteractiveClient{}, append([]string{"forwarding-path"}, args...), &cliFlags{}); code != ExitSuccess {
+	if code := oneShotShow(t.Context(), &fakeInteractiveClient{}, append([]string{"forwarding-path"}, args...)); code != ExitSuccess {
 		t.Fatal(code)
 	}
 }

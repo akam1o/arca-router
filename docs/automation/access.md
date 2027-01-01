@@ -6,11 +6,10 @@ Apply the examples through the [CLI](../operations/maintenance.md). NETCONF, Web
 
 ## NETCONF / SSH
 
-Provision a dedicated user with the required [role](rbac-guide.md) under `security users user` before enabling access. Keep local CLI access while testing.
+Provision a dedicated user with the required [role](rbac-guide.md) under `system login user` before enabling access. Keep local CLI access while testing.
 
 ```text
-set security netconf ssh enabled true
-set security netconf ssh port 830
+set system services netconf ssh port 830
 ```
 
 By default this listens on loopback. Use `ssh -s -p 830 USER@127.0.0.1 netconf` with the configured username to check for a NETCONF hello. Use candidate → validate → commit; `startup` is not advertised. See [XPath interoperability](netconf-xpath-interop.md).

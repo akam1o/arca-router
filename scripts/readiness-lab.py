@@ -289,8 +289,8 @@ def prepare():
         )
     )
     Path("router.conf").write_text(f"""set system host-name readiness
-set security users user lab role admin
-set security users user lab ssh-key "{key}"
+set system login user lab class super-user
+set system login user lab authentication ssh-ed25519 "{key}"
 set interfaces ge-0/0/0 unit 0 family inet address 10.42.1.1/24
 set interfaces ge-0/0/1 unit 0 family inet address 10.42.2.1/24
 """)
